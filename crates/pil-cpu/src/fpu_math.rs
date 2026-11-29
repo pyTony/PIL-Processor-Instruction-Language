@@ -88,6 +88,8 @@ fn finish(negative: bool, mut exponent: i32, mut significand: u64,
             if carry { exponent += 1; }
         }
         (rem_nonzero, up)
+    } else if drop_bits >= 64 {
+        (significand != 0 || rem_nonzero, false)
     } else {
         let low_mask = (1u64 << drop_bits) - 1;
         let low = significand & low_mask;
@@ -338,6 +340,88 @@ pub fn fyl2xp1(y: Extended80, x: Extended80, control: u16) -> Result<Computed, M
     Ok(result)
 }
 
+/// Compute `y * log2(x)` for FYL2X using pure integer x87 arithmetic.
+pub fn fyl2x(y: Extended80, x: Extended80, control: u16) -> Result<Computed, MathError> {
+    if (control & 0x0c00) != 0 || (control & 0x0300) == 0x0100 {
+        return Err(MathError::Unsupported);
+    }
+    let (y_neg, _, y_sig) = split(y)?;
+    let (x_neg, exp, x_sig) = split(x)?;
+    if x_neg || x_sig == 0 {
+        return Err(MathError::Unsupported);
+    }
+    if y_sig == 0 {
+        return Ok(signed_zero(y_neg));
+    }
+    const CW: u16 = 0x037f;
+    let one = Extended80::from_bits(1u64 << 63, 0x3fff);
+    let two = Extended80::from_bits(1u64 << 63, 0x4000);
+    let mut k = exp - 0x3fff;
+    let mut m_exp = 0x3fffu16;
+    if x_sig >= 0xb504_f333_f9de_6484 {
+        m_exp = 0x3ffe;
+        k += 1;
+    }
+    let m = Extended80::from_bits(x_sig, m_exp);
+    let t = calculate(Arithmetic::Subtract, m, one, CW)?.value;
+    let denom = calculate(Arithmetic::Add, two, t, CW)?.value;
+    let u = calculate(Arithmetic::Divide, t, denom, CW)?.value;
+    let u2 = calculate(Arithmetic::Multiply, u, u, CW)?.value;
+    let mut term = u;
+    let mut acc = u;
+    for n in 1..=14i32 {
+        term = calculate(Arithmetic::Multiply, term, u2, CW)?.value;
+        let part = calculate(Arithmetic::Divide, term, int_to_ext80(2 * n + 1), CW)?.value;
+        acc = calculate(Arithmetic::Add, acc, part, CW)?.value;
+    }
+    let ln_m = calculate(Arithmetic::Multiply, two, acc, CW)?.value;
+    let log2_e = Extended80::from_bits(0xb8aa_3b29_5c17_f0bc, 0x3fff);
+    let log2_m = calculate(Arithmetic::Multiply, ln_m, log2_e, CW)?.value;
+    let log2_x = if k == 0 {
+        log2_m
+    } else {
+        calculate(Arithmetic::Add, int_to_ext80(k), log2_m, CW)?.value
+    };
+    let mut result = calculate(Arithmetic::Multiply, y, log2_x, control)?;
+    result.inexact = true;
+    Ok(result)
+}
+/// Scale `st0` by `2^(truncate(st1))` for FSCALE (`D9 FD`), leaving `st1` unchanged.
+pub fn fscale(st0: Extended80, st1: Extended80, control: u16) -> Result<Computed, MathError> {
+    if (control & 0x0c00) != 0 || (control & 0x0300) == 0x0100 {
+        return Err(MathError::Unsupported);
+    }
+    let (neg0, raw_exp0, sig0) = split(st0)?;
+    let (neg1, raw_exp1, sig1) = split(st1)?;
+    let exp0 = raw_exp0 & 0x7fff;
+    let exp1 = raw_exp1 & 0x7fff;
+    if sig0 == 0 {
+        return Ok(exact(Extended80::from_bits(0, if neg0 { 0x8000 } else { 0 })));
+    }
+    let trunc_n: i64 = if sig1 == 0 || exp1 < 0x3fff {
+        0
+    } else {
+        let unbiased1 = i64::from(exp1) - 16383;
+        if unbiased1 >= 63 {
+            return Err(MathError::Unsupported);
+        }
+        let mag = (sig1 >> (63 - unbiased1)) as i64;
+        if neg1 || (st1.sign_exponent & 0x8000) != 0 {
+            -mag
+        } else {
+            mag
+        }
+    };
+    if !(-16384..=16384).contains(&trunc_n) {
+        return Err(MathError::Unsupported);
+    }
+    let new_exp = i64::from(exp0) + trunc_n;
+    if !(1..=0x7ffe).contains(&new_exp) {
+        return Err(MathError::Unsupported);
+    }
+    let sign_bit = if neg0 { 0x8000 } else { 0 };
+    Ok(exact(Extended80::from_bits(sig0, (new_exp as u16) | sign_bit)))
+}
 /// x87 F2XM1: compute 2^x - 1 for -1 <= x <= 1, without host floats.
 /// Evaluate exp(x*ln(2))-1 directly to avoid subtracting nearly equal
 /// floating-point numbers near zero. The internal arithmetic is the existing
@@ -439,7 +523,39 @@ pub fn frndint(x: Extended80, control: u16) -> Result<Computed, MathError> {
         zero_divide: false,
     })
 }
-
+/// x87 FSQRT (`D9 FA`): compute `sqrt(st0)` in-place on `ST(0)`.
+pub fn fsqrt(x: Extended80, control: u16) -> Result<Computed, MathError> {
+    if (control & 0x0c00) != 0 || (control & 0x0300) == 0x0100 {
+        return Err(MathError::Unsupported);
+    }
+    let (neg, raw_exp, sig) = split(x)?;
+    let exp = raw_exp & 0x7fff;
+    if exp == 0 && sig == 0 {
+        return Ok(signed_zero(neg));
+    }
+    if neg {
+        return Err(MathError::InvalidOperation);
+    }
+    if exp == 0x7fff {
+        return Err(MathError::Unsupported);
+    }
+    let unbiased = i32::from(exp) - 16383;
+    let odd = unbiased.rem_euclid(2) != 0;
+    let out_exp = 16383 + unbiased.div_euclid(2);
+    let radicand: u128 = u128::from(sig) << (63 + u32::from(odd));
+    let mut q: u64 = 0;
+    let mut rem: u128 = radicand;
+    for bit in (0..64).rev() {
+        let candidate_bit: u128 = 1u128 << bit;
+        let test_sub: u128 = ((u128::from(q) << 1) | candidate_bit) << bit;
+        if rem >= test_sub {
+            rem -= test_sub;
+            q |= 1u64 << bit;
+        }
+    }
+    let exact_sqrt = rem == 0;
+    finish(false, out_exp, q, !exact_sqrt, false, false, u32::from(control))
+}
 /// Compute `sin(x)` (`cos == false`) or `cos(x)` (`cos == true`) in pure integer x87 arithmetic.
 pub fn sin_cos(x: Extended80, cos: bool, control: u16) -> Result<Computed, MathError> {
     if (control & 0x0c00) != 0 || (control & 0x0300) == 0x0100 {
@@ -621,4 +737,9 @@ mod tests {
                    Extended80::from_bits(1u64 << 63, 0x3ffe), CW),
                    Err(MathError::Underflow { .. }))); // underflow
     }
+}
+#[test]
+fn finish_with_drop_bits_64_does_not_overflow_shift() {
+    let res = finish(false, 0x3fff, 1u64 << 63, true, false, false, 64);
+    assert!(res.is_ok());
 }

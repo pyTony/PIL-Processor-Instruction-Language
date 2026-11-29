@@ -117,6 +117,37 @@ impl PresentFpu {
                 if inexact_unmasked { return self.signal_error(); }
                 return Outcome::Completed;
             },
+            Operation::Fsincos => {
+                let Some(x) = self.state.st(0) else {
+                    return self.stack_fault(StackError::Underflow);
+                };
+                let sin_c = match math::sin_cos(x, false, self.state.control) {
+                    Ok(c) => c,
+                    Err(math::MathError::InvalidOperation) => return self.invalid_operation(),
+                    Err(math::MathError::Denormal) => return self.denormal_operand(),
+                    Err(_) => return Outcome::Unsupported,
+                };
+                let cos_c = match math::sin_cos(x, true, self.state.control) {
+                    Ok(c) => c,
+                    Err(math::MathError::InvalidOperation) => return self.invalid_operation(),
+                    Err(math::MathError::Denormal) => return self.denormal_operand(),
+                    Err(_) => return Outcome::Unsupported,
+                };
+                let inexact = sin_c.inexact || cos_c.inexact;
+                let inexact_unmasked = inexact && self.state.control & 0x0020 == 0;
+                if inexact_unmasked && !self.error_irq {
+                    return Outcome::Unsupported;
+                }
+                self.state.store(0, sin_c.value);
+                if let Err(err) = self.state.push(cos_c.value) {
+                    return self.stack_fault(err);
+                }
+                self.state.status &= !0x0600;
+                if cos_c.rounded_up { self.state.status |= 0x0200; }
+                if inexact { self.state.status |= 0x0020; }
+                if inexact_unmasked { return self.signal_error(); }
+                return Outcome::Completed;
+            },
             Operation::F2xm1 => {
                 let Some(x) = self.state.st(0) else {
                     return self.stack_fault(StackError::Underflow);
@@ -202,6 +233,70 @@ impl PresentFpu {
             // 80387 FLDLG2 (D9 EC): log10(2), exact extended-precision ROM constant.
             Operation::Fldlg2 => self.state.push(Extended80::from_bits(0x9a20_9a84_fbcf_f799,0x3ffd)),
             Operation::Fldz => self.state.push(Extended80::default()),
+            Operation::Fscale => {
+                let (Some(st0), Some(st1)) = (self.state.st(0), self.state.st(1)) else {
+                    return self.stack_fault(StackError::Underflow);
+                };
+                let computed = match math::fscale(st0, st1, self.state.control) {
+                    Ok(c) => c,
+                    Err(math::MathError::InvalidOperation) => return self.invalid_operation(),
+                    Err(math::MathError::Denormal) => return self.denormal_operand(),
+                    Err(_) => return Outcome::Unsupported,
+                };
+                let inexact_unmasked = computed.inexact && self.state.control & 0x0020 == 0;
+                if inexact_unmasked && !self.error_irq {
+                    return Outcome::Unsupported;
+                }
+                self.state.store(0, computed.value);
+                self.state.status &= !0x0200;
+                if computed.rounded_up { self.state.status |= 0x0200; }
+                if computed.inexact { self.state.status |= 0x0020; }
+                if inexact_unmasked { return self.signal_error(); }
+                return Outcome::Completed;
+            },
+            Operation::Fsqrt => {
+                let Some(x) = self.state.st(0) else {
+                    return self.stack_fault(StackError::Underflow);
+                };
+                let computed = match math::fsqrt(x, self.state.control) {
+                    Ok(c) => c,
+                    Err(math::MathError::InvalidOperation) => return self.invalid_operation(),
+                    Err(math::MathError::Denormal) => return self.denormal_operand(),
+                    Err(_) => return Outcome::Unsupported,
+                };
+                let inexact_unmasked = computed.inexact && self.state.control & 0x0020 == 0;
+                if inexact_unmasked && !self.error_irq {
+                    return Outcome::Unsupported;
+                }
+                self.state.store(0, computed.value);
+                self.state.status &= !0x0200;
+                if computed.rounded_up { self.state.status |= 0x0200; }
+                if computed.inexact { self.state.status |= 0x0020; }
+                if inexact_unmasked { return self.signal_error(); }
+                return Outcome::Completed;
+            },
+            Operation::Fyl2x => {
+                let (Some(x), Some(y)) = (self.state.st(0), self.state.st(1)) else {
+                    return self.stack_fault(StackError::Underflow);
+                };
+                let computed = match math::fyl2x(y, x, self.state.control) {
+                    Ok(c) => c,
+                    Err(math::MathError::InvalidOperation) => return self.invalid_operation(),
+                    Err(math::MathError::Denormal) => return self.denormal_operand(),
+                    Err(_) => return Outcome::Unsupported,
+                };
+                let inexact_unmasked = computed.inexact && self.state.control & 0x0020 == 0;
+                if inexact_unmasked && !self.error_irq {
+                    return Outcome::Unsupported;
+                }
+                self.state.store(1, computed.value);
+                self.state.pop().expect("checked FYL2X ST(0)");
+                self.state.status &= !0x0200;
+                if computed.rounded_up { self.state.status |= 0x0200; }
+                if computed.inexact { self.state.status |= 0x0020; }
+                if inexact_unmasked { return self.signal_error(); }
+                return Outcome::Completed;
+            },
             Operation::Fyl2xp1 => {
                 let (Some(x), Some(y)) = (self.state.st(0), self.state.st(1)) else {
                     return self.stack_fault(StackError::Underflow);
@@ -235,6 +330,14 @@ impl PresentFpu {
                     .and_then(|value| {
                         self.state.store(usize::from(i), value);
                         self.state.pop().map(|_| ())
+                    })
+            },
+            Operation::FstSt(i) => {
+                // FST permits an empty destination register. The source ST0
+                // must exist. No modifications occur on an empty ST0.
+                self.state.st(0).ok_or(StackError::Underflow)
+                    .map(|value| {
+                        self.state.store(usize::from(i), value);
                     })
             },
             Operation::Arithmetic { kind, index, pop } =>
@@ -279,7 +382,7 @@ impl PresentFpu {
             Operation::CompareMemory { bytes, pop } =>
                 return self.compare_memory(bytes, pop, instruction, cpu, ram, image),
             Operation::FldM32 | Operation::FstpM32 |
-            Operation::FldM64 | Operation::FstpM64 |
+            Operation::FldM64 | Operation::FstM64 | Operation::FstpM64 |
             Operation::FldM80 | Operation::FstpM80 |
             Operation::FildM16 | Operation::FildM32 | Operation::FildM64 | Operation::FistpM16 | Operation::FistpM32 | Operation::FistpM64 | Operation::FbstpM80 | Operation::FbldM80 =>
                 return self.execute_memory(operation,instruction,cpu,ram,image),
@@ -765,11 +868,12 @@ impl PresentFpu {
     /// checked before RAM access; FSTP commits a pop only after a successful write.
     fn execute_memory(&mut self,operation:Operation,instruction:&Instruction,
                       cpu:&Cpu,ram:&mut Ram,image:&Image)->Outcome {
-        let write=matches!(operation,Operation::FstpM32|Operation::FstpM64|Operation::FstpM80|Operation::FistpM16|Operation::FistpM32|Operation::FistpM64|Operation::FbstpM80);
+        let write=matches!(operation,Operation::FstM64|Operation::FstpM32|Operation::FstpM64|Operation::FstpM80|Operation::FistpM16|Operation::FistpM32|Operation::FistpM64|Operation::FbstpM80);
+        let pop=matches!(operation,Operation::FstpM32|Operation::FstpM64|Operation::FstpM80|Operation::FistpM16|Operation::FistpM32|Operation::FistpM64|Operation::FbstpM80);
         let bytes: u32=match operation {
             Operation::FildM16|Operation::FistpM16=>2,
             Operation::FldM32|Operation::FstpM32|Operation::FildM32|Operation::FistpM32=>4,
-            Operation::FldM64|Operation::FstpM64|Operation::FildM64|Operation::FistpM64=>8,
+            Operation::FldM64|Operation::FstM64|Operation::FstpM64|Operation::FildM64|Operation::FistpM64=>8,
             Operation::FldM80|Operation::FstpM80|Operation::FbstpM80|Operation::FbldM80=>10,
             _=>return Outcome::Unsupported,
         };
@@ -989,7 +1093,9 @@ impl PresentFpu {
             return Outcome::MemoryFault;
         }
         self.state.status|=exceptions;
-        self.state.pop().expect("FSTP requires checked ST(0)");
+        if pop {
+            self.state.pop().expect("FSTP requires checked ST(0)");
+        }
         if inexact_unmasked { return self.signal_error(); }
         Outcome::Completed
     }

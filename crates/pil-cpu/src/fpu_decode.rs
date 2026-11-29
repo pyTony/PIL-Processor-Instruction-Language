@@ -30,6 +30,7 @@ pub enum Operation {
     F2xm1,
     Fsin,
     Fcos,
+    Fsincos,
     Fld1,
     Fldpi,
     Fldlg2,
@@ -37,12 +38,17 @@ pub enum Operation {
     /// Clear the sign bit of ST(0), including negative zero.
     Fabs,
     Fyl2xp1,
+    Fyl2x,
+    Fscale,
+    Fsqrt,
     FldSt(u8),
     Fxch(u8),
+    FstSt(u8),
     FstpSt(u8),
     FldM32,
     FstpM32,
     FldM64,
+    FstM64,
     FstpM64,
     FldM80,
     FstpM80,
@@ -101,14 +107,20 @@ pub fn classify(opcode: u8, modrm: u8) -> Result<Operation, DecodeError> {
             (0xd9, 0xf0) => Some(Operation::F2xm1),
             (0xd9, 0xfe) => Some(Operation::Fsin),
             (0xd9, 0xff) => Some(Operation::Fcos),
+            (0xd9, 0xfb) => Some(Operation::Fsincos),
             (0xd9, 0xe8) => Some(Operation::Fld1),
             (0xd9, 0xeb) => Some(Operation::Fldpi),
             (0xd9, 0xec) => Some(Operation::Fldlg2),
             (0xd9, 0xee) => Some(Operation::Fldz),
             (0xd9, 0xe1) => Some(Operation::Fabs),
+            (0xd9, 0xf1) => Some(Operation::Fyl2x),
+
             (0xd9, 0xf9) => Some(Operation::Fyl2xp1),
+            (0xd9, 0xfd) => Some(Operation::Fscale),
+            (0xd9, 0xfa) => Some(Operation::Fsqrt),
             (0xd9, 0xc0..=0xc7) => Some(Operation::FldSt(rm)),
             (0xd9, 0xc8..=0xcf) => Some(Operation::Fxch(rm)),
+            (0xdd, 0xd0..=0xd7) => Some(Operation::FstSt(rm)),
             (0xdd, 0xd8..=0xdf) => Some(Operation::FstpSt(rm)),
             (0xdd, 0xe0..=0xe7) => Some(Operation::UnorderedCompare { index: rm, pop: false }),
             (0xdd, 0xe8..=0xef) => Some(Operation::UnorderedCompare { index: rm, pop: true }),
@@ -147,6 +159,7 @@ pub fn classify(opcode: u8, modrm: u8) -> Result<Operation, DecodeError> {
             (0xd9, 6) => Some(Operation::Fnstenv),
             (0xd9, 7) => Some(Operation::Fnstcw),
             (0xdd, 0) => Some(Operation::FldM64),
+            (0xdd, 2) => Some(Operation::FstM64),
             (0xdd, 3) => Some(Operation::FstpM64),
             (0xdd, 4) => Some(Operation::Frstor),
             (0xdd, 6) => Some(Operation::Fnsave),
@@ -203,6 +216,8 @@ mod tests {
         assert_eq!(classify(0xd9,0xec),Ok(Operation::Fldlg2));
         assert_eq!(classify(0xd9,0xee),Ok(Operation::Fldz));
         assert_eq!(classify(0xd9,0xe1),Ok(Operation::Fabs));
+        assert_eq!(classify(0xd9,0xf1),Ok(Operation::Fyl2x));
+
         assert_eq!(classify(0xd9,0xf9),Ok(Operation::Fyl2xp1));
         assert_eq!(classify(0xd9,0x26),Ok(Operation::Fldenv)); // FLDENV [disp16]
         assert_eq!(classify(0xd9,0x2f),Ok(Operation::Fldcw)); // FLDCW [BX]
@@ -210,6 +225,12 @@ mod tests {
         assert_eq!(classify(0xd9,0x3f),Ok(Operation::Fnstcw)); // FNSTCW [BX]
         // /5 and /7 require memory operands, not ModR/M register mode.
         assert_eq!(classify(0xd9,0xef),Err(DecodeError::Unsupported{opcode:0xd9,modrm:0xef}));
+    }
+    #[test]
+    fn decode_fst_st() {
+        for i in 0..8u8 {
+            assert_eq!(classify(0xdd, 0xd0 + i), Ok(Operation::FstSt(i)));
+        }
     }
     #[test]
     fn register_stack_indices() {
@@ -226,6 +247,7 @@ mod tests {
             assert_eq!(classify(0xd9,m),Ok(Operation::FldM32));
             assert_eq!(classify(0xd9,m|0x18),Ok(Operation::FstpM32));
             assert_eq!(classify(0xdd,m),Ok(Operation::FldM64));
+            assert_eq!(classify(0xdd,m|0x10),Ok(Operation::FstM64));
             assert_eq!(classify(0xdd,m|0x18),Ok(Operation::FstpM64));
         }
     }
@@ -308,11 +330,14 @@ mod tests {
         assert_eq!(classify(0xd9,0xe0),Ok(Operation::Fchs));
         assert_eq!(classify(0xd9,0xe5),Ok(Operation::Fxam));
         assert_eq!(classify(0xd9,0xfc),Ok(Operation::Frndint));
+        assert_eq!(classify(0xd9,0xfd),Ok(Operation::Fscale));
+        assert_eq!(classify(0xd9,0xfa),Ok(Operation::Fsqrt));
         assert_eq!(classify(0xd9,0xfe),Ok(Operation::Fsin));
         assert_eq!(classify(0xd9,0xff),Ok(Operation::Fcos));
+        assert_eq!(classify(0xd9,0xfb),Ok(Operation::Fsincos));
         assert_eq!(classify(0xdd,0x3f),Ok(Operation::FnstswM16));
         assert_eq!(classify(0xd9,0xe4),Ok(Operation::Ftst));
-        for (op,modrm) in [(0xdb,0xe5),(0xdf,0xe1),(0xd9,0x08),(0xdd,0x10)] {
+        for (op,modrm) in [(0xdb,0xe5),(0xdf,0xe1),(0xd9,0x08),(0xdd,0x08),(0xd9,0xf3)] {
             assert_eq!(classify(op,modrm),Err(DecodeError::Unsupported{opcode:op,modrm}));
         }
     }
