@@ -737,9 +737,39 @@ mod tests {
                    Extended80::from_bits(1u64 << 63, 0x3ffe), CW),
                    Err(MathError::Underflow { .. }))); // underflow
     }
+    #[test]
+    fn fyl2x_exact_power_of_two_cases() {
+        let three = Extended80::from_bits(0xc000_0000_0000_0000, 0x4000);
+        assert_eq!(fyl2x(three, TWO, CW).unwrap().value, three);
+        assert_eq!(fyl2x(TWO, ONE, CW).unwrap().value, ZERO);
+    }
+
+    #[test]
+    fn fscale_uses_truncated_exponent() {
+        let one_and_half = Extended80::from_bits(0xc000_0000_0000_0000, 0x3fff);
+        let minus_two = Extended80::from_bits(ONE.significand, 0xc000);
+        assert_eq!(fscale(one_and_half, TWO, CW).unwrap().value,
+                   Extended80::from_bits(one_and_half.significand, 0x4001));
+        assert_eq!(fscale(one_and_half, minus_two, CW).unwrap().value,
+                   Extended80::from_bits(one_and_half.significand, 0x3ffd));
+    }
+
+    #[test]
+    fn fsqrt_exact_values() {
+        let four = Extended80::from_bits(ONE.significand, 0x4001);
+        assert_eq!(fsqrt(four, CW).unwrap().value, TWO);
+        assert_eq!(fsqrt(ZERO, CW).unwrap().value, ZERO);
+    }
+
+    #[test]
+    fn sin_cos_zero_are_exact() {
+        assert_eq!(sin_cos(ZERO, false, CW).unwrap().value, ZERO);
+        assert_eq!(sin_cos(ZERO, true, CW).unwrap().value, ONE);
+    }
 }
 #[test]
 fn finish_with_drop_bits_64_does_not_overflow_shift() {
     let res = finish(false, 0x3fff, 1u64 << 63, true, false, false, 64);
     assert!(res.is_ok());
+
 }

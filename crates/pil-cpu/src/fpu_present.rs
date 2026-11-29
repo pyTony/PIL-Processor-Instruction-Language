@@ -138,10 +138,14 @@ impl PresentFpu {
                 if inexact_unmasked && !self.error_irq {
                     return Outcome::Unsupported;
                 }
-                self.state.store(0, sin_c.value);
-                if let Err(err) = self.state.push(cos_c.value) {
+                let mut next_state = self.state.clone();
+                next_state.store(0, sin_c.value);
+
+                if let Err(err) = next_state.push(cos_c.value) {
                     return self.stack_fault(err);
                 }
+
+                self.state = next_state;
                 self.state.status &= !0x0600;
                 if cos_c.rounded_up { self.state.status |= 0x0200; }
                 if inexact { self.state.status |= 0x0020; }
