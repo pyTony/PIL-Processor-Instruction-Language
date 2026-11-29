@@ -1620,3 +1620,51 @@ fn present_80387_unmasked_exceptions_signal_error_on_the_irq13_path() {
     assert_eq!(ram.load(base+0x200,MemWidth::Dword).unwrap(),0x3f80_0000);
     assert_eq!(fpu.state.tag_word(),0xffff);
 }
+
+#[test]
+fn fsincos_zero_pushes_cosine_and_preserves_sine() {
+    let p = dos::load(&[0xd9, 0xfb], "fsincos-zero.com").unwrap();
+    let mut cpu = p.cpu.clone();
+    let mut ram = p.ram.clone();
+    let mut fpu = PresentFpu::default();
+
+    let zero = Extended80::default();
+    fpu.state.push(zero).unwrap();
+
+    assert_eq!(
+        fpu.execute(&instruction(&[0xd9, 0xfb]), &mut cpu, &mut ram, &p.image),
+        Outcome::Completed
+    );
+
+    assert_eq!(
+        fpu.state.st(0),
+        Some(Extended80::from_bits(1u64 << 63, 0x3fff))
+    );
+    assert_eq!(fpu.state.st(1), Some(zero));
+    assert_eq!(fpu.state.top(), 6);
+}
+
+#[test]
+fn fsincos_full_stack_overflow_does_not_mutate_state() {
+    let p = dos::load(&[0xd9, 0xfb], "fsincos-full.com").unwrap();
+    let mut cpu = p.cpu.clone();
+    let mut ram = p.ram.clone();
+    let mut fpu = PresentFpu::default();
+
+    for i in 0..8 {
+        fpu.state
+            .push(Extended80::from_bits((1u64 << 63) | i, 0x3fff))
+            .unwrap();
+    }
+
+    let before = fpu.state.clone();
+
+    assert_eq!(
+        fpu.execute(&instruction(&[0xd9, 0xfb]), &mut cpu, &mut ram, &p.image),
+        Outcome::StackFault(StackError::Overflow)
+    );
+
+    assert_eq!(fpu.state, before);
+    assert_eq!(cpu, p.cpu);
+    assert_eq!(ram, p.ram);
+}
