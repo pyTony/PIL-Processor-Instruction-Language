@@ -848,7 +848,7 @@ impl Front{
 // Programs can upload an alternate CP437 glyph set to VGA plane 2. Preserve
 // the built-in ROM font for untouched glyphs: text font VRAM is initially zero.
 #[cfg(any(windows,all(unix,feature="x11"),test))]
-fn visible_text_font(p:&Loaded,rom:&[u8])->Vec<u8>{
+pub(crate) fn visible_text_font(p:&Loaded,rom:&[u8])->Vec<u8>{
     let mut font=rom.to_vec();
     let Some(planes)=p.ram.planar().or(p.vga.font.as_ref()) else{return font;};
     for glyph in 0..256{

@@ -13,11 +13,11 @@ pub(super) fn dispatch(p:&mut Loaded,vector:u8,out:&mut impl Output)->Result<Opt
 }
 fn dispatch_inner(p:&mut Loaded,vector:u8,out:&mut impl Output)->Result<Option<u8>,String>{
     let _span=crate::profile::span("dos_bios_service");
-    if vector==0x21&&aux_console(p)?{return Ok(None);}
     // DOS checks for Ctrl-C on entry to the character calls, and to every
     // call while BREAK is on (FreeDOS int21_service).
     let ah=(p.cpu.regs[0]>>8)as u8;
     if vector==0x21&&(p.dos.break_check||matches!(ah,1..=5|8..=0x0b)){console::dos_break_check(p)?;}
+    if vector==0x21&&aux_console(p)?{return Ok(None);}
     // DOS overlays on BIOS vectors: HIMEM claims extended memory from INT 15h
     // AH=88h, and CTTY COM1 mirrors horizontal cursor positioning to COM1.
     if (vector,ah)==(0x15,0x88)&&p.dos.xms.installed(){
@@ -418,6 +418,25 @@ fn dispatch_inner(p:&mut Loaded,vector:u8,out:&mut impl Output)->Result<Option<u
             // NetWare's DCh connection number, and the probes virus scanners
             // make for resident viruses that would answer them.
             p.cpu.regs[0]&=!255;Ok(None)
+        },
+        (0x15, 0xc4) => {
+            p.cpu.regs[0] = (p.cpu.regs[0] & !0xff00) | 0x8600;
+            p.cpu.eflags |= 1;
+            p.cpu.undefined_flags &= !1;
+            Ok(None)
+        },
+        (0x10, 0x1f) => {
+            let al = p.cpu.regs[0] as u8;
+            if al == 0 {
+                p.cpu.regs[0] = (p.cpu.regs[0] & !0xff) | 0x1f;
+                p.cpu.regs[3] = (p.cpu.regs[3] & !0xffff) | 0x0008;
+            } else {
+                p.cpu.regs[0] &= !255;
+            }
+            Ok(None)
+        },
+        (0x10, 0xbf) => {
+            Ok(None)
         },
         _=>Err(format!("unimplemented DOS/BIOS service INT {vector:02x}, AH={:02x}",(p.cpu.regs[0]>>8)&255)),
     }

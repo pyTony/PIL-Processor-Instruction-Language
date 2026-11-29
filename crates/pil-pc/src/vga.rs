@@ -33,6 +33,8 @@ pub struct Vga { pub attr:[u8;21], attr_index:u8, attr_data:bool, cga_color:u8, 
     /// The mode the last BIOS mode set programmed into the CRTC, sequencer
     /// and attribute controller; see console::shown_mode.
     pub display:Display,
+    /// Number of successful BIOS video mode-set requests, including same-mode resets.
+    pub mode_sets:u64,
     /// A booted machine: CRTC timing and miscellaneous output writes are
     /// taken as written (see dos_vga_regs), not refused.
     pub free:bool }
@@ -43,7 +45,7 @@ pub struct Vga { pub attr:[u8;21], attr_index:u8, attr_data:bool, cga_color:u8, 
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
 pub struct Display{pub mode:u8,pub columns:u32,pub rows:u32}
 impl Default for Display{fn default()->Self{Self{mode:3,columns:80,rows:25}}}
-impl Default for Vga {fn default()->Self{Self{attr:{let mut a=EGA_ATTR;a[16]|=8;a},attr_index:0x20,attr_data:false,cga_color:0x30,cga_mode:0x29,dac:default_palette(),dac_mask:255,dac_read:0,dac_write:0,read_component:0,write_component:0,dac_read_mode:false,index:0,misc_output:0x67,regs:[0x5f,0x4f,0x50,0x82,0x55,0x81,0xbf,0x1f,0,0x4f,6,7,0,0,0,0,0x9c,0x8e,0x8f,0x28,0x1f,0x96,0xb9,0xa3,0xff],start_override:false,cursor_override:false,idle:Controllers::standard(3),font:None,display:Display::default(),free:false}}}
+impl Default for Vga {fn default()->Self{Self{attr:{let mut a=EGA_ATTR;a[16]|=8;a},attr_index:0x20,attr_data:false,cga_color:0x30,cga_mode:0x29,dac:default_palette(),dac_mask:255,dac_read:0,dac_write:0,read_component:0,write_component:0,dac_read_mode:false,index:0,misc_output:0x67,regs:[0x5f,0x4f,0x50,0x82,0x55,0x81,0xbf,0x1f,0,0x4f,6,7,0,0,0,0,0x9c,0x8e,0x8f,0x28,0x1f,0x96,0xb9,0xa3,0xff],start_override:false,cursor_override:false,idle:Controllers::standard(3),font:None,display:Display::default(),mode_sets:0,free:false}}}
 /// Sequencer and graphics controller registers outside the planar modes,
 /// where the planes are not mapped. The BIOS mode set loads the mode's
 /// standard values. Programs may write the registers that only steer planar
@@ -220,7 +222,7 @@ impl Vga {
         // Cursor and start-address changes have visible text-mode effects.
         // Accept the protection bit without pretending timing/mode changes work.
         if i==17 {if value&0x7f!=self.regs[i]&0x7f{return Err("VGA retrace timing changes are not implemented".into());}}
-        else if !(10..=15).contains(&i)&&!(self.idle.gc[5]&0x40!=0&&(i==20||(i==23&&(value^self.regs[i])&!0x40==0)))&&value!=self.regs[i]{return Err(format!("VGA CRTC timing/mode register {i:02X} change is not implemented"));}
+        else if !(4..=15).contains(&i)&&!(self.idle.gc[5]&0x40!=0&&(i==20||(i==23&&(value^self.regs[i])&!0x40==0)))&&value!=self.regs[i]{return Err(format!("VGA CRTC timing/mode register {i:02X} change is not implemented"));}
         self.regs[i]=value;
         if matches!(i,12|13){self.start_override=true;}
         if matches!(i,14|15){self.cursor_override=true;}

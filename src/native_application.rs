@@ -1101,9 +1101,15 @@ impl PilImage {
             ),
             _ => (0, 0),
         };
+        let code_stamp = (code_start < code_end)
+            .then(|| p.ram.watch_code(code_start, (code_end - code_start) as usize))
+            .flatten();
+        let has_leader_marks = self.code_mask.contains(&2);
         session.set_backend(Box::new(CompiledPilBackend {
             original,
             code_mask: self.code_mask,
+            has_leader_marks,
+            code_stamp,
             module_base,
             code_start,
             code_end,
@@ -1345,6 +1351,8 @@ pub unsafe extern "C" fn dine_pil_write(
 struct CompiledPilBackend {
     original: Vec<u8>,
     code_mask: Vec<u8>,
+    has_leader_marks: bool,
+    code_stamp: Option<crate::memory::CodeStamp>,
     module_base: u32,
     code_start: u32,
     code_end: u32,
@@ -1376,13 +1384,48 @@ impl CompiledPilBackend {
 }
 
 impl dos::InstructionBackend for CompiledPilBackend {
-    fn may_block(&mut self, image: &Image, _ram: &Ram, _ip: u32) -> bool {
-        !self.code_mask.is_empty()
-            && image.real_mode
-            && !image.paging
-            && !image.segments[1].default_32()
-            && image.selectors[1] == self.initial_cs
-            && image.segments[1].base == self.cs_base
+    fn may_block(&mut self, image: &Image, ram: &Ram, ip: u32) -> bool {
+        if self.code_mask.is_empty()
+            || self.code_start >= self.code_end
+            || !image.real_mode
+            || image.paging
+            || image.segments[1].default_32()
+            || image.selectors[1] != self.initial_cs
+            || image.segments[1].base != self.cs_base
+        {
+            return false;
+        }
+        let Some(rel) = self
+            .cs_base
+            .checked_add(ip)
+            .and_then(|lin| lin.checked_sub(self.module_base))
+        else {
+            return false;
+        };
+        let mark = self.code_mask.get(rel as usize).copied().unwrap_or(0);
+        let at_compiled = if self.has_leader_marks {
+            mark == 2
+        } else {
+            mark != 0
+        };
+        if !at_compiled {
+            return false;
+        }
+        if !self.code_dirty
+            && self.code_stamp.is_some_and(|s| {
+                !ram.code_unchanged(s, self.code_start, (self.code_end - self.code_start) as usize)
+            })
+        {
+            self.code_dirty = true;
+        }
+        if self.code_dirty
+            && self
+                .code_stamp
+                .is_some_and(|s| ram.code_unchanged(s, self.code_start, (self.code_end - self.code_start) as usize))
+        {
+            return false;
+        }
+        true
     }
     fn may_execute(&mut self, _image: &Image, _ram: &Ram, _ip: u32) -> bool {
         false
@@ -1409,6 +1452,8 @@ impl dos::InstructionBackend for CompiledPilBackend {
                 m != 0 && ram_bytes.get(base + i).copied() != Some(self.original[i])
             });
             if still_dirty {
+                self.code_dirty = true;
+                self.code_stamp = ram.watch_code(self.code_start, (self.code_end - self.code_start) as usize);
                 return None;
             }
             self.code_dirty = false;
@@ -1979,6 +2024,166 @@ mod tests {
         assert!(!cfg.sites.contains_key(&0x102));
         assert!(cfg.sites.contains_key(&0x104));
         assert!(cfg.sites.contains_key(&0x105));
+    }
+
+    #[test]
+    fn pil_rust_cfg_stops_at_terminating_int_21h_and_preserves_trailing_data() {
+        let mut com = vec![
+            0xba, 0x0c, 0x01, // 0100: MOV DX, 010Ch
+            0xb4, 0x09, // 0103: MOV AH, 09h
+            0xcd, 0x21, // 0105: INT 21h
+            0xb8, 0x2a, 0x4c, // 0107: MOV AX, 4C2Ah
+            0xcd, 0x21, // 010A: INT 21h
+        ];
+        com.extend_from_slice(b"Native proof\r\n$\0\0\0\0");
+        let (_, cfg) = compile_pil(&com, "TRAIL.COM").unwrap();
+        assert!(cfg.sites.contains_key(&0x100));
+        assert!(cfg.sites.contains_key(&0x103));
+        assert!(cfg.sites.contains_key(&0x107));
+        assert!(
+            !cfg.sites.keys().any(|&ip| ip >= 0x10c),
+            "trailing data after terminating INT 21h must not be compiled: {:?}",
+            cfg.sites.keys().collect::<Vec<_>>()
+        );
+        assert!(
+            cfg.code_mask[0x0c..].iter().all(|&b| b == 0),
+            "trailing data bytes must not be marked in code_mask"
+        );
+
+        // Register AL write between MOV AH, 4Ch and INT 21h still terminates.
+        let com_al = [0xb4, 0x4c, 0x88, 0xc8, 0xcd, 0x21, 0x40];
+        let (_, cfg2) = compile_pil(&com_al, "TERM_AL.COM").unwrap();
+        assert!(!cfg2.sites.contains_key(&0x106));
+        assert_eq!(cfg2.code_mask[6], 0);
+
+        // Shared INT 21h reachable from both AH=4Ch and AH=09h must still discover fallthrough.
+        let shared = [
+            0x74, 0x04, // 0100: JE 0106
+            0xb4, 0x4c, // 0102: MOV AH, 4Ch
+            0xeb, 0x02, // 0104: JMP 0108
+            0xb4, 0x09, // 0106: MOV AH, 09h
+            0xcd, 0x21, // 0108: INT 21h
+            0x40, // 010A: INC AX
+            0xb8, 0x00, 0x4c, // 010B: MOV AX, 4C00h
+            0xcd, 0x21, // 010E: INT 21h
+        ];
+        let (_, cfg3) = compile_pil(&shared, "SHARED21.COM").unwrap();
+        assert!(
+            cfg3.sites.contains_key(&0x10a),
+            "shared INT 21h stub must keep fallthrough discovery"
+        );
+    }
+
+    #[test]
+    fn pil_rust_cfg_skips_fpu_instructions() {
+        // FLDZ (D9 EE); INC AX (40); MOV AX, 4C00h; INT 21h
+        let com = [0xd9, 0xee, 0x40, 0xb8, 0x00, 0x4c, 0xcd, 0x21];
+        let (_, cfg) = compile_pil(&com, "FPUCFG.COM").unwrap();
+        assert!(
+            cfg.sites.contains_key(&0x102),
+            "instruction after x87 escape must be discovered"
+        );
+    }
+
+    #[test]
+    fn pil_backend_detects_external_smc_via_code_stamp() {
+        unsafe extern "C" fn mock_inc_ax(ctx: *mut DinePilCtx, _budget: u32) {
+            if (*ctx).eip == 0x100 {
+                (*ctx).regs[0] = (*ctx).regs[0].wrapping_add(1);
+                (*ctx).eip = 0x101;
+                (*ctx).steps_done = 1;
+                (*ctx).exit_kind = 0;
+            } else {
+                (*ctx).exit_kind = 1;
+            }
+        }
+        let com = [0x40, 0x90, 0xb8, 0x00, 0x4c, 0xcd, 0x21];
+        let (img_bytes, _) = compile_pil(&com, "EXTSMC.COM").unwrap();
+        let img = PilImage::read(&img_bytes).unwrap();
+        let loaded = dos::load(&img.image, "EXTSMC.COM").unwrap();
+        let module_base = loaded.dos.module_base;
+        let mut session = dos::session::Session::new(loaded);
+        img.attach(&mut session, mock_inc_ax).unwrap();
+
+        session.run(1).unwrap();
+        assert_eq!(session.machine().unwrap().cpu.regs[0], 1);
+        assert_eq!(session.machine().unwrap().cpu.eip, 0x101);
+
+        // External write directly to RAM (simulating REP STOSB / DOS read) bypassing dine_pil_write.
+        {
+            let p = session.machine_mut().unwrap();
+            p.cpu.eip = 0x100;
+            p.cpu.regs[0] = 0;
+            p.cpu.regs[1] = 0;
+            p.ram.store(module_base, crate::MemWidth::Byte, 0x41).unwrap();
+        }
+        session.run(1).unwrap();
+        assert_eq!(session.machine().unwrap().cpu.regs[1], 1);
+        assert_eq!(session.machine().unwrap().cpu.regs[0], 0);
+
+        // Restoring original code byte and writing a non-code byte in the same 64-byte line
+        // triggers re-validation without disabling compiled execution.
+        {
+            let p = session.machine_mut().unwrap();
+            p.cpu.eip = 0x100;
+            p.cpu.regs[0] = 0;
+            p.ram.store(module_base, crate::MemWidth::Byte, 0x40).unwrap();
+            p.ram
+                .store(module_base + 16, crate::MemWidth::Byte, 0x99)
+                .unwrap();
+        }
+        session.run(1).unwrap();
+        assert_eq!(session.machine().unwrap().cpu.regs[0], 1);
+    }
+
+    #[test]
+    fn pil_backend_may_block_filters_to_compiled_block_leaders_and_clean_stamp() {
+        use crate::dos::InstructionBackend;
+        unsafe extern "C" fn mock_entry(_ctx: *mut DinePilCtx, _budget: u32) {}
+        // 0100: MOV CX, 1 (B9 01 00); 0103: INC AX (40); 0104: MOV AX, 4C00h; INT 21h
+        let com = [0xb9, 0x01, 0x00, 0x40, 0xb8, 0x00, 0x4c, 0xcd, 0x21];
+        let (img_bytes, cfg) = compile_pil(&com, "LEADER.COM").unwrap();
+        // Leader at 0x100 (offset 0) is marked 2; interior instruction bytes are marked 1.
+        assert_eq!(cfg.code_mask[0], 2);
+        assert_eq!(cfg.code_mask[1], 1);
+        assert_eq!(cfg.code_mask[3], 1);
+
+        let img = PilImage::read(&img_bytes).unwrap();
+        let mut p = dos::load(&img.image, "LEADER.COM").unwrap();
+        let module_base = p.dos.module_base;
+        let start = module_base as usize;
+        let original = p.ram.bytes()[start..start + p.dos.module_bytes].to_vec();
+        let (code_start, code_end) = (module_base, module_base + 7);
+        let code_stamp = p.ram.watch_code(code_start, 7);
+        let mut backend = CompiledPilBackend {
+            original,
+            code_mask: img.code_mask,
+            has_leader_marks: true,
+            module_base,
+            code_start,
+            code_end,
+            initial_cs: p.selectors[1],
+            cs_base: p.image.segments[1].base,
+            entry: mock_entry,
+            code_stamp,
+            code_dirty: false,
+            blocks: 0,
+            instructions: 0,
+        };
+        // Leader IP returns true; interior byte & uncompiled IP return false.
+        assert!(backend.may_block(&p.image, &p.ram, 0x100));
+        assert!(!backend.may_block(&p.image, &p.ram, 0x101));
+        assert!(!backend.may_block(&p.image, &p.ram, 0x103));
+        assert!(!backend.may_block(&p.image, &p.ram, 0x120));
+
+        // While code_dirty is true and stamp is unchanged, may_block returns false in O(1).
+        backend.code_dirty = true;
+        backend.code_stamp = p.ram.watch_code(code_start, 7);
+        assert!(!backend.may_block(&p.image, &p.ram, 0x100));
+
+        // After a new write touches the watched region, may_block returns true to re-check.
+        p.ram.store(module_base + 3, crate::MemWidth::Byte, 0x41).unwrap();
+        assert!(backend.may_block(&p.image, &p.ram, 0x100));
     }
 
     #[test]

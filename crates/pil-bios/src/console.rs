@@ -260,11 +260,11 @@ fn set_mode<F>(p:&mut Machine<F>)->Result<(),String>{
     let al=p.cpu.regs[0]&255;
     if super::planar::geometry(al&0x7f).is_some(){
         let result=super::planar::set_mode(p,al&0x7f,al&0x80!=0);
-        if result.is_ok(){program_display(p);}
+        if result.is_ok(){p.vga.mode_sets=p.vga.mode_sets.wrapping_add(1);program_display(p);}
         return result;
     }
     let result=set_other_mode(p,al);
-    if result.is_ok(){program_display(p);}
+    if result.is_ok(){p.vga.mode_sets=p.vga.mode_sets.wrapping_add(1);program_display(p);}
     if result.is_ok(){
         p.vga.bios_cga_mode(al&0x7f);
         if al&0xff!=0x93{p.ram.set_planar(None);}

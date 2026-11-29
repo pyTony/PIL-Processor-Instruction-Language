@@ -136,3 +136,19 @@ fn ctrl_break_in_graphics_mode_terminates_child_without_changing_video_mode(){
     // Video mode in BDA remains 13h (faithful DOS behavior: break does not reset guest display mode)
     assert_eq!(r.loaded.ram.load(0x449,MemWidth::Byte).unwrap(),0x13);
 }
+
+#[test]
+fn ctrl_break_is_honored_under_com1_console_and_echoes_to_com1(){
+    let mut p=load(&[0xb4,0x01,0xcd,0x21,0xb8,0x07,0x4c,0xcd,0x21],"ask.com").unwrap();
+    serial::attach(&mut p).unwrap();
+    let mut s=session::Session::new(p);
+    s.command(1,"console com1").unwrap();
+    let(reply,_)=s.command(2,"run 100").unwrap();
+    assert!(reply.contains("\"status\":\"waiting_input\""),"{reply}");
+    let(brk,_)=s.command(3,"break").unwrap();
+    assert!(brk.contains("\"ok\":true"),"{brk}");
+    let(reply,_)=s.command(4,"run 100").unwrap();
+    assert!(reply.contains("\"status\":\"exit\"")&&reply.contains("exit code 0"),"{reply}");
+    // "^C\r\n" in hex is 5e430d0a.
+    assert!(reply.contains("\"com1\":\"5e430d0a\""),"{reply}");
+}

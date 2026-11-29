@@ -766,6 +766,7 @@ pub(crate) fn desktop_vga_frame(p:&Loaded)->Option<(usize,usize,Vec<u32>)>{
 #[cfg(any(windows,unix,test))]
 fn desktop_vga_raw(p:&Loaded)->Option<(usize,usize,Vec<u32>)>{
     let mode=u32::from(console::shown_mode(p).ok()?.mode);
+    if matches!(mode,2|3){return desktop_text_frame(p);}
     if matches!(mode,4|5|6){return desktop_cga_frame(p,mode);}
     let color=|rgb:[u8;3]|u32::from(rgb[0])<<16|u32::from(rgb[1])<<8|u32::from(rgb[2]);
     if mode==0x13 {
@@ -815,13 +816,35 @@ fn desktop_vga_raw(p:&Loaded)->Option<(usize,usize,Vec<u32>)>{
     Some((width,height,pixels))
 }
 
+#[cfg(any(windows,unix,test))]
+fn desktop_text_frame(p:&Loaded)->Option<(usize,usize,Vec<u32>)>{
+    let display=console::shown_mode(p).ok()?;
+    if !matches!(display.mode,2|3){return None;}
+    let columns=display.columns.clamp(1,80) as usize;
+    let rows=usize::from(p.ram.load(0x484,MemWidth::Byte).ok()? as u8).saturating_add(1).clamp(1,60);
+    let page_start=usize::from(p.ram.load(0x44e,MemWidth::Word).ok()? as u16)*2;
+    let base:usize=if p.ram.load(0x463,MemWidth::Word).ok()? as u16==0x3b4{0xb0000}else{0xb8000};
+    let start=base.checked_add(page_start)?;
+    let len=columns.checked_mul(rows)?.checked_mul(2)?;
+    let cells=p.ram.bytes().get(start..start.checked_add(len)?)?;
+    let rom=vga_text::font().unwrap_or_else(|_|vec![0;256*vga_text::CELL_HEIGHT]);
+    let font=host_console::visible_text_font(p,&rom);
+    let page=p.ram.load(0x462,MemWidth::Byte).ok()? as u8;
+    let cursor_word=p.ram.load(0x450+u32::from(page)*2,MemWidth::Word).ok()? as u16;
+    let shape=p.ram.load(0x460,MemWidth::Word).ok()? as u16;
+    let cursor=vga_text::cursor_lines((shape>>8) as u8,shape as u8)
+        .filter(|_|((cursor_word>>8) as usize)<rows&&((cursor_word&255)as usize)<columns)
+        .map(|(top,bottom)|((cursor_word>>8)as u32,(cursor_word&255)as u32,top,bottom));
+    Some(vga_text::text_pixels(cells,columns as u32,&font,cursor))
+}
+
 #[cfg(test)]
 mod desktop_scanout_tests{
     use super::*;
     #[test]
     fn mode12_frame_preserves_graphics_pixels_and_existing_vga_palette(){
         let mut p=load(&[0xcd,0x20],"PIX.COM").unwrap();
-        assert!(desktop_vga_frame(&p).is_none());
+        assert_eq!(desktop_vga_frame(&p).map(|(w,h,_)|(w,h)),Some((720,400)));
         planar::set_mode(&mut p,0x12,false).unwrap();
         p.ram.planar_mut().unwrap().set_pixel(0,0,1);
         let (width,height,pixels)=desktop_vga_frame(&p).unwrap();
@@ -830,6 +853,32 @@ mod desktop_scanout_tests{
         let expected=(u32::from(rgb[0])<<16)|(u32::from(rgb[1])<<8)|u32::from(rgb[2]);
         assert_eq!(pixels[0],expected);
         assert_ne!(pixels[0],pixels[1]);
+    }
+    #[test]
+    fn desktop_scanout_round_trips_all_graphics_modes_through_text(){
+        let mut p=load(&[0xcd,0x20],"MODE-CYCLE.COM").unwrap();
+        for (mode,expected) in [
+            (4,(320,200)),(5,(320,200)),(6,(640,200)),
+            (0x0d,(320,200)),(0x0e,(640,200)),(0x10,(640,350)),
+            (0x12,(640,480)),(0x13,(320,200)),
+        ]{
+            p.cpu.regs[0]=mode;
+            console::display(&mut p,0).unwrap();
+            let frame=desktop_vga_frame(&p).unwrap_or_else(||panic!("mode {mode:02X}h has no graphics frame"));
+            assert_eq!((frame.0,frame.1),expected,"graphics mode {mode:02X}h");
+            for text_mode in [2,3]{
+                p.cpu.regs[0]=text_mode;
+                console::display(&mut p,0).unwrap();
+                p.ram.store(0xb8000,MemWidth::Word,0x0f54).unwrap();
+                let text=desktop_vga_frame(&p).unwrap_or_else(||panic!("text display missing after mode {mode:02X}h"));
+                assert_eq!((text.0,text.1),(720,400),"text mode {text_mode:02X}h after graphics mode {mode:02X}h");
+                assert!(text.2.iter().any(|pixel|*pixel==0xffffff),"text glyph missing after mode {mode:02X}h");
+                p.cpu.regs[0]=mode;
+                console::display(&mut p,0).unwrap();
+                let frame=desktop_vga_frame(&p).unwrap_or_else(||panic!("graphics frame missing after returning to mode {mode:02X}h"));
+                assert_eq!((frame.0,frame.1),expected,"graphics mode {mode:02X}h after text mode {text_mode:02X}h");
+            }
+        }
     }
     #[test]
     fn cga_banks_palette_intensity_monochrome_and_display_blank(){

@@ -128,6 +128,7 @@ mod windows {
     const CS_VREDRAW:u32=0x0001;
     const CS_HREDRAW:u32=0x0002;
     const SPI_GETWORKAREA:u32=0x0030;
+    const ERROR_CLASS_ALREADY_EXISTS:u32=1410;
 
     static FRAME:OnceLock<Mutex<Option<Frame>>>=OnceLock::new();
     static MOUSE_EVENTS:OnceLock<Mutex<VecDeque<(u16,u16,u16)>>>=OnceLock::new();
@@ -469,10 +470,12 @@ mod windows {
             };
             if RegisterClassW(&descriptor)==0{
                 let error=GetLastError();
-                debug_log(&format!("RegisterClassW FAILED GetLastError={error}"));
-                eprintln!("Dine video: cannot register VGA window class ({error})");
-                let _=ready.send(0);
-                return;
+                if error!=ERROR_CLASS_ALREADY_EXISTS{
+                    debug_log(&format!("RegisterClassW FAILED GetLastError={error}"));
+                    eprintln!("Dine video: cannot register VGA window class ({error})");
+                    let _=ready.send(0);
+                    return;
+                }
             }
             debug_log("RegisterClassW succeeded; calling CreateWindowExW (WS_EX_NOACTIVATE)");
             let ex_style=if interactive{0}else{WS_EX_NOACTIVATE};
@@ -551,20 +554,45 @@ mod windows {
         worker:Option<thread::JoinHandle<()>>,
         ready:Option<mpsc::Receiver<isize>>,
         last_had_frame:Option<bool>,
+        interactive:bool,
     }
     impl Window{
-        pub(crate) fn new()->Self{Self{worker:None,ready:None,last_had_frame:None}}
+        pub(crate) fn new()->Self{Self{worker:None,ready:None,last_had_frame:None,interactive:false}}
         /// A window that takes keyboard and mouse input and sends it to
         /// `input`. One per process, as the frame is.
         pub(crate) fn interactive(title:&str,input:mpsc::Sender<Input>)->Self{
             if let Ok(mut slot)=INPUT.get_or_init(||Mutex::new(None)).lock(){*slot=Some(input);}
             if let Ok(mut slot)=TITLE.get_or_init(||Mutex::new(String::new())).lock(){*slot=title.into();}
-            Self::new()
+            let mut window=Self::new();
+            window.interactive=true;
+            window
+        }
+        fn dismiss(&mut self){
+            if let Some(worker)=self.worker.take(){
+                let hwnd=self.ready.take().and_then(|rx|rx.recv().ok()).unwrap_or(0);
+                if hwnd!=0 && WINDOW.load(Ordering::Acquire)==hwnd {
+                    unsafe{PostMessageW(hwnd as Handle,WM_CLOSE,0,0);}
+                }
+                if worker.join().is_err(){
+                    eprintln!("Dine video: the VGA window worker panicked");
+                }
+            }
+            self.ready=None;
+            self.last_had_frame=None;
+            CLOSED.store(false,Ordering::Release);
         }
         pub(crate) fn no_frame(&mut self) {
+            if !self.interactive && self.worker.is_some() {
+                self.dismiss();
+            }
             if self.last_had_frame!=Some(false) {
                 debug_log("scanout absent: text mode or unsupported graphics BDA mode");
                 self.last_had_frame=Some(false);
+            }
+        }
+        pub(crate) fn reset_closed(&mut self){
+            if !self.interactive && self.closed() {
+                self.dismiss();
             }
         }
         pub(crate) fn closed(&self)->bool{self.worker.is_some()&&CLOSED.load(Ordering::Acquire)}
@@ -621,15 +649,7 @@ mod windows {
     impl Drop for Window {
         fn drop(&mut self){
             debug_log("Win32 video owner dropped; closing worker if present");
-            if let Some(worker)=self.worker.take(){
-                let hwnd=self.ready.take().and_then(|rx|rx.recv().ok()).unwrap_or(0);
-                if hwnd!=0 && WINDOW.load(Ordering::Acquire)==hwnd {
-                    unsafe{PostMessageW(hwnd as Handle,WM_CLOSE,0,0);}
-                }
-                if worker.join().is_err(){
-                    eprintln!("Dine video: the VGA window worker panicked");
-                }
-            }
+            self.dismiss();
         }
     }
 }

@@ -457,8 +457,7 @@ impl Ram {
     pub fn set_planar(&mut self,planar:Option<super::vga_planar::Planar>){self.planar=planar.map(Box::new);}
     /// Plane offset of a physical byte in the planar window, while one is mapped.
     fn window(&self,index:usize)->Option<usize>{
-        let start=super::vga_planar::WINDOW as usize;
-        if self.planar.is_some()&&(start..start+super::vga_planar::PLANE).contains(&index){Some(index-start)}else{None}
+        self.planar.as_deref()?.aperture_offset(index)
     }
     fn alias(&self,address:u32,bytes:usize)->Option<usize>{
         let offset=address.checked_sub(PLANE_ALIAS)? as usize;

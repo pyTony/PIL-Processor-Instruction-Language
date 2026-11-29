@@ -86,7 +86,7 @@ impl Planar {
             if input{return Ok(old);}
             let allowed=match(sequencer,i){
                 (true,2)=>true,(true,4)=>value&0x0c==0x04,
-                (false,0..=4|7|8)=>true,(false,5)=>value&0x74==0,(false,6)=>value&0x0f==0x05,
+                (false,0..=4|7|8)=>true,(false,5)=>value&0x74==0,(false,6)=>matches!(value&0x0f,0x01|0x05),
                 _=>value==old,
             };
             if !allowed{return Err(format!("VGA {} register {i:02X}h value {value:02X}h is outside the planar profile",if sequencer{"sequencer"}else{"graphics controller"}));}
@@ -97,6 +97,14 @@ impl Planar {
         self.seq=seq;self.gc=gc;
         if sequencer{self.seq_index=index;}else{self.gc_index=index;}
         Ok(u16::from(lo)|u16::from(hi)<<8)
+    }
+    /// Translate an address in the GC06-selected VGA memory aperture to a
+    /// plane offset. The 128 KiB aperture aliases the 64 KiB plane address
+    /// range, as the current four-plane backing store has 64 KiB per plane.
+    pub fn aperture_offset(&self,address:usize)->Option<usize>{
+        let map=(self.gc[6]>>2)&3;
+        let (start,len)=match map{0=>(0xa0000,0x20000),1=>(0xa0000,0x10000),2=>(0xb0000,0x08000),_=>(0xb8000,0x08000)};
+        (start..start+len).contains(&address).then(||(address-start)%PLANE)
     }
     /// The 4-bit colour of pixel `bit` (0 = leftmost) of byte `offset`.
     pub fn pixel(&self,offset:usize,bit:u32)->u8{

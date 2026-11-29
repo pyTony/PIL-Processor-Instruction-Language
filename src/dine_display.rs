@@ -30,17 +30,17 @@ pub(crate) enum Display {
     Off,
     Ansi { shown: bool },
     #[cfg(windows)]
-    Window(crate::dine_window::Window),
+    Window { window: crate::dine_window::Window, last_mode_sets: u64 },
 }
 
 impl Display {
     #[cfg(windows)]
     pub(crate) fn window_closed(&self)->bool{
-        match self{Self::Window(window)=>window.closed(),_=>false}
+        match self{Self::Window{window,..}=>window.closed(),_=>false}
     }
     #[cfg(windows)]
     pub(crate) fn drain_mouse_events(&self)->Vec<(u16,u16,u16)>{
-        match self{Self::Window(window)=>window.drain_mouse_events(),_=>Vec::new()}
+        match self{Self::Window{window,..}=>window.drain_mouse_events(),_=>Vec::new()}
     }
     pub(crate) fn new() -> Self {
         let mode=std::env::var("DINE_VIDEO")
@@ -51,7 +51,7 @@ impl Display {
             #[cfg(windows)]
             "" | "window" | "desktop" => {
                 debug_log("display selected: Win32 GDI window (lazy until first graphics frame)");
-                Self::Window(crate::dine_window::Window::new())
+                Self::Window { window: crate::dine_window::Window::new(), last_mode_sets: 0 }
             },
             #[cfg(not(windows))]
             "" | "window" | "desktop" => Self::Ansi { shown: false },
@@ -73,7 +73,11 @@ impl Display {
                 }
             },
             #[cfg(windows)]
-            Self::Window(window) => {
+            Self::Window{window,last_mode_sets} => {
+                if p.vga.mode_sets!=*last_mode_sets {
+                    *last_mode_sets=p.vga.mode_sets;
+                    window.reset_closed();
+                }
                 let (max_x,max_y,visible)=dos::mouse_state(p);
                 window.set_mouse_state(max_x,max_y,visible);
                 if let Some((width,height,pixels))=dos::desktop_vga_frame(p) {

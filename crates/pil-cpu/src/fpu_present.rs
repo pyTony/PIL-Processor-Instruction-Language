@@ -152,7 +152,48 @@ impl PresentFpu {
                 if inexact_unmasked { return self.signal_error(); }
                 return Outcome::Completed;
             },
-            Operation::F2xm1 => {
+            Operation::Fptan => {
+                let Some(x) = self.state.st(0) else {
+                    return self.stack_fault(StackError::Underflow);
+                };
+                let computed = match math::fptan(x, self.state.control) {
+                    Ok(c) => c,
+                    Err(math::MathError::InvalidOperation) => return self.invalid_operation(),
+                    Err(math::MathError::Denormal) => return self.denormal_operand(),
+                    Err(_) => return Outcome::Unsupported,
+                };
+                let inexact_unmasked = computed.inexact && self.state.control & 0x0020 == 0;
+                if inexact_unmasked && !self.error_irq { return Outcome::Unsupported; }
+                let mut next_state = self.state.clone();
+                next_state.store(0, computed.value);
+                if let Err(err) = next_state.push(one) { return self.stack_fault(err); }
+                self.state = next_state;
+                self.state.status &= !0x0600;
+                if computed.rounded_up { self.state.status |= 0x0200; }
+                if computed.inexact { self.state.status |= 0x0020; }
+                if inexact_unmasked { return self.signal_error(); }
+                return Outcome::Completed;
+            },
+            Operation::Fpatan => {
+                let (Some(x), Some(y)) = (self.state.st(0), self.state.st(1)) else {
+                    return self.stack_fault(StackError::Underflow);
+                };
+                let computed = match math::fpatan(y, x, self.state.control) {
+                    Ok(c) => c,
+                    Err(math::MathError::InvalidOperation) => return self.invalid_operation(),
+                    Err(math::MathError::Denormal) => return self.denormal_operand(),
+                    Err(_) => return Outcome::Unsupported,
+                };
+                let inexact_unmasked = computed.inexact && self.state.control & 0x0020 == 0;
+                if inexact_unmasked && !self.error_irq { return Outcome::Unsupported; }
+                self.state.store(1, computed.value);
+                self.state.pop().expect("checked FPATAN ST(0)");
+                self.state.status &= !0x0600;
+                if computed.rounded_up { self.state.status |= 0x0200; }
+                if computed.inexact { self.state.status |= 0x0020; }
+                if inexact_unmasked { return self.signal_error(); }
+                return Outcome::Completed;
+            },            Operation::F2xm1 => {
                 let Some(x) = self.state.st(0) else {
                     return self.stack_fault(StackError::Underflow);
                 };

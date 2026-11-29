@@ -31,6 +31,8 @@ pub enum Operation {
     Fsin,
     Fcos,
     Fsincos,
+    Fptan,
+    Fpatan,
     Fld1,
     Fldpi,
     Fldlg2,
@@ -108,6 +110,8 @@ pub fn classify(opcode: u8, modrm: u8) -> Result<Operation, DecodeError> {
             (0xd9, 0xfe) => Some(Operation::Fsin),
             (0xd9, 0xff) => Some(Operation::Fcos),
             (0xd9, 0xfb) => Some(Operation::Fsincos),
+            (0xd9, 0xf2) => Some(Operation::Fptan),
+            (0xd9, 0xf3) => Some(Operation::Fpatan),
             (0xd9, 0xe8) => Some(Operation::Fld1),
             (0xd9, 0xeb) => Some(Operation::Fldpi),
             (0xd9, 0xec) => Some(Operation::Fldlg2),
@@ -340,5 +344,15 @@ mod tests {
         for (op,modrm) in [(0xdb,0xe5),(0xdf,0xe1),(0xd9,0x08),(0xdd,0x08),(0xd9,0xf3)] {
             assert_eq!(classify(op,modrm),Err(DecodeError::Unsupported{opcode:op,modrm}));
         }
+    }
+}
+
+#[cfg(test)]
+mod trig_opcode_coverage {
+    use super::*;
+    #[test]
+    fn remaining_x87_trigonometric_opcodes_are_recognized() {
+        assert!(classify(0xd9, 0xf2).is_ok(), "D9 F2 is FPTAN");
+        assert!(classify(0xd9, 0xf3).is_ok(), "D9 F3 is FPATAN");
     }
 }
