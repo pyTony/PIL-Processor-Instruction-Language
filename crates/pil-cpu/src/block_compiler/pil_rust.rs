@@ -132,6 +132,65 @@ fn classify_terminator(label: &str, program: &Program, flow: &FlowContext) -> Te
 }
 
 /// Discover reachable 16-bit real-mode sites and basic blocks inside `module_base..module_base+module_len`.
+fn updated_ah(decoded: &crate::guest::Decoded, bytes: &[u8], ah: Option<u8>) -> Option<u8> {
+    let mut opcode = 0usize;
+    while matches!(
+        bytes.get(opcode).copied(),
+        Some(0xf0 | 0xf2 | 0xf3 | 0x26 | 0x2e | 0x36 | 0x3e | 0x64 | 0x65 | 0x66 | 0x67)
+    ) {
+        opcode += 1;
+    }
+    match bytes.get(opcode).copied() {
+        Some(0xb4) => bytes.get(opcode + 1).copied(),
+        Some(0xb8) => bytes.get(opcode + 2).copied(),
+        Some(0xb0) => ah,
+        _ => match &decoded.operation {
+            Operation::Pil { dst, .. }
+                if dst.register == 0
+                    && u16::from(dst.low) < 16
+                    && u16::from(dst.low) + u16::from(dst.width) > 8 =>
+            {
+                None
+            }
+            _ => ah,
+        },
+    }
+}
+
+/// Length of an x87 escape instruction in the 16-bit real-mode code stream.
+/// FPU operations execute through the separate coprocessor path, so the PIL
+/// block compiler skips their complete encoding and keeps discovering at the
+/// following instruction.
+fn x87_instruction_length(bytes: &[u8], default_32: bool) -> Option<usize> {
+    let mut at = 0usize;
+    let mut address_32 = default_32;
+    while matches!(bytes.get(at).copied(),Some(0xf0|0xf2|0xf3|0x26|0x2e|0x36|0x3e|0x64|0x65|0x66|0x67)) {
+        if bytes[at] == 0x67 { address_32 = !address_32; }
+        at += 1;
+        if at >= 14 { return None; }
+    }
+    if !matches!(bytes.get(at),Some(0xd8..=0xdf)) { return None; }
+    at += 1;
+    let modrm=*bytes.get(at)?;
+    at+=1;
+    let mode=modrm>>6;
+    let rm=modrm&7;
+    if mode!=3 {
+        if address_32 {
+            if rm==4 {
+                let sib=*bytes.get(at)?;
+                at+=1;
+                if mode==0&&sib&7==5 { at+=4; }
+            } else if mode==0&&rm==5 { at+=4; }
+            if mode==1 { at+=1; } else if mode==2 { at+=4; }
+        } else if mode==0&&rm==6 { at+=2; }
+        else if mode==1 { at+=1; }
+        else if mode==2 { at+=2; }
+    }
+    (at<=15&&bytes.get(..at).is_some()).then_some(at)
+}
+
+/// Discover reachable 16-bit real-mode sites and basic blocks within the module.
 pub fn discover_real16(
     image: &Image,
     ram: &Ram,
@@ -144,10 +203,10 @@ pub fn discover_real16(
     let mut sites: BTreeMap<u32, CompiledSite> = BTreeMap::new();
     let mut visited = BTreeSet::new();
     let mut queue = VecDeque::new();
-    queue.push_back(entry_ip);
+    queue.push_back((entry_ip, None::<u8>));
 
-    while let Some(ip) = queue.pop_front() {
-        if !visited.insert(ip) || ip > 0xffff {
+    while let Some((ip, ah)) = queue.pop_front() {
+        if !visited.insert((ip, ah)) || ip > 0xffff {
             continue;
         }
         let Some(linear) = cs_base.checked_add(ip) else {
@@ -155,6 +214,12 @@ pub fn discover_real16(
         };
         let linear_usize = linear as usize;
         if linear_usize < module_base as usize || linear_usize >= module_end {
+            continue;
+        }
+        let available=(module_end-linear_usize).min(15);
+        let Some(scan)=ram.contiguous_slice(linear,available) else {continue;};
+        if let Some(length)=x87_instruction_length(scan,image.segments[SegmentRegister::Cs.index()].default_32()) {
+            if let Some(next)=ip.checked_add(length as u32) { queue.push_back((next,ah)); }
             continue;
         }
         let Ok(decoded) = image.decode(ram, ip) else {
@@ -170,20 +235,27 @@ pub fn discover_real16(
             continue;
         };
         let next_ip = ip + decoded.length;
-        let falls_through = match &decoded.operation {
-            Operation::Halt => false,
-            Operation::Interrupt { vector, .. } => *vector != 0x20,
-            Operation::Input { .. } | Operation::Output { .. } => true,
-            Operation::Pil { .. } => {
-                !decoded.label.starts_with("RETF")
-                    && !decoded.label.starts_with("IRET")
-                    && !decoded.label.starts_with("JMP ")
+        match decoded.operation {
+            Operation::Halt => continue,
+            Operation::Interrupt { vector: 0x20, .. } => continue,
+            Operation::Interrupt { vector: 0x21, .. }
+                if matches!(ah, Some(0x00) | Some(0x31) | Some(0x4c)) =>
+            {
+                continue;
             }
-        };
+            Operation::Interrupt { next, .. } => {
+                queue.push_back((next, None));
+                continue;
+            }
+            Operation::Input { next } | Operation::Output { next } => {
+                queue.push_back((next, None));
+                continue;
+            }
+            Operation::Pil { .. } => {}
+        }
+        let next_ah = updated_ah(&decoded, bytes, ah);
         if super::engine::answered_by_loop(bytes) {
-            if falls_through {
-                queue.push_back(next_ip);
-            }
+            queue.push_back((next_ip, next_ah));
             continue;
         }
         let Operation::Pil {
@@ -194,46 +266,43 @@ pub fn discover_real16(
             address,
         } = &decoded.operation
         else {
-            if falls_through {
-                queue.push_back(next_ip);
-            }
             continue;
         };
         if !is_compilable(program) {
-            if falls_through {
-                queue.push_back(next_ip);
+            if !decoded.label.starts_with("RETF")
+                && !decoded.label.starts_with("IRET")
+                && !decoded.label.starts_with("JMP ")
+            {
+                queue.push_back((flow.next_eip, next_ah));
             }
             continue;
         }
         let terminator = classify_terminator(&decoded.label, program, flow);
         match terminator {
-            Terminator::Fallthrough => queue.push_back(flow.next_eip),
+            Terminator::Fallthrough => queue.push_back((flow.next_eip, next_ah)),
             Terminator::ConditionalBranch(t) => {
-                queue.push_back(t);
-                queue.push_back(flow.next_eip);
+                queue.push_back((t, next_ah));
+                queue.push_back((flow.next_eip, next_ah));
             }
-            Terminator::UnconditionalJump(t) => queue.push_back(t),
+            Terminator::UnconditionalJump(t) => queue.push_back((t, next_ah)),
             Terminator::Call(target) => {
                 if let Some(t) = target {
-                    queue.push_back(t);
+                    queue.push_back((t, next_ah));
                 }
-                queue.push_back(flow.next_eip);
+                queue.push_back((flow.next_eip, None));
             }
             Terminator::DynamicJump | Terminator::Return => {}
         }
-        sites.insert(
+        sites.entry(ip).or_insert_with(|| CompiledSite {
             ip,
-            CompiledSite {
-                ip,
-                length: decoded.length,
-                program: program.clone(),
-                dst: *dst,
-                src: *src,
-                flow: *flow,
-                address: *address,
-                terminator,
-            },
-        );
+            length: decoded.length,
+            program: program.clone(),
+            dst: *dst,
+            src: *src,
+            flow: *flow,
+            address: *address,
+            terminator,
+        });
     }
 
     let mut leaders = BTreeSet::new();
@@ -322,6 +391,14 @@ pub fn discover_real16(
             code_mask[b] = 1;
         }
     }
+    for &leader in blocks.keys() {
+        if let Some(linear) = cs_base.checked_add(leader) {
+            let off = (linear - module_base) as usize;
+            if off < module_len && code_mask[off] != 0 {
+                code_mask[off] = 2;
+            }
+        }
+    }
 
     DiscoveredCfg {
         entry_ip,
@@ -330,7 +407,6 @@ pub fn discover_real16(
         code_mask,
     }
 }
-
 fn static_segment(address: Option<AddressContext>) -> u8 {
     match address {
         Some(a) => a

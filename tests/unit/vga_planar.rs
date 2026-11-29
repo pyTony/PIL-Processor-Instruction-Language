@@ -60,6 +60,19 @@ fn ram_routes_the_window_only_while_planar_memory_is_mapped(){
 }
 
 #[test]
+fn graphics_controller_map_selects_the_128k_aperture(){
+    let mut planar=Planar::new();
+    planar.controller_io(0x3ce,false,6,false).unwrap();
+    planar.controller_io(0x3cf,false,1,false).unwrap();
+    assert_eq!(planar.gc[6],1);
+    let mut ram=Ram::new(0x110000);
+    ram.set_planar(Some(planar));
+    ram.store(0xb0005,MemWidth::Byte,0x6b).unwrap();
+    assert_eq!(ram.planar().unwrap().peek(0,5),0x6b);
+    assert_eq!(ram.bytes()[0xb0005],0);
+}
+
+#[test]
 fn chain4_selects_address_low_bits_and_still_respects_map_mask(){
  let mut p=Planar::new();p.seq[4]=14;
  for n in 0..4{p.write(28+n,0x10+n as u8);}

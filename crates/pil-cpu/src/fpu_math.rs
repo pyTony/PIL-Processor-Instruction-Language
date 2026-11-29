@@ -618,6 +618,100 @@ pub fn sin_cos(x: Extended80, cos: bool, control: u16) -> Result<Computed, MathE
     Ok(result)
 }
 
+fn atan_series(x: Extended80, control: u16) -> Result<Computed, MathError> {
+    const CW: u16 = 0x037f;
+    let mut term = x;
+    let mut acc = x;
+    let x2 = calculate(Arithmetic::Multiply, x, x, CW)?.value;
+    for n in 1..=28i32 {
+        term = calculate(Arithmetic::Multiply, term, x2, CW)?.value;
+        let part = calculate(Arithmetic::Divide, term, int_to_ext80(2 * n + 1), CW)?.value;
+        acc = if n & 1 != 0 {
+            calculate(Arithmetic::Subtract, acc, part, CW)?.value
+        } else {
+            calculate(Arithmetic::Add, acc, part, CW)?.value
+        };
+    }
+    let mut result = calculate(Arithmetic::Multiply, acc, Extended80::from_bits(1u64 << 63, 0x3fff), control)?;
+    result.inexact = x.significand != 0;
+    Ok(result)
+}
+
+fn atan_positive(x: Extended80, control: u16) -> Result<Computed, MathError> {
+    const CW: u16 = 0x037f;
+    let one = Extended80::from_bits(1u64 << 63, 0x3fff);
+    let half = Extended80::from_bits(1u64 << 63, 0x3ffe);
+    let pi_half = Extended80::from_bits(0xc90f_daa2_2168_c235, 0x3fff);
+    let pi_quarter = Extended80::from_bits(0xc90f_daa2_2168_c235, 0x3ffe);
+    let mut z = x;
+    let mut above_one = false;
+    if compare(z, one)? == Ordering::Greater {
+        z = calculate(Arithmetic::Divide, one, z, CW)?.value;
+        above_one = true;
+    }
+    let local = if compare(z, half)? == Ordering::Greater {
+        let numerator = calculate(Arithmetic::Subtract, z, one, CW)?.value;
+        let denominator = calculate(Arithmetic::Add, z, one, CW)?.value;
+        let reduced = calculate(Arithmetic::Divide, numerator, denominator, CW)?.value;
+        calculate(Arithmetic::Add, pi_quarter, atan_series(reduced, CW)?.value, CW)?
+    } else {
+        atan_series(z, CW)?
+    };
+    let angle = if above_one {
+        calculate(Arithmetic::Subtract, pi_half, local.value, control)?
+    } else {
+        calculate(Arithmetic::Add, local.value, Extended80::from_bits(0, 0), control)?
+    };
+    Ok(Computed { inexact: true, ..angle })
+}
+
+/// Compute FPTAN for finite inputs supported by the sine/cosine reducer.
+pub fn fptan(x: Extended80, control: u16) -> Result<Computed, MathError> {
+    let sin = sin_cos(x, false, control)?;
+    let cos = sin_cos(x, true, control)?;
+    if cos.value.significand == 0 {
+        return Err(MathError::Unsupported);
+    }
+    let mut result = calculate(Arithmetic::Divide, sin.value, cos.value, control)?;
+    result.inexact |= sin.inexact || cos.inexact;
+    Ok(result)
+}
+
+/// Compute atan2(ST(1), ST(0)) for FPATAN, restricted to finite normalized operands.
+pub fn fpatan(y: Extended80, x: Extended80, control: u16) -> Result<Computed, MathError> {
+    if (control & 0x0c00) != 0 || (control & 0x0300) == 0x0100 {
+        return Err(MathError::Unsupported);
+    }
+    let (y_negative, _, y_sig) = split(y)?;
+    let (x_negative, _, x_sig) = split(x)?;
+    let pi_half = Extended80::from_bits(0xc90f_daa2_2168_c235, 0x3fff);
+    let pi = Extended80::from_bits(0xc90f_daa2_2168_c235, 0x4000);
+    if y_sig == 0 {
+        if x_sig == 0 && x_negative || x_negative {
+            return Ok(Computed { value: Extended80::from_bits(pi.significand, pi.sign_exponent | if y_negative { 0x8000 } else { 0 }), inexact: true, rounded_up: false, zero_divide: false });
+        }
+        return Ok(signed_zero(y_negative));
+    }
+    if x_sig == 0 {
+        return Ok(Computed { value: Extended80::from_bits(pi_half.significand, pi_half.sign_exponent | if y_negative { 0x8000 } else { 0 }), inexact: true, rounded_up: false, zero_divide: false });
+    }
+    let y_abs = Extended80::from_bits(y.significand, y.sign_exponent & 0x7fff);
+    let x_abs = Extended80::from_bits(x.significand, x.sign_exponent & 0x7fff);
+    let ratio = calculate(Arithmetic::Divide, y_abs, x_abs, 0x037f)?.value;
+    let alpha = atan_positive(ratio, 0x037f)?.value;
+    let value = if x_negative {
+        if y_negative {
+            calculate(Arithmetic::Subtract, alpha, pi, control)?.value
+        } else {
+            calculate(Arithmetic::Subtract, pi, alpha, control)?.value
+        }
+    } else if y_negative {
+        Extended80::from_bits(alpha.significand, alpha.sign_exponent | 0x8000)
+    } else {
+        alpha
+    };
+    Ok(Computed { value, inexact: true, rounded_up: false, zero_divide: false })
+}
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -772,4 +866,28 @@ fn finish_with_drop_bits_64_does_not_overflow_shift() {
     let res = finish(false, 0x3fff, 1u64 << 63, true, false, false, 64);
     assert!(res.is_ok());
 
+}
+
+#[cfg(test)]
+mod added_trig_tests {
+    use super::*;
+    const CW: u16 = 0x037f;
+    const ONE: Extended80 = Extended80::from_bits(1u64 << 63, 0x3fff);
+    const ZERO: Extended80 = Extended80::from_bits(0, 0);
+    const PI_HALF: Extended80 = Extended80::from_bits(0xc90f_daa2_2168_c235, 0x3fff);
+    const PI_QUARTER: Extended80 = Extended80::from_bits(0xc90f_daa2_2168_c235, 0x3ffe);
+    #[test]
+    fn fptan_zero_is_exact_and_fpatan_covers_axes_and_quadrants() {
+        let tangent = fptan(ZERO, CW).unwrap();
+        assert_eq!(tangent.value, ZERO);
+        assert!(!tangent.inexact);
+        assert_eq!(fpatan(ONE, ONE, CW).unwrap().value, PI_QUARTER);
+        assert_eq!(fpatan(ONE, ZERO, CW).unwrap().value, PI_HALF);
+        assert_eq!(fpatan(ZERO, Extended80::from_bits(0, 0x8000), CW).unwrap().value,
+                   Extended80::from_bits(0xc90f_daa2_2168_c235, 0x4000));
+        let negative_quadrant = fpatan(
+            Extended80::from_bits(ONE.significand, ONE.sign_exponent | 0x8000),
+            Extended80::from_bits(ONE.significand, ONE.sign_exponent | 0x8000), CW).unwrap();
+        assert!(negative_quadrant.value.sign_exponent & 0x8000 != 0);
+    }
 }

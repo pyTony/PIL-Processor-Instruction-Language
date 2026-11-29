@@ -529,10 +529,17 @@ class Session:
 
     def __init__(self, engine, program, mount=None, args=None, profile=None, stop_log="PILdos-stops.jsonl", ignore_unassigned_out=False, ansi=False, drives=None, config=None, fpu="none", mouse=False, rust_graphics=False, browser_video=False):
         options = (['--config', str(config)] if config else []) + (['--mount', str(mount)] if mount else []) + (['--args', args] if args else []) + (['--fpu', fpu] if fpu != "none" else [])
+        env = None
+        if browser_video:
+            env = {**os.environ, 'DINE_VIDEO': 'browser'}
+        elif rust_graphics:
+            env = {**os.environ, 'DINE_VIDEO': 'window'}
+        elif os.environ.get('DINE_VIDEO', '').strip().lower() in ('window', 'desktop'):
+            env = {**os.environ, 'DINE_VIDEO': 'off'}
         self.process = subprocess.Popen([str(engine), *(['--profile', str(profile)] if profile else []), *(['--ignore-unassigned-out'] if ignore_unassigned_out else []), '--stop-log', str(stop_log) if stop_log else '', '--dos-session', *options, str(program)], stdin=subprocess.PIPE,
                                         stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding='utf-8',
                                         creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0),
-                                        **({'env': {**os.environ, 'DINE_VIDEO': 'browser'}} if browser_video else {'env': {**os.environ, 'DINE_VIDEO': 'window'}} if rust_graphics else {}))
+                                        **({'env': env} if env is not None else {}))
         self.seq = 0
         self.com1_out = b''  # what the program sent to COM1, not yet shown
         self.last = self._read()
@@ -939,40 +946,48 @@ class HeadlessGraphics:
         self.available = True
         self.user_closed = False
         self.stop_requested = False
+        self.closed_mode_sets = None
+        self._last_mode_sets = None
 
     def update(self, reply, session=None):
         pixels = reply.get('graphics13')
         cga = reply.get('graphics_cga')
         planes = reply.get('graphics_planar')
+        mode_sets = reply.get('video_mode_sets')
         has_graphics = (pixels is not None or cga is not None or planes is not None)
         if not has_graphics:
             self.user_closed = False
+            self.closed_mode_sets = None
+            self._last_mode_sets = mode_sets
             if self.root is not None:
                 try:
                     self.root.withdraw()
+                    self.root.update_idletasks()
                 except Exception:
                     pass
             return
 
+        if (self.user_closed and mode_sets is not None and self.closed_mode_sets is not None
+                and mode_sets != self.closed_mode_sets):
+            self.user_closed = False
+            self.closed_mode_sets = None
+
         if not self.available or self.user_closed:
+            self._last_mode_sets = mode_sets
             return
 
         try:
             import tkinter as tk
-            if self.root is None:
+            created = self.root is None
+            if created:
                 self.root = tk.Tk()
                 self.root.title('PIL DOS Graphics')
                 self.root.configure(bg='black')
 
                 def on_close():
                     self.user_closed = True
+                    self.closed_mode_sets = self._last_mode_sets
                     self.stop_requested = True
-                    if session is not None:
-                        try:
-                            session.send('break')
-                            session.send(f'key 27 {SCAN.get(chr(27), 1)}')
-                        except Exception:
-                            pass
                     if self.root is not None:
                         try:
                             self.root.withdraw()
@@ -1008,7 +1023,7 @@ class HeadlessGraphics:
 
             height = 200
             if pixels is not None:
-                rgb = vga_rgb(pixels, reply['palette'])
+                rgb = graphics_rgb(pixels, reply['palette'])
                 width = 320
             elif planes is not None:
                 width, height = reply['planar_width'], reply['planar_height']
@@ -1020,9 +1035,13 @@ class HeadlessGraphics:
 
             if not reply.get('video_enabled', True):
                 rgb = bytes(len(rgb))
-            self.photo = graphics_photo(tk, rgb, width, height)
+            self.photo = graphics_photo(tk, rgb, width, height, master=self.root)
             self.label.configure(image=self.photo)
-            self.root.deiconify()
+            self._last_mode_sets = mode_sets
+            was_withdrawn = (not created) and self.root.state() == 'withdrawn'
+            if created or was_withdrawn:
+                self.root.deiconify()
+                self.root.lift()
             self.root.update_idletasks()
             self.root.update()
         except Exception:
@@ -1121,6 +1140,15 @@ def raw_key_sequence(ascii_code, scan):
     return (None, 0, scan)
 
 
+def _stop_graphics_command(session):
+    """Stop a running DOS command on graphics-window close without killing the shell."""
+    stop_reply = session.send('stop-child')
+    if not stop_reply.get('ok'):
+        stop_reply = session.send('break')
+        session.send(f'key 27 {SCAN.get(chr(27), 1)}')
+    return stop_reply
+
+
 def run_headless(session, com1, offset, country=None, is_shell=True, auto_graphics_key=False, rust_graphics=False, mouse=False):
     """Route DOS input and output over COM1 before running the guest."""
     session.send(f'clock {offset}')
@@ -1133,17 +1161,26 @@ def run_headless(session, com1, offset, country=None, is_shell=True, auto_graphi
     ctty_done = False
     com1_seen = False
     auto_key_sent = False
+    native_close_handled = False
     try:
         while reply['status'] in ('running', 'waiting_input'):
             if gfx.stop_requested:
                 gfx.stop_requested = False
-                session.send('break')
-                session.send(f'key 27 {SCAN.get(chr(27), 1)}')
-                if not is_shell:
+                if is_shell:
+                    reply = _stop_graphics_command(session)
+                else:
+                    session.send('break')
+                    session.send(f'key 27 {SCAN.get(chr(27), 1)}')
                     break
-            if rust_graphics and reply.get('native_window_closed'):
-                return {**reply, 'status': 'window_closed', 'detail': 'native graphics window closed'}
-            if (rust_graphics and reply.get('native_graphics')) or tui.active:
+            if reply.get('native_window_closed'):
+                if not is_shell:
+                    return {**reply, 'status': 'window_closed', 'detail': 'native graphics window closed'}
+                if not native_close_handled:
+                    native_close_handled = True
+                    reply = _stop_graphics_command(session)
+            else:
+                native_close_handled = False
+            if (reply.get('native_graphics') and not reply.get('com1_wait')) or tui.active:
                 if tui.active and hasattr(com1, 'read_mouse'):
                     for mx, my, mbtn in com1.read_mouse():
                         session.send(f'mouse {mx} {my} {mbtn}')
@@ -1175,11 +1212,17 @@ def run_headless(session, com1, offset, country=None, is_shell=True, auto_graphi
             # full VGA frame after every small execution slice. Return to Tk
             # regularly so keyboard and close events stay responsive.
             until = time.monotonic() + FRAME
-            while reply['status'] == 'running' and time.monotonic() < until:
+            while reply['status'] == 'running' and not reply.get('native_window_closed') and time.monotonic() < until:
                 reply = run_slice(session, BURST)
             reply = refresh_frame(session, reply)
-            if rust_graphics and reply.get('native_window_closed'):
-                return {**reply, 'status': 'window_closed', 'detail': 'native graphics window closed'}
+            if reply.get('native_window_closed'):
+                if not is_shell:
+                    return {**reply, 'status': 'window_closed', 'detail': 'native graphics window closed'}
+                if not native_close_handled:
+                    native_close_handled = True
+                    reply = _stop_graphics_command(session)
+            else:
+                native_close_handled = False
             graphics_active = (bool(reply.get('native_graphics')) or
                                any(reply.get(k) is not None for k in ('graphics13', 'graphics_cga', 'graphics_planar')))
             was_tui_active = tui.active

@@ -129,6 +129,15 @@ impl Arena{
         self.blocks[i].owner=owner;
         Ok(())
     }
+    /// Whether `addr` falls inside a memory block owned by `owner`.
+    pub(super) fn owns_address(&self,ram:&Ram,owner:u16,addr:u32)->Result<bool,String>{
+        let arena=self.refreshed(ram)?;
+        Ok(arena.blocks.iter().any(|b|{
+            b.owner==owner
+                && addr>=u32::from(b.header)*16
+                && addr<(u32::from(b.header)+1+u32::from(b.size))*16
+        }))
+    }
     /// Frees every block `owner` holds except `keep` (a TSR's resident block).
     pub(super) fn release(&mut self,ram:&mut Ram,owner:u16,keep:Option<u16>)->Result<(),String>{
         let mut next=self.refreshed(ram)?;

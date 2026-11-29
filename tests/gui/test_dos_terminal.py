@@ -35,12 +35,18 @@ class DosTerminalTests(unittest.TestCase):
         def process():
             return SimpleNamespace(stdin=io.StringIO(), stdout=io.StringIO(
                 ''.join(json.dumps(v) + '\n' for v in frames)), stderr=io.StringIO())
-        with patch.object(term.subprocess, 'Popen', return_value=process()) as popen:
-            term.Session('engine', 'program', rust_graphics=True)
-            self.assertEqual(popen.call_args.kwargs['env']['DINE_VIDEO'], 'window')
-        with patch.object(term.subprocess, 'Popen', return_value=process()) as popen:
-            term.Session('engine', 'program')
-            self.assertNotIn('env', popen.call_args.kwargs)
+        with patch.dict(term.os.environ, {}, clear=False):
+            term.os.environ.pop('DINE_VIDEO', None)
+            with patch.object(term.subprocess, 'Popen', return_value=process()) as popen:
+                term.Session('engine', 'program', rust_graphics=True)
+                self.assertEqual(popen.call_args.kwargs['env']['DINE_VIDEO'], 'window')
+            with patch.object(term.subprocess, 'Popen', return_value=process()) as popen:
+                term.Session('engine', 'program')
+                self.assertNotIn('env', popen.call_args.kwargs)
+        with patch.dict(term.os.environ, {'DINE_VIDEO': 'window'}):
+            with patch.object(term.subprocess, 'Popen', return_value=process()) as popen:
+                term.Session('engine', 'program')
+                self.assertEqual(popen.call_args.kwargs['env']['DINE_VIDEO'], 'off')
 
     def test_native_bios_key_conversion(self):
         self.assertEqual(term.bios_keys(b'a\r\x1b\x08\t'),
@@ -88,6 +94,98 @@ class DosTerminalTests(unittest.TestCase):
             def read(self): return b''
         self.assertEqual(term.run_headless(Session(), Port(), 0, is_shell=False,
                                             rust_graphics=True)['status'], 'window_closed')
+
+    def test_native_window_close_in_shell_stops_child_without_exiting(self):
+        class Session:
+            def __init__(self):
+                self.com1_out = b''
+                self.last = {}
+                self.commands = []
+                self.runs = 0
+            def send(self, command):
+                self.commands.append(command)
+                if command.startswith('run '):
+                    self.runs += 1
+                    if self.runs == 1:
+                        return {'status': 'running', 'native_graphics': True, 'native_window_closed': True}
+                    if self.runs == 2:
+                        return {'status': 'running', 'native_graphics': False, 'native_window_closed': False}
+                    return {'status': 'exit'}
+                if command == 'stop-child':
+                    return {'status': 'running', 'ok': True, 'native_graphics': True, 'native_window_closed': True}
+                return {'status': 'running', 'ok': True}
+        class Port:
+            def read(self): return b''
+            def write(self, data): pass
+        session = Session()
+        result = term.run_headless(session, Port(), 0, is_shell=True, rust_graphics=True)
+        self.assertEqual(result['status'], 'exit')
+        self.assertEqual(session.commands.count('stop-child'), 1)
+
+    def test_headless_graphics_close_stops_shell_command_and_reopens_on_second_run(self):
+        try:
+            import tkinter as tk
+        except ImportError as exc:
+            self.skipTest(f'tkinter unavailable: {exc}')
+        try:
+            gfx = term.HeadlessGraphics()
+            planes = '00' * (80 * 480 * 4)
+            rgb = '00' * 48
+            planar = {'graphics_planar': planes, 'planar_width': 640, 'planar_height': 480,
+                      'planar_rgb': rgb, 'video_mode_sets': 1}
+            gfx.update(planar)
+            if not gfx.available:
+                self.skipTest('Tk display unavailable')
+            self.assertEqual(gfx.root.state(), 'normal')
+            # Mode 13h uses graphics_rgb without raising NameError.
+            gfx.update({'graphics13': '00' * 64000, 'palette': '00' * 768, 'video_mode_sets': 2})
+            self.assertTrue(gfx.available)
+            # Closing requests stop without killing the window; second run after mode set reopens.
+            gfx._on_close()
+            self.assertTrue(gfx.stop_requested)
+            self.assertTrue(gfx.user_closed)
+            self.assertEqual(gfx.root.state(), 'withdrawn')
+            # Same mode_sets stays closed.
+            gfx.update({**planar, 'video_mode_sets': 2})
+            self.assertEqual(gfx.root.state(), 'withdrawn')
+            # New INT 10h AH=00 (even while BDA stayed in graphics) reopens.
+            gfx.update({**planar, 'video_mode_sets': 3})
+            self.assertEqual(gfx.root.state(), 'normal')
+            # Text mode also clears closed state and withdraws until next graphics run.
+            gfx._on_close()
+            gfx.update({'screen': '2007' * 2000, 'video_mode_sets': 4})
+            self.assertFalse(gfx.user_closed)
+            gfx.update({**planar, 'video_mode_sets': 5})
+            self.assertEqual(gfx.root.state(), 'normal')
+        finally:
+            if 'gfx' in locals():
+                gfx.close()
+
+    def test_headless_graphics_close_in_shell_falls_back_to_break_when_stop_child_refused(self):
+        class Session:
+            def __init__(self):
+                self.com1_out = b''
+                self.commands = []
+                self.stopped = False
+            def send(self, command):
+                self.commands.append(command)
+                if command == 'stop-child':
+                    return {'status': 'waiting_input', 'ok': False, 'text': 'no DOS child command running'}
+                if command == 'break':
+                    self.stopped = True
+                if command.startswith('run '):
+                    return {'status': 'exit' if self.stopped else 'waiting_input', 'ok': True}
+                return {'status': 'waiting_input', 'ok': True}
+        session = Session()
+        port = MagicMock()
+        port.read.return_value = b''
+        with patch.object(term, 'HeadlessGraphics') as graphics:
+            graphics.return_value.stop_requested = True
+            result = term.run_headless(session, port, 0, is_shell=True)
+        self.assertEqual(result['status'], 'exit')
+        self.assertIn('stop-child', session.commands)
+        self.assertIn('break', session.commands)
+        self.assertIn('key 27 1', session.commands)
 
     def test_rust_graphics_option_requires_headless(self):
         with patch.object(term.subprocess, 'Popen') as popen:

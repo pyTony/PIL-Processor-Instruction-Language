@@ -31,6 +31,17 @@ fn mode_set(m:&([u8;25],[u8;21],[u8;9],[u8;5],u8))->Vec<(u16,u16)>{
     out
 }
 
+#[test]
+fn crtc_horizontal_display_end_can_be_rewritten(){
+    let mut v=vga::Vga::default();
+    v.io(0x3d4,false,17).unwrap();
+    v.io(0x3d5,false,0x0e).unwrap();
+    v.io(0x3d4,false,4).unwrap();
+    let result=v.io(0x3d5,false,0x50);
+    assert!(result.is_ok(),"{result:?}");
+    assert_eq!(v.crtc()[4],0x50);
+}
+
 /// A 1.44 MB image whose boot sector reads the (port, value) table from
 /// sectors 2-3 to 0000:7E00 through INT 13h, plays it, then
 /// stores `pixel` bytes (offset, value) through ES=A000h and stops.

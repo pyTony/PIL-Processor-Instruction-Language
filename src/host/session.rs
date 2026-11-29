@@ -196,6 +196,30 @@ impl Session{
             Ok(if keyboard::ctrl_break(p)?{Ok(())}else{Err("keyboard scan codes still waiting for the program".into())})
         }else{Ok(brk::ctrl_break(p))}
     }
+    /// Immediately terminate a running DOS child command as Ctrl-C (kind 1),
+    /// unless it hooked an interrupt vector inside its own memory.
+    pub(crate) fn stop_child(&mut self)->Result<Result<(),String>,String>{
+        let p=self.loaded.as_mut().ok_or("session state lost")?;
+        if p.booted||!exec::has_parent(p){return Ok(Err("no DOS child command running".into()));}
+        for vector in 0..=0x77u32{
+            if matches!(vector,0x22..=0x24){continue;}
+            let vec=p.ram.load(vector*4,MemWidth::Dword).map_err(|e|format!("IVT vector read: {e:?}"))?;
+            if vec==0{continue;}
+            let addr=((vec>>16)*16)+(vec&0xffff);
+            if p.dos.arena.owns_address(&p.ram,p.dos.psp,addr)?{
+                return Ok(Err("child hooked an interrupt vector; use break".into()));
+            }
+        }
+        let writes=console::flush_writes(p)?;
+        console::store(p,&writes)?;
+        let flag=p.ram.load(0x471,MemWidth::Byte).map_err(|e|format!("BIOS break flag: {e:?}"))?;
+        p.ram.store(0x471,MemWidth::Byte,flag&0x7f).map_err(|e|format!("BIOS break flag: {e:?}"))?;
+        p.dos.pending_scan=None;p.dos.line=None;p.dos.flushed=false;p.dos.input_wait=false;
+        exec::terminate(p,0,1)?;
+        if matches!(files::system_file(p,1),Ok(Some(3))){aux_device::write(p,b"^C\r\n")?;}
+        self.stop=Stop::Budget;
+        Ok(Ok(()))
+    }
     fn key_edge(&mut self,ascii:u8,scan:u8,down:bool)->Result<bool,String>{
         let p=self.loaded.as_mut().ok_or("session state lost")?;
         if keyboard::hooked(p)?{return keyboard::edge(p,u16::from(scan)<<8|u16::from(ascii),down);}
@@ -308,7 +332,8 @@ impl Session{
         let shape=self.loaded.as_ref().and_then(|p|p.dos.mouse.shape()).map_or(String::new(),|(hx,hy,rows)|
             format!(",\"mouse_hotspot\":[{hx},{hy}],\"mouse_shape\":\"{}\"",rows.iter().map(|w|format!("{:02x}{:02x}",w&0xff,w>>8)).collect::<String>()));
         let video_watch=self.loaded.as_ref().map_or_else(||r#"{\"enabled\":false}"#.to_string(),|p|p.ram.video_watch_json());
-        let diagnostic=format!("{diagnostic},\"video_writes\":{video_watch},\"native_graphics\":{native_graphics},\"cpu_model\":\"{cpu_model}\",\"fpu_present\":{fpu_present},\"mouse_present\":{present},\"mouse_active\":{active},\"mouse_visible\":{visible},\"mouse_drawn\":{drawn},\"mouse_x\":{mx},\"mouse_y\":{my},\"mouse_max_x\":{max_x},\"mouse_max_y\":{max_y}{shape}");
+        let mode_sets=self.loaded.as_ref().map_or(0,|p|p.vga.mode_sets);
+        let diagnostic=format!("{diagnostic},\"video_writes\":{video_watch},\"video_mode_sets\":{mode_sets},\"native_graphics\":{native_graphics},\"cpu_model\":\"{cpu_model}\",\"fpu_present\":{fpu_present},\"mouse_present\":{present},\"mouse_active\":{active},\"mouse_visible\":{visible},\"mouse_drawn\":{drawn},\"mouse_x\":{mx},\"mouse_y\":{my},\"mouse_max_x\":{max_x},\"mouse_max_y\":{max_y}{shape}");
         Ok(format!("{{\"protocol\":1,\"buffered_run\":true,\"key_edges\":true,\"raw_keyboard\":{raw_keyboard},\"seq\":{seq},\"ok\":{ok},\"text\":{},\"status\":\"{status}\",\"detail\":{},\"steps\":{},\"idle_hint\":{},\"com1_wait\":{com1_wait},\"cs\":{cs},\"eip\":{eip},{diagnostic},\"columns\":{columns},\"cursor\":[{row},{column}],\"screen\":\"{hex}\"{graphics}{cga}{planar},\"beeps\":{beeps},\"tone\":{tone},\"com1\":\"{com1}\",\"output\":{}}}",
             quote(text),quote(&detail),self.steps,self.idle_hint,quote(&crate::dos_encoding::decode(output))))
     }
@@ -499,6 +524,10 @@ impl Session{
                 Ok(())=>(true,String::new(),false),
                 Err(message)=>(false,message,false),
             },
+            ["stop-child"]=>match self.stop_child()?{
+                Ok(())=>(true,"child command stopped".into(),false),
+                Err(message)=>(false,message,false),
+            },
             ["quit"]=>(true,String::new(),true),
             _=>(false,format!("unknown command: {line}"),false),
         };
@@ -575,6 +604,8 @@ fn serve_session(session:&mut Session,logger:&mut stoplog::Logger)->Result<(),St
     #[cfg(windows)]
     let mut last_bda_mode:Option<u32>=None;
     #[cfg(windows)]
+    let mut last_mode_sets:u64=0;
+    #[cfg(windows)]
     crate::dine_display::debug_log(&format!("DOS session started: DINE_VIDEO={:?}, native_window={}",
         std::env::var("DINE_VIDEO").ok(),desktop.is_some()));
     let stdin=std::io::stdin();let mut stdout=std::io::stdout();
@@ -598,19 +629,24 @@ fn serve_session(session:&mut Session,logger:&mut stoplog::Logger)->Result<(),St
         }
         let(reply,quit)=if line.len()>MAX_LINE{(session.reply(seq as u64+1,false,"command line too long",&[])?,false)}else{session.command(seq as u64+1,&line)?};
         #[cfg(windows)]
-        if let Some(p)=session.loaded.as_ref(){
+        let (mode_changed,mode_sets_changed)=if let Some(p)=session.loaded.as_ref(){
             let mode=p.ram.load(0x449,MemWidth::Byte).ok();
-            if mode!=last_bda_mode{
+            let mode_changed=mode!=last_bda_mode;
+            if mode_changed{
                 crate::dine_display::debug_log(&format!(
                     "BDA video mode changed: previous={last_bda_mode:?} current={mode:?}; steps={} status={}",
                     session.steps,session.status().0));
                 last_bda_mode=mode;
             }
-        }
+            let mode_sets=p.vga.mode_sets;
+            let mode_sets_changed=mode_sets!=last_mode_sets;
+            last_mode_sets=mode_sets;
+            (mode_changed,mode_sets_changed)
+        }else{(false,false)};
         #[cfg(windows)]
         let reply=if let Some(display)=desktop.as_mut(){
             let waiting=session.status().0=="waiting_input";
-            if waiting||native_mouse_dirty||last_video.elapsed()>=std::time::Duration::from_millis(33){
+            if waiting||native_mouse_dirty||mode_changed||mode_sets_changed||last_video.elapsed()>=std::time::Duration::from_millis(33){
                 if let Some(p)=session.loaded.as_ref(){
                     display.update(p,waiting);
                     last_video=std::time::Instant::now();

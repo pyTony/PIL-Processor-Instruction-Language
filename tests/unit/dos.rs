@@ -2227,6 +2227,14 @@ fn vga_unimplemented_word_data_access_is_atomic(){
 }
 
 #[test]
+fn vga_extension_word_probe_at_3de_is_ignored(){
+    let mut p=load(&[0xef,0xf4],"crtc.com").unwrap();p.cpu.regs[2]=0x3de;p.cpu.regs[0]=0x1234;
+    let r=run(p,1).unwrap();
+    assert!(matches!(r.stop,Stop::Budget),"{:?}",r.stop);
+    assert_eq!(r.loaded.cpu.regs[0]&0xffff,0x1234);
+}
+
+#[test]
 fn inactive_mono_word_probe_returns_ff_and_preserves_active_crtc(){
     let p=load(&[0xba,0xb4,3,0xb8,0x0f,0x55,0xef,0xed,0xf4],"mono.com").unwrap();
     assert_eq!(p.ram.load(0x463,MemWidth::Word).unwrap(),0x3d4);
@@ -3872,4 +3880,60 @@ fn dos_session_video_watch_is_opt_in_and_visible_in_snapshots(){
     assert!(sample.contains(r#""video_writes":{"enabled":true,"total":1"#),"{sample}");
     let (disabled,_)=session.command(3,"video-watch off").unwrap();
     assert!(disabled.contains(r#""video_writes":{"enabled":false}"#),"{disabled}");
+}
+
+#[test]
+fn dos_session_stop_child_terminates_running_child_and_tracks_mode_sets(){
+    use std::time::{SystemTime,UNIX_EPOCH};
+    let dir=std::env::temp_dir().join(format!("pil-stop-child-{}-{}",std::process::id(),SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos()));
+    std::fs::create_dir_all(&dir).unwrap();
+    // CHILD.COM sets mode 12h then loops forever without calling DOS/BIOS.
+    std::fs::write(dir.join("child.com"),[0xb8,0x12,0x00,0xcd,0x10,0xeb,0xfe]).unwrap();
+    // HOOK.COM sets INT 60h to CS:0110h inside its own segment and loops.
+    std::fs::write(dir.join("hook.com"),[0xba,0x10,0x01,0xb8,0x60,0x25,0xcd,0x21,0xeb,0xfe]).unwrap();
+    // Shrink to 100h paragraphs, EXEC child, AH=4Dh -> SI, CLI; HLT.
+    let mut parent=vec![0xbb,0x00,0x01,0xb4,0x4a,0xcd,0x21,0x8c,0x0e,0x44,0x01,0x8c,0x0e,0x48,0x01,0x8c,0x0e,0x4c,0x01,
+        0xba,0x60,0x01,0xbb,0x40,0x01,0xb8,0x00,0x4b,0xcd,0x21,0xb4,0x4d,0xcd,0x21,0x89,0xc6,0xfa,0xf4];
+    parent.resize(0x40,0);parent.extend([0,0,0x50,0x01,0,0,0x50,0x01,0,0,0x50,0x01,0,0]);
+    parent.resize(0x50,0);parent.extend([0,0x0d]);parent.resize(0x60,0);parent.extend(b"CHILD.COM\0");
+    let mut p=load_with_drives(&parent,"PARENT.COM",vec![Source::Host(dir.clone())],None).unwrap();
+    serial::attach(&mut p).unwrap();
+    let mut s=session::Session::new(p);
+    s.command(1,"console com1").unwrap();
+    // No child yet: stop-child refuses cleanly.
+    let(refused,_)=s.command(2,"stop-child").unwrap();
+    assert!(refused.contains("\"ok\":false"),"{refused}");
+    let(mid,_)=s.command(3,"run 500").unwrap();
+    assert!(mid.contains("\"status\":\"running\"")&&mid.contains("\"video_mode_sets\":1"),"{mid}");
+    let(stopped,_)=s.command(4,"stop-child").unwrap();
+    assert!(stopped.contains("\"ok\":true")&&stopped.contains("\"com1\":\"5e430d0a\""),"{stopped}");
+    let(done,_)=s.command(5,"run 100").unwrap();
+    assert!(done.contains("monitor stop:"),"{done}");
+    assert_eq!(s.loaded().unwrap().cpu.regs[6]&0xffff,0x0100);
+    // Child that hooks an interrupt vector inside its own block is refused.
+    let mut parent2=parent.clone();
+    let name_at=parent2.len()-b"CHILD.COM\0".len();
+    parent2.splice(name_at..,b"HOOK.COM\0".iter().copied());
+    let mut s2=session::Session::new(load_with_drives(&parent2,"PARENT2.COM",vec![Source::Host(dir.clone())],None).unwrap());
+    s2.command(1,"run 500").unwrap();
+    let(refused_hook,_)=s2.command(2,"stop-child").unwrap();
+    assert!(refused_hook.contains("\"ok\":false")&&refused_hook.contains("hooked an interrupt vector"),"{refused_hook}");
+    // Re-setting the same graphics mode increments video_mode_sets each time.
+    let mut mode_p=load(&[0xb8,0x12,0x00,0xcd,0x10,0xb8,0x12,0x00,0xcd,0x10,0xb8,0x00,0x4c,0xcd,0x21],"modes.com").unwrap();
+    mode_p.ram.store(0x449,MemWidth::Byte,3).unwrap();
+    let mut s3=session::Session::new(mode_p);
+    let(r,_)=s3.command(1,"run 100").unwrap();
+    assert!(r.contains("\"status\":\"exit\"")&&r.contains("\"video_mode_sets\":2"),"{r}");
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn bios_display_combination_query_handles_fractint_probe(){
+    let mut p=load(&[0xf4],"vidcombo.com").unwrap();
+    int10(&mut p,0x1f00,0,0,0);
+    assert_eq!(p.cpu.regs[0]&0xffff,0x1f1f);
+    assert_eq!(p.cpu.regs[3]&0xffff,0x0008);
+    // Unrecognized AL values return a cleared AL while preserving AH.
+    int10(&mut p,0x1f01,0,0,0);
+    assert_eq!(p.cpu.regs[0]&0xffff,0x1f00);
 }

@@ -1668,3 +1668,25 @@ fn fsincos_full_stack_overflow_does_not_mutate_state() {
     assert_eq!(cpu, p.cpu);
     assert_eq!(ram, p.ram);
 }
+
+#[test]
+fn fptan_and_fpatan_follow_x87_stack_order() {
+    let p = dos::load(&[0xd9, 0xf2], "fptan-zero.com").unwrap();
+    let mut cpu = p.cpu.clone();
+    let mut ram = p.ram.clone();
+    let mut fpu = PresentFpu::default();
+    let zero = Extended80::default();
+    let one = Extended80::from_bits(1u64 << 63, 0x3fff);
+    fpu.state.push(zero).unwrap();
+    assert_eq!(fpu.execute(&instruction(&[0xd9, 0xf2]), &mut cpu, &mut ram, &p.image), Outcome::Completed);
+    assert_eq!(fpu.state.st(0), Some(one));
+    assert_eq!(fpu.state.st(1), Some(zero));
+    assert_eq!(fpu.state.top(), 6);
+
+    let mut fpu = PresentFpu::default();
+    fpu.state.push(one).unwrap(); // Y
+    fpu.state.push(one).unwrap(); // X is now ST(0)
+    assert_eq!(fpu.execute(&instruction(&[0xd9, 0xf3]), &mut cpu, &mut ram, &p.image), Outcome::Completed);
+    assert_eq!(fpu.state.top(), 7);
+    assert_eq!(fpu.state.st(0), Some(Extended80::from_bits(0xc90f_daa2_2168_c235, 0x3ffe)));
+}

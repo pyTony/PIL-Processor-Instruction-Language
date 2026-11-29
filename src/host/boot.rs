@@ -260,6 +260,9 @@ pub fn script_probe(mut p:Loaded,steps:usize,script:&[ScriptStep],rtc_year:Optio
             ScriptStep::Shot(file)=>{
                 let p=session.machine().ok_or("session state lost")?;
                 let display=p.vga.display;
+                if matches!(display.mode&0x7f,0..=3|7){
+                    reason=format!("shot {file}: no graphics screen (display mode {:02x}h)",display.mode);break 'script;
+                }
                 let Some((width,height,pixels))=super::desktop_vga_frame(p) else{
                     reason=format!("shot {file}: no graphics screen (display mode {:02x}h)",display.mode);break 'script;
                 };
