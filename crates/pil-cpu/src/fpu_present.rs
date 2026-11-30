@@ -277,6 +277,8 @@ impl PresentFpu {
             Operation::Fldpi => self.state.push(Extended80::from_bits(0xc90f_daa2_2168_c235,0x4000)),
             // 80387 FLDLG2 (D9 EC): log10(2), exact extended-precision ROM constant.
             Operation::Fldlg2 => self.state.push(Extended80::from_bits(0x9a20_9a84_fbcf_f799,0x3ffd)),
+            // 80387 FLDLN2 (D9 ED): ln(2), exact extended-precision ROM constant.
+            Operation::Fldln2 => self.state.push(Extended80::from_bits(0xb172_17f7_d1cf_79ac,0x3ffe)),
             Operation::Fldz => self.state.push(Extended80::default()),
             Operation::Fscale => {
                 let (Some(st0), Some(st1)) = (self.state.st(0), self.state.st(1)) else {

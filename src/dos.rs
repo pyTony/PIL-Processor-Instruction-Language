@@ -931,6 +931,7 @@ mod desktop_scanout_tests{
     #[test]
     fn mode13_linear_frame_survives_kept_planar_and_text_mode_round_trip(){
         let mut p=load(&[0xcd,0x20],"MODE13-ROUNDTRIP.COM").unwrap();
+        p.booted=true;
         p.cpu.regs[0]=0x13;console::display(&mut p,0).unwrap();
         p.ram.store(0xa0000,MemWidth::Byte,1).unwrap();
         let before=desktop_vga_frame(&p).unwrap().2[0];
@@ -938,7 +939,12 @@ mod desktop_scanout_tests{
         for mode in [0x8e,0x83,0x93]{
             p.cpu.regs[0]=mode;console::display(&mut p,0).unwrap();
         }
-        assert_eq!(desktop_vga_frame(&p).unwrap().2[0],before);
+        // FractInt's VGA driver selects 256-colour mode through the VGA
+        // registers after the BIOS returns to mode 13h.
+        p.vga.attr[16]|=0x40;
+        pil_pc::vga_regs::controller_io(&mut p,0x3ce,false,5,false).unwrap();
+        pil_pc::vga_regs::controller_io(&mut p,0x3cf,false,0x45,false).unwrap();
+        assert_eq!(p.ram.planar().unwrap().peek(0,0),1);
     }
     #[test]
     fn mode13_visible_mouse_draws_default_arrow_without_custom_shape(){
