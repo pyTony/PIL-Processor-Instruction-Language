@@ -784,12 +784,12 @@ fn desktop_vga_raw(p:&Loaded)->Option<(usize,usize,Vec<u32>)>{
         let mut pixels=Vec::with_capacity(width*height);
         let use_planes=planes.is_some_and(|pl|(0..4).any(|n|pl.plane(n).iter().any(|&b|b!=0)));
         for i in 0..width*height {
+            let linear=if bytes.len()>0xa0000+i{bytes[0xa0000+i]}else{0};
             let index=if use_planes{
-                planes.unwrap().peek(i&3,(start+(i>>2))&0xffff)
-            }else if bytes.len()>0xa0000+i{
-                bytes[0xa0000+i]
+                let p=planes.unwrap().peek(i&3,(start+(i>>2))&0xffff);
+                if p!=0 { p } else { linear }
             }else{
-                0
+                linear
             };
             pixels.push(colors[usize::from(index)]);
         }
