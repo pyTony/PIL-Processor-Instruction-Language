@@ -76,6 +76,18 @@ pub(super) fn capture(p:&Loaded,steps:usize,host_pending:usize,status:&str)->Str
         let hash=pixels.iter().fold(0xcbf29ce484222325u64,|hash,pixel|(hash^u64::from(*pixel)).wrapping_mul(0x100000001b3));
         format!(r#"{{"width":{width},"height":{height},"non_black_pixels":{non_black},"rgb_hash":"{hash:016x}"}}"#)
     }).unwrap_or_else(||"null".into());
+    let mode13_memory=if mode==Some(0x13){
+        let linear=p.ram.bytes().get(0xa0000..0xb0000).unwrap_or(&[]);
+        let byte_hash=|bytes:&[u8]|bytes.iter().fold(0xcbf29ce484222325u64,|hash,byte|(hash^u64::from(*byte)).wrapping_mul(0x100000001b3));
+        let planar=p.ram.planar().map(|planes|format!("[{}]",(0..4).map(|n|{
+            let plane=planes.plane(n);let nonzero=plane.iter().filter(|&&byte|byte!=0).count();
+            format!(r#"{{"nonzero_bytes":{nonzero},"hash":"{:016x}"}}"#,byte_hash(plane))
+        }).collect::<Vec<_>>().join(","))).unwrap_or_else(||"null".into());
+        let dac_nonblack=(0..256).filter(|&n|p.vga.dac(n)!=[0,0,0]).count();
+        let dac_hash=(0..256).flat_map(|n|p.vga.dac(n)).fold(0xcbf29ce484222325u64,|hash,byte|(hash^u64::from(byte)).wrapping_mul(0x100000001b3));
+        let linear_nonzero=linear.iter().filter(|&&byte|byte!=0).count();
+        format!(r#"{{"linear_nonzero_bytes":{linear_nonzero},"linear_hash":"{:016x}","planar_planes":{planar},"dac_nonblack_entries":{dac_nonblack},"dac_hash":"{dac_hash:016x}","dac_mask":{}}}"#,byte_hash(linear),p.vga.dac_mask())
+    }else{"null".into()};
     let text_cells=text_cells_hex(p,mode).map_or_else(||"null".into(),|v|stoplog::quote(&v));
     let text_write_watch=p.ram.text_watch_json();
     let service_trace=p.services_trace.json();
@@ -97,7 +109,7 @@ pub(super) fn capture(p:&Loaded,steps:usize,host_pending:usize,status:&str)->Str
     let program=stoplog::quote(&String::from_utf8_lossy(&p.dos.own_name));
     let active=current_program(p).map_or_else(||"null".into(),|s|stoplog::quote(&s));
     format!(
-        r#"{{"schema":1,"time_unix_ms":{timestamp},"status":{},"steps":{steps},"initial_executable":{program},"active_executable":{active},"current_psp":"{:04X}","exec_depth":{},"current_instruction":{pc},"history_enabled":{},"history_capacity":{},"recent_dispatches":{recent},"video":{video},"scanout_frame":{scanout_frame},"text_cells_first5_hex":{text_cells},"text_write_watch":{text_write_watch},"service_trace":{service_trace},"keyboard":{keyboard}}}"#,
+        r#"{{"schema":1,"time_unix_ms":{timestamp},"status":{},"steps":{steps},"initial_executable":{program},"active_executable":{active},"current_psp":"{:04X}","exec_depth":{},"current_instruction":{pc},"history_enabled":{},"history_capacity":{},"recent_dispatches":{recent},"video":{video},"scanout_frame":{scanout_frame},"mode13_memory":{mode13_memory},"text_cells_first5_hex":{text_cells},"text_write_watch":{text_write_watch},"service_trace":{service_trace},"keyboard":{keyboard}}}"#,
         stoplog::quote(status),p.dos.psp,p.dos.exec.len(),p.history.enabled(),p.history.capacity()
     )
 }
@@ -171,6 +183,7 @@ mod tests{
         p.ram.store(0xa0000,MemWidth::Byte,1).unwrap();
         let snapshot=capture(&p,0,0,"running");
         assert!(snapshot.contains(r#""scanout_frame":{"width":320,"height":200,"non_black_pixels":1,"rgb_hash":""#),"{snapshot}");
+        assert!(snapshot.contains(r#""mode13_memory":{"linear_nonzero_bytes":1,"linear_hash":""#),"{snapshot}");
     }
     #[test]
     fn service_trace_keeps_mode_sets_after_polling_evicts_general_ring(){
