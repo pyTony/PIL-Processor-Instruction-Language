@@ -273,7 +273,10 @@ fn set_mode<F>(p:&mut Machine<F>)->Result<(),String>{
             p.ram.set_planar(None);
             p.vga.font=None;
         }else if mode==0x13&&al&0x80!=0{
-            if p.ram.planar().is_none(){if let Some(planes)=p.vga.graphics_vram.take(){p.ram.set_planar(Some(planes));}}
+            // Standard mode 13h is chain-4 linear memory. Keep any saved
+            // planar framebuffer parked separately; mapping it back here
+            // makes scanout prefer stale planes over the preserved A0000h
+            // linear pixels.
         }else if mode!=0x13||al&0x80==0{
             p.ram.set_planar(None);p.vga.font=None;p.vga.graphics_vram=None;
         }
