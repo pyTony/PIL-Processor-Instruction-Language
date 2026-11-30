@@ -45,6 +45,21 @@ fn present_80387_fldpi_pushes_exact_80bit_constant(){
     assert_eq!(state.status&0x003f,0);
 }
 #[test]
+fn fractint_fldln2_pushes_exact_80bit_constant(){
+    // FractInt's batch-mode startup stops on D9 ED (FLDLN2).
+    let bytes=[0xdb,0xe3,0xd9,0xed,0xcd,0x20]; // FNINIT; FLDLN2; INT 20h
+    let mut p=dos::load(&bytes,"fldln2.com").unwrap();
+    p.fpu=Fpu::present();
+    let result=dos::run(p,12).unwrap();
+    assert!(matches!(result.stop,dos::Stop::Exit(0)),"{:?}",result.stop);
+    let state=result.loaded.fpu.state().unwrap();
+    assert_eq!(state.top(),7);
+    assert_eq!(state.st(0),Some(Extended80::from_bits(0xb172_17f7_d1cf_79ac,0x3ffe)));
+    assert_eq!(state.st(1),None);
+    assert_eq!(state.control,0x037f);
+    assert_eq!(state.status&0x003f,0);
+}
+#[test]
 fn present_80387_fldpi_full_stack_is_atomic(){
     let p=dos::load(&[0xd9,0xeb],"fldpi-overflow.com").unwrap();
     let mut cpu=p.cpu.clone();let mut ram=p.ram.clone();
