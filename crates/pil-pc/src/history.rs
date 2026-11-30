@@ -70,6 +70,7 @@ impl Dispatch{
 pub struct ServiceTrace{
     next:u64,
     entries:VecDeque<ServiceCall>,
+    video_modes:VecDeque<ServiceCall>,
     enabled:bool,
 }
 #[derive(Clone,Debug)]
@@ -80,8 +81,8 @@ struct ServiceCall{
 }
 impl ServiceTrace{
     const CAPACITY:usize=256;
-    pub fn enable(&mut self){self.enabled=true;self.entries.clear();self.next=0;}
-    pub fn disable(&mut self){self.enabled=false;self.entries.clear();}
+    pub fn enable(&mut self){self.enabled=true;self.entries.clear();self.video_modes.clear();self.next=0;}
+    pub fn disable(&mut self){self.enabled=false;self.entries.clear();self.video_modes.clear();}
     pub fn enabled(&self)->bool{self.enabled}
     pub fn record<F>(&mut self,p:&Machine<F>,vector:u8,site:(u16,u32),before:[u16;6]){
         if !self.enabled{return;}
@@ -94,7 +95,13 @@ impl ServiceTrace{
         };
         self.next=self.next.saturating_add(1);
         if self.entries.len()==Self::CAPACITY{self.entries.pop_front();}
-        self.entries.push_back(entry);
+        self.entries.push_back(entry.clone());
+        // High-frequency keyboard and DOS polling can otherwise evict the
+        // mode switches that explain a graphics/text transition.
+        if vector==0x10 && entry.ax>>8==0 {
+            if self.video_modes.len()==64{self.video_modes.pop_front();}
+            self.video_modes.push_back(entry);
+        }
     }
     pub fn json(&self)->String{
         if !self.enabled{return r#"{"enabled":false}"#.to_string();}
@@ -103,6 +110,7 @@ impl ServiceTrace{
             e.sequence,e.vector,e.cs,e.ip,e.ax,e.bx,e.cx,e.dx,e.ds,e.es,e.result_ax,
             e.carry,e.video_mode.map_or_else(||"null".to_string(),|v|v.to_string())
         )).collect::<Vec<_>>().join(",");
-        format!(r#"{{"enabled":true,"capacity":{},"total":{},"calls":[{}]}}"#,Self::CAPACITY,self.next,entries)
+        let modes=self.video_modes.iter().map(|e|format!(r#"{{"sequence":{},"location":"{:04X}:{:04X}","ax":{},"video_mode":{}}}"#,e.sequence,e.cs,e.ip,e.ax,e.video_mode.map_or_else(||"null".to_string(),|v|v.to_string()))).collect::<Vec<_>>().join(",");
+        format!(r#"{{"enabled":true,"capacity":{},"total":{},"calls":[{}],"video_mode_calls":[{}]}}"#,Self::CAPACITY,self.next,entries,modes)
     }
 }

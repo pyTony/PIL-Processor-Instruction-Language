@@ -71,6 +71,11 @@ pub(super) fn capture(p:&Loaded,steps:usize,host_pending:usize,status:&str)->Str
         p.vga.start_override,p.vga.cga_mode(),p.vga.attr[16],
         p.vga.idle.seq,p.vga.idle.gc
     );
+    let scanout_frame=super::desktop_vga_raw(p).map(|(width,height,pixels)|{
+        let non_black=pixels.iter().filter(|&&pixel|pixel!=0).count();
+        let hash=pixels.iter().fold(0xcbf29ce484222325u64,|hash,pixel|(hash^u64::from(*pixel)).wrapping_mul(0x100000001b3));
+        format!(r#"{{"width":{width},"height":{height},"non_black_pixels":{non_black},"rgb_hash":"{hash:016x}"}}"#)
+    }).unwrap_or_else(||"null".into());
     let text_cells=text_cells_hex(p,mode).map_or_else(||"null".into(),|v|stoplog::quote(&v));
     let text_write_watch=p.ram.text_watch_json();
     let service_trace=p.services_trace.json();
@@ -92,7 +97,7 @@ pub(super) fn capture(p:&Loaded,steps:usize,host_pending:usize,status:&str)->Str
     let program=stoplog::quote(&String::from_utf8_lossy(&p.dos.own_name));
     let active=current_program(p).map_or_else(||"null".into(),|s|stoplog::quote(&s));
     format!(
-        r#"{{"schema":1,"time_unix_ms":{timestamp},"status":{},"steps":{steps},"initial_executable":{program},"active_executable":{active},"current_psp":"{:04X}","exec_depth":{},"current_instruction":{pc},"history_enabled":{},"history_capacity":{},"recent_dispatches":{recent},"video":{video},"text_cells_first5_hex":{text_cells},"text_write_watch":{text_write_watch},"service_trace":{service_trace},"keyboard":{keyboard}}}"#,
+        r#"{{"schema":1,"time_unix_ms":{timestamp},"status":{},"steps":{steps},"initial_executable":{program},"active_executable":{active},"current_psp":"{:04X}","exec_depth":{},"current_instruction":{pc},"history_enabled":{},"history_capacity":{},"recent_dispatches":{recent},"video":{video},"scanout_frame":{scanout_frame},"text_cells_first5_hex":{text_cells},"text_write_watch":{text_write_watch},"service_trace":{service_trace},"keyboard":{keyboard}}}"#,
         stoplog::quote(status),p.dos.psp,p.dos.exec.len(),p.history.enabled(),p.history.capacity()
     )
 }
@@ -115,6 +120,7 @@ mod tests{
         assert!(first.contains(r#""active_executable":"#));
         assert!(current_program(session.machine().unwrap()).unwrap().to_ascii_uppercase().ends_with("SPIN.COM"));
         assert!(first.contains(r#""bios_mode":3"#));
+        assert!(first.contains(r#""scanout_frame":{"width":720,"height":400"#));
         assert!(first.contains(r#""text_cells_first5_hex":"2007"#));
         assert!(first.contains(r#""recent_dispatches":[]"#));
         assert!(!first.contains('\n'));
@@ -157,6 +163,25 @@ mod tests{
         assert_eq!(&hex[offset..offset+4],"3100");
         assert_eq!(hex.len(),80*5*4);
         assert_eq!(text_cells_hex(&p,Some(0x13)),None);
+    }
+    #[test]
+    fn graphics_snapshot_reports_framebuffer_content_summary(){
+        let mut p=load(&[0xcd,0x20],"FRAME.COM").unwrap();
+        p.ram.store(0x449,MemWidth::Byte,0x13).unwrap();
+        p.ram.store(0xa0000,MemWidth::Byte,1).unwrap();
+        let snapshot=capture(&p,0,0,"running");
+        assert!(snapshot.contains(r#""scanout_frame":{"width":320,"height":200,"non_black_pixels":1,"rgb_hash":""#),"{snapshot}");
+    }
+    #[test]
+    fn service_trace_keeps_mode_sets_after_polling_evicts_general_ring(){
+        let p=load(&[0xcd,0x20],"TRACE.COM").unwrap();
+        let mut trace=history::ServiceTrace::default();trace.enable();
+        for mode in [0x13u16,0x03,0x13]{trace.record(&p,0x10,(0x1234,0x5678),[mode,0,0,0,0,0]);}
+        for _ in 0..300{trace.record(&p,0x16,(0x1234,0x567a),[0x0100,0,0,0,0,0]);}
+        let json=trace.json();
+        assert!(!json.split(r#""calls":["#).nth(1).unwrap().split(r#"],"video_mode_calls""#).next().unwrap().contains(r#""ax":19"#));
+        assert!(json.contains(r#""video_mode_calls":[{"sequence":0,"location":"1234:5678","ax":19"#),"{json}");
+        assert!(json.contains(r#"{"sequence":2,"location":"1234:5678","ax":19"#),"{json}");
     }
     #[test]
     fn whole_screen_text_write_watch_tracks_changed_bytes_and_runtime_site(){
