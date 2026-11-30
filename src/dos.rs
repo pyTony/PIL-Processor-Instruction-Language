@@ -782,10 +782,15 @@ fn desktop_vga_raw(p:&Loaded)->Option<(usize,usize,Vec<u32>)>{
         let planes=p.ram.planar();
         if planes.is_none()&&bytes.len()<0xa0000+width*height{return None;}
         let mut pixels=Vec::with_capacity(width*height);
+        let use_planes=planes.is_some_and(|pl|(0..4).any(|n|pl.plane(n).iter().any(|&b|b!=0)));
         for i in 0..width*height {
-            let index=if let Some(planes)=planes{
-                planes.peek(i&3,(start+(i>>2))&0xffff)
-            }else{bytes[0xa0000+i]};
+            let index=if use_planes{
+                planes.unwrap().peek(i&3,(start+(i>>2))&0xffff)
+            }else if bytes.len()>0xa0000+i{
+                bytes[0xa0000+i]
+            }else{
+                0
+            };
             pixels.push(colors[usize::from(index)]);
         }
         return Some((width,height,pixels));
