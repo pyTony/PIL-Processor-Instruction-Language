@@ -45,8 +45,10 @@ pub fn set_mode<F>(p:&mut Machine<F>,mode:u32,keep:bool)->Result<(),String>{
     writes.extend((0..8).map(|page|(0x450+page*2,MemWidth::Word,0)));
     commit(p,&writes)?;
     let mut planar=Planar::new();
-    if keep{if let Some(old)=p.ram.planar(){for n in 0..4{for (i,b) in old.plane(n).iter().enumerate(){planar.poke(n,i,*b);}}}}
+    if keep{if let Some(old)=p.ram.planar().or(p.vga.graphics_vram.as_ref()){for n in 0..4{for (i,b) in old.plane(n).iter().enumerate(){planar.poke(n,i,*b);}}}}
     p.ram.set_planar(Some(planar));
+    p.vga.font=None;
+    p.vga.graphics_vram=None;
     p.vga.bios_cga_mode(mode);p.vga.planar_palette(g.height==200);p.vga.select_color();
     Ok(())
 }

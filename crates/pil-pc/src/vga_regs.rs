@@ -68,7 +68,21 @@ pub fn sync<F>(p:&mut Machine<F>){
     let want=plane_window(&p.vga);
     match(p.ram.planar().is_some(),want){
         (false,true)=>{
-            let mut planes=p.vga.font.take().unwrap_or_else(Planar::new);
+            let mut planes=p.vga.graphics_vram.take().or_else(||p.vga.font.take()).unwrap_or_else(||{
+                let mut planes=Planar::new();
+                // BIOS mode 13h can leave its chain-4 framebuffer in ordinary
+                // A0000h RAM until the first direct VGA register write maps
+                // the planar aperture. Preserve those pixels when FractInt
+                // returns from a text screen and reprograms the VGA itself.
+                if p.ram.load(0x449,crate::memory::MemWidth::Byte).ok()==Some(0x13)
+                    &&p.vga.idle.seq[4]&0x08!=0
+                {
+                    if let Some(linear)=p.ram.bytes().get(0xa0000..0xb0000){
+                        for(i,b)in linear.iter().enumerate(){planes.poke(i&3,i>>2,*b);}
+                    }
+                }
+                planes
+            });
             planes.seq=p.vga.idle.seq;planes.gc=p.vga.idle.gc;p.ram.set_planar(Some(planes));
         },
         (true,true)=>{let(seq,gc)=(p.vga.idle.seq,p.vga.idle.gc);let planes=p.ram.planar_mut().unwrap();planes.seq=seq;planes.gc=gc;},

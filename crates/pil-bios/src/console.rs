@@ -267,9 +267,18 @@ fn set_mode<F>(p:&mut Machine<F>)->Result<(),String>{
     if result.is_ok(){p.vga.mode_sets=p.vga.mode_sets.wrapping_add(1);program_display(p);}
     if result.is_ok(){
         p.vga.bios_cga_mode(al&0x7f);
-        if al&0xff!=0x93{p.ram.set_planar(None);}
-        p.vga.font=None;p.vga.idle=pil_pc::vga::Controllers::standard(al&0x7f);
-        if al&0xff==0x93{if let Some(planes)=p.ram.planar_mut(){planes.seq=p.vga.idle.seq;planes.gc=p.vga.idle.gc;}}
+        let mode=al&0x7f;
+        if matches!(mode,2|3){
+            if let Some(planes)=p.ram.planar().cloned(){p.vga.graphics_vram=Some(planes);}
+            p.ram.set_planar(None);
+            p.vga.font=None;
+        }else if mode==0x13&&al&0x80!=0{
+            if p.ram.planar().is_none(){if let Some(planes)=p.vga.graphics_vram.take(){p.ram.set_planar(Some(planes));}}
+        }else if mode!=0x13||al&0x80==0{
+            p.ram.set_planar(None);p.vga.font=None;p.vga.graphics_vram=None;
+        }
+        p.vga.idle=pil_pc::vga::Controllers::standard(mode);
+        if let Some(planes)=p.ram.planar_mut(){planes.seq=p.vga.idle.seq;planes.gc=p.vga.idle.gc;}
     }
     result
 }
@@ -396,5 +405,56 @@ mod video_mode_02_regressions {
         display(&mut p,0x00).unwrap();
         assert_eq!(p.ram.load(0x449,MemWidth::Byte).unwrap(),2);
         assert_eq!(p.ram.load(VIDEO,MemWidth::Word).unwrap(),0x1e58);
+    }
+
+    #[test]
+    fn graphics_vram_survives_text_mode_tab_round_trips(){
+        let mut disk=vec![0u8;1440*1024];disk[510..512].copy_from_slice(&[0x55,0xaa]);
+        let mut p=super::super::boot::boot_bios(&disk,0).unwrap();
+        for mode in [0x0d,0x0e,0x10,0x12]{
+            p.cpu.regs[0]=mode;
+            display(&mut p,0x00).unwrap();
+            p.ram.planar_mut().unwrap().set_pixel(0,0,9);
+            for text_mode in [2,3]{
+                // FractInt temporarily enters text mode for its Tab status screen.
+                p.cpu.regs[0]=text_mode;
+                display(&mut p,0x00).unwrap();
+                assert!(p.ram.planar().is_none());
+                assert!(p.vga.font.is_none());
+                assert!(p.vga.graphics_vram.is_some());
+                p.cpu.regs[0]=mode|0x80;
+                display(&mut p,0x00).unwrap();
+                assert_eq!(p.ram.planar().unwrap().pixel(0,0),9,"mode {mode:02X}h via text {text_mode:02X}h");
+            }
+        }
+
+        // Mode 13h uses the linear A0000h aperture instead of planar storage.
+        p.cpu.regs[0]=0x13;
+        display(&mut p,0x00).unwrap();
+        p.ram.store(0xa0000,MemWidth::Byte,0x5a).unwrap();
+        p.cpu.regs[0]=3;
+        display(&mut p,0x00).unwrap();
+        p.cpu.regs[0]=0x93;
+        display(&mut p,0x00).unwrap();
+        assert_eq!(p.ram.load(0xa0000,MemWidth::Byte).unwrap(),0x5a);
+    }
+
+    #[test]
+    fn mode_13_linear_vram_is_kept_when_tab_restore_maps_chain4_planes(){
+        let mut disk=vec![0u8;1440*1024];disk[510..512].copy_from_slice(&[0x55,0xaa]);
+        let mut p=super::super::boot::boot_bios(&disk,0).unwrap();
+        p.cpu.regs[0]=0x13;
+        display(&mut p,0x00).unwrap();
+        p.ram.store(0xa0000,MemWidth::Byte,5).unwrap();
+
+        p.cpu.regs[0]=3;
+        display(&mut p,0x00).unwrap();
+        p.cpu.regs[0]=0x93;
+        display(&mut p,0x00).unwrap();
+
+        // FractInt restores mode 13h by programming the VGA registers.
+        pil_pc::vga_regs::controller_io(&mut p,0x3c4,false,4,false).unwrap();
+        pil_pc::vga_regs::controller_io(&mut p,0x3c5,false,0x0e,false).unwrap();
+        assert_eq!(p.ram.planar().unwrap().peek(0,0),5);
     }
 }
