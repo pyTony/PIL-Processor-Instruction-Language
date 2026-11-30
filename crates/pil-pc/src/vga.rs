@@ -30,6 +30,8 @@ fn default_palette()->[[u8;3];256]{
 pub struct Vga { pub attr:[u8;21], attr_index:u8, attr_data:bool, cga_color:u8, cga_mode:u8, dac:[[u8;3];256], dac_mask:u8, dac_read:u8, dac_write:u8, read_component:u8, write_component:u8, dac_read_mode:bool, index:u8, misc_output:u8, regs:[u8;25], pub start_override:bool, pub cursor_override:bool, pub idle:Controllers,
     /// Text-mode font memory (plane 2, see dos_vga_font) while A0000h does not show it.
     pub font:Option<crate::vga_planar::Planar>,
+    /// Graphics planes temporarily unmapped while a BIOS text screen is shown.
+    pub graphics_vram:Option<crate::vga_planar::Planar>,
     /// The mode the last BIOS mode set programmed into the CRTC, sequencer
     /// and attribute controller; see console::shown_mode.
     pub display:Display,
@@ -45,7 +47,7 @@ pub struct Vga { pub attr:[u8;21], attr_index:u8, attr_data:bool, cga_color:u8, 
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
 pub struct Display{pub mode:u8,pub columns:u32,pub rows:u32}
 impl Default for Display{fn default()->Self{Self{mode:3,columns:80,rows:25}}}
-impl Default for Vga {fn default()->Self{Self{attr:{let mut a=EGA_ATTR;a[16]|=8;a},attr_index:0x20,attr_data:false,cga_color:0x30,cga_mode:0x29,dac:default_palette(),dac_mask:255,dac_read:0,dac_write:0,read_component:0,write_component:0,dac_read_mode:false,index:0,misc_output:0x67,regs:[0x5f,0x4f,0x50,0x82,0x55,0x81,0xbf,0x1f,0,0x4f,6,7,0,0,0,0,0x9c,0x8e,0x8f,0x28,0x1f,0x96,0xb9,0xa3,0xff],start_override:false,cursor_override:false,idle:Controllers::standard(3),font:None,display:Display::default(),mode_sets:0,free:false}}}
+impl Default for Vga {fn default()->Self{Self{attr:{let mut a=EGA_ATTR;a[16]|=8;a},attr_index:0x20,attr_data:false,cga_color:0x30,cga_mode:0x29,dac:default_palette(),dac_mask:255,dac_read:0,dac_write:0,read_component:0,write_component:0,dac_read_mode:false,index:0,misc_output:0x67,regs:[0x5f,0x4f,0x50,0x82,0x55,0x81,0xbf,0x1f,0,0x4f,6,7,0,0,0,0,0x9c,0x8e,0x8f,0x28,0x1f,0x96,0xb9,0xa3,0xff],start_override:false,cursor_override:false,idle:Controllers::standard(3),font:None,graphics_vram:None,display:Display::default(),mode_sets:0,free:false}}}
 /// Sequencer and graphics controller registers outside the planar modes,
 /// where the planes are not mapped. The BIOS mode set loads the mode's
 /// standard values. Programs may write the registers that only steer planar
