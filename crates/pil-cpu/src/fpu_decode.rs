@@ -344,7 +344,8 @@ mod tests {
         assert_eq!(classify(0xd9,0xfb),Ok(Operation::Fsincos));
         assert_eq!(classify(0xdd,0x3f),Ok(Operation::FnstswM16));
         assert_eq!(classify(0xd9,0xe4),Ok(Operation::Ftst));
-        for (op,modrm) in [(0xdb,0xe5),(0xdf,0xe1),(0xd9,0x08),(0xdd,0x08),(0xd9,0xf3)] {
+        assert_eq!(classify(0xd9,0xf3),Ok(Operation::Fpatan));
+        for (op,modrm) in [(0xdb,0xe5),(0xdf,0xe1),(0xd9,0x08),(0xdd,0x08)] {
             assert_eq!(classify(op,modrm),Err(DecodeError::Unsupported{opcode:op,modrm}));
         }
     }
