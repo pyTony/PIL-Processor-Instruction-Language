@@ -130,6 +130,19 @@ class DineBuildTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.invoke_invalid(self.root / "empty.COM", b"")
 
+    def test_read_program_accepts_exe_over_one_mib_and_rejects_oversized(self):
+        over_mib = self.root / "LARGE.EXE"
+        over_mib.write_bytes(b"MZ" + b"\x00" * (1024 * 1024 + 62))
+        path, guest = build_dine.read_program(over_mib)
+        self.assertTrue(path.samefile(over_mib))
+        self.assertEqual(len(guest), 1024 * 1024 + 64)
+
+        oversized = self.root / "OVER.EXE"
+        oversized.write_bytes(b"MZ" + b"\x00" * 63)
+        with mock.patch.object(build_dine, "MAX_FILE", 64):
+            with self.assertRaises(ValueError):
+                build_dine.read_program(oversized)
+
     def test_cli_batch_builds_one_shared_runtime_for_multiple_inputs(self):
         other = self.root / "SECOND.COM"
         other.write_bytes(b"\xcd\x20")

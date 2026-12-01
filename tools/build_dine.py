@@ -188,14 +188,17 @@ def library_name() -> str:
     return "libdine.so"
 
 
+MAX_FILE = 16 * 1024 * 1024
+
+
 def read_program(program: Path) -> tuple[Path, bytes]:
     program = program.resolve(strict=True)
     if not program.is_file() or program.suffix.lower() not in (".com", ".exe"):
         raise ValueError("input must be an existing DOS .COM or .EXE file")
     with program.open("rb") as source:
-        guest = source.read(1_048_577)
-    if not 1 <= len(guest) <= 1_048_576:
-        raise ValueError("DOS program must contain 1..1048576 bytes")
+        guest = source.read(MAX_FILE + 1)
+    if not 1 <= len(guest) <= MAX_FILE:
+        raise ValueError(f"DOS program must contain 1..{MAX_FILE} bytes")
     return program, guest
 
 
