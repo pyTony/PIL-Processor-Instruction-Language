@@ -27,11 +27,11 @@ fn typed(s:&mut Setup,text:&str){for c in text.chars(){s.key(Key::Char(c),NONE);
 #[test]
 fn every_documented_setting_has_a_field_and_the_screen_fits(){
     let keys:Vec<_>=FIELDS.iter().map(|f|f.key).collect();
-    for key in ["program","args","a","b","c","d","e","country","fpu","mouse","ansi","utc_offset","host_pointer","own_programs","com1","speaker_volume","headless","shell","rust_graphics","engine"]{
+    for key in ["program","args","a","b","c","d","e","country","fpu","mouse","ansi","utc_offset","host_pointer","own_programs","com1","speaker_volume","forms_model","headless","shell","rust_graphics","engine"]{
         assert!(keys.contains(&key),"{key}");
     }
-    assert!(FIRST_FIELD+FIELDS.len()<=ROWS-3);
-    let s=setup(Some(EXAMPLE));
+    assert!(FIRST_FIELD+VISIBLE_FIELDS<=ROWS-3);
+    let mut s=setup(Some(EXAMPLE));
     let (cells,cursor)=s.render();
     assert_eq!(cells.len(),COLUMNS*ROWS*2);
     assert_eq!(cursor,None);
@@ -43,6 +43,10 @@ fn every_documented_setting_has_a_field_and_the_screen_fits(){
     assert!(row_text(&cells,FIRST_FIELD+11).contains("this computer's time zone"));
     assert!(row_text(&cells,FIRST_FIELD+12).contains("(default: auto)"));
     assert!(row_text(&cells,ROWS-1).contains("F10"));
+    s.key(Key::End,NONE);
+    let (scrolled,_)=s.render();
+    assert!((FIRST_FIELD..ROWS-3).any(|r|row_text(&scrolled,r).contains("Engine")));
+    assert!(row_text(&scrolled,ROWS-1).contains("F10"));
 }
 
 #[test]
@@ -145,6 +149,19 @@ fn host_pointer_cycles_through_its_choices(){
     assert!(s.doc.text().ends_with("host_pointer=auto\r\n"),"{:?}",s.doc.text());
     let (cells,_)=s.render();
     assert!(row_text(&cells,FIRST_FIELD+12).contains("auto  hidden while the DOS cursor shows"));
+}
+
+#[test]
+fn forms_model_cycles_through_its_choices(){
+    let mut s=setup(Some(EXAMPLE));
+    select(&mut s,"forms_model");
+    for want in ["full","compact","none","full"]{
+        s.key(Key::Enter,NONE);
+        assert_eq!(s.doc.get("forms_model").as_deref(),Some(want));
+    }
+    assert!(s.doc.text().ends_with("forms_model=full\r\n"),"{:?}",s.doc.text());
+    let (cells,_)=s.render();
+    assert!(row_text(&cells,FIRST_FIELD+16).contains("full  all precompiled forms"));
 }
 
 #[test]

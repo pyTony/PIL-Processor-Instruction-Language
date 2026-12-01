@@ -49,6 +49,7 @@ pub(crate) const FIELDS:&[Field]=&[
     field("own_programs","Own programs",Kind::Choice(&["A","B","C","D","E","none"]),"Drive whose \\PIL folder (on PATH) gets the programs of programs/dos at start (default D); none: never.",false),
     field("com1","COM1",Kind::Text,"console or tcp:PORT.",true),
     field("speaker_volume","Speaker volume",Kind::Text,"PC speaker volume 0..100 (0 mutes; default 5).",false),
+    field("forms_model","Forms model",Kind::Choice(&["full","compact","none"]),"Precompiled forms: full (default), compact (common forms) or none (interpreter only).",false),
     field("headless","Headless",Kind::Bool,"Run without a window, through the terminal.",true),
     field("shell","Shell",Kind::Bool,"The program is a command shell (for headless: /K CTTY COM1).",true),
     field("rust_graphics","Rust graphics",Kind::Bool,"Native Windows CGA/VGA with headless.",true),

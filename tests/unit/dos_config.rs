@@ -131,3 +131,31 @@ fn host_pointer_setting_parses_and_decides_when_to_hide(){
     assert_eq!([false,true].map(|v|HostPointer::Show.hides(v)),[false,false]);
     assert_eq!([false,true].map(|v|HostPointer::Hide.hides(v)),[true,true]);
 }
+#[test]
+fn forms_model_parses_exposes_console_settings_and_disables_runtime_forms_when_none(){
+    use std::time::{SystemTime,UNIX_EPOCH};
+    assert_eq!(parse("mouse=1\n",Path::new("base")).unwrap().forms_model,None);
+    for (text,want) in [("full",FormsModel::Full),("Compact",FormsModel::Compact),(" NONE ",FormsModel::None)]{
+        assert_eq!(parse(&format!("forms_model={text}\n"),Path::new("base")).unwrap().forms_model,Some(want),"{text}");
+    }
+    assert_eq!(parse("forms-model=compact\n",Path::new("base")).unwrap().forms_model,Some(FormsModel::Compact));
+    for text in ["forms_model=","forms_model=minimal","forms_model=full\nforms_model=compact"]{
+        assert!(parse(text,Path::new("base")).is_err(),"{text}");
+    }
+    let root=std::env::temp_dir().join(format!("pil-forms-config-{}-{}",std::process::id(),SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos()));
+    std::fs::create_dir_all(&root).unwrap();
+    let path=root.join("pildos.conf");
+    std::fs::write(&path,"forms-model=compact\n").unwrap();
+    assert_eq!(console_settings(path.to_str()).unwrap().forms_model,Some(FormsModel::Compact));
+    let mut p_compact=dos::load(&dos::hello("com").unwrap(),"HELLO.COM").unwrap();
+    apply(&mut p_compact,path.to_str(),None).unwrap();
+    assert_eq!(p_compact.blocks.mode,None);
+    std::fs::write(&path,"forms_model=none\n").unwrap();
+    assert_eq!(console_settings(path.to_str()).unwrap().forms_model,Some(FormsModel::None));
+    let mut p_none=dos::load(&dos::hello("com").unwrap(),"HELLO.COM").unwrap();
+    apply(&mut p_none,path.to_str(),None).unwrap();
+    if std::env::var("PIL_PRECOMPILED").unwrap_or_default().is_empty(){
+        assert_eq!(p_none.blocks.mode,Some(crate::precompiled::Mode::Off));
+    }
+    std::fs::remove_dir_all(root).unwrap();
+}
