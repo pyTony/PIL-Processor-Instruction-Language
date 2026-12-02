@@ -19,6 +19,7 @@ use std::time::Duration;
 pub(crate) const COLUMNS:usize=80;
 pub(crate) const ROWS:usize=25;
 const FIRST_FIELD:usize=2;
+const VISIBLE_FIELDS:usize=ROWS-3-FIRST_FIELD;
 const LABEL_COLUMN:usize=2;
 const VALUE_COLUMN:usize=21;
 const VALUE_WIDTH:usize=COLUMNS-VALUE_COLUMN-1;
@@ -46,6 +47,7 @@ pub(crate) struct Setup{
     pub(crate) doc:Document,
     path:PathBuf,
     selected:usize,
+    scroll:usize,
     editing:Option<Editing>,
     dirty:bool,
     /// One line under the help text, and whether it reports an error.
@@ -91,7 +93,7 @@ impl Setup{
             (None,Some(t))=>(Document::parse(t),true,("New file from pildos.conf.example: F2 saves it.".to_string(),false)),
             (None,None)=>(Document::parse(""),true,("New file: F2 saves it.".to_string(),false)),
         };
-        let mut setup=Self{doc,path,selected:0,editing:None,dirty,status,quit_armed:false,front:None,on_front:false,edit_only:false};
+        let mut setup=Self{doc,path,selected:0,scroll:0,editing:None,dirty,status,quit_armed:false,front:None,on_front:false,edit_only:false};
         if let Err(e)=setup.doc.check(setup.parent()){setup.status=(e,true);}
         setup
     }
@@ -138,10 +140,10 @@ impl Setup{
                 (format!("[{}] {}",if on{'X'}else{' '},if on{"on"}else{"off"}),value.is_some())
             },
             Kind::Choice(_)=>{
-                let name=|v:&str|match (f.key,v){("country","1")=>"USA",("country","358")=>"Finland",("fpu","none")=>"no coprocessor",("fpu","80387")=>"partial 80387",("host_pointer","auto")=>"hidden while the DOS cursor shows",("host_pointer","show")=>"always shown",("host_pointer","hide")=>"always hidden",("own_programs","none")=>"never updated",("own_programs",_)=>"updated from programs/dos",_=>""};
+                let name=|v:&str|match (f.key,v){("country","1")=>"USA",("country","358")=>"Finland",("fpu","none")=>"no coprocessor",("fpu","80387")=>"partial 80387",("host_pointer","auto")=>"hidden while the DOS cursor shows",("host_pointer","show")=>"always shown",("host_pointer","hide")=>"always hidden",("own_programs","none")=>"never updated",("own_programs",_)=>"updated from programs/dos",("forms_model","full")=>"all precompiled forms",("forms_model","compact")=>"common forms (smaller build)",("forms_model","none")=>"interpreter only (no forms)",_=>""};
                 match value{
                     Some(v)=>{let n=name(&v);(if n.is_empty(){v}else{format!("{v}  {n}")},true)},
-                    None=>(match f.key{"country"=>"(default: 1 USA)","fpu"=>"(default: none)","host_pointer"=>"(default: auto)","own_programs"=>"(default: D)",_=>"(default)"}.to_string(),false),
+                    None=>(match f.key{"country"=>"(default: 1 USA)","fpu"=>"(default: none)","host_pointer"=>"(default: auto)","own_programs"=>"(default: D)","forms_model"=>"(default: full)",_=>"(default)"}.to_string(),false),
                 }
             },
             Kind::Text=>match value{
@@ -188,11 +190,14 @@ impl Setup{
         put(&mut cells,0,0,COLUMNS,&title,TITLE);
         let line:String=std::iter::repeat('\u{2500}').take(COLUMNS).collect();
         put(&mut cells,1,0,COLUMNS,&line,SCREEN);
+        if self.scroll>0{put(&mut cells,1,COLUMNS-3,1,"\u{18}",SCREEN);}
+        if self.scroll+VISIBLE_FIELDS<FIELDS.len(){put(&mut cells,1,COLUMNS-2,1,"\u{19}",SCREEN);}
         // The rule under the fields, when it does not take the help row.
-        if FIRST_FIELD+FIELDS.len()<ROWS-3{put(&mut cells,FIRST_FIELD+FIELDS.len(),0,COLUMNS,&line,SCREEN);}
+        let shown_count=FIELDS.len().saturating_sub(self.scroll).min(VISIBLE_FIELDS);
+        if FIRST_FIELD+shown_count<ROWS-3{put(&mut cells,FIRST_FIELD+shown_count,0,COLUMNS,&line,SCREEN);}
         let mut cursor=None;
-        for (i,f) in FIELDS.iter().enumerate(){
-            let row=FIRST_FIELD+i;
+        for (i,f) in FIELDS.iter().enumerate().skip(self.scroll).take(VISIBLE_FIELDS){
+            let row=FIRST_FIELD+(i-self.scroll);
             let here=i==self.selected;
             let label=format!("{}{}",f.label,if f.terminal_only{" *"}else{""});
             put(&mut cells,row,LABEL_COLUMN,VALUE_COLUMN-LABEL_COLUMN-1,&label,if here{LABEL_SELECTED}else{SCREEN});
@@ -287,9 +292,14 @@ impl Setup{
             Err(e)=>{self.status=(format!("cannot write {}: {e}",self.path.display()),true);false},
         }
     }
+    fn ensure_visible(&mut self){
+        if self.selected<self.scroll{self.scroll=self.selected;}
+        else if self.selected>=self.scroll+VISIBLE_FIELDS{self.scroll=self.selected+1-VISIBLE_FIELDS;}
+    }
     fn move_by(&mut self,delta:isize){
         let n=FIELDS.len() as isize;
         self.selected=((self.selected as isize+delta).rem_euclid(n)) as usize;
+        self.ensure_visible();
     }
 
     /// One key on the screen.
@@ -329,8 +339,8 @@ impl Setup{
             Key::Up=>self.move_by(-1),
             Key::Down=>self.move_by(1),
             Key::Tab=>self.move_by(if m.shift{-1}else{1}),
-            Key::Home|Key::PageUp=>self.selected=0,
-            Key::End|Key::PageDown=>self.selected=FIELDS.len()-1,
+            Key::Home|Key::PageUp=>{self.selected=0;self.ensure_visible();},
+            Key::End|Key::PageDown=>{self.selected=FIELDS.len()-1;self.ensure_visible();},
             Key::Enter|Key::Char(' ') if kind!=Kind::Text=>self.cycle(true),
             Key::Right if kind!=Kind::Text=>self.cycle(true),
             Key::Left if kind!=Kind::Text=>self.cycle(false),
@@ -366,7 +376,7 @@ impl Setup{
     }
     fn start(&mut self)->Action{
         if !self.edit_only&&self.doc.get("program").filter(|p|!p.is_empty()).is_none(){
-            self.selected=0;self.status=("Set the program to start first.".into(),true);
+            self.selected=0;self.ensure_visible();self.status=("Set the program to start first.".into(),true);
             return Action::Stay;
         }
         if self.dirty&&!self.save(){return Action::Stay;}

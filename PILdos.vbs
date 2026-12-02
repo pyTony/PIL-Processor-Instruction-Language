@@ -26,8 +26,15 @@ End If
 
 If route <> "python" Then
     If Len(engine) = 0 Then engine = dir & "\target\release\pil.exe"
+    configArg = ""
+    For i = first To WScript.Arguments.Count - 1
+        arg = WScript.Arguments(i)
+        If route = "pildos" And Len(configArg) = 0 And Left(arg, 1) <> "-" Then configArg = arg
+        If route = "text" And i > first And WScript.Arguments(i - 1) = "--config" Then configArg = arg
+    Next
     If fso.FileExists(dir & "\tools\runtime_startup.py") Then
         checkCmd = "python " & Chr(34) & dir & "\tools\runtime_startup.py" & Chr(34) & " --engine " & Chr(34) & engine & Chr(34) & " --gui"
+        If Len(configArg) > 0 Then checkCmd = checkCmd & " --config " & Chr(34) & Replace(configArg, Chr(34), Chr(34) & Chr(34)) & Chr(34)
         checkResult = WshShell.Run(checkCmd, 0, True)
         If checkResult <> 0 Then
             MsgBox "Runtime startup check failed. Run in this folder:" & vbCrLf & checkCmd, vbCritical, "PIL DOS startup error"
