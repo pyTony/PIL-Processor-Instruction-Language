@@ -29,6 +29,7 @@ See [docs/development/486DX_SVGA_WINDOWS_PLAN.md](docs/development/486DX_SVGA_WI
 - Regenerate `crates/pil-cpu/src/precompiled/forms.rs` / `common_forms.rs` with 486DX forms (`BSWAP`, `XADD`, `CMPXCHG` in compiled blocks; verify block termination on `INVLPG`/`INVD`/`WBINVD`).
 - Add `EFLAGS.ID` (bit 21) and `CPUID` (`0F A2`, leaves 0/1).
 - Sync `docs/development/486DX_SVGA_WINDOWS_PLAN.md` with current completion status.
+- Bump workspace version past `0.38.0-alpha.1` (`Cargo.toml`, `crates/*/Cargo.toml`, `Cargo.lock`, and release/runtime delivery docs) at latest when 486DX is complete.
 
 ### 2. Post-486 x87 FPU (P6 / Pentium Pro + SSE3 + edge cases)
 - `FCMOVcc ST(0), ST(i)` (`DA C0..DF`, `DB C0..DF`).
