@@ -10,17 +10,22 @@ pub(super) struct WindowKeys{
     delivered:Vec<(u8,bool)>,
     // TranslateMessage follows a printable down with Text or DeadKey. Wait
     // for that translation so a chained BIOS handler receives the right word.
-    pending:Option<(u8,bool)>,
+    // The third field records whether the physical press was an auto-repeat.
+    pending:Option<(u8,bool,bool)>,
+    // Track the most recent translated character per physical key so coalesced
+    // repeat characters are tagged as repeats without misclassifying distinct
+    // multi-character fallbacks (such as an uncomposed dead key).
+    last_text:Option<((u8,bool),char)>,
     // Native Alt+letter BIOS words must not depend on receiving WM_SYSCHAR.
     // When Windows also translates the keystroke, suppress that duplicate.
     alt_letters:Vec<(u8,bool)>,
 }
-fn edge(scan:u8,extended:bool,down:bool,key:Option<(Key,Mods)>)->Event{
-    Event::NativeKey{scan,extended,down,key}
+fn edge(scan:u8,extended:bool,down:bool,repeat:bool,key:Option<(Key,Mods)>)->Event{
+    Event::NativeKey{scan,extended,down,repeat,key}
 }
 impl WindowKeys{
     fn flush(&mut self,out:&mut Vec<Event>){
-        if let Some((scan,extended))=self.pending.take(){out.push(edge(scan,extended,true,None));}
+        if let Some((scan,extended,repeat))=self.pending.take(){out.push(edge(scan,extended,true,repeat,None));}
     }
     pub(super) fn input(&mut self,input:Input)->Vec<Event>{
         let mut out=Vec::new();
@@ -30,8 +35,9 @@ impl WindowKeys{
                 let id=(scan,extended);
                 if !down{
                     self.alt_letters.retain(|k|*k!=id);
+                    if self.last_text.is_some_and(|(last_id,_)|last_id==id){self.last_text=None;}
                     if let Some(at)=self.held.iter().position(|k|*k==id){
-                        self.held.remove(at);out.push(edge(scan,extended,false,None));
+                        self.held.remove(at);out.push(edge(scan,extended,false,false,None));
                     }
                 }else if scan!=0{
                     let m=Mods{shift,ctrl,alt};
@@ -44,50 +50,65 @@ impl WindowKeys{
                         other=>other,
                     };
                     if let Some(event)=shortcut{
-                        if self.delivered.contains(&id){out.push(edge(scan,extended,false,None));}
+                        if self.delivered.contains(&id){out.push(edge(scan,extended,false,false,None));}
+                        if self.last_text.is_some_and(|(last_id,_)|last_id==id){self.last_text=None;}
                         self.held.retain(|k|*k!=id);
                         out.push(event);
                     }else{
                         // Alt+F4 belongs to the host. Windows keys and Pause's E1
                         // sequence have no set-1 edge representation in this path.
                         if !((alt&&vk==0x73)||matches!(vk,0x5b|0x5c|0x13)){
-                            if !self.held.contains(&id){self.held.push(id);}
+                            let already_held=self.held.contains(&id);
+                            if !already_held{self.held.push(id);}
                             if alt&&!ctrl&&(0x41..=0x5a).contains(&vk){
                                 // BIOS Alt+letter is scan:00h; in particular Alt+F
-                                // must reach EDIT even when WM_SYSCHAR is consumed
+                                // must reach the guest even when WM_SYSCHAR is consumed
                                 // by Windows system-menu processing. WM_SYSCHAR,
                                 // if received, must not produce another make.
                                 if !self.alt_letters.contains(&id){self.alt_letters.push(id);}
                                 let key=(Key::Char(char::from(vk as u8)),m);
-                                for _ in 0..repeat.max(1){out.push(edge(scan,extended,true,Some(key)));}
+                                for i in 0..repeat.max(1){out.push(edge(scan,extended,true,already_held||i>0,Some(key)));}
                             }else if let Some(Event::Key(k,_))=windows_key(vk){
-                                for _ in 0..repeat.max(1){out.push(edge(scan,extended,true,Some((k,m))));}
-                            }else if matches!(vk,0x10..=0x12|0xa0..=0xa5|0x14|0x90|0x91){out.push(edge(scan,extended,true,None));}
-                            else{self.pending=Some(id);}
+                                for i in 0..repeat.max(1){out.push(edge(scan,extended,true,already_held||i>0,Some((k,m))));}
+                            }else if matches!(vk,0x10..=0x12|0xa0..=0xa5|0x14|0x90|0x91){out.push(edge(scan,extended,true,already_held,None));}
+                            else{self.pending=Some((scan,extended,already_held));}
                         }
                     }
                 }
             },
             Input::Text{scan,extended,ch,shift,ctrl,alt}=>{
                 let id=(scan,extended);
-                if self.pending!=Some(id){self.flush(&mut out);}
-                self.pending=None;
+                let is_repeat=if let Some((_,_,rep))=self.pending.filter(|(ps,pe,_)|(*ps,*pe)==id){
+                    self.pending=None;
+                    rep
+                }else{
+                    self.flush(&mut out);
+                    self.last_text==Some((id,ch))
+                };
                 // Ignore queued text after focus loss; it must not re-press a key.
                 if self.held.contains(&id)&&!self.alt_letters.contains(&id){
                     match window_event(Input::Char{ch,shift,ctrl,alt}){
-                        Some(Event::Key(k,m))=>out.push(edge(scan,extended,true,Some((k,m)))),
+                        Some(Event::Key(k,m))=>{
+                            self.last_text=Some((id,ch));
+                            out.push(edge(scan,extended,true,is_repeat,Some((k,m))));
+                        },
                         Some(event)=>{
-                            if self.delivered.contains(&id){out.push(edge(scan,extended,false,None));}
+                            if self.delivered.contains(&id){out.push(edge(scan,extended,false,false,None));}
+                            if self.last_text.is_some_and(|(last_id,_)|last_id==id){self.last_text=None;}
                             self.held.retain(|k|*k!=id);out.push(event);
                         },
-                        None=>out.push(edge(scan,extended,true,None)),
+                        None=>{
+                            self.last_text=Some((id,ch));
+                            out.push(edge(scan,extended,true,is_repeat,None));
+                        },
                     }
                 }
             },
             Input::FocusLost=>{
                 self.flush(&mut out);
                 self.alt_letters.clear();
-                for (scan,extended) in self.held.drain(..){out.push(edge(scan,extended,false,None));}
+                self.last_text=None;
+                for (scan,extended) in self.held.drain(..){out.push(edge(scan,extended,false,false,None));}
             },
             Input::DeadKey=>self.flush(&mut out),
             other=>{if let Some(event)=window_event(other){out.push(event);}},

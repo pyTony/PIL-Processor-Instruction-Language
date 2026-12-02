@@ -40,6 +40,7 @@ pub(super) fn parse(text:&str)->Result<Vec<Vec<&str>>,String>{
 /// Key events. Consume only the press, never the release, in this host menu.
 fn catalog_event(event:Event)->Event{
     match event{
+        Event::KeyRepeat(key,mods)=>Event::Key(key,mods),
         Event::NativeKey{down:true,key:Some((key,mods)),..}=>Event::Key(key,mods),
         other=>other,
     }
@@ -141,12 +142,15 @@ mod catalog_input_tests{
                    (0x51,Key::PageDown),(0x1c,Key::Enter),(0x01,Key::Escape)];
         for (scan,key) in cases{
             let mods=Mods::default();
-            let press=Event::NativeKey{scan,extended:false,down:true,key:Some((key,mods))};
+            let press=Event::NativeKey{scan,extended:false,down:true,repeat:false,key:Some((key,mods))};
             assert_eq!(catalog_event(press),Event::Key(key,mods));
-            let release=Event::NativeKey{scan,extended:false,down:false,key:None};
+            let repeat=Event::NativeKey{scan,extended:false,down:true,repeat:true,key:Some((key,mods))};
+            assert_eq!(catalog_event(repeat),Event::Key(key,mods));
+            assert_eq!(catalog_event(Event::KeyRepeat(key,mods)),Event::Key(key,mods));
+            let release=Event::NativeKey{scan,extended:false,down:false,repeat:false,key:None};
             assert_eq!(catalog_event(release),release);
         }
-        let unknown=Event::NativeKey{scan:0x2a,extended:false,down:true,key:None};
+        let unknown=Event::NativeKey{scan:0x2a,extended:false,down:true,repeat:false,key:None};
         assert_eq!(catalog_event(unknown),unknown);
     }
 

@@ -398,3 +398,111 @@ fn swift_extension_calls_find_no_support_and_change_nothing(){
     assert_eq!(p.dos.mouse,before);
     assert!(call(&mut p,0x53c4,0,0,0).unwrap_err().contains("not implemented"));
 }
+#[test]
+fn mickeys_preserve_fractional_motion_across_small_events(){
+    let mut p=ready_mouse(0x12);
+    call(&mut p,0x0f,0,4,4).unwrap();
+    for step in 1..=8u16{
+        p.dos.mouse.host(320+step,240+step,0,0x12);
+    }
+    call(&mut p,0x0b,0,0,0).unwrap();
+    assert_eq!((word(p.cpu.regs[1])as i16,word(p.cpu.regs[2])as i16),(4,4));
+}
+#[test]
+fn mickeys_ignore_guest_warps_and_clamp_ranges(){
+    let mut p=ready_mouse(0x12);
+    p.dos.mouse.host(400,300,0,0x12);
+    call(&mut p,0x0b,0,0,0).unwrap();
+    call(&mut p,4,0,100,100).unwrap();
+    p.dos.mouse.host(405,302,0,0x12);
+    call(&mut p,0x0b,0,0,0).unwrap();
+    assert_eq!((word(p.cpu.regs[1])as i16,word(p.cpu.regs[2])as i16),(5,4));
+    call(&mut p,7,0,150,250).unwrap();
+    call(&mut p,8,0,150,250).unwrap();
+    p.dos.mouse.host(415,306,0,0x12);
+    call(&mut p,3,0,0,0).unwrap();
+    assert_eq!((word(p.cpu.regs[1]),word(p.cpu.regs[2])),(250,250));
+    call(&mut p,0x0b,0,0,0).unwrap();
+    assert_eq!((word(p.cpu.regs[1])as i16,word(p.cpu.regs[2])as i16),(10,8));
+}
+#[test]
+fn mickeys_scale_with_sensitivity_and_keep_full_vbe_and_border_motion(){
+    let mut p=ready_mouse(0x12);
+    call(&mut p,0x1a,25,25,64).unwrap();
+    p.dos.mouse.host(400,280,0,0x12);
+    call(&mut p,0x0b,0,0,0).unwrap();
+    assert_eq!((word(p.cpu.regs[1])as i16,word(p.cpu.regs[2])as i16),(40,40));
+
+    call(&mut p,0x1a,100,100,64).unwrap();
+    p.dos.mouse.host(440,300,0,0x12);
+    call(&mut p,0x0b,0,0,0).unwrap();
+    assert_eq!((word(p.cpu.regs[1])as i16,word(p.cpu.regs[2])as i16),(80,80));
+
+    let mut p=load(&[0xcd,0x33],"mouse-vbe.com").unwrap();
+    p.dos.mouse.enable(0);
+    p.cpu.regs[0]=0x4f02;p.cpu.regs[3]=0x0105;
+    crate::dos::service(&mut p,0x10,&mut Vec::new()).unwrap();
+    assert_eq!(word(p.cpu.regs[0]),0x004f);
+    call(&mut p,0,0,0,0).unwrap();
+    assert_eq!((p.dos.mouse.view().x,p.dos.mouse.view().y),(512,384));
+    p.dos.mouse.host(672,544,0,crate::bios::vbe::BDA_VBE_MODE);
+    call(&mut p,0x0b,0,0,0).unwrap();
+    assert_eq!((word(p.cpu.regs[1])as i16,word(p.cpu.regs[2])as i16),(160,320));
+
+    // Moving past the left/top border keeps relative mickeys continuous
+    // while absolute AX=0003h coordinates stay clamped inside the screen.
+    p.dos.mouse.host_signed(0,0,0,crate::bios::vbe::BDA_VBE_MODE);
+    call(&mut p,0x0b,0,0,0).unwrap();
+    p.dos.mouse.host_signed(-100,-50,0,crate::bios::vbe::BDA_VBE_MODE);
+    call(&mut p,3,0,0,0).unwrap();
+    assert_eq!((word(p.cpu.regs[1]),word(p.cpu.regs[2])),(0,0));
+    call(&mut p,0x0b,0,0,0).unwrap();
+    assert_eq!((word(p.cpu.regs[1])as i16,word(p.cpu.regs[2])as i16),(-100,-100));
+}
+#[test]
+fn raw_motion_is_symmetric_continues_past_edges_and_skips_position_diff_double_counting(){
+    let mut p=load(&[0xcd,0x33],"mouse-raw.com").unwrap();
+    p.dos.mouse.enable(0);
+    p.cpu.regs[0]=0x4f02;p.cpu.regs[3]=0x0103; // VBE 800x600
+    crate::dos::service(&mut p,0x10,&mut Vec::new()).unwrap();
+    assert_eq!(word(p.cpu.regs[0]),0x004f);
+    call(&mut p,0,0,0,0).unwrap();
+    // Default ratio_x=8, ratio_y=16 must not make raw Y twice as sensitive as X.
+    p.dos.mouse.host_position(0,0,1,crate::bios::vbe::BDA_VBE_MODE);
+    call(&mut p,3,0,0,0).unwrap();
+    assert_eq!((word(p.cpu.regs[3]),word(p.cpu.regs[1]),word(p.cpu.regs[2])),(1,0,0));
+    call(&mut p,0x0b,0,0,0).unwrap();
+    assert_eq!((word(p.cpu.regs[1])as i16,word(p.cpu.regs[2])as i16),(0,0),"host_position must not synthesize mickeys from coordinate diffs");
+
+    // Repeated leftward motion while pinned at x=0 keeps accumulating negative mickeys.
+    p.dos.mouse.raw_motion(-25,-25,crate::bios::vbe::BDA_VBE_MODE);
+    p.dos.mouse.host_position(0,0,1,crate::bios::vbe::BDA_VBE_MODE);
+    p.dos.mouse.raw_motion(-15,10,crate::bios::vbe::BDA_VBE_MODE);
+    call(&mut p,0x0b,0,0,0).unwrap();
+    assert_eq!((word(p.cpu.regs[1])as i16,word(p.cpu.regs[2])as i16),(-40,-15));
+
+    // AX=000Fh ratios do not skew raw hardware motion, while AX=001Ah sensitivity
+    // scales both axes and preserves fractional remainders across small events.
+    call(&mut p,0x0f,0,4,32).unwrap();
+    call(&mut p,0x1a,25,25,64).unwrap();
+    for _ in 0..5{
+        p.dos.mouse.raw_motion(-1,1,crate::bios::vbe::BDA_VBE_MODE);
+    }
+    call(&mut p,0x0b,0,0,0).unwrap();
+    assert_eq!((word(p.cpu.regs[1])as i16,word(p.cpu.regs[2])as i16),(-2,2));
+    p.dos.mouse.raw_motion(-1,1,crate::bios::vbe::BDA_VBE_MODE);
+    call(&mut p,0x0b,0,0,0).unwrap();
+    assert_eq!((word(p.cpu.regs[1])as i16,word(p.cpu.regs[2])as i16),(-1,1));
+}
+#[test]
+fn raw_motion_fires_move_callbacks_while_absolute_position_is_clamped_at_edge(){
+    let mut p=callback_setup();
+    p.dos.mouse.host_position(0,0,0,0x12);
+    p.dos.mouse.events.clear();
+    p.dos.mouse.raw_motion(-12,0,0x12);
+    assert_eq!(p.dos.mouse.events.len(),1);
+    let p=crate::dos::run(p,120).unwrap().loaded;
+    assert_eq!(mouse_word(&p,0x180),1,"move condition bit");
+    assert_eq!((mouse_word(&p,0x184),mouse_word(&p,0x186)),(0,0));
+    assert_eq!((mouse_word(&p,0x188)as i16,mouse_word(&p,0x18a)as i16),(-12,0));
+}
