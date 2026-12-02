@@ -398,6 +398,56 @@ fn ioctl_device_info_validates_handles_and_preserves_unrelated_state(){
  p.cpu.regs[0]=0x4401;let old=p.clone();assert!(service(&mut p,0x21,&mut out).is_err());assert_eq!(p.cpu,old.cpu);assert_eq!(p.ram,old.ram);
 }
 #[test]
+fn ioctl_console_raw_mode_roundtrip_and_io(){
+ let mut p=load(&[0xcd,0x21],"rawcon.com").unwrap();let mut out=vec![];
+ // Set CON handle 1 to 00E3h (cooked -> raw); handle 0 stays 00C3h.
+ p.cpu.regs[0]=0xabcd4401;p.cpu.regs[3]=1;p.cpu.regs[2]=0x00e3;p.cpu.eflags=0xad7;p.cpu.undefined_flags=0x891;
+ service(&mut p,0x21,&mut out).unwrap();
+ assert_eq!(p.cpu.eflags&1,0);assert_eq!(p.cpu.undefined_flags,0x890);
+ for (h,expected) in [(1u32,0x00e3u32),(0,0x00c3)]{
+  p.cpu.regs[0]=0x4400;p.cpu.regs[3]=h;p.cpu.regs[2]=0x12340000;
+  service(&mut p,0x21,&mut out).unwrap();
+  assert_eq!(p.cpu.eflags&1,0);assert_eq!(p.cpu.regs[2],0x12340000|expected);
+ }
+ // DH != 0 fails with CF=1, AX=1 and preserves existing device info.
+ p.cpu.regs[0]=0x56784401;p.cpu.regs[3]=1;p.cpu.regs[2]=0x01e3;p.cpu.eflags=0xad6;p.cpu.undefined_flags=0x891;
+ service(&mut p,0x21,&mut out).unwrap();
+ assert_eq!((p.cpu.regs[0],p.cpu.eflags&1,p.cpu.undefined_flags),(0x56780001,1,0x890));
+ p.cpu.regs[0]=0x4400;p.cpu.regs[3]=1;p.cpu.regs[2]=0;service(&mut p,0x21,&mut out).unwrap();
+ assert_eq!(p.cpu.regs[2],0x00e3);
+
+ // With Ctrl-C in keyboard ring: raw AH=40h write to handle 1 succeeds; cooked handle 2 returns BREAK.
+ let ds_base=p.image.segments[SegmentRegister::Ds.index()].base;
+ p.ram.store(ds_base+0x300,MemWidth::Byte,u32::from(b'Z')).unwrap();
+ p.enqueue_key(0x2e03).unwrap();
+ p.cpu.regs[0]=0x4000;p.cpu.regs[3]=1;p.cpu.regs[1]=1;p.cpu.regs[2]=0x300;
+ service(&mut p,0x21,&mut out).unwrap();
+ assert_eq!((p.cpu.eflags&1,p.cpu.regs[0]&0xffff,&out[..]),(0,1,&b"Z"[..]));
+ p.cpu.regs[0]=0x4000;p.cpu.regs[3]=2;p.cpu.regs[1]=1;p.cpu.regs[2]=0x300;
+ assert_eq!(service(&mut p,0x21,&mut out).unwrap_err(),console::BREAK);
+
+ // Restore handle 1 back to 00C3h (cooked).
+ p.cpu.regs[0]=0x4401;p.cpu.regs[3]=1;p.cpu.regs[2]=0x00c3;service(&mut p,0x21,&mut out).unwrap();
+ p.cpu.regs[0]=0x4400;p.cpu.regs[3]=1;service(&mut p,0x21,&mut out).unwrap();
+ assert_eq!(p.cpu.regs[2]&0xffff,0x00c3);
+
+ // Set handle 0 raw (00E3h), push Ctrl-C + 'A', and read 2 bytes with AH=3Fh without CR/echo/BREAK.
+ out.clear();
+ p.cpu.regs[0]=0x4401;p.cpu.regs[3]=0;p.cpu.regs[2]=0x00e3;service(&mut p,0x21,&mut out).unwrap();
+ // Ring currently holds 0x2e03 from earlier; enqueue 'A' after it.
+ p.enqueue_key(0x1e41).unwrap();
+ p.cpu.regs[0]=0x3f00;p.cpu.regs[3]=0;p.cpu.regs[1]=2;p.cpu.regs[2]=0x310;
+ service(&mut p,0x21,&mut out).unwrap();
+ assert_eq!((p.cpu.eflags&1,p.cpu.regs[0]&0xffff),(0,2));
+ assert_eq!((p.ram.load(ds_base+0x310,MemWidth::Byte).unwrap() as u8,p.ram.load(ds_base+0x311,MemWidth::Byte).unwrap() as u8),(3,b'A'));
+ assert!(out.is_empty(),"raw CON AH=3Fh must not echo");
+ assert!(!p.dos.input_wait);
+ // Reading another byte when ring is empty sets input_wait without error.
+ p.cpu.regs[0]=0x3f00;p.cpu.regs[3]=0;p.cpu.regs[1]=1;p.cpu.regs[2]=0x312;
+ service(&mut p,0x21,&mut out).unwrap();
+ assert!(p.dos.input_wait);
+}
+#[test]
 fn ioctl_status_reports_file_eof_and_device_readiness_without_consuming(){
  let mut p=load_with_drives(&[0xcd,0x21,0xf4],"status.com",vec![Source::Memory(Default::default())],None).unwrap();let mut out=vec![];
  let (handle,cf)=call(&mut p,0x3d00,0,b"status.com");assert_eq!(cf,0);

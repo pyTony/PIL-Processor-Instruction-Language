@@ -194,9 +194,13 @@ fn dispatch_inner(p:&mut Loaded,vector:u8,out:&mut impl Output)->Result<Option<u
             Ok(None)
         },
         (0x21,0x44) if p.cpu.regs[0]as u8==1&&console_handle(p)=>{
-            // The console keeps its cooked mode: setting the information it
-            // already has (C3h, as CTTY CON does) is taken, raw mode is not.
-            if p.cpu.regs[2]&0xffff|0x80!=0xc3{return Err(format!("DOS console device information {:04x}h (raw mode) is not modelled",p.cpu.regs[2]&0xffff));}
+            if p.cpu.regs[2]&0xff00!=0{
+                p.cpu.regs[0]=(p.cpu.regs[0]&0xffff0000)|1;p.cpu.eflags|=1;p.cpu.undefined_flags&=!1;
+                return Ok(None);
+            }
+            if let Some(sft)=files::system_file(p,(p.cpu.regs[3]&0xffff)as u16)?{
+                p.dos.con_info[sft as usize]=0x83|(p.cpu.regs[2]as u8&0x60);
+            }
             p.cpu.eflags&=!1;p.cpu.undefined_flags&=!1;Ok(None)
         },
         (0x21,0x44) if p.cpu.regs[0]as u8==1&&aux_handle(p)=>{
@@ -483,7 +487,9 @@ fn write_handle(p:&mut Loaded,out:&mut impl Output)->Result<(),String>{
         }
         p.cpu.undefined_flags&=!1;return Ok(());
     }
-    console::dos_break_check(p)?;let screen=console::dos_screen(p,&text)?;
+    let raw=p.dos.con_info[sft as usize]&0x20!=0;
+    if !raw{console::dos_break_check(p)?;}
+    let screen=console::dos_screen(p,&text)?;
     out.write_atomic(&text).map_err(|e|format!("DOS handle output provider: {e:?}"))?;
     console::store(p,&screen)?;console::bells(p,&text);
     p.cpu.regs[0]=(p.cpu.regs[0]&0xffff0000)|count;p.cpu.eflags&=!1;p.cpu.undefined_flags&=!1;
@@ -754,7 +760,15 @@ fn console_read(p:&mut Loaded,out:&mut impl Output)->Result<(),String>{
     let wanted=(p.cpu.regs[1]&0xffff)as usize;let dx=p.cpu.regs[2]&0xffff;
     if wanted==0{p.cpu.regs[0]&=0xffff0000;p.cpu.eflags&=!1;p.cpu.undefined_flags&=!1;return Ok(());}
     if dx as usize+wanted>0x10000{return Err("DOS read buffer exceeds segment end".into());}
-    if p.dos.con_pending.is_empty(){
+    let handle=(p.cpu.regs[3]&0xffff)as u16;
+    let raw=matches!(files::system_file(p,handle)?,Some(sft @ 0..=2) if p.dos.con_info[sft as usize]&0x20!=0);
+    if raw{
+        while p.dos.con_pending.len()<wanted{
+            if !console::dos_available(p)?{p.dos.input_wait=true;return Ok(());}
+            let (b,writes,scan)=console::dos_take(p)?;
+            console::store(p,&writes)?;p.dos.pending_scan=scan;p.dos.con_pending.push(b);
+        }
+    }else if p.dos.con_pending.is_empty(){
         let base=u32::from(DOSDATA)*16+u32::from(CON_LINE);
         if p.dos.line.is_none(){p.ram.store(base,MemWidth::Byte,128).map_err(|e|format!("DOS console line write: {e:?}"))?;}
         let context=MemoryContext{segment:SegmentRegister::Ds,cache:SegmentCache::real_mode(DOSDATA)};
