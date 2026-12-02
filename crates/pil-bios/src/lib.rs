@@ -18,6 +18,7 @@ pub mod int14;
 pub mod planar;
 pub mod rom_font;
 pub mod services;
+pub mod vbe;
 pub mod vectors;
 
 pub use rom_font::rom;

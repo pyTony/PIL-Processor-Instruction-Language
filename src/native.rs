@@ -516,6 +516,7 @@ fn emit_case(case:&Case,name:&str)->Result<String,String> {
 fn runner_source()->String {
     let mut source=String::from("// Generated from validated PIL; fixed-image native Rust proof, not a JIT.\n#![allow(dead_code,unused_variables,unused_mut,unused_imports)]\nuse std::collections::VecDeque;\n");
     source.push_str("mod flow {\n");source.push_str(include_str!("../crates/pil-cpu/src/flow.rs"));source.push_str("\n}\nuse flow::{ExecError,FlowContext};\n");
+    source.push_str("mod svga_vram {\n");source.push_str(include_str!("../crates/pil-cpu/src/svga_vram.rs").split("#[cfg(test)]").next().unwrap());source.push_str("\n}\n");
     source.push_str("mod vga_planar {\n");source.push_str(include_str!("../crates/pil-cpu/src/vga_planar.rs").split("#[cfg(test)]").next().unwrap());source.push_str("\n}\n");
     source.push_str("mod memory {\n");source.push_str(include_str!("../crates/pil-cpu/src/memory.rs").split("#[cfg(test)]").next().unwrap());source.push_str("\n}\nuse memory::{Ram,MemWidth};\n");
     source.push_str("mod address {\n");source.push_str(include_str!("../crates/pil-cpu/src/address.rs").split("#[cfg(test)]").next().unwrap());source.push_str("\n}\nuse address::*;\nuse address::{EffectiveAddress::*,Address16::*,Gpr::*,SegmentRegister::*,SegmentAccess::*,CpuModel::*};\n");

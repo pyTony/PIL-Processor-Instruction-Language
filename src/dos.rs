@@ -628,6 +628,28 @@ pub fn run_with_output(p:Loaded,budget:usize,output:&mut impl crate::host_io::Ou
 /// shared VGA planar framebuffer, without reinterpreting guest code.
 #[cfg(windows)]
 pub(crate) fn ansi_graphics_preview(p:&Loaded)->Option<String>{
+    if p.vga.vbe.active.is_some(){
+        let(width,height,pixels)=desktop_vga_raw(p)?;
+        let(columns,rows)=(80usize,24usize);
+        let mut rendered=String::new();
+        for row in 0..rows{
+            let mut previous=None;
+            for col in 0..columns{
+                let x=col*width/columns;
+                let y=row*height/rows;
+                let px=pixels[y*width+x];
+                let current=[(px>>16)as u8,(px>>8)as u8,px as u8];
+                if previous!=Some(current){
+                    use std::fmt::Write as _;
+                    write!(rendered,"\x1b[48;2;{};{};{}m",current[0],current[1],current[2]).ok()?;
+                    previous=Some(current);
+                }
+                rendered.push(' ');
+            }
+            rendered.push_str("\x1b[0m\n");
+        }
+        return Some(rendered);
+    }
     let mode=p.ram.load(0x449,MemWidth::Byte).ok()?;
     let geometry=planar::geometry(mode)?;
     let planes=p.ram.planar()?;
@@ -764,7 +786,92 @@ pub(crate) fn desktop_vga_frame(p:&Loaded)->Option<(usize,usize,Vec<u32>)>{
     Some((width,height,pixels))
 }
 #[cfg(any(windows,unix,test))]
+fn desktop_vbe_frame(p:&Loaded,vbe:pil_pc::vga::VbeMode)->Option<(usize,usize,Vec<u32>)>{
+    use pil_pc::vga::PixelFormat;
+    let width=usize::from(vbe.width);
+    let height=usize::from(vbe.height);
+    let stride=usize::from(vbe.bytes_per_scanline);
+    let sx=usize::from(vbe.display_start_x);
+    let sy=usize::from(vbe.display_start_y);
+    let color=|rgb:[u8;3]|u32::from(rgb[0])<<16|u32::from(rgb[1])<<8|u32::from(rgb[2]);
+    if vbe.format==PixelFormat::Planar4{
+        let planes=p.ram.planar()?;
+        let colors=p.vga.planar_rgb().map(color);
+        let mut pixels=vec![0u32;width*height];
+        for y in 0..height{
+            let row_off=(sy+y)*stride;
+            for x in 0..width{
+                let bit_x=sx+x;
+                let offset=row_off+bit_x/8;
+                if offset>=planes.plane_size(){return None;}
+                let shift=7-(bit_x%8);
+                let index=(planes.peek(0,offset)>>shift&1)
+                    |((planes.peek(1,offset)>>shift&1)<<1)
+                    |((planes.peek(2,offset)>>shift&1)<<2)
+                    |((planes.peek(3,offset)>>shift&1)<<3);
+                pixels[y*width+x]=colors[usize::from(index)];
+            }
+        }
+        return Some((width,height,pixels));
+    }
+    let vram=p.ram.svga()?.bytes();
+    let mut pixels=Vec::with_capacity(width*height);
+    match vbe.format{
+        PixelFormat::Indexed8=>{
+            let mut colors=[0u32;256];
+            for(i,slot)in colors.iter_mut().enumerate(){*slot=color(p.vga.dac_rgb8(i));}
+            for y in 0..height{
+                let row=vram.get((sy+y)*stride+sx..(sy+y)*stride+sx+width)?;
+                for &idx in row{pixels.push(colors[usize::from(idx)]);}
+            }
+        }
+        PixelFormat::Rgb555|PixelFormat::Rgb565=>{
+            let is_565=vbe.format==PixelFormat::Rgb565;
+            for y in 0..height{
+                let off=(sy+y)*stride+sx*2;
+                let row=vram.get(off..off+width*2)?;
+                for pair in row.chunks_exact(2){
+                    let val=u16::from_le_bytes([pair[0],pair[1]]);
+                    let(r,g,b)=if is_565{
+                        let r5=((val>>11)&0x1f)as u32;
+                        let g6=((val>>5)&0x3f)as u32;
+                        let b5=(val&0x1f)as u32;
+                        ((r5<<3)|(r5>>2),(g6<<2)|(g6>>4),(b5<<3)|(b5>>2))
+                    }else{
+                        let r5=((val>>10)&0x1f)as u32;
+                        let g5=((val>>5)&0x1f)as u32;
+                        let b5=(val&0x1f)as u32;
+                        ((r5<<3)|(r5>>2),(g5<<3)|(g5>>2),(b5<<3)|(b5>>2))
+                    };
+                    pixels.push((r<<16)|(g<<8)|b);
+                }
+            }
+        }
+        PixelFormat::Rgb888=>{
+            for y in 0..height{
+                let off=(sy+y)*stride+sx*3;
+                let row=vram.get(off..off+width*3)?;
+                for bgr in row.chunks_exact(3){
+                    pixels.push(u32::from(bgr[2])<<16|u32::from(bgr[1])<<8|u32::from(bgr[0]));
+                }
+            }
+        }
+        PixelFormat::Xrgb8888=>{
+            for y in 0..height{
+                let off=(sy+y)*stride+sx*4;
+                let row=vram.get(off..off+width*4)?;
+                for bgra in row.chunks_exact(4){
+                    pixels.push(u32::from(bgra[2])<<16|u32::from(bgra[1])<<8|u32::from(bgra[0]));
+                }
+            }
+        }
+        PixelFormat::Planar4=>unreachable!(),
+    }
+    Some((width,height,pixels))
+}
+#[cfg(any(windows,unix,test))]
 fn desktop_vga_raw(p:&Loaded)->Option<(usize,usize,Vec<u32>)>{
+    if let Some(vbe)=p.vga.vbe.active{return desktop_vbe_frame(p,vbe);}
     let mode=u32::from(console::shown_mode(p).ok()?.mode);
     if matches!(mode,2|3){return desktop_text_frame(p);}
     if matches!(mode,4|5|6){return desktop_cga_frame(p,mode);}
@@ -773,9 +880,7 @@ fn desktop_vga_raw(p:&Loaded)->Option<(usize,usize,Vec<u32>)>{
         let (width,height)=(320usize,200usize);
         let mut colors=[0u32;256];
         for (i,slot) in colors.iter_mut().enumerate(){
-            let rgb=p.vga.dac(i&usize::from(p.vga.dac_mask()))
-                .map(|channel|(u16::from(channel)*255/63)as u8);
-            *slot=color(rgb);
+            *slot=color(p.vga.dac_rgb8(i));
         }
         let start=usize::from(p.vga.start());
         let bytes=p.ram.bytes();
@@ -1641,7 +1746,7 @@ fn ranked(counts:&BTreeMap<String,usize>)->Vec<(&String,&usize)>{let mut v:Vec<_
 pub fn report(paths:&[String],budget:usize)->Result<String,String>{
     if paths.is_empty()||paths.len()>256{return Err("DOS probe accepts 1..256 file paths".into());}
     if !(1..=MAX_STEPS).contains(&budget){return Err("DOS step budget must be 1..1000000".into());}
-    let mut report=format!("DOS executable probe v{}; step budget={} per program: concrete PIL interpreter plus minimal host DOS-call shim.\nSHIM PROFILE version6.22, OEM FF, serial0, no ROM; 80387 unavailable (no coprocessor installed); PSP:0040 supplies AH30 and AH33/06 version; default drive A: (empty, read-only; images and host folders become drives only in --dos-session); country 001 (358 Finland on request in --dos-session), code page 437; AH67 moves the handle table to an AH48 block when it grows; AH52 list of lists at 0070:0026 (first MCB, NUL device; no drives, DPB, SFT or CDS); AH34 InDOS at 0070:0001; Ctrl-C/Ctrl-Break at a DOS break check echoes ^C and calls INT 23h (default handler at 0070:0074 ends the program); INT1A/AH00 advances deterministic tick counter; PSP:002C environment with COMSPEC and the program path; INT21/AH3D validates DS:DX and returns file-not-found except for the program's own file, which opens read-only for AH3F/AH42; INT21/AH3E tracks open PSP handles 0..4; INT21/AH40 writes CON handles 0..2; INT21/AH31 ends the run as a TSR exit; date 1980-01-01 (no clock driver); first-fit allocation only; FFh read-only bus C000-C7FF and F000-FFFF (C800-EFFF too without XMS) with PC/AT model byte FCh and BIOS date 01/10/84 at F000:FFF5; vectors Dine answers start at entries at F000:F000+3n (a private HLT, n, IRET), caught by address, and INT n through a vector a program changed runs its handler; HLT with IF=1 idles one timer tick; PIT channel 0 latch reads 0 (time moves a tick at a time); NUL device; 16 MiB physical RAM (15 MiB extended: AX E801 and CMOS; INT15 AH87 block move); XMS 3.0 driver at 0070:03D0 (INT2F 4300h/4310h; 48 handles, HMA; INT15 AH88 then reports 0 KiB; PIL_XMS=off removes it) and DOS=UMB: C800-EFFF upper memory behind a system MCB at 9FFF, linked by AX=5803h; no LFN API; INT2F installation checks find no PRINT, ASSIGN, APPEND, redirector, Windows, DPMI or ANSI.SYS; colour VGA INT10 (AH10 palette/DAC, AX1130 8x8 font, AH12 BL10, AH1A; 16-colour planar modes 0D/0E/10/12; no VBE); INT33 reset finds no mouse driver; no serial port (COM1 only in --dos-session); CMOS at ports 70h/71h reads as an AT with 640K conventional and 15 MiB extended memory and no disks, its clock as AH2A/AH2C; MZ programs load whole 512-byte pages, as DOS does. Not a running DOS kernel.\n",env!("CARGO_PKG_VERSION"),budget);
+    let mut report=format!("DOS executable probe v{}; step budget={} per program: concrete PIL interpreter plus minimal host DOS-call shim.\nSHIM PROFILE version6.22, OEM FF, serial0, no ROM; 80387 unavailable (no coprocessor installed); PSP:0040 supplies AH30 and AH33/06 version; default drive A: (empty, read-only; images and host folders become drives only in --dos-session); country 001 (358 Finland on request in --dos-session), code page 437; AH67 moves the handle table to an AH48 block when it grows; AH52 list of lists at 0070:0026 (first MCB, NUL device; no drives, DPB, SFT or CDS); AH34 InDOS at 0070:0001; Ctrl-C/Ctrl-Break at a DOS break check echoes ^C and calls INT 23h (default handler at 0070:0074 ends the program); INT1A/AH00 advances deterministic tick counter; PSP:002C environment with COMSPEC and the program path; INT21/AH3D validates DS:DX and returns file-not-found except for the program's own file, which opens read-only for AH3F/AH42; INT21/AH3E tracks open PSP handles 0..4; INT21/AH40 writes CON handles 0..2; INT21/AH31 ends the run as a TSR exit; date 1980-01-01 (no clock driver); first-fit allocation only; FFh read-only bus C000-C7FF and F000-FFFF (C800-EFFF too without XMS) with PC/AT model byte FCh and BIOS date 01/10/84 at F000:FFF5; vectors Dine answers start at entries at F000:F000+3n (a private HLT, n, IRET), caught by address, and INT n through a vector a program changed runs its handler; HLT with IF=1 idles one timer tick; PIT channel 0 latch reads 0 (time moves a tick at a time); NUL device; 16 MiB physical RAM (15 MiB extended: AX E801 and CMOS; INT15 AH87 block move); XMS 3.0 driver at 0070:03D0 (INT2F 4300h/4310h; 48 handles, HMA; INT15 AH88 then reports 0 KiB; PIL_XMS=off removes it) and DOS=UMB: C800-EFFF upper memory behind a system MCB at 9FFF, linked by AX=5803h; no LFN API; INT2F installation checks find no PRINT, ASSIGN, APPEND, redirector, Windows, DPMI or ANSI.SYS; colour VGA INT10 (AH10 palette/DAC, AX1130 8x8 font, AH12 BL10, AH1A; 16-colour planar modes 0D/0E/10/12; VBE 2.0 SVGA with 4 MiB banked + LFB); INT33 reset finds no mouse driver; no serial port (COM1 only in --dos-session); CMOS at ports 70h/71h reads as an AT with 640K conventional and 15 MiB extended memory and no disks, its clock as AH2A/AH2C; MZ programs load whole 512-byte pages, as DOS does. Not a running DOS kernel.\n",env!("CARGO_PKG_VERSION"),budget);
     let mut inputs:Vec<(String,Result<Vec<u8>,String>)>=Vec::new();
     let mut fingerprints:BTreeMap<u64,Vec<Vec<u8>>>=BTreeMap::new();
     for path in paths{
@@ -1760,6 +1865,10 @@ mod tests;
 #[cfg(test)]
 #[path="../tests/unit/dos_backend.rs"]
 mod backend_tests;
+
+#[cfg(test)]
+#[path="../tests/unit/dos_vbe.rs"]
+mod vbe_tests;
 
 /// IN, OUT, INS and OUTS labels as the decoder writes them.
 fn is_port_access(label:&str)->bool{

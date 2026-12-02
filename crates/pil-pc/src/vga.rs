@@ -26,6 +26,50 @@ fn default_palette()->[[u8;3];256]{
     }
     p
 }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PixelFormat { Planar4, Indexed8, Rgb555, Rgb565, Rgb888, Xrgb8888 }
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct VbeMode {
+    pub mode: u16,
+    pub width: u16,
+    pub height: u16,
+    pub bpp: u8,
+    pub format: PixelFormat,
+    pub bytes_per_scanline: u16,
+    pub display_start_x: u16,
+    pub display_start_y: u16,
+    pub linear: bool,
+    pub no_clear: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct VbeState {
+    pub active: Option<VbeMode>,
+    pub current_mode: u16,
+    pub dac_bits: u8,
+    pub bank: u16,
+}
+
+impl Default for VbeState {
+    fn default() -> Self {
+        Self { active: None, current_mode: 3, dac_bits: 6, bank: 0 }
+    }
+}
+
+impl VbeState {
+    pub fn is_planar(&self) -> bool {
+        self.active.is_some_and(|m| m.format == PixelFormat::Planar4)
+    }
+
+    pub fn clear_active(&mut self, standard_mode: u16) {
+        self.active = None;
+        self.current_mode = standard_mode;
+        self.dac_bits = 6;
+        self.bank = 0;
+    }
+}
+
 #[derive(Clone,Debug,PartialEq,Eq)]
 pub struct Vga { pub attr:[u8;21], attr_index:u8, attr_data:bool, cga_color:u8, cga_mode:u8, dac:[[u8;3];256], dac_mask:u8, dac_read:u8, dac_write:u8, read_component:u8, write_component:u8, dac_read_mode:bool, index:u8, misc_output:u8, regs:[u8;25], pub start_override:bool, pub cursor_override:bool, pub idle:Controllers,
     /// Text-mode font memory (plane 2, see dos_vga_font) while A0000h does not show it.
@@ -39,7 +83,9 @@ pub struct Vga { pub attr:[u8;21], attr_index:u8, attr_data:bool, cga_color:u8, 
     pub mode_sets:u64,
     /// A booted machine: CRTC timing and miscellaneous output writes are
     /// taken as written (see dos_vga_regs), not refused.
-    pub free:bool }
+    pub free:bool,
+    /// VESA VBE 2.0 mode, DAC width and active window bank state.
+    pub vbe:VbeState }
 /// A display mode as the hardware shows it: BIOS mode number, character
 /// columns and rows. The model keeps no per-mode CRTC timing values (it
 /// refuses timing changes), so it keeps the mode they describe; only a
@@ -47,7 +93,7 @@ pub struct Vga { pub attr:[u8;21], attr_index:u8, attr_data:bool, cga_color:u8, 
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
 pub struct Display{pub mode:u8,pub columns:u32,pub rows:u32}
 impl Default for Display{fn default()->Self{Self{mode:3,columns:80,rows:25}}}
-impl Default for Vga {fn default()->Self{Self{attr:{let mut a=EGA_ATTR;a[16]|=8;a},attr_index:0x20,attr_data:false,cga_color:0x30,cga_mode:0x29,dac:default_palette(),dac_mask:255,dac_read:0,dac_write:0,read_component:0,write_component:0,dac_read_mode:false,index:0,misc_output:0x67,regs:[0x5f,0x4f,0x50,0x82,0x55,0x81,0xbf,0x1f,0,0x4f,6,7,0,0,0,0,0x9c,0x8e,0x8f,0x28,0x1f,0x96,0xb9,0xa3,0xff],start_override:false,cursor_override:false,idle:Controllers::standard(3),font:None,graphics_vram:None,display:Display::default(),mode_sets:0,free:false}}}
+impl Default for Vga {fn default()->Self{Self{attr:{let mut a=EGA_ATTR;a[16]|=8;a},attr_index:0x20,attr_data:false,cga_color:0x30,cga_mode:0x29,dac:default_palette(),dac_mask:255,dac_read:0,dac_write:0,read_component:0,write_component:0,dac_read_mode:false,index:0,misc_output:0x67,regs:[0x5f,0x4f,0x50,0x82,0x55,0x81,0xbf,0x1f,0,0x4f,6,7,0,0,0,0,0x9c,0x8e,0x8f,0x28,0x1f,0x96,0xb9,0xa3,0xff],start_override:false,cursor_override:false,idle:Controllers::standard(3),font:None,graphics_vram:None,display:Display::default(),mode_sets:0,free:false,vbe:VbeState::default()}}}
 /// Sequencer and graphics controller registers outside the planar modes,
 /// where the planes are not mapped. The BIOS mode set loads the mode's
 /// standard values. Programs may write the registers that only steer planar
@@ -115,12 +161,12 @@ impl Vga {
     /// software's shadow and direct OUT must not update that RAM byte.
     pub fn cga_mode(&self)->u8{self.cga_mode}
     pub fn bios_cga_mode(&mut self,mode:u32){self.cga_mode=match mode{4=>0x2a,5=>0x2e,6=>0x1e,_=>0x29};self.attr[16]=(self.attr[16]&!8)|((self.cga_mode&0x20)>>2);}
-    pub fn reset_palette(&mut self){self.dac=default_palette();self.dac_mask=255;}
+    pub fn reset_palette(&mut self){self.dac=default_palette();self.dac_mask=255;self.vbe.dac_bits=6;}
     /// BIOS palette load for a 16-colour planar mode (EGA layout for 350 and
     /// 480 lines, CGA-compatible for 200 lines).
     pub fn planar_palette(&mut self,two_hundred:bool){
         for i in 0..64{self.dac[i]=if two_hundred{cga_dac(i)}else{ega_dac(i)};}
-        self.attr=EGA_ATTR;self.dac_mask=255;
+        self.attr=EGA_ATTR;self.dac_mask=255;self.vbe.dac_bits=6;
         if two_hundred{for i in 0..16{self.attr[i]=if i<8{i as u8}else{i as u8+8};}}
     }
     /// Resets the attribute address/data flip-flop, as reading Input Status 1 does.
@@ -139,9 +185,25 @@ impl Vga {
             _=>Err(format!("VGA attribute controller port {port:03X}h {} is not modelled",if input{"read"}else{"write"})),
         }
     }
-    /// DAC entry n as 6-bit RGB, and its replacement (AH=10h AL=10h/12h).
+    fn dac_mask_bits(&self)->u8{if self.vbe.dac_bits==8{0xff}else{0x3f}}
+    fn dac_to_rgb8(&self,rgb:[u8;3])->[u8;3]{
+        if self.vbe.dac_bits==8{rgb}else{rgb.map(|c|(u16::from(c)*255/63)as u8)}
+    }
+    /// Switch the DAC between 6-bit (standard VGA) and 8-bit (VBE 2.0 4F08h).
+    pub fn set_dac_bits(&mut self,bits:u8){
+        let bits=if bits>=8{8}else{6};
+        if bits==self.vbe.dac_bits{return;}
+        for entry in &mut self.dac{
+            for c in entry{
+                *c=if bits==8{(*c<<2)|(*c>>4)}else{*c>>2};
+            }
+        }
+        self.vbe.dac_bits=bits;
+    }
+    /// DAC entry n as 6- or 8-bit RGB, and its replacement (AH=10h AL=10h/12h, 4F09h).
     pub fn dac(&self,n:usize)->[u8;3]{self.dac[n]}
-    pub fn set_dac(&mut self,n:usize,rgb:[u8;3]){self.dac[n]=rgb.map(|c|c&63);}
+    pub fn dac_rgb8(&self,n:usize)->[u8;3]{self.dac_to_rgb8(self.dac[n&usize::from(self.dac_mask)])}
+    pub fn set_dac(&mut self,n:usize,rgb:[u8;3]){let mask=self.dac_mask_bits();self.dac[n]=rgb.map(|c|c&mask);}
     pub fn dac_mask(&self)->u8{self.dac_mask}
     pub fn set_dac_mask(&mut self,mask:u8){self.dac_mask=mask;}
     /// RGB (8 bits each) of the 16 planar pixel values through the attribute
@@ -152,12 +214,12 @@ impl Vga {
             let p=self.attr[pixel&usize::from(enable)];
             let high=if mode&0x80!=0{(select&3)<<4|(p&0x0f)}else{p&0x3f};
             let index=usize::from((select&0x0c)<<4|high)&usize::from(self.dac_mask);
-            self.dac[index].map(|c|(u16::from(c)*255/63)as u8)
+            self.dac_to_rgb8(self.dac[index])
         })
     }
     pub fn palette_hex(&self)->String{
-        (0..256).flat_map(|i|self.dac[i & usize::from(self.dac_mask)])
-            .map(|c|format!("{:02x}",(u16::from(c)*255/63)as u8)).collect()
+        (0..256).flat_map(|i|self.dac_rgb8(i))
+            .map(|c|format!("{c:02x}")).collect()
     }
     pub fn cga_color(&self)->u8{self.cga_color}
     pub fn set_cga_color(&mut self,value:u8){self.cga_color=value&0x3f;}
@@ -190,7 +252,7 @@ impl Vga {
             (0x3c8,true)=>return Ok(Some(self.dac_write)),
             (0x3c8,false)=>{self.dac_write=value;self.write_component=0;self.dac_read_mode=false;return Ok(Some(0));},
             (0x3c9,true)=>{let x=self.dac[self.dac_read as usize][self.read_component as usize];self.read_component+=1;if self.read_component==3{self.read_component=0;self.dac_read=self.dac_read.wrapping_add(1);}return Ok(Some(x));},
-            (0x3c9,false)=>{self.dac[self.dac_write as usize][self.write_component as usize]=value&63;self.write_component+=1;if self.write_component==3{self.write_component=0;self.dac_write=self.dac_write.wrapping_add(1);}return Ok(Some(0));},
+            (0x3c9,false)=>{let mask=self.dac_mask_bits();self.dac[self.dac_write as usize][self.write_component as usize]=value&mask;self.write_component+=1;if self.write_component==3{self.write_component=0;self.dac_write=self.dac_write.wrapping_add(1);}return Ok(Some(0));},
             _=>{},
         }
         if port==0x3cc&&input{return Ok(Some(self.misc_output));}

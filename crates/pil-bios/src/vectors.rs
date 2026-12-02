@@ -41,7 +41,17 @@ const BREAK_CODE:&[u8]=&[0x50,0xcd,0x1b,0xb0,0x20,0xe6,0x20,0x58,0xcf];
 pub const MOUSE_RETURN:u32=ENTRY_END+(TIMER_CODE.len()+BREAK_CODE.len()) as u32;
 pub const MOUSE_RETURN_SEGMENT:u16=SEGMENT;
 pub const MOUSE_RETURN_OFFSET:u16=FIRST+(3*256+TIMER_CODE.len()+BREAK_CODE.len()) as u16;
-pub const END:u32=MOUSE_RETURN+1;
+// Real-mode VBE 2.0 WinFuncPtr (4F05h) stub: PUSHF; MOV AX, 4F05h; CALL FAR F000:(FIRST+3*10h); RETF.
+pub const VBE_WINFUNC_OFFSET:u16=MOUSE_RETURN_OFFSET+1;
+const VBE_INT10_OFFSET:u16=FIRST+3*0x10;
+const VBE_WINFUNC_CODE:&[u8]=&[
+    0x9c,
+    0xb8,0x05,0x4f,
+    0x9a,(VBE_INT10_OFFSET&0xff)as u8,(VBE_INT10_OFFSET>>8)as u8,(SEGMENT&0xff)as u8,(SEGMENT>>8)as u8,
+    0xcb,
+];
+pub const VBE_WINFUNC_PTR:u32=((SEGMENT as u32)<<16)|(VBE_WINFUNC_OFFSET as u32);
+pub const END:u32=MOUSE_RETURN+1+VBE_WINFUNC_CODE.len()as u32;
 /// The far pointer of vector n's entry.
 pub fn entry(n:u8)->u32{u32::from(SEGMENT)<<16|(u32::from(FIRST)+3*u32::from(n))}
 /// Writes the entries (into the read-only BIOS area, before it is protected)
@@ -51,6 +61,7 @@ pub fn install(ram:&mut Ram)->Result<(),String>{
     for n in 0..=255u8{code[3*usize::from(n)..][..3].copy_from_slice(&[0xf4,n,0xcf]);}
     code.extend_from_slice(TIMER_CODE);code.extend_from_slice(BREAK_CODE);
     code.push(0xf4); // callback continuation, never executed by the guest
+    code.extend_from_slice(VBE_WINFUNC_CODE);
     ram.write_bytes(ENTRIES,&code).map_err(|e|format!("interrupt entries: {e:?}"))?;
     for n in ANSWERED{ram.store(u32::from(n)*4,MemWidth::Dword,entry(n)).map_err(|e|format!("INT {n:02x}h vector: {e:?}"))?;}
     Ok(())

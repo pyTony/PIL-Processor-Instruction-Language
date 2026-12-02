@@ -30,8 +30,10 @@ pub(crate) struct Mods{pub(crate) shift:bool,pub(crate) ctrl:bool,pub(crate) alt
 #[cfg_attr(not(any(windows,all(unix,feature="x11"))),allow(dead_code))]
 pub(crate) enum Event{
     Key(Key,Mods),
+    /// Held-key auto-repeat from a terminal front end.
+    KeyRepeat(Key,Mods),
     /// Physical set-1 identity plus optional layout-translated BIOS key.
-    NativeKey{scan:u8,extended:bool,down:bool,key:Option<(Key,Mods)>},
+    NativeKey{scan:u8,extended:bool,down:bool,repeat:bool,key:Option<(Key,Mods)>},
     /// Ctrl+Break.
     Break,
     /// The pointer at a fraction of the drawn screen: x/width, y/height;
@@ -322,9 +324,10 @@ pub(crate) fn cursor_shape(p:&Loaded)->Option<(u32,u32)>{
     super::vga_text::cursor_lines(start,end)
 }
 pub(crate) fn graphics_mode(p:&Loaded)->bool{
-    super::console::shown_mode(p).is_ok_and(|d|!matches!(d.mode&0x7f,0..=3|7))
+    p.vga.vbe.active.is_some()||super::console::shown_mode(p).is_ok_and(|d|!matches!(d.mode&0x7f,0..=3|7))
 }
 fn serial_mouse_range(p:&Loaded)->(i32,i32){
+    if let Some(vbe)=p.vga.vbe.active{return (i32::from(vbe.width),i32::from(vbe.height));}
     match super::console::shown_mode(p).map_or(3,|d|d.mode&0x7f){
         4|5|0x0d|0x13=>(320,200),
         6|0x0e=>(640,200),
@@ -402,6 +405,21 @@ pub(crate) fn run_on(session:&mut Session,options:&Options,front:&mut Front,rx:&
     result
 }
 
+/// Minimum interval between delivered host auto-repeats, matching classic
+/// PC/AT typematic pacing and preventing multi-key overshoot in slower UIs.
+const REPEAT_INTERVAL:Duration=Duration::from_millis(80);
+#[derive(Default)]
+struct RepeatPacer{last:Option<Instant>}
+impl RepeatPacer{
+    fn note_press(&mut self,now:Instant){self.last=Some(now);}
+    fn accept(&mut self,now:Instant,pending_empty:bool,guest_busy:bool)->bool{
+        if !pending_empty||guest_busy{return false;}
+        if self.last.is_some_and(|t|now.saturating_duration_since(t)<REPEAT_INTERVAL){return false;}
+        self.last=Some(now);
+        true
+    }
+}
+
 fn drive(session:&mut Session,front:&mut Front,rx:&mpsc::Receiver<Event>,sound:&mut speaker::Sound,sb_sound:&mut sb_audio::Sound)->Result<String,String>{
     // Normal native blocks should run in sufficiently large batches to
     // preserve Mandelbrot throughput. Host input is checked at each outer
@@ -409,7 +427,9 @@ fn drive(session:&mut Session,front:&mut Front,rx:&mpsc::Receiver<Event>,sound:&
     // The target is <=100 ms pause responsiveness, not 1,024-step polling.
     const NORMAL_SLICE:usize=20_000;
     const TRACED_SLICE:usize=128;
+    const FRAME:Duration=Duration::from_millis(16);
     let mut pending=std::collections::VecDeque::<PendingKey>::new();
+    let mut pacer=RepeatPacer::default();
     let mut last_present=Instant::now()-Duration::from_secs(1);
     let mut note=None::<String>;
     let mut host_menu_open=false;
@@ -420,6 +440,7 @@ fn drive(session:&mut Session,front:&mut Front,rx:&mpsc::Receiver<Event>,sound:&
     let mut paused=false;
     loop{
         // Input first: keys wait while the BIOS ring is full.
+        let now=Instant::now();
         let mut events:Vec<Event>=rx.try_iter().collect();
         front.poll(&mut events)?;
         for event in events{
@@ -437,10 +458,27 @@ fn drive(session:&mut Session,front:&mut Front,rx:&mpsc::Receiver<Event>,sound:&
                     let letter=if n%2==1{b'A'}else{b'B'};
                     note=Some(session.disk(letter,Some(if n<=2{"next"}else{"prev"})).unwrap_or_else(|e|e));
                 },
-                Event::Key(key,mods)=>{front.clear_selection();pending.extend(typed(session,key,mods));},
-                Event::NativeKey{scan,extended,down,key}=>{
+                Event::KeyRepeat(Key::F(12),mods)|Event::KeyRepeat(Key::F(1..=4),mods) if mods.ctrl&&mods.shift&&!mods.alt=>{},
+                Event::Key(key,mods)=>{front.clear_selection();pacer.note_press(now);pending.extend(typed(session,key,mods));},
+                Event::KeyRepeat(key,mods)=>{
                     front.clear_selection();
-                    pending.push_back(PendingKey::Native{scan,extended,down,word:native_bios_word(scan,key)});
+                    let keys=typed(session,key,mods);
+                    let has_word=keys.iter().any(|k|matches!(k,PendingKey::Tap(_)|PendingKey::Native{word:Some(_),..}));
+                    if !keys.is_empty()&&pacer.accept(now,pending.is_empty(),session.repeat_busy(has_word)){
+                        pending.extend(keys);
+                    }
+                },
+                Event::NativeKey{scan,extended,down,repeat,key}=>{
+                    front.clear_selection();
+                    let word=native_bios_word(scan,key);
+                    if down&&repeat{
+                        if pacer.accept(now,pending.is_empty(),session.repeat_busy(word.is_some())){
+                            pending.push_back(PendingKey::Native{scan,extended,down,word});
+                        }
+                    }else{
+                        if down{pacer.note_press(now);}
+                        pending.push_back(PendingKey::Native{scan,extended,down,word});
+                    }
                 },
                 Event::Copy=>front.copy(session)?,
                 Event::Paste=>pending.extend(pasted(session,front.paste())),
@@ -518,7 +556,7 @@ fn drive(session:&mut Session,front:&mut Front,rx:&mpsc::Receiver<Event>,sound:&
             if key.send(session)?{pending.pop_front();}else{break;}
         }
         // Run for about one frame.
-        let until=Instant::now()+Duration::from_millis(15);
+        let until=Instant::now()+FRAME;
         loop{
             let traced=session.machine().is_some_and(|p|p.history.enabled());
             session.run(if traced{TRACED_SLICE}else{NORMAL_SLICE})?;
@@ -529,7 +567,7 @@ fn drive(session:&mut Session,front:&mut Front,rx:&mpsc::Receiver<Event>,sound:&
         if let Some(p)=session.machine_mut(){if let Some(com1)=p.com1.as_mut(){com1.tx.clear();}}
         let (status,detail)=session.status();
         let waiting=status=="waiting_input";
-        if waiting||last_present.elapsed()>=Duration::from_millis(16){
+        if waiting||last_present.elapsed()>=FRAME{
             front.present(session,note.take())?;
             last_present=Instant::now();
         }

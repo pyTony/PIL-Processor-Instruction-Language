@@ -51,6 +51,7 @@ pub struct CodeStamp {
     paged: bool,
     a20: bool,
     planar: bool,
+    svga_banked: bool,
     first_line: usize,
     last_line: usize,
     writes: u64,
@@ -165,6 +166,7 @@ pub struct Ram {
     rom:Vec<std::ops::Range<usize>>,
     a20_enabled:bool,
     planar:Option<Box<super::vga_planar::Planar>>,
+    svga:Option<Box<super::svga_vram::SvgaVram>>,
     /// A Cell so that `as_level` can make one access supervisor-level (a
     /// descriptor or TSS read at CPL 3) through `&self`.
     paging:std::cell::Cell<Option<Paging>>,
@@ -186,7 +188,7 @@ pub struct Ram {
 /// mode guest addresses end at 10FFEFh, so guests cannot reach it.
 pub const PLANE_ALIAS:u32=0xf000_0000;
 impl Ram {
-    pub fn new(bytes:usize)->Self {Self{data:vec![0;bytes],readonly:Vec::new(),rom:Vec::new(),a20_enabled:true,planar:None,paging:std::cell::Cell::new(None),micro_tlb:std::cell::Cell::new(None),marks:Default::default(),tlb:Default::default(),code_watch:CodeWatch::new(bytes),text_watch:None,video_watch:None,code_origins:Default::default()}}
+    pub fn new(bytes:usize)->Self {Self{data:vec![0;bytes],readonly:Vec::new(),rom:Vec::new(),a20_enabled:true,planar:None,svga:None,paging:std::cell::Cell::new(None),micro_tlb:std::cell::Cell::new(None),marks:Default::default(),tlb:Default::default(),code_watch:CodeWatch::new(bytes),text_watch:None,video_watch:None,code_origins:Default::default()}}
     pub fn track_resource(&mut self,identity:usize){self.code_origins=CodeOrigins{identity:Some(identity),ranges:Default::default()};}
     pub fn resource_origin(&self,address:u32)->Option<(usize,u32)>{
         if self.paging.get().is_some(){return None;}
@@ -228,7 +230,7 @@ impl Ram {
             self.physical_address(address)as usize
         };
         let end=start+bytes;
-        if self.planar.is_some()&&start<0xb0000&&end>0xa0000{return None;}
+        if (self.planar.is_some()||self.svga_banked())&&start<0xb0000&&end>0xa0000{return None;}
         Some((start as u32,start/CODE_LINE..=(end-1)/CODE_LINE))
     }
     /// A stamp for code at `address`: valid until a write reaches one of
@@ -244,6 +246,7 @@ impl Ram {
             paged: self.paging.get().is_some(),
             a20: self.a20_enabled,
             planar: self.planar.is_some(),
+            svga_banked: self.svga_banked(),
             first_line: *lines.start(),
             last_line: *lines.end(),
             writes: self.code_watch.writes(lines),
@@ -253,7 +256,9 @@ impl Ram {
     pub fn code_unchanged(&self, stamp: CodeStamp, address: u32, bytes: usize) -> bool {
         if stamp.owner != self.code_watch.owner || stamp.address != address
             || stamp.bytes != bytes || stamp.a20 != self.a20_enabled
-            || stamp.planar != self.planar.is_some() || stamp.paged != self.paging.get().is_some()
+            || stamp.planar != self.planar.is_some()
+            || stamp.svga_banked != self.svga_banked()
+            || stamp.paged != self.paging.get().is_some()
         {
             return false;
         }
@@ -455,13 +460,20 @@ impl Ram {
     pub fn planar(&self)->Option<&super::vga_planar::Planar>{self.planar.as_deref()}
     pub fn planar_mut(&mut self)->Option<&mut super::vga_planar::Planar>{self.planar.as_deref_mut()}
     pub fn set_planar(&mut self,planar:Option<super::vga_planar::Planar>){self.planar=planar.map(Box::new);}
+    pub fn svga(&self)->Option<&super::svga_vram::SvgaVram>{self.svga.as_deref()}
+    pub fn svga_mut(&mut self)->Option<&mut super::svga_vram::SvgaVram>{self.svga.as_deref_mut()}
+    pub fn set_svga(&mut self,svga:Option<super::svga_vram::SvgaVram>){self.svga=svga.map(Box::new);}
+    fn svga_banked(&self)->bool{self.svga.as_deref().is_some_and(|s|s.banked())}
+    fn svga_window(&self,index:usize)->Option<usize>{self.svga.as_deref()?.window_offset(index)}
+    fn svga_lfb(&self,bus:u32)->Option<usize>{self.svga.as_deref()?.lfb_offset(bus)}
+    fn svga_lfb_span(&self,bus:u32,bytes:usize)->Option<usize>{self.svga.as_deref()?.lfb_span(bus,bytes)}
     /// Plane offset of a physical byte in the planar window, while one is mapped.
     fn window(&self,index:usize)->Option<usize>{
         self.planar.as_deref()?.aperture_offset(index)
     }
     fn alias(&self,address:u32,bytes:usize)->Option<usize>{
         let offset=address.checked_sub(PLANE_ALIAS)? as usize;
-        (self.planar.is_some()&&offset+bytes<=4*super::vga_planar::PLANE).then_some(offset)
+        (self.planar.as_deref().is_some_and(|p|offset+bytes<=4*p.plane_size())).then_some(offset)
     }
     pub fn set_a20_enabled(&mut self,enabled:bool){self.a20_enabled=enabled;}
     pub fn physical_address(&self,address:u32)->u32{if self.a20_enabled{address}else{address&!0x10_0000}}
@@ -519,7 +531,7 @@ impl Ram {
             // Byte by byte: a page fault names the first byte that faults.
             for i in 0..bytes as u32{
                 let at=self.locate(address+i,write)?;
-                self.range(at,1,write).map_err(|_|fault)?;
+                if self.svga_lfb(at).is_none(){self.range(at,1,write).map_err(|_|fault)?;}
             }
             return Ok(());
         }
@@ -528,31 +540,70 @@ impl Ram {
         while done<bytes{
             let guest=address+done as u32;
             let chunk=if self.a20_enabled{bytes-done}else{(bytes-done).min(0x100000-(guest as usize&0xfffff))};
-            self.range(self.physical_address(guest),chunk,write).map_err(|_|fault)?;done+=chunk;
+            let phys=self.physical_address(guest);
+            if self.svga_lfb_span(phys,chunk).is_none(){self.range(phys,chunk,write).map_err(|_|fault)?;}
+            done+=chunk;
         }
-        if bytes==0{self.range(self.physical_address(address),0,write).map_err(|_|fault)?;}
+        if bytes==0{
+            let phys=self.physical_address(address);
+            if self.svga_lfb(phys).is_none(){self.range(phys,0,write).map_err(|_|fault)?;}
+        }
         Ok(())
+    }
+    fn load_bus_byte(&self,bus:u32,paged:bool)->u8{
+        if let Some(off)=self.svga_lfb(bus){return self.svga.as_deref().unwrap().read_at(off);}
+        let index=bus as usize;
+        if let Some(at)=self.window(index){return self.planar.as_deref().unwrap().read(at);}
+        if let Some(off)=self.svga_window(index){return self.svga.as_deref().unwrap().read_at(off);}
+        if paged{self.byte(index)}else{self.data[index]}
+    }
+    fn store_bus_byte(&mut self,bus:u32,byte:u8,allow_planar:bool){
+        if let Some(off)=self.svga_lfb(bus){
+            let changed=self.video_watch.is_some().then(||self.svga.as_deref().unwrap().read_at(off)!=byte);
+            if let Some(c)=changed{self.note_video_write(0xa0000,Some(c));}
+            self.svga.as_deref_mut().unwrap().write_at(off,byte);
+            return;
+        }
+        let index=bus as usize;
+        if allow_planar{
+            if let Some(at)=self.window(index){
+                self.note_video_write(index,None);
+                self.planar.as_deref_mut().unwrap().write(at,byte);
+                return;
+            }
+        }
+        if let Some(off)=self.svga_window(index){
+            let changed=self.video_watch.is_some().then(||self.svga.as_deref().unwrap().read_at(off)!=byte);
+            if let Some(c)=changed{self.note_video_write(index,Some(c));}
+            self.svga.as_deref_mut().unwrap().write_at(off,byte);
+            return;
+        }
+        if !self.in_rom(index){
+            self.note_video_write(index,Some(self.data[index]!=byte));
+            if let Some(w)=self.text_watch.as_mut(){w.write(index,self.data[index],byte);}
+            self.code_watch.write(index,1);
+            self.data[index]=byte;
+            self.table_write(index);
+        }
     }
     pub fn load(&self,address:u32,width:MemWidth)->Result<u32,AccessFault> {
         let bytes=width.bytes()as usize;self.check_bus(address,bytes,false)?;
         let mut value=0u32;
         if self.paging.get().is_some(){
             for shift in 0..bytes{
-                let index=self.locate(address+shift as u32,false)?as usize;
-                let byte=match self.window(index){Some(at)=>self.planar.as_deref().unwrap().read(at),None=>self.byte(index)};
-                value|=u32::from(byte)<<(shift*8);
+                let bus=self.locate(address+shift as u32,false)?;
+                value|=u32::from(self.load_bus_byte(bus,true))<<(shift*8);
             }
             return Ok(value);
         }
         if let Some(offset)=self.alias(address,bytes){
-            let p=self.planar.as_deref().unwrap();
-            for shift in 0..bytes{let at=offset+shift;value|=u32::from(p.peek(at/super::vga_planar::PLANE,at%super::vga_planar::PLANE))<<(shift*8);}
+            let p=self.planar.as_deref().unwrap();let ps=p.plane_size();
+            for shift in 0..bytes{let at=offset+shift;value|=u32::from(p.peek(at/ps,at%ps))<<(shift*8);}
             return Ok(value);
         }
         for shift in 0..bytes {
-            let index=self.physical_address(address+shift as u32)as usize;
-            let byte=match self.window(index){Some(at)=>self.planar.as_deref().unwrap().read(at),None=>self.data[index]};
-            value|=u32::from(byte)<<(shift*8);
+            let bus=self.physical_address(address+shift as u32);
+            value|=u32::from(self.load_bus_byte(bus,false))<<(shift*8);
         }
         Ok(value)
     }
@@ -578,23 +629,21 @@ impl Ram {
         let bytes=width.bytes()as usize;self.check_bus(address,bytes,true)?;
         if self.paging.get().is_some(){
             for shift in 0..bytes{
-                let index=self.locate(address+shift as u32,true)?as usize;let byte=(value>>(shift*8)) as u8;
-                if self.video_watch.is_some() && !self.in_rom(index){self.note_video_write(index,if self.window(index).is_some(){None}else{Some(self.data[index]!=byte)});}
-                match self.window(index){Some(at)=>self.planar.as_deref_mut().unwrap().write(at,byte),None if self.in_rom(index)=>{},None=>{if let Some(w)=self.text_watch.as_mut(){w.write(index,self.data[index],byte);}self.code_watch.write(index,1);self.data[index]=byte;self.table_write(index);}}
+                let bus=self.locate(address+shift as u32,true)?;
+                self.store_bus_byte(bus,(value>>(shift*8)) as u8,true);
             }
             self.settle();
             return Ok(());
         }
         if let Some(offset)=self.alias(address,bytes){
             if self.video_watch.is_some(){for shift in 0..bytes{self.note_video_write(0xa0000+(offset+shift)%super::vga_planar::PLANE,None);}}
-            let p=self.planar.as_deref_mut().unwrap();
-            for shift in 0..bytes{let at=offset+shift;p.poke(at/super::vga_planar::PLANE,at%super::vga_planar::PLANE,(value>>(shift*8))as u8);}
+            let p=self.planar.as_deref_mut().unwrap();let ps=p.plane_size();
+            for shift in 0..bytes{let at=offset+shift;p.poke(at/ps,at%ps,(value>>(shift*8))as u8);}
             return Ok(());
         }
         for shift in 0..bytes {
-            let index=self.physical_address(address+shift as u32)as usize;let byte=(value>>(shift*8)) as u8;
-            if self.video_watch.is_some() && !self.in_rom(index){self.note_video_write(index,if self.window(index).is_some(){None}else{Some(self.data[index]!=byte)});}
-                match self.window(index){Some(at)=>self.planar.as_deref_mut().unwrap().write(at,byte),None if self.in_rom(index)=>{},None=>{if let Some(w)=self.text_watch.as_mut(){w.write(index,self.data[index],byte);}self.code_watch.write(index,1);self.data[index]=byte;self.table_write(index);}}
+            let bus=self.physical_address(address+shift as u32);
+            self.store_bus_byte(bus,(value>>(shift*8)) as u8,true);
         }
         Ok(())
     }
@@ -603,14 +652,24 @@ impl Ram {
         self.settle();
         self.check_bus(address,data.len(),true)?;
         if self.paging.get().is_some(){
-            for (i,&b) in data.iter().enumerate(){let index=self.locate(address+i as u32,true)?as usize;if !self.in_rom(index){self.note_video_write(index,Some(self.data[index]!=b));if let Some(w)=self.text_watch.as_mut(){w.write(index,self.data[index],b);}self.code_watch.write(index,1);self.data[index]=b;self.table_write(index);}}
+            for (i,&b) in data.iter().enumerate(){
+                let bus=self.locate(address+i as u32,true)?;
+                self.store_bus_byte(bus,b,false);
+            }
             self.settle();
             return Ok(());
         }
-        let mut done=0;while done<data.len(){let guest=address+done as u32;let chunk=if self.a20_enabled{data.len()-done}else{(data.len()-done).min(0x100000-(guest as usize&0xfffff))};let start=self.physical_address(guest)as usize;self.code_watch.write(start,chunk);
-            // ROM bytes stay as they are, as for `store`.
-            for i in 0..chunk{if !self.in_rom(start+i){self.note_video_write(start+i,Some(self.data[start+i]!=data[done+i]));if let Some(w)=self.text_watch.as_mut(){w.write(start+i,self.data[start+i],data[done+i]);}self.data[start+i]=data[done+i];self.table_write(start+i);}}
-            done+=chunk;}Ok(())
+        let mut done=0;
+        while done<data.len(){
+            let guest=address+done as u32;
+            let chunk=if self.a20_enabled{data.len()-done}else{(data.len()-done).min(0x100000-(guest as usize&0xfffff))};
+            for i in 0..chunk{
+                let bus=self.physical_address(guest+i as u32);
+                self.store_bus_byte(bus,data[done+i],false);
+            }
+            done+=chunk;
+        }
+        Ok(())
     }
 }
 

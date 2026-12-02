@@ -6,6 +6,7 @@ use std::collections::HashMap;
 pub mod profile;
 pub mod flow;
 pub mod memory;
+pub mod svga_vram;
 pub mod vga_planar;
 pub mod address;
 pub mod privilege;
@@ -2289,6 +2290,7 @@ pub fn emit_rust_support() -> String {
     // The included module has an inner documentation comment; in the emitted
     // standalone body it must be an ordinary comment.
     out.push_str("\npub mod memory {\n");out.push_str(include_str!("memory.rs").split("#[cfg(test)]").next().unwrap());out.push_str("\n}\npub use memory::*;\n");
+    out.push_str("\npub mod svga_vram {\n");out.push_str(include_str!("svga_vram.rs").split("#[cfg(test)]").next().unwrap());out.push_str("\n}\n");
     out.push_str("\npub mod vga_planar {\n");out.push_str(include_str!("vga_planar.rs").split("#[cfg(test)]").next().unwrap());out.push_str("\n}\n");
     out.push_str("\npub mod address {\n");
     out.push_str(include_str!("address.rs").split("#[cfg(test)]").next().unwrap());

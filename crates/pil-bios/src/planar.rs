@@ -72,7 +72,7 @@ pub fn io<F>(p:&mut Machine<F>,port:u16,input:bool,value:u16,word:bool)->Result<
     // Outside the planar modes (where a text mode may still map its font
     // plane at A0000h) the controllers are the idle set.
     let mode=p.ram.load(0x449,MemWidth::Byte).map_err(|e|format!("BIOS video mode read: {e:?}"))?;
-    let(true,Some(_))=(geometry(mode).is_some(),p.ram.planar()) else{return idle_io(p,sequencer,port&1==0,input,value,word).map(Some);};
+    let(true,Some(_))=((geometry(mode).is_some()||p.vga.vbe.is_planar()),p.ram.planar()) else{return idle_io(p,sequencer,port&1==0,input,value,word).map(Some);};
     // The register rules are shared with the native runtime (vga_planar).
     p.ram.planar_mut().unwrap().controller_io(port,input,value,word).map(Some)
 }

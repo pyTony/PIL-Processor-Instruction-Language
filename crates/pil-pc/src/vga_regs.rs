@@ -65,6 +65,13 @@ pub fn plane_window(v:&Vga)->bool{
 /// write in a booted machine.
 pub fn sync<F>(p:&mut Machine<F>){
     if !p.booted{return;}
+    if p.vga.vbe.active.is_some(){
+        if p.vga.vbe.is_planar(){
+            let(seq,gc)=(p.vga.idle.seq,p.vga.idle.gc);
+            if let Some(planes)=p.ram.planar_mut(){planes.seq=seq;planes.gc=gc;}
+        }
+        return;
+    }
     let want=plane_window(&p.vga);
     match(p.ram.planar().is_some(),want){
         (false,true)=>{
