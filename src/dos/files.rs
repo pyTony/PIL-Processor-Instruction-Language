@@ -992,7 +992,7 @@ pub(super) fn service(p:&mut Loaded,ah:u8)->Result<(),String>{
             // bit 6 (not at end of input) set as FreeDOS opens devices, and a
             // file's drive, bit 6 set until it is written.
             let info=match system_file(p,(p.cpu.regs[3]&0xffff)as u16)?{
-                Some(0..=2)=>Some(0xc3),
+                Some(sft @ 0..=2)=>Some(u32::from(p.dos.con_info[sft as usize])),
                 // NUL: a character device (bit 7) that is the NUL device (bit 2).
                 Some(NUL)=>Some(0xc4),Some(3) if p.com1.is_some()=>p.com1.as_ref().map(|s|u32::from(s.info)),Some(3|4)=>Some(0xc0),
                 Some(sft)=>p.dos.drive.files.iter().find(|f|f.sft==sft).map(|f|if f.written{0}else{0x40}|u32::from(f.drive-b'A')),

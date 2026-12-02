@@ -190,6 +190,28 @@ fn the_bios_tick_wraps_at_a_day_and_a_software_int08_runs_it_with_a_frame(){
     assert_eq!((r.loaded.cpu,r.loaded.ram),(cpu,ram));
 }
 #[test]
+fn software_int09_runs_the_bios_keyboard_handler_with_a_frame(){
+    // INT 09h through the BIOS vector, then CLI; HLT.
+    let mut p=load(&[0xcd,0x09,0xfa,0xf4],"soft09.com").unwrap();p.cpu.eflags=0x202;
+    let sp=p.cpu.regs[4];
+    p.speaker.kbd.latch=Some(crate::pc::keyboard::Code{raw:0x1e,word:Some(0x1e61)});
+    p.speaker.kbd.unread=true;p.speaker.kbd.signalled=true;
+    let r=run(p,20).unwrap();assert!(matches!(r.stop,Stop::Monitor(_)),"{:?}",r.stop);
+    assert_eq!((r.loaded.cpu.eip,r.loaded.cpu.regs[4]),(0x103,sp));
+    assert_eq!(r.instructions.get("INT 09h to the BIOS handler"),Some(&1));
+    assert_eq!(r.instructions.get("BIOS INT 09h (keyboard)"),Some(&1));
+    assert_eq!(r.loaded.ram.load(0x41e,MemWidth::Word).unwrap(),0x1e61);
+    assert!(!r.loaded.speaker.kbd.unread);
+    let mut pic=r.loaded.speaker.pic.clone();pic.write(0x20,0x0b).unwrap();assert_eq!(pic.read(0x20)&2,0,"BIOS EOI");
+    // A software INT 09h with no latched scan code still IRETs cleanly.
+    let mut p=load(&[0xcd,0x09,0xfa,0xf4],"soft09-empty.com").unwrap();p.cpu.eflags=0x202;
+    let sp=p.cpu.regs[4];
+    let r=run(p,20).unwrap();assert!(matches!(r.stop,Stop::Monitor(_)),"{:?}",r.stop);
+    assert_eq!((r.loaded.cpu.eip,r.loaded.cpu.regs[4]),(0x103,sp));
+    assert_eq!(r.instructions.get("INT 09h to the BIOS handler"),Some(&1));
+    assert_eq!(r.instructions.get("BIOS INT 09h (keyboard)"),Some(&1));
+}
+#[test]
 fn irq0_delivery_faults_change_nothing(){
     // A handler outside the program, an odd SP below 6 (shutdown), and protected mode.
     for case in 0..3{
@@ -378,7 +400,7 @@ fn code_page_remote_drive_dr_dos_and_date_checks_answer_as_dos_6_22(){
 #[test]
 fn multiplex_checks_for_4dos_windows_mscdex_and_append_leave_registers(){
     let mut p=load(&[0xcd,0x20],"m.com").unwrap();
-    for ax in [0x4680u32,0x168f,0x1500,0x150b,0xb706,0xd44d,0xd44e]{
+    for ax in [0x4680u32,0x168f,0x1500,0x150b,0x9900,0xb706,0xd44d,0xd44e]{
         p.cpu.regs[0]=ax;p.cpu.regs[3]=0x8d;p.cpu.regs[1]=3;let cpu=p.cpu.clone();
         assert_eq!(super::service(&mut p,0x2f,&mut Vec::new()).unwrap(),None);assert_eq!(p.cpu,cpu,"{ax:04x}");
     }

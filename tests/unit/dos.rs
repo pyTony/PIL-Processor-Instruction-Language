@@ -398,6 +398,56 @@ fn ioctl_device_info_validates_handles_and_preserves_unrelated_state(){
  p.cpu.regs[0]=0x4401;let old=p.clone();assert!(service(&mut p,0x21,&mut out).is_err());assert_eq!(p.cpu,old.cpu);assert_eq!(p.ram,old.ram);
 }
 #[test]
+fn ioctl_console_raw_mode_roundtrip_and_io(){
+ let mut p=load(&[0xcd,0x21],"rawcon.com").unwrap();let mut out=vec![];
+ // Set CON handle 1 to 00E3h (cooked -> raw); handle 0 stays 00C3h.
+ p.cpu.regs[0]=0xabcd4401;p.cpu.regs[3]=1;p.cpu.regs[2]=0x00e3;p.cpu.eflags=0xad7;p.cpu.undefined_flags=0x891;
+ service(&mut p,0x21,&mut out).unwrap();
+ assert_eq!(p.cpu.eflags&1,0);assert_eq!(p.cpu.undefined_flags,0x890);
+ for (h,expected) in [(1u32,0x00e3u32),(0,0x00c3)]{
+  p.cpu.regs[0]=0x4400;p.cpu.regs[3]=h;p.cpu.regs[2]=0x12340000;
+  service(&mut p,0x21,&mut out).unwrap();
+  assert_eq!(p.cpu.eflags&1,0);assert_eq!(p.cpu.regs[2],0x12340000|expected);
+ }
+ // DH != 0 fails with CF=1, AX=1 and preserves existing device info.
+ p.cpu.regs[0]=0x56784401;p.cpu.regs[3]=1;p.cpu.regs[2]=0x01e3;p.cpu.eflags=0xad6;p.cpu.undefined_flags=0x891;
+ service(&mut p,0x21,&mut out).unwrap();
+ assert_eq!((p.cpu.regs[0],p.cpu.eflags&1,p.cpu.undefined_flags),(0x56780001,1,0x890));
+ p.cpu.regs[0]=0x4400;p.cpu.regs[3]=1;p.cpu.regs[2]=0;service(&mut p,0x21,&mut out).unwrap();
+ assert_eq!(p.cpu.regs[2],0x00e3);
+
+ // With Ctrl-C in keyboard ring: raw AH=40h write to handle 1 succeeds; cooked handle 2 returns BREAK.
+ let ds_base=p.image.segments[SegmentRegister::Ds.index()].base;
+ p.ram.store(ds_base+0x300,MemWidth::Byte,u32::from(b'Z')).unwrap();
+ p.enqueue_key(0x2e03).unwrap();
+ p.cpu.regs[0]=0x4000;p.cpu.regs[3]=1;p.cpu.regs[1]=1;p.cpu.regs[2]=0x300;
+ service(&mut p,0x21,&mut out).unwrap();
+ assert_eq!((p.cpu.eflags&1,p.cpu.regs[0]&0xffff,&out[..]),(0,1,&b"Z"[..]));
+ p.cpu.regs[0]=0x4000;p.cpu.regs[3]=2;p.cpu.regs[1]=1;p.cpu.regs[2]=0x300;
+ assert_eq!(service(&mut p,0x21,&mut out).unwrap_err(),console::BREAK);
+
+ // Restore handle 1 back to 00C3h (cooked).
+ p.cpu.regs[0]=0x4401;p.cpu.regs[3]=1;p.cpu.regs[2]=0x00c3;service(&mut p,0x21,&mut out).unwrap();
+ p.cpu.regs[0]=0x4400;p.cpu.regs[3]=1;service(&mut p,0x21,&mut out).unwrap();
+ assert_eq!(p.cpu.regs[2]&0xffff,0x00c3);
+
+ // Set handle 0 raw (00E3h), push Ctrl-C + 'A', and read 2 bytes with AH=3Fh without CR/echo/BREAK.
+ out.clear();
+ p.cpu.regs[0]=0x4401;p.cpu.regs[3]=0;p.cpu.regs[2]=0x00e3;service(&mut p,0x21,&mut out).unwrap();
+ // Ring currently holds 0x2e03 from earlier; enqueue 'A' after it.
+ p.enqueue_key(0x1e41).unwrap();
+ p.cpu.regs[0]=0x3f00;p.cpu.regs[3]=0;p.cpu.regs[1]=2;p.cpu.regs[2]=0x310;
+ service(&mut p,0x21,&mut out).unwrap();
+ assert_eq!((p.cpu.eflags&1,p.cpu.regs[0]&0xffff),(0,2));
+ assert_eq!((p.ram.load(ds_base+0x310,MemWidth::Byte).unwrap() as u8,p.ram.load(ds_base+0x311,MemWidth::Byte).unwrap() as u8),(3,b'A'));
+ assert!(out.is_empty(),"raw CON AH=3Fh must not echo");
+ assert!(!p.dos.input_wait);
+ // Reading another byte when ring is empty sets input_wait without error.
+ p.cpu.regs[0]=0x3f00;p.cpu.regs[3]=0;p.cpu.regs[1]=1;p.cpu.regs[2]=0x312;
+ service(&mut p,0x21,&mut out).unwrap();
+ assert!(p.dos.input_wait);
+}
+#[test]
 fn ioctl_status_reports_file_eof_and_device_readiness_without_consuming(){
  let mut p=load_with_drives(&[0xcd,0x21,0xf4],"status.com",vec![Source::Memory(Default::default())],None).unwrap();let mut out=vec![];
  let (handle,cf)=call(&mut p,0x3d00,0,b"status.com");assert_eq!(cf,0);
@@ -1189,14 +1239,35 @@ fn list_of_lists_leads_to_the_real_mcb_chain_and_indos_is_clear(){
  let mut mcb=ram.load(base-2,MemWidth::Word).unwrap();let mut seen=Vec::new();
  loop{let kind=ram.load(mcb*16,MemWidth::Byte).unwrap()as u8;let owner=ram.load(mcb*16+1,MemWidth::Word).unwrap();let size=ram.load(mcb*16+3,MemWidth::Word).unwrap();seen.push((kind,owner));if kind==b'Z'{break;}mcb+=size+1;}
  assert_eq!(seen,vec![(b'M',u32::from(PSP)),(b'M',u32::from(PSP)),(b'Z',8)]);
- // Unmodelled structures are FFFF:FFFF, no block devices, and NUL ends the device chain.
- assert_eq!(ram.load(base+0x04,MemWidth::Dword).unwrap(),0xffff_ffff);assert_eq!(ram.load(base+0x20,MemWidth::Byte).unwrap(),0);
+ // Unmodelled structures are FFFF:FFFF, no block devices; SFT header has 40 entries, and NUL ends the device chain.
+ assert_eq!(ram.load(base+0x00,MemWidth::Dword).unwrap(),0xffff_ffff);
+ let sft=ram.load(base+0x04,MemWidth::Dword).unwrap();
+ assert_eq!(sft,(u32::from(DOSDATA)<<16)|u32::from(SFT));
+ let sft_addr=u32::from(DOSDATA)*16+u32::from(SFT);
+ assert_eq!(ram.load(sft_addr,MemWidth::Dword).unwrap(),0xffff_ffff);
+ assert_eq!(ram.load(sft_addr+4,MemWidth::Word).unwrap(),u32::from(SFT_COUNT));
+ assert_eq!(ram.load(base+0x20,MemWidth::Byte).unwrap(),0);
  assert_eq!(ram.load(base+0x22,MemWidth::Dword).unwrap(),0xffff_ffff);assert_eq!(ram.load(base+0x26,MemWidth::Word).unwrap(),0x8004);
  let name:Vec<u8>=(0..8).map(|i|ram.load(base+0x2c+i,MemWidth::Byte).unwrap()as u8).collect();assert_eq!(name,b"NUL     ");
  // MOV AH,34; INT 21: ES:BX -> InDOS = 0, critical-error byte before it = 0.
  let r=run(load(&[0xb4,0x34,0xcd,0x21,0xfa,0xf4],"indos.com").unwrap(),10).unwrap();
  let at=u32::from(r.loaded.selectors[SegmentRegister::Es.index()])*16+(r.loaded.cpu.regs[3]&0xffff);
  assert_eq!((r.loaded.ram.load(at,MemWidth::Byte).unwrap(),r.loaded.ram.load(at-1,MemWidth::Byte).unwrap()),(0,0));
+}
+#[test]
+fn list_of_lists_sft_walk_reports_file_handle_capacity(){
+ // Walk the AH52 +04h SFT chain in 16-bit real mode until FFFFh next offset:
+ // MOV AH,52h; INT 21h; LES BX,ES:[BX+4]; XOR AX,AX;
+ // loop: ADD AX,ES:[BX+4]; CMP WORD PTR ES:[BX],-1; JZ done; LES BX,ES:[BX]; JMP loop;
+ // done: CLI; HLT
+ let code=[
+  0xb4,0x52,0xcd,0x21,0x26,0xc4,0x5f,0x04,0x33,0xc0,
+  0x26,0x03,0x47,0x04,0x26,0x83,0x3f,0xff,0x74,0x05,0x26,0xc4,0x1f,0xeb,0xf1,
+  0xfa,0xf4,
+ ];
+ let r=run(load(&code,"sftwalk.com").unwrap(),40).unwrap();
+ assert!(matches!(r.stop,Stop::Monitor(_)),"{:?}",r.stop);
+ assert_eq!(r.loaded.cpu.regs[0]&0xffff,u32::from(SFT_COUNT));
 }
 #[test]
 fn buffered_session_defers_frames_but_keeps_output_and_key_wait(){
