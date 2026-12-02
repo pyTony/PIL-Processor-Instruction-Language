@@ -1567,11 +1567,10 @@ fn vendor_video_queries_report_absent_without_altering_cpu_or_ram(){
 }
 #[test]
 fn unsupported_vga_state_and_shadow_buffer_functions_return_unchanged(){
- // AX=1B00h/1C00h (functionality and state, not provided), 4F00h (no VBE),
+ // AX=1B00h/1C00h (functionality and state, not provided),
  // FE00h/FF00h (TopView/DESQview shadow buffers). The palette, font,
- // EGA-information and display-combination calls are covered with the
- // planar modes.
- for ax in [0x1b00u32,0x1c00,0x4f00,0xfe00,0xff00]{
+ // EGA-information, display-combination and VBE 2.0 calls are covered separately.
+ for ax in [0x1b00u32,0x1c00,0xfe00,0xff00]{
   let mut p=load(&[0xcd,0x10],"vga.com").unwrap();p.cpu.regs[0]=ax;p.cpu.regs[3]=0x0010;p.cpu.regs[2]=0x1234;p.cpu.regs[1]=0x5678;
   let before=p.cpu.clone();service(&mut p,0x10,&mut vec![]).unwrap();assert_eq!(p.cpu.regs,before.regs,"AX={ax:04x}");assert_eq!(p.cpu.eflags,before.eflags);
  }

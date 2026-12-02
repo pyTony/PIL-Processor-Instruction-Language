@@ -174,11 +174,21 @@ impl Session{
         if vector!=0x09{return Err(format!("IRQ1 through INT {vector:02X}h (PIC base moved), which has no program handler, is not modelled"));}
         console::enqueue(p,word)
     }
+    /// Whether the guest still has unconsumed keyboard input waiting.
+    pub(crate) fn repeat_busy(&self,has_bios_word:bool)->bool{
+        let Some(p)=self.loaded.as_ref() else{return false;};
+        if p.speaker.kbd.pending(){return true;}
+        if has_bios_word&&(!p.booted||p.image.real_mode){
+            if let Ok((head,tail))=console::ring(p){if head!=tail{return true;}}
+        }
+        false
+    }
     /// The host mouse at Microsoft virtual coordinates X, Y; BUTTONS bit 0/1/2
     /// is left/right/middle.
     pub(crate) fn mouse(&mut self,x:u16,y:u16,buttons:u16)->Result<(),String>{
         let p=self.loaded.as_mut().ok_or("session state lost")?;
         let mode=p.ram.load(0x449,MemWidth::Byte).map_err(|e|format!("mouse mode: {e:?}"))?as u8;
+        p.dos.mouse.set_vbe_bounds(p.vga.vbe.active.map(|v|(v.width.saturating_sub(1),v.height.saturating_sub(1))));
         p.dos.mouse.host(x,y,buttons&7,mode);Ok(())
     }
     /// Relative host pointer motion and buttons (`buttons`: bit 0 left, bit 1
@@ -263,6 +273,7 @@ impl Session{
     /// The byte offset in `screen` of the cell under a visible software text
     /// mouse cursor, in text modes only.
     fn mouse_cell(p:&Loaded,columns:u32)->Result<Option<usize>,String>{
+        if p.vga.vbe.active.is_some(){return Ok(None);}
         let view=p.dos.mouse.view();
         let mode=super::console::shown_mode(p).map_err(|e|format!("screen read: {e:?}"))?.mode&0x7f;
         if !view.visible||!matches!(mode,0..=3|7)||p.dos.mouse.text_masks().is_none(){return Ok(None);}
@@ -295,8 +306,8 @@ impl Session{
         // Native graphics sample VRAM directly; preserve JSON frames for other clients.
         let native_video=self.native_video;
         let native_graphics=native_video&&self.loaded.as_ref()
-            .and_then(|p|p.ram.load(0x449,MemWidth::Byte).ok())
-            .is_some_and(|mode|matches!(mode,4|5|6|0x0d|0x0e|0x10|0x12|0x13));
+            .is_some_and(|p|p.vga.vbe.active.is_some()
+                ||p.ram.load(0x449,MemWidth::Byte).is_ok_and(|mode|matches!(mode,4|5|6|0x0d|0x0e|0x10|0x12|0x13)));
         let graphics=if native_video{String::new()}else{self.loaded.as_ref().and_then(super::planar::mode13_snapshot).map_or(String::new(),|g|format!(",\"graphics13\":\"{g}\",\"palette\":\"{}\"",self.loaded.as_ref().unwrap().vga.palette_hex()))};
         let cga=if native_video{String::new()}else{self.loaded.as_ref().and_then(|p|match p.ram.load(0x449,MemWidth::Byte).ok(){
             Some(bios_mode @ (4|5|6))=>{let mode=if bios_mode==6{6}else if p.vga.cga_mode()&4!=0{5}else{4};Some(format!(",\"graphics_cga\":\"{}\",\"cga_mode\":{mode},\"cga_color\":{}",
@@ -635,6 +646,7 @@ fn serve_session(session:&mut Session,logger:&mut stoplog::Logger)->Result<(),St
             if !events.is_empty(){
                 if let Some(p)=session.loaded.as_mut(){
                     let mode=p.ram.load(0x449,MemWidth::Byte).unwrap_or(3) as u8;
+                    p.dos.mouse.set_vbe_bounds(p.vga.vbe.active.map(|v|(v.width.saturating_sub(1),v.height.saturating_sub(1))));
                     for (x,y,buttons) in events {
                         p.dos.mouse.host(x,y,buttons,mode);
                     }

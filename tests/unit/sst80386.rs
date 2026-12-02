@@ -273,6 +273,7 @@ fn main(){
 fn runner_source(variants:&[String])->String{
     let mut s=String::from("// Generated from validated PIL for the SingleStepTests/80386 adapter.\n#![allow(dead_code,unused_variables,unused_mut,unused_imports,unused_parens)]\n");
     s.push_str("mod flow {\n");s.push_str(include_str!("../../crates/pil-cpu/src/flow.rs"));s.push_str("\n}\nuse flow::{ExecError,FlowContext};\n");
+    s.push_str("mod svga_vram {\n");s.push_str(include_str!("../../crates/pil-cpu/src/svga_vram.rs").split("#[cfg(test)]").next().unwrap());s.push_str("\n}\n");
     s.push_str("mod vga_planar {\n");s.push_str(include_str!("../../crates/pil-cpu/src/vga_planar.rs").split("#[cfg(test)]").next().unwrap());s.push_str("\n}\n");
     s.push_str("mod memory {\n");s.push_str(include_str!("../../crates/pil-cpu/src/memory.rs").split("#[cfg(test)]").next().unwrap());s.push_str("\n}\nuse memory::{Ram,MemWidth};\n");
     s.push_str("mod address {\n");s.push_str(include_str!("../../crates/pil-cpu/src/address.rs").split("#[cfg(test)]").next().unwrap());s.push_str("\n}\nuse address::*;\nuse address::{EffectiveAddress::*,Address16::*,Gpr::*,SegmentRegister::*,CpuModel::*};\n");

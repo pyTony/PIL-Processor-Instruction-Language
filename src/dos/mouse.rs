@@ -44,6 +44,7 @@ pub(super) struct Mouse{
     handler:Handler,events:VecDeque<Event>,frame:Option<Frame>,
     /// The INT 33h vector before the session installed the driver (AX=001Fh).
     previous_vector:u32,
+    vbe_bounds:Option<(u16,u16)>,
 }
 impl Default for Mouse{
     fn default()->Self{Self{enabled:false,ready:false,disabled:false,mode:3,x:320,y:96,buttons:0,show:-1,
@@ -51,10 +52,15 @@ impl Default for Mouse{
         pressed:[Edge::default();3],released:[Edge::default();3],
         mx:0,my:0,ratio_x:8,ratio_y:16,sensitivity:(50,50),threshold:64,
         text_cursor:(0,0x77ff,0x7700),shape:None,region:None,
-        handler:Handler::default(),events:VecDeque::new(),frame:None,previous_vector:0}}
+        handler:Handler::default(),events:VecDeque::new(),frame:None,previous_vector:0,vbe_bounds:None}}
 }
 fn low(r:&mut u32,v:u16){*r=(*r&0xffff0000)|u32::from(v);}
-fn bounds(mode:u8)->(u16,u16){(639,match mode&0x7f{0x10=>349,0x12=>479,_=>199})}
+fn bounds(mode:u8,vbe_bounds:Option<(u16,u16)>)->(u16,u16){
+    if mode==crate::bios::vbe::BDA_VBE_MODE{
+        if let Some(b)=vbe_bounds{return b;}
+    }
+    (639,match mode&0x7f{0x10=>349,0x12=>479,_=>199})
+}
 fn counter(v:i32)->u16{v.clamp(-32768,32767)as i16 as u16}
 /// What the frontend needs to draw the pointer.
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
@@ -73,14 +79,18 @@ impl Mouse{
     /// AX=0000h/0021h: everything but the enable state, the buttons held
     /// now (hardware state), the save of an interrupted callback and the
     /// vector from before installation.
+    pub(super) fn set_vbe_bounds(&mut self,bounds:Option<(u16,u16)>){self.vbe_bounds=bounds;}
     fn reset(&mut self,mode:u8){
-        let keep=(self.enabled,self.disabled,self.buttons,self.frame.take(),self.previous_vector);
-        *self=Self::default();(self.enabled,self.disabled,self.buttons,self.frame,self.previous_vector)=keep;
-        self.ready=true;self.mode=mode;(self.screen_x,self.screen_y)=bounds(mode);
+        let keep=(self.enabled,self.disabled,self.buttons,self.frame.take(),self.previous_vector,self.vbe_bounds);
+        *self=Self::default();(self.enabled,self.disabled,self.buttons,self.frame,self.previous_vector,self.vbe_bounds)=keep;
+        self.ready=true;self.mode=mode;(self.screen_x,self.screen_y)=bounds(mode,self.vbe_bounds);
         self.xmax=self.screen_x;self.ymax=self.screen_y;
         self.x=(self.screen_x+1)/2;self.y=(self.screen_y+1)/2;self.clamp();
     }
-    fn sync(&mut self,mode:u8){if self.ready&&self.mode!=mode{self.reset(mode);}}
+    fn sync(&mut self,mode:u8){
+        let target=bounds(mode,self.vbe_bounds);
+        if self.ready&&(self.mode!=mode||(self.screen_x,self.screen_y)!=target){self.reset(mode);}
+    }
     fn clamp(&mut self){
         self.x=self.x.clamp(self.xmin,self.xmax);self.y=self.y.clamp(self.ymin,self.ymax);
         if self.mode&0x7f<=3{self.x=self.x/8*8;self.y=self.y/8*8;}
@@ -239,7 +249,10 @@ pub(super) fn service(p:&mut Loaded)->Result<(),String>{
     let mode=p.ram.load(0x449,MemWidth::Byte).map_err(|e|format!("mouse video mode: {e:?}"))?as u8;
     let page=p.ram.load(0x462,MemWidth::Byte).map_err(|e|format!("mouse video page: {e:?}"))?as u16;
     let f=p.cpu.regs[0]as u16;
-    if p.dos.mouse.enabled&&f!=0&&f!=0x21{p.dos.mouse.sync(mode);}
+    if p.dos.mouse.enabled{
+        p.dos.mouse.set_vbe_bounds(p.vga.vbe.active.map(|v|(v.width.saturating_sub(1),v.height.saturating_sub(1))));
+        if f!=0&&f!=0x21{p.dos.mouse.sync(mode);}
+    }
     match f{
         0x09 if p.dos.mouse.enabled=>{
             let rows=words(p,32)?;

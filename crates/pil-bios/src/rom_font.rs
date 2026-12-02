@@ -52,6 +52,7 @@ pub fn rom(ram:&mut Ram)->Result<(),String>{
     ram.write_bytes((upper>>16)*16+(upper&0xffff),&font8[1024..]).map_err(|e|format!("ROM upper font: {e:?}"))?;
     ram.write_bytes(linear(ROM_FONT14),&font14()?).map_err(|e|format!("ROM 8x14 font: {e:?}"))?;
     ram.write_bytes(linear(ROM_FONT16),&font()?).map_err(|e|format!("ROM 8x16 font: {e:?}"))?;
+    super::vbe::install_rom(ram)?;
     vectors::install(ram)?;
     // INT 43h starts at the 8x8 graphics font, as after an EGA/VGA BIOS POST.
     ram.store(0x43*4,MemWidth::Dword,0xf000_0000|(console::graphics_text::FONT&0xffff)).map_err(|e|format!("INT 43h vector: {e:?}"))?;

@@ -171,7 +171,7 @@ through the attribute palette, colour plane enable, colour select and DAC.
   blocks (10h, 12h, 15h, 17h-19h). Colour paging and grey-scale summing stop.
 - AX=1130h answers BH=0/1 (INT 1Fh/43h vectors) and BH=3 (the 8x8 ROM font).
   Other fonts and font loading stop, because no 8x14/8x16 tables exist.
-- AH=1Bh/1Ch and VBE return unchanged.
+- AH=1Bh/1Ch return unchanged; VESA VBE 2.0 is described below.
 
 `programs/dos/MANDVGA.COM` draws a mode 12h Mandelbrot through write mode 2
 and the bit mask, computing all 640x480 pixels (until 14 November 2026 it
@@ -192,3 +192,24 @@ text-mode set, which clears them. Plane 2 starts as zeros: Dine's BIOS has
 no 8x16 font, and the terminal draws text with the host font, so glyphs a
 program writes are kept and read back but not shown. With the 128 KiB map
 only A0000h-AFFFFh reaches the planes.
+
+## VESA VBE 2.0 SVGA
+
+`crates/pil-cpu/src/svga_vram.rs` provides 4 MiB of SVGA video RAM mapped behind
+both the 64 KiB banked `A0000h` window and the Linear Framebuffer at
+`E0000000h`. `crates/pil-bios/src/vbe.rs` answers `INT 10h AH=4Fh`:
+
+- `4F00h`: VBE 1.2 (256-byte) and VBE 2.0 (`"VBE2"`, 512-byte) controller info,
+  advertising 64 × 64 KiB blocks (4 MiB), switchable 8-bit DAC, ROM OEM strings
+  and mode list at `C000:4000`.
+- `4F01h`: 256-byte mode info with `WinFuncPtr` (`F000:F323`) and `PhysBasePtr`
+  (`E0000000h`) across 4bpp planar (`102h` 800×600, `104h` 1024×768), 8bpp
+  indexed (`100h`–`107h`), 15/16/24bpp (`10Dh`–`118h`), and 32bpp (`120h`–`123h`).
+- `4F02h`/`4F03h`: set/get mode with bit 14 (LFB enable) and bit 15 (no-clear),
+  plus legacy `AH=00h AL=6Ah` (`102h`). Standard `AH=00h`/`4F02h` text/VGA mode
+  sets unmap SVGA VRAM and restore standard VGA state.
+- `4F05h`: 64 KiB Window A bank switching (also via `CALL FAR [WinFuncPtr]`).
+- `4F06h`/`4F07h`: logical scanline length and display-start panning.
+- `4F08h`/`4F09h`: 6/8-bit DAC width switching and `[B, G, R, pad]` palette data.
+- `desktop_vga_frame` and `ansi_graphics_preview` scan out all 4/8/15/16/24/32bpp
+  VBE formats, honouring scanline pitch, display-start offset, and 6/8-bit DAC.

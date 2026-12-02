@@ -63,7 +63,7 @@ fn text_cells_hex(p:&Loaded,mode:Option<u32>)->Option<String>{
 pub(super) fn capture(p:&Loaded,steps:usize,host_pending:usize,status:&str)->String{
     let timestamp=SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_millis();
     let mode=bda(p,0x449,MemWidth::Byte).map(|n|n&0x7f);
-    let graphics=mode.is_some_and(|n|!matches!(n,0..=3|7));
+    let graphics=p.vga.vbe.active.is_some()||mode.is_some_and(|n|!matches!(n,0..=3|7));
     let video=format!(
         r#"{{"bios_mode":{},"graphics_mode":{graphics},"bios_columns":{},"bios_page_start":{},"crtc_start":{},"crtc_start_override":{},"cga_mode_control":{},"attribute_mode_control":{},"sequencer":{:?},"graphics_controller":{:?}}}"#,
         number(mode),number(bda(p,0x44a,MemWidth::Word)),

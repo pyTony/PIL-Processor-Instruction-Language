@@ -258,26 +258,33 @@ fn scroll_service<F>(p:&mut Machine<F>,up:bool)->Result<(),String>{
 
 fn set_mode<F>(p:&mut Machine<F>)->Result<(),String>{
     let al=p.cpu.regs[0]&255;
-    if super::planar::geometry(al&0x7f).is_some(){
-        let result=super::planar::set_mode(p,al&0x7f,al&0x80!=0);
-        if result.is_ok(){p.vga.mode_sets=p.vga.mode_sets.wrapping_add(1);program_display(p);}
+    if al&0x7f==0x6a{return super::vbe::set_mode_legacy_6a(p,al&0x80!=0);}
+    set_mode_num(p,al&0x7f,al&0x80!=0)
+}
+
+pub(crate) fn set_mode_num<F>(p:&mut Machine<F>,mode:u32,keep:bool)->Result<(),String>{
+    let al=mode|(if keep{0x80}else{0});
+    if super::planar::geometry(mode).is_some(){
+        let result=super::planar::set_mode(p,mode,keep);
+        if result.is_ok(){p.ram.set_svga(None);p.vga.vbe.clear_active(mode as u16);p.vga.mode_sets=p.vga.mode_sets.wrapping_add(1);program_display(p);}
         return result;
     }
     let result=set_other_mode(p,al);
-    if result.is_ok(){p.vga.mode_sets=p.vga.mode_sets.wrapping_add(1);program_display(p);}
     if result.is_ok(){
-        p.vga.bios_cga_mode(al&0x7f);
-        let mode=al&0x7f;
+        p.ram.set_svga(None);
+        p.vga.vbe.clear_active(mode as u16);
+        p.vga.mode_sets=p.vga.mode_sets.wrapping_add(1);program_display(p);
+        p.vga.bios_cga_mode(mode);
         if matches!(mode,2|3){
             if let Some(planes)=p.ram.planar().cloned(){p.vga.graphics_vram=Some(planes);}
             p.ram.set_planar(None);
             p.vga.font=None;
-        }else if mode==0x13&&al&0x80!=0{
+        }else if mode==0x13&&keep{
             // Standard mode 13h is chain-4 linear memory. Keep any saved
             // planar framebuffer parked separately; mapping it back here
             // makes scanout prefer stale planes over the preserved A0000h
             // linear pixels.
-        }else if mode!=0x13||al&0x80==0{
+        }else if mode!=0x13||!keep{
             p.ram.set_planar(None);p.vga.font=None;p.vga.graphics_vram=None;
         }
         p.vga.idle=pil_pc::vga::Controllers::standard(mode);
@@ -334,6 +341,7 @@ fn video_mode<F>(p:&mut Machine<F>)->Result<(),String>{
 }
 
 fn graphics_pixel<F>(p:&mut Machine<F>,write:bool)->Result<(),String>{
+    if p.vga.vbe.active.is_some(){return super::vbe::pixel(p,write);}
     let mode=byte(p,0x449)?;
     if super::planar::geometry(mode).is_some(){return super::planar::pixel(p,mode,write);}
     let x=p.cpu.regs[1]&0xffff;let y=p.cpu.regs[2]&0xffff;
