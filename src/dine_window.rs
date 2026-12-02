@@ -27,7 +27,8 @@ pub(crate) enum Input{
     FocusLost,
     Char{ch:char,shift:bool,ctrl:bool,alt:bool},
     Key{vk:u16,shift:bool,ctrl:bool,alt:bool},
-    Mouse{x:i32,y:i32,width:i32,height:i32,buttons:u16,shift:bool},
+    Mouse{x:i32,y:i32,width:i32,height:i32,buttons:u16,shift:bool,raw_deltas:bool},
+    MouseDelta{dx:i32,dy:i32,shift:bool},
     Menu{id:u16},
 }
 
@@ -109,6 +110,7 @@ mod windows {
     const WM_DESTROY:u32=0x02;
     const WM_PAINT:u32=0x0f;
     const WM_SETCURSOR:u32=0x20;
+    const WM_INPUT:u32=0x00ff;
     const WM_MOUSEMOVE:u32=0x0200;
     const WM_LBUTTONDOWN:u32=0x0201;
     const WM_LBUTTONUP:u32=0x0202;
@@ -116,6 +118,11 @@ mod windows {
     const WM_RBUTTONUP:u32=0x0205;
     const WM_MBUTTONDOWN:u32=0x0207;
     const WM_MBUTTONUP:u32=0x0208;
+    const WM_ENTERSIZEMOVE:u32=0x0231;
+    const WM_EXITSIZEMOVE:u32=0x0232;
+    const RID_INPUT:u32=0x1000_0003;
+    const RIM_TYPEMOUSE:u32=0;
+    const MOUSE_MOVE_ABSOLUTE:u16=0x0001;
     const WS_OVERLAPPEDWINDOW:u32=0x00cf0000;
     const WS_EX_NOACTIVATE:u32=0x08000000;
     const SW_SHOWNOACTIVATE:i32=4;
@@ -136,6 +143,8 @@ mod windows {
     static MOUSE_MAX_Y:AtomicU16=AtomicU16::new(199);
     /// Hide the host pointer over the client area (the guest draws its own).
     static HIDE_POINTER:AtomicBool=AtomicBool::new(false);
+    static RAW_RELATIVE:AtomicBool=AtomicBool::new(false);
+    static SUPPRESS_RAW_INPUT:AtomicBool=AtomicBool::new(false);
     static WINDOW:AtomicIsize=AtomicIsize::new(0);
     static CLOSED:AtomicBool=AtomicBool::new(false);
     static PAINT_REPORTED:AtomicBool=AtomicBool::new(false);
@@ -198,6 +207,14 @@ mod windows {
     }
     #[repr(C)]
     struct BitmapInfo{header:BitmapInfoHeader,colors:[u32;1]}
+    #[repr(C)]
+    struct RawInputDevice{usage_page:u16,usage:u16,flags:u32,target:Handle}
+    #[repr(C)]
+    struct RawInputHeader{kind:u32,size:u32,device:Handle,wparam:usize}
+    #[repr(C)]
+    struct RawMouse{flags:u16,_pad:u16,buttons:u32,raw_buttons:u32,last_x:i32,last_y:i32,extra:u32}
+    #[repr(C)]
+    struct RawInputMouse{header:RawInputHeader,mouse:RawMouse}
 
     #[link(name="kernel32")]
     extern "system" {
@@ -250,6 +267,8 @@ mod windows {
         fn DestroyMenu(menu:Handle)->i32;
         fn GetCursorPos(point:*mut Point)->i32;
         fn SetWindowTextW(window:Handle,text:*const u16)->i32;
+        fn RegisterRawInputDevices(devices:*const RawInputDevice,count:u32,size:u32)->i32;
+        fn GetRawInputData(raw:Handle,command:u32,data:*mut c_void,size:*mut u32,header_size:u32)->u32;
     }
     const CF_UNICODETEXT:u32=13;
     const GMEM_MOVEABLE:u32=0x0002;
@@ -320,8 +339,9 @@ mod windows {
         match msg{
             WM_HOST_MENU=>{
                 send(Input::FocusLost);
+                SUPPRESS_RAW_INPUT.store(true,Ordering::Release);
                 let menu=CreatePopupMenu();
-                if menu.is_null(){send(Input::Menu{id:0});return 0;}
+                if menu.is_null(){SUPPRESS_RAW_INPUT.store(false,Ordering::Release);send(Input::Menu{id:0});return 0;}
                 if let Some(groups)=HOST_MENU.get().and_then(|m|m.lock().ok()){
                     for (title,items) in groups.iter(){
                         let sub=CreatePopupMenu();
@@ -337,7 +357,9 @@ mod windows {
                 let mut point=Point::default();GetCursorPos(&mut point);
                 SetCursor(LoadCursorW(ptr::null_mut(),32512));
                 let id=TrackPopupMenu(menu,0x100|0x2,point.x,point.y,0,hwnd,ptr::null());
-                DestroyMenu(menu);send(Input::Menu{id:id as u16});0
+                DestroyMenu(menu);
+                SUPPRESS_RAW_INPUT.store(false,Ordering::Release);
+                send(Input::Menu{id:id as u16});0
             },
             WM_PAINT=>{
                 let mut paint=Paint::default();
@@ -384,7 +406,19 @@ mod windows {
                     down:matches!(msg,WM_KEYDOWN|WM_SYSKEYDOWN),repeat:(l as u16).max(1),shift:held(VK_SHIFT),ctrl:held(VK_CONTROL),alt:held(VK_MENU)});
                 if !sent||(matches!(msg,WM_SYSKEYDOWN|WM_SYSKEYUP)&&w==VK_F4){DefWindowProcW(hwnd,msg,w,l)}else{0}
             },
-            WM_KILLFOCUS=>{send(Input::FocusLost);DefWindowProcW(hwnd,msg,w,l)},
+            WM_KILLFOCUS=>{
+                SUPPRESS_RAW_INPUT.store(false,Ordering::Release);
+                send(Input::FocusLost);
+                DefWindowProcW(hwnd,msg,w,l)
+            },
+            WM_ENTERSIZEMOVE=>{
+                SUPPRESS_RAW_INPUT.store(true,Ordering::Release);
+                DefWindowProcW(hwnd,msg,w,l)
+            },
+            WM_EXITSIZEMOVE=>{
+                SUPPRESS_RAW_INPUT.store(false,Ordering::Release);
+                DefWindowProcW(hwnd,msg,w,l)
+            },
             WM_DEADCHAR|WM_SYSDEADCHAR=>{send(Input::DeadKey);0},
             WM_CHAR|WM_SYSCHAR=>{
                 let Some(ch)=char::from_u32(w as u32) else {return 0;};
@@ -395,6 +429,28 @@ mod windows {
                 let mut sent=false;
                 for _ in 0..(l as u16).max(1){sent|=send(input);}
                 if sent{0}else{DefWindowProcW(hwnd,msg,w,l)}
+            },
+            WM_INPUT=>{
+                if INPUT.get().is_some()&&!SUPPRESS_RAW_INPUT.load(Ordering::Acquire){
+                    let mut buf=[0u64;8];
+                    let mut size=std::mem::size_of_val(&buf) as u32;
+                    let header_size=std::mem::size_of::<RawInputHeader>() as u32;
+                    let got=GetRawInputData(l as Handle,RID_INPUT,buf.as_mut_ptr().cast(),&mut size,header_size);
+                    if got!=u32::MAX&&(size as usize)>=std::mem::size_of::<RawInputMouse>(){
+                        let raw=&*(buf.as_ptr().cast::<RawInputMouse>());
+                        if raw.header.kind==RIM_TYPEMOUSE{
+                            if raw.mouse.flags&MOUSE_MOVE_ABSOLUTE==0{
+                                RAW_RELATIVE.store(true,Ordering::Release);
+                                if raw.mouse.last_x!=0||raw.mouse.last_y!=0{
+                                    send(Input::MouseDelta{dx:raw.mouse.last_x,dy:raw.mouse.last_y,shift:held(VK_SHIFT)});
+                                }
+                            }else{
+                                RAW_RELATIVE.store(false,Ordering::Release);
+                            }
+                        }
+                    }
+                }
+                DefWindowProcW(hwnd,msg,w,l)
             },
             WM_MOUSEMOVE|WM_LBUTTONDOWN|WM_LBUTTONUP|WM_RBUTTONDOWN|WM_RBUTTONUP|WM_MBUTTONDOWN|WM_MBUTTONUP=>{
                 let mut client=Rect::default();
@@ -411,7 +467,7 @@ mod windows {
                     if matches!(msg,WM_LBUTTONDOWN|WM_RBUTTONDOWN|WM_MBUTTONDOWN){SetCapture(hwnd);}
                     else if msg!=WM_MOUSEMOVE&&buttons==0{ReleaseCapture();}
                 }
-                if send(Input::Mouse{x,y,width:pw,height:ph,buttons,shift:w&4!=0}){return 0;}
+                if send(Input::Mouse{x,y,width:pw,height:ph,buttons,shift:w&4!=0,raw_deltas:RAW_RELATIVE.load(Ordering::Acquire)}){return 0;}
                 if pw>0 && ph>0 {
                     let max_x=i32::from(MOUSE_MAX_X.load(Ordering::Relaxed));
                     let max_y=i32::from(MOUSE_MAX_Y.load(Ordering::Relaxed));
@@ -444,6 +500,8 @@ mod windows {
             WM_CLOSE=>{send(Input::FocusLost);DestroyWindow(hwnd);0},
             WM_DESTROY=>{
                 debug_log("WM_DESTROY: VGA window closed");
+                RAW_RELATIVE.store(false,Ordering::Release);
+                SUPPRESS_RAW_INPUT.store(false,Ordering::Release);
                 CLOSED.store(true,Ordering::Release);
                 WINDOW.store(0,Ordering::Release);
                 PostQuitMessage(0);
@@ -505,6 +563,13 @@ mod windows {
                 return;
             }
             debug_log(&format!("CreateWindowExW succeeded HWND={hwnd:p}"));
+            RAW_RELATIVE.store(false,Ordering::Release);
+            SUPPRESS_RAW_INPUT.store(false,Ordering::Release);
+            if interactive{
+                let device=RawInputDevice{usage_page:0x01,usage:0x02,flags:0,target:hwnd};
+                let ok=RegisterRawInputDevices(&device,1,std::mem::size_of::<RawInputDevice>() as u32);
+                debug_log(&format!("RegisterRawInputDevices mouse ok={ok}"));
+            }
             CLOSED.store(false,Ordering::Release);
             WINDOW.store(hwnd as isize,Ordering::Release);
             let _=ready.send(hwnd as isize);
