@@ -1705,3 +1705,280 @@ fn fptan_and_fpatan_follow_x87_stack_order() {
     assert_eq!(fpu.state.top(), 7);
     assert_eq!(fpu.state.st(0), Some(Extended80::from_bits(0xc90f_daa2_2168_c235, 0x3ffe)));
 }
+
+#[test]
+fn fldl2t_pushes_exact_80bit_rom_constant() {
+    // FNINIT; FLDL2T; FSTP TBYTE PTR [0x0200]; INT 20h.
+    // Exact 80387 ROM constant for log2(10): 0x4000_D49A_784B_CD1B_8AFE
+    let code = [
+        0xdb, 0xe3,
+        0xd9, 0xe9,
+        0xdb, 0x3e, 0x00, 0x02,
+        0xcd, 0x20,
+    ];
+    let mut p = dos::load(&code, "fldl2t.com").unwrap();
+    p.fpu = Fpu::present();
+    let base = p.image.segments[3].base;
+    let result = dos::run(p, 20).unwrap();
+    assert!(matches!(result.stop, dos::Stop::Exit(0)), "{:?}", result.stop);
+    assert_eq!(result.loaded.ram.load(base + 0x200, MemWidth::Dword).unwrap(), 0xcd1b_8afe);
+    assert_eq!(result.loaded.ram.load(base + 0x204, MemWidth::Dword).unwrap(), 0xd49a_784b);
+    assert_eq!(result.loaded.ram.load(base + 0x208, MemWidth::Word).unwrap(), 0x4000);
+}
+
+#[test]
+fn fldl2e_pushes_exact_80bit_rom_constant() {
+    // FNINIT; FLDL2E; FSTP TBYTE PTR [0x0200]; INT 20h.
+    // Exact 80387 ROM constant for log2(e): 0x3FFF_B8AA_3B29_5C17_F0BC
+    let code = [
+        0xdb, 0xe3,
+        0xd9, 0xea,
+        0xdb, 0x3e, 0x00, 0x02,
+        0xcd, 0x20,
+    ];
+    let mut p = dos::load(&code, "fldl2e.com").unwrap();
+    p.fpu = Fpu::present();
+    let base = p.image.segments[3].base;
+    let result = dos::run(p, 20).unwrap();
+    assert!(matches!(result.stop, dos::Stop::Exit(0)), "{:?}", result.stop);
+    assert_eq!(result.loaded.ram.load(base + 0x200, MemWidth::Dword).unwrap(), 0x5c17_f0bc);
+    assert_eq!(result.loaded.ram.load(base + 0x204, MemWidth::Dword).unwrap(), 0xb8aa_3b29);
+    assert_eq!(result.loaded.ram.load(base + 0x208, MemWidth::Word).unwrap(), 0x3fff);
+}
+
+#[test]
+fn fst_m32_stores_single_precision_without_popping_stack() {
+    // FNINIT; FLDPI; FST DWORD PTR [0x0200]; INT 20h
+    let code = [
+        0xdb, 0xe3,
+        0xd9, 0xeb,
+        0xd9, 0x16, 0x00, 0x02,
+        0xcd, 0x20,
+    ];
+    let mut p = dos::load(&code, "fst-m32.com").unwrap();
+    p.fpu = Fpu::present();
+    let base = p.image.segments[3].base;
+    let result = dos::run(p, 20).unwrap();
+    assert!(matches!(result.stop, dos::Stop::Exit(0)), "{:?}", result.stop);
+    assert_eq!(result.loaded.ram.load(base + 0x200, MemWidth::Dword).unwrap(), 0x4049_0fdb);
+    let state = result.loaded.fpu.state().unwrap();
+    assert_eq!(state.top(), 7);
+    assert_eq!(state.st(0), Some(Extended80::from_bits(0xc90f_daa2_2168_c235, 0x4000)));
+}
+
+#[test]
+fn fprem_computes_truncating_remainder_and_quotient_bits() {
+    // 5.0 rem 2.0 = 1.0 (quotient = 2 = 0b010 -> C0=Q2=0, C3=Q1=1, C1=Q0=0, C2=0)
+    let code = [
+        0xdb, 0xe3,             // FNINIT
+        0xd9, 0xe8,             // FLD1 (1.0)
+        0xd8, 0xc0,             // FADD ST(0), ST(0) -> 2.0
+        0xd9, 0xc0,             // FLD ST(0) -> 2.0, 2.0
+        0xd8, 0xc0,             // FADD ST(0), ST(0) -> 4.0, 2.0
+        0xd9, 0xe8,             // FLD1 -> 1.0, 4.0, 2.0
+        0xde, 0xc1,             // FADDP ST(1), ST(0) -> 5.0, 2.0
+        0xd9, 0xf8,             // FPREM -> ST(0) = 1.0, ST(1) = 2.0
+        0xdf, 0xe0,             // FNSTSW AX
+        0xdd, 0x1e, 0x00, 0x02, // FSTP QWORD PTR [0x0200]
+        0xa3, 0x08, 0x02,       // MOV [0x0208], AX
+        0xcd, 0x20,             // INT 20h
+    ];
+    let mut p = dos::load(&code, "fprem.com").unwrap();
+    p.fpu = Fpu::present();
+    let base = p.image.segments[3].base;
+    let result = dos::run(p, 40).unwrap();
+    assert!(matches!(result.stop, dos::Stop::Exit(0)), "{:?}", result.stop);
+    let lo = result.loaded.ram.load(base + 0x200, MemWidth::Dword).unwrap();
+    let hi = result.loaded.ram.load(base + 0x204, MemWidth::Dword).unwrap();
+    let val = f64::from_bits((u64::from(hi) << 32) | u64::from(lo));
+    let sw = result.loaded.ram.load(base + 0x208, MemWidth::Word).unwrap();
+    assert_eq!(val, 1.0);
+    assert_eq!(sw & 0x4700, 0x4000);
+}
+
+#[test]
+fn fprem1_computes_ieee_nearest_remainder_and_quotient_bits() {
+    // 5.0 rem 3.0 = -1.0 (IEEE nearest quotient = 2 = 0b010 -> C0=Q2=0, C3=Q1=1, C1=Q0=0, C2=0)
+    let code = [
+        0xdb, 0xe3,             // FNINIT
+        0xd9, 0xe8,             // FLD1 -> 1.0
+        0xd8, 0xc0,             // FADD ST(0), ST(0) -> 2.0
+        0xd9, 0xe8,             // FLD1 -> 1.0, 2.0
+        0xde, 0xc1,             // FADDP ST(1), ST(0) -> 3.0
+        0xd9, 0xc0,             // FLD ST(0) -> 3.0, 3.0
+        0xd9, 0xe8,             // FLD1 -> 1.0, 3.0, 3.0
+        0xd8, 0xc0,             // FADD ST(0), ST(0) -> 2.0, 3.0, 3.0
+        0xde, 0xc1,             // FADDP ST(1), ST(0) -> 5.0, 3.0
+        0xd9, 0xf5,             // FPREM1 -> ST(0) = -1.0, ST(1) = 3.0, Q = 2
+        0xdf, 0xe0,             // FNSTSW AX
+        0xdd, 0x1e, 0x00, 0x02, // FSTP QWORD PTR [0x0200]
+        0xa3, 0x08, 0x02,       // MOV [0x0208], AX
+        0xcd, 0x20,             // INT 20h
+    ];
+    let mut p = dos::load(&code, "fprem1.com").unwrap();
+    p.fpu = Fpu::present();
+    let base = p.image.segments[3].base;
+    let result = dos::run(p, 40).unwrap();
+    assert!(matches!(result.stop, dos::Stop::Exit(0)), "{:?}", result.stop);
+    let lo = result.loaded.ram.load(base + 0x200, MemWidth::Dword).unwrap();
+    let hi = result.loaded.ram.load(base + 0x204, MemWidth::Dword).unwrap();
+    let val = f64::from_bits((u64::from(hi) << 32) | u64::from(lo));
+    let sw = result.loaded.ram.load(base + 0x208, MemWidth::Word).unwrap();
+    assert_eq!(val, -1.0);
+    assert_eq!(sw & 0x4700, 0x4000);
+}
+
+#[test]
+fn fist_stores_integer_without_popping_stack() {
+    // FNINIT; FLDPI; FIST WORD PTR [0x0200]; FIST DWORD PTR [0x0204]; INT 20h
+    let code = [
+        0xdb, 0xe3,
+        0xd9, 0xeb,
+        0xdf, 0x16, 0x00, 0x02,
+        0xdb, 0x16, 0x04, 0x02,
+        0xcd, 0x20,
+    ];
+    let mut p = dos::load(&code, "fist.com").unwrap();
+    p.fpu = Fpu::present();
+    let base = p.image.segments[3].base;
+    let result = dos::run(p, 30).unwrap();
+    assert!(matches!(result.stop, dos::Stop::Exit(0)), "{:?}", result.stop);
+    assert_eq!(result.loaded.ram.load(base + 0x200, MemWidth::Word).unwrap() as i16, 3);
+    assert_eq!(result.loaded.ram.load(base + 0x204, MemWidth::Dword).unwrap() as i32, 3);
+    let state = result.loaded.fpu.state().unwrap();
+    assert_eq!(state.top(), 7);
+    assert!(state.st(0).is_some());
+}
+
+#[test]
+fn fincstp_fdecstp_ffree_and_fnop_update_top_and_tags_without_push_pop() {
+    let code = [
+        0xdb, 0xe3,             // FNINIT -> TOP=0
+        0xd9, 0xe8,             // FLD1 -> TOP=7
+        0xd9, 0xd0,             // FNOP
+        0xd9, 0xf6,             // FDECSTP -> TOP=6
+        0xd9, 0xf7,             // FINCSTP -> TOP=7
+        0xdd, 0xc0,             // FFREE ST(0) -> physical reg 7 tagged Empty
+        0xd9, 0x36, 0x00, 0x02, // FNSTENV [0x0200]
+        0xcd, 0x20,             // INT 20h
+    ];
+    let mut p = dos::load(&code, "fstack.com").unwrap();
+    p.fpu = Fpu::present();
+    let base = p.image.segments[3].base;
+    let result = dos::run(p, 30).unwrap();
+    assert!(matches!(result.stop, dos::Stop::Exit(0)), "{:?}", result.stop);
+    let sw = result.loaded.ram.load(base + 0x202, MemWidth::Word).unwrap();
+    let tw = result.loaded.ram.load(base + 0x204, MemWidth::Word).unwrap();
+    assert_eq!((sw >> 11) & 7, 7);
+    assert_eq!(sw & 0x0200, 0);
+    assert_eq!(tw, 0xffff);
+}
+
+#[test]
+fn wait_prefixed_control_instructions_execute_cleanly_when_no_unmasked_exception() {
+    let code = [
+        0x9b, 0xdb, 0xe3,             // FINIT
+        0x9b, 0xd9, 0x3e, 0x00, 0x02, // FSTCW [0x0200]
+        0x9b, 0xdb, 0xe2,             // FCLEX
+        0x9b, 0xdf, 0xe0,             // FSTSW AX
+        0xa3, 0x02, 0x02,             // MOV [0x0202], AX
+        0xcd, 0x20,                   // INT 20h
+    ];
+    let mut p = dos::load(&code, "fwait-ctl.com").unwrap();
+    p.fpu = Fpu::present();
+    let base = p.image.segments[3].base;
+    let result = dos::run(p, 30).unwrap();
+    assert!(matches!(result.stop, dos::Stop::Exit(0)), "{:?}", result.stop);
+    assert_eq!(result.loaded.ram.load(base + 0x200, MemWidth::Word).unwrap(), 0x037f);
+    assert_eq!(result.loaded.ram.load(base + 0x202, MemWidth::Word).unwrap() & 0x00ff, 0);
+}
+
+#[test]
+fn fprem_and_fprem1_edge_cases() {
+    let p = dos::load(&[0x90], "fprem-edge.com").unwrap();
+    let mut cpu = p.cpu.clone();
+    let mut ram = p.ram.clone();
+    let fprem = instruction(&[0xd9, 0xf8]);
+    let fprem1 = instruction(&[0xd9, 0xf5]);
+
+    // Partial reduction: (2^64 + 4) rem 1.5
+    // First FPREM reduces exponent by 63: 2^64+4 -> 2.0 (C2=1), second FPREM finishes: 0.5 (C2=0).
+    let mut fpu = PresentFpu::default();
+    let one_half = Extended80::from_bits(0xc000_0000_0000_0000, 0x3fff);
+    let two_64_plus_4 = Extended80::from_bits(0x8000_0000_0000_0002, 0x3fff + 64);
+    fpu.state.push(one_half).unwrap();
+    fpu.state.push(two_64_plus_4).unwrap();
+    assert_eq!(fpu.execute(&fprem, &mut cpu, &mut ram, &p.image), Outcome::Completed);
+    assert_eq!(fpu.state.status & 0x0400, 0x0400);
+    assert_eq!(fpu.state.st(0), Some(Extended80::from_bits(1u64 << 63, 0x4000)));
+    assert_eq!(fpu.execute(&fprem, &mut cpu, &mut ram, &p.image), Outcome::Completed);
+    assert_eq!(fpu.state.status & 0x4700, 0x0200); // Q=1 -> C1=1, C2=0
+    assert_eq!(fpu.state.st(0), Some(Extended80::from_bits(1u64 << 63, 0x3ffe)));
+
+    // FPREM1 ties-to-even: 3.0 rem 2.0 = -1.0 (Q=2 -> C3=1), 1.0 rem 2.0 = 1.0 (Q=0)
+    let two = Extended80::from_bits(1u64 << 63, 0x4000);
+    let three = Extended80::from_bits(0xc000_0000_0000_0000, 0x4000);
+    let one = Extended80::from_bits(1u64 << 63, 0x3fff);
+    let mut fpu = PresentFpu::default();
+    fpu.state.push(two).unwrap();
+    fpu.state.push(three).unwrap();
+    assert_eq!(fpu.execute(&fprem1, &mut cpu, &mut ram, &p.image), Outcome::Completed);
+    assert_eq!(fpu.state.st(0), Some(Extended80::from_bits(1u64 << 63, 0xbfff)));
+    assert_eq!(fpu.state.status & 0x4700, 0x4000);
+
+    let mut fpu = PresentFpu::default();
+    fpu.state.push(two).unwrap();
+    fpu.state.push(one).unwrap();
+    assert_eq!(fpu.execute(&fprem1, &mut cpu, &mut ram, &p.image), Outcome::Completed);
+    assert_eq!(fpu.state.st(0), Some(one));
+    assert_eq!(fpu.state.status & 0x4700, 0x0000);
+
+    // Negative dividend exact zero remainder preserves -0.0
+    let neg_four = Extended80::from_bits(1u64 << 63, 0xc001);
+    let mut fpu = PresentFpu::default();
+    fpu.state.push(two).unwrap();
+    fpu.state.push(neg_four).unwrap();
+    assert_eq!(fpu.execute(&fprem, &mut cpu, &mut ram, &p.image), Outcome::Completed);
+    assert_eq!(fpu.state.st(0), Some(Extended80::from_bits(0, 0x8000)));
+    assert_eq!(fpu.state.status & 0x4700, 0x4000);
+
+    // Divisor == 0 leaves state untouched
+    let zero = Extended80::default();
+    let mut fpu = PresentFpu::default();
+    fpu.state.push(zero).unwrap();
+    fpu.state.push(one).unwrap();
+    let before = fpu.state.clone();
+    assert_eq!(fpu.execute(&fprem, &mut cpu, &mut ram, &p.image), Outcome::Unsupported);
+    assert_eq!(fpu.state, before);
+}
+
+#[test]
+fn fst_m32_and_fist_faults_are_atomic() {
+    let mut p = dos::load(&[0x90], "fst-fault.com").unwrap();
+    let base = p.image.segments[3].base;
+    let mut cpu = p.cpu.clone();
+    p.ram.store(base + 0x200, MemWidth::Dword, 0x1234_5678).unwrap();
+    p.ram.protect(base + 0x202, 1).unwrap();
+
+    // Protected destination on FST m32fp leaves RAM and stack untouched
+    let mut fpu = PresentFpu::default();
+    let one = Extended80::from_bits(1u64 << 63, 0x3fff);
+    fpu.state.push(one).unwrap();
+    let before = fpu.state.clone();
+    assert_eq!(
+        fpu.execute(&instruction(&[0xd9, 0x16, 0x00, 0x02]), &mut cpu, &mut p.ram, &p.image),
+        Outcome::MemoryFault
+    );
+    assert_eq!(fpu.state, before);
+    assert_eq!(p.ram.load(base + 0x200, MemWidth::Dword).unwrap(), 0x1234_5678);
+
+    // Out-of-range FIST m16int leaves RAM and stack untouched
+    let mut fpu = PresentFpu::default();
+    fpu.state.push(Extended80::from_bits(1u64 << 63, 0x3fff + 20)).unwrap();
+    let before = fpu.state.clone();
+    assert_eq!(
+        fpu.execute(&instruction(&[0xdf, 0x16, 0x10, 0x02]), &mut cpu, &mut p.ram, &p.image),
+        Outcome::Unsupported
+    );
+    assert_eq!(fpu.state, before);
+}

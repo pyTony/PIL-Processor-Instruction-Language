@@ -712,6 +712,106 @@ pub fn fpatan(y: Extended80, x: Extended80, control: u16) -> Result<Computed, Ma
     };
     Ok(Computed { value, inexact: true, rounded_up: false, zero_divide: false })
 }
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Remainder {
+    pub value: Extended80,
+    pub quotient_low3: u8,
+    pub incomplete: bool,
+}
+
+/// Compute FPREM (`ieee = false`) or FPREM1 (`ieee = true`) using exact integer
+/// significand reduction without host floating-point arithmetic.
+pub fn fprem(dividend: Extended80, divisor: Extended80, ieee: bool) -> Result<Remainder, MathError> {
+    if is_signaling_or_invalid_special(dividend) || is_signaling_or_invalid_special(divisor) {
+        return Err(MathError::InvalidOperation);
+    }
+    let x_exp = dividend.sign_exponent & 0x7fff;
+    let y_exp = divisor.sign_exponent & 0x7fff;
+    if (x_exp == 0 && dividend.significand != 0) || (y_exp == 0 && divisor.significand != 0) {
+        return Err(MathError::Denormal);
+    }
+    if (x_exp == 0x7fff && is_infinity(dividend).is_none())
+        || (y_exp == 0x7fff && is_infinity(divisor).is_none())
+    {
+        return Err(MathError::Unsupported);
+    }
+    if is_infinity(dividend).is_some() || (y_exp == 0 && divisor.significand == 0) {
+        return Err(MathError::InvalidOperation);
+    }
+    if (x_exp == 0 && dividend.significand == 0) || is_infinity(divisor).is_some() {
+        return Ok(Remainder { value: dividend, quotient_low3: 0, incomplete: false });
+    }
+    let (s_x, e_x, m_x) = split(dividend)?;
+    let (_s_y, e_y, m_y) = split(divisor)?;
+    let diff = e_x - e_y;
+    if diff < 0 {
+        if !ieee || diff < -1 || (diff == -1 && m_x <= m_y) {
+            return Ok(Remainder { value: dividend, quotient_low3: 0, incomplete: false });
+        }
+        let r = ((u128::from(m_y) << 1) - u128::from(m_x)) as u64;
+        let lz = r.leading_zeros();
+        let computed = finish(!s_x, (e_y - 1) - lz as i32, r << lz, false, false, false, 0)?;
+        return Ok(Remainder { value: computed.value, quotient_low3: 1, incomplete: false });
+    }
+    let div = u128::from(m_y);
+    let mut rem = u128::from(m_x);
+    if diff >= 64 {
+        if rem >= div {
+            rem -= div;
+        }
+        for _ in 0..63 {
+            rem <<= 1;
+            if rem >= div {
+                rem -= div;
+            }
+        }
+        if rem == 0 {
+            return Ok(Remainder {
+                value: signed_zero(s_x).value,
+                quotient_low3: 0,
+                incomplete: true,
+            });
+        }
+        let r = rem as u64;
+        let lz = r.leading_zeros();
+        let computed = finish(s_x, (e_x - 63) - lz as i32, r << lz, false, false, false, 0)?;
+        return Ok(Remainder { value: computed.value, quotient_low3: 0, incomplete: true });
+    }
+    let mut q_low = 0u8;
+    if rem >= div {
+        rem -= div;
+        q_low = 1;
+    }
+    for _ in 0..diff {
+        rem <<= 1;
+        q_low = (q_low << 1) & 7;
+        if rem >= div {
+            rem -= div;
+            q_low |= 1;
+        }
+    }
+    let mut neg_res = s_x;
+    if ieee && rem != 0 {
+        let twice = rem << 1;
+        if twice > div || (twice == div && (q_low & 1) != 0) {
+            rem = div - rem;
+            q_low = (q_low + 1) & 7;
+            neg_res = !neg_res;
+        }
+    }
+    if rem == 0 {
+        return Ok(Remainder {
+            value: signed_zero(s_x).value,
+            quotient_low3: q_low,
+            incomplete: false,
+        });
+    }
+    let r = rem as u64;
+    let lz = r.leading_zeros();
+    let computed = finish(neg_res, e_y - lz as i32, r << lz, false, false, false, 0)?;
+    Ok(Remainder { value: computed.value, quotient_low3: q_low, incomplete: false })
+}
 #[cfg(test)]
 mod tests {
     use super::*;

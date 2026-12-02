@@ -15,43 +15,43 @@ compiler TODO is archived at
 - Keep paths portable everywhere (`tools/check_portable_paths.py --self-test`)
   and keep the `386` CPU profile as the strict default.
 
-## Active roadmap — 486DX, SVGA, and Protected-Mode Windows
+## Active roadmap — 486DX completion, post-486 CPU/FPU, and Windows/OS support
 
 See [docs/development/486DX_SVGA_WINDOWS_PLAN.md](docs/development/486DX_SVGA_WINDOWS_PLAN.md).
 
-- **Milestone A — Optional 486DX CPU profile (`--cpu 386|486dx`):**
-  - Stage 1 *(in progress)*: `CpuModel` (`I386`/`I486Dx`), `EFLAGS.AC`, and
-    `--cpu` wiring across CLI, config, and session.
-  - Stage 2 *(in progress)*: `I486Dx`-gated instructions (`BSWAP`, `XADD`, `CMPXCHG`,
-    `INVLPG`, `INVD`, `WBINVD`).
-  - Stage 3: 486 `CR0` (`NE`, `WP`, `AM`, `NW`, `CD`) / `CR3` (`PWT`/`PCD`),
-    supervisor `CR0.WP` enforcement, and native `#MF` when `CR0.NE=1`.
-  - Stage 4: Alignment Check (`CR0.AM` + `EFLAGS.AC` at CPL 3 -> `#AC` vector
-    17) with compiled-block gating.
-  - Stage 5: Regenerate `forms.rs` / `common_forms.rs` for 486 forms; optional
-    SL-enhanced `EFLAGS.ID` and `CPUID` leaf 0/1.
-  - Follow-up: add viewport scrolling in `src/host/setup.rs` to expose `cpu`,
-    `ram`, and SVGA fields in `pil --pildos` Setup.
-- **Milestone B — Hardware Mouse (PS/2 AUX + IRQ12 + BIOS `INT 15h`):**
-  - 8042 AUX controller (`A7h`/`A8h`/`A9h`/`D4h`, `AUXB`, 3-byte packets,
-    slave IRQ12), BIOS `INT 15h` `AH=C0h`/`AH=C2h`, and Win32/X11 `--window`
-    routing to PS/2 AUX.
-- **Milestone C — SVGA Graphics (VESA VBE 1.2/2.0 + Tseng ET4000AX):**
-  - 1–2 MiB SVGA VRAM with banked `A0000h` aperture (plus optional VBE 2.0
-    LFB), `INT 10h AH=4Fh` (`4F00h`–`4F09h`), Tseng ET4000AX registers (`3CDh`
-    and extended CRTC/TS/ATC), and generalized `vga::Display` / `--window`
-    rendering.
-- **Milestone D — Remaining PC/BIOS pieces for Protected-Mode Windows:**
-  - 8042 `FEh` / port `92h` soft reset wired through CMOS `0Fh` shutdown
-    (`05h`/`0Ah`).
-  - RTC periodic IRQ8 (CMOS status B `PIE` / status C read-to-clear) and PIC
-    completeness (IRQ8/IRQ12, OCW3 special-mask mode).
-  - 32-bit port I/O (`IN`/`OUT EAX, DX`, `INSD`/`OUTSD`) in `pil-pc`.
-  - Configurable `--ram` (16–32 MiB) and `INT 15h AX=E820h` alongside
-    `AH=88h` / `AX=E801h`.
-  - Target boot ladder: FreeDOS 1.4 / DOS -> Windows 3.1 Standard Mode
-    (`win /s`) -> Windows 3.1 / WfW 3.11 386 Enhanced Mode (`win /3`) ->
-    Windows 95.
+### Completed baseline
+- **486DX Stages 1–2:** `CpuModel` (`I386`/`I486Dx`), `EFLAGS.AC`, Stage 2 instructions (`BSWAP`, `XADD`, `CMPXCHG`, `INVLPG`, `INVD`, `WBINVD`) (Stages 3–4 in `feat/486dx-stage3-stage4`).
+- **VESA VBE 2.0 SVGA (PR #342):** 4 MiB banked + LFB VRAM, `INT 10h AH=4Fh` (`4F00h`–`4F09h`), Win32/X11 SVGA rendering, and VBE mouse bounds.
+- **`Setup` TUI scrolling:** viewport scrolling in `src/host/setup.rs`.
+- **Standard 80387/486DX x87 instruction set:** complete, including `FLDL2T`, `FLDL2E`, `FST m32fp`, `FIST m16int`, `FIST m32int`, `FNOP`, `FDECSTP`, `FINCSTP`, `FFREE ST(i)`, `FPREM`, and `FPREM1`.
+
+### 1. Finish 486DX Stage 5
+- Regenerate `crates/pil-cpu/src/precompiled/forms.rs` / `common_forms.rs` with 486DX forms (`BSWAP`, `XADD`, `CMPXCHG` in compiled blocks; verify block termination on `INVLPG`/`INVD`/`WBINVD`).
+- Add `EFLAGS.ID` (bit 21) and `CPUID` (`0F A2`, leaves 0/1).
+- Sync `docs/development/486DX_SVGA_WINDOWS_PLAN.md` with current completion status.
+
+### 2. Post-486 x87 FPU (P6 / Pentium Pro + SSE3 + edge cases)
+- `FCMOVcc ST(0), ST(i)` (`DA C0..DF`, `DB C0..DF`).
+- `FUCOMI` (`DB E8..EF`), `FCOMI` (`DB F0..F7`), `FUCOMIP` (`DF E8..EF`), `FCOMIP` (`DF F0..F7`).
+- `FISTTP` (`DF /1`, `DB /1`, `DD /1` — SSE3 truncating integer store).
+- `FXSAVE` (`0F AE /0`) / `FXRSTOR` (`0F AE /1`).
+- Remaining x87 edge cases currently returning `Outcome::Unsupported` (non-default rounding/precision control modes, denormal/unnormal/NaN/infinity paths on `FLD`/`FSTP m80` and math ops).
+
+### 3. Post-486 CPU Profiles (Pentium / i586 -> P6 / i686)
+*(Keep `CpuModel::I386` as the strict default.)*
+- Extend `CpuModel` (`Pentium` / `P6` or `I586` / `I686`, CLI/config/session plumbing).
+- **Pentium (i586):** `RDTSC` (`0F 31`) + `CR4.TSD`, `CMPXCHG8B m64` (`0F C7 /1`, `LOCK`-eligible), `CR4` (`VME`, `PVI`, `TSD`, `DE`, `PSE` 4 MiB pages), `RDMSR` (`0F 32`) / `WRMSR` (`0F 30`).
+- **P6 / Pentium Pro (i686):** `CMOVcc r, r/m` (`0F 40..4F`), `UD2` (`0F 0B`), P6 x87 (`FCMOVcc`, `FCOMI*`/`FUCOMI*`), `CR4.PGE`, `RDPMC` (`0F 33`), optional `SYSENTER`/`SYSEXIT` (`0F 34`/`0F 35`).
+- Optional SIMD later: MMX (`0F 60..7F` + `EMMS` `0F 77` aliasing x87 registers) -> SSE/SSE2.
+
+### 4. Remaining PC / BIOS / SVGA Items (Protected-Mode Windows & 32-bit OSes)
+- Soft reset & CMOS shutdown (`0Fh`): wire 8042 `FEh` and port `92h` bit 0 through `cmos_shutdown` (`05h`/`0Ah`).
+- 32-bit port I/O: dword `IN`/`OUT` (`EAX, DX`) and `INSD`/`OUTSD` in `crates/pil-pc/src/ports.rs`.
+- Configurable `--ram` (16–64+ MiB) and `INT 15h AX=E820h` alongside `AH=88h` / `AX=E801h`.
+- BIOS `INT 15h AH=C0h` system configuration table.
+- RTC periodic IRQ8 (CMOS status B `PIE` / status C read-to-clear) and PIC OCW3 special-mask mode.
+- Optional: Tseng ET4000AX SVGA registers (`3CDh` + extended CRTC/TS/ATC); low-priority PS/2 AUX mouse (`IRQ12`, `INT 15h AH=C2h`).
+- Target boot ladder: FreeDOS 1.4 / DOS -> Windows 3.1 Standard Mode (`win /s`) -> Windows 3.1 / WfW 3.11 386 Enhanced Mode (`win /3`) -> Windows 95.
 
 ## Longer-term follow-ons
 

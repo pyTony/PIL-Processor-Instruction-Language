@@ -70,7 +70,10 @@ impl PresentFpu {
             Operation::Fnclex => { self.state.fnclex(); Ok(()) },
             // These control instructions are genuine no-ops on 80387, even
             // with an empty register stack. #NM has already been checked.
-            Operation::LegacyControlNop => Ok(()),
+            Operation::LegacyControlNop | Operation::Fnop => Ok(()),
+            Operation::Fdecstp => { self.state.fdecstp(); Ok(()) },
+            Operation::Fincstp => { self.state.fincstp(); Ok(()) },
+            Operation::Ffree(i) => { self.state.ffree(usize::from(i)); Ok(()) },
             Operation::FnstswAx => {
                 cpu.regs[0] = (cpu.regs[0] & 0xffff_0000) | u32::from(self.state.status);
                 Ok(())
@@ -273,6 +276,9 @@ impl PresentFpu {
                 return Outcome::Completed;
             },
             Operation::Fld1 => self.state.push(one),
+            // 80387 ROM constants: exact 80-bit encodings, no host f64 rounding.
+            Operation::Fldl2t => self.state.push(Extended80::from_bits(0xd49a_784b_cd1b_8afe, 0x4000)),
+            Operation::Fldl2e => self.state.push(Extended80::from_bits(0xb8aa_3b29_5c17_f0bc, 0x3fff)),
             // 80387 FLDPI: exact 80-bit ROM constant, no host f64 rounding.
             Operation::Fldpi => self.state.push(Extended80::from_bits(0xc90f_daa2_2168_c235,0x4000)),
             // 80387 FLDLG2 (D9 EC): log10(2), exact extended-precision ROM constant.
@@ -280,6 +286,37 @@ impl PresentFpu {
             // 80387 FLDLN2 (D9 ED): ln(2), exact extended-precision ROM constant.
             Operation::Fldln2 => self.state.push(Extended80::from_bits(0xb172_17f7_d1cf_79ac,0x3ffe)),
             Operation::Fldz => self.state.push(Extended80::default()),
+            Operation::Fprem | Operation::Fprem1 => {
+                let (Some(st0), Some(st1)) = (self.state.st(0), self.state.st(1)) else {
+                    return self.stack_fault(StackError::Underflow);
+                };
+                let rem = match math::fprem(st0, st1, matches!(operation, Operation::Fprem1)) {
+                    Ok(r) => r,
+                    Err(math::MathError::InvalidOperation) => return self.invalid_operation(),
+                    Err(math::MathError::Denormal) => return self.denormal_operand(),
+                    Err(math::MathError::Underflow { value, inexact, rounded_up }) => {
+                        if !self.error_irq || self.state.control & 0x0010 != 0 {
+                            return Outcome::Unsupported;
+                        }
+                        self.state.store(0, value);
+                        self.state.status &= !0x0200;
+                        if rounded_up { self.state.status |= 0x0200; }
+                        self.state.status |= 0x0010 | if inexact { 0x0020 } else { 0 };
+                        return self.signal_error();
+                    }
+                    Err(_) => return Outcome::Unsupported,
+                };
+                self.state.store(0, rem.value);
+                self.state.status &= !0x4700;
+                if rem.incomplete {
+                    self.state.status |= 0x0400;
+                } else {
+                    if rem.quotient_low3 & 1 != 0 { self.state.status |= 0x0200; }
+                    if rem.quotient_low3 & 2 != 0 { self.state.status |= 0x4000; }
+                    if rem.quotient_low3 & 4 != 0 { self.state.status |= 0x0100; }
+                }
+                return Outcome::Completed;
+            },
             Operation::Fscale => {
                 let (Some(st0), Some(st1)) = (self.state.st(0), self.state.st(1)) else {
                     return self.stack_fault(StackError::Underflow);
@@ -428,10 +465,13 @@ impl PresentFpu {
                 return self.compare_register(1, 2),
             Operation::CompareMemory { bytes, pop } =>
                 return self.compare_memory(bytes, pop, instruction, cpu, ram, image),
-            Operation::FldM32 | Operation::FstpM32 |
+            Operation::FldM32 | Operation::FstM32 | Operation::FstpM32 |
             Operation::FldM64 | Operation::FstM64 | Operation::FstpM64 |
             Operation::FldM80 | Operation::FstpM80 |
-            Operation::FildM16 | Operation::FildM32 | Operation::FildM64 | Operation::FistpM16 | Operation::FistpM32 | Operation::FistpM64 | Operation::FbstpM80 | Operation::FbldM80 =>
+            Operation::FildM16 | Operation::FildM32 | Operation::FildM64 |
+            Operation::FistM16 | Operation::FistM32 |
+            Operation::FistpM16 | Operation::FistpM32 | Operation::FistpM64 |
+            Operation::FbstpM80 | Operation::FbldM80 =>
                 return self.execute_memory(operation,instruction,cpu,ram,image),
         };
         match result {
@@ -915,11 +955,11 @@ impl PresentFpu {
     /// checked before RAM access; FSTP commits a pop only after a successful write.
     fn execute_memory(&mut self,operation:Operation,instruction:&Instruction,
                       cpu:&Cpu,ram:&mut Ram,image:&Image)->Outcome {
-        let write=matches!(operation,Operation::FstM64|Operation::FstpM32|Operation::FstpM64|Operation::FstpM80|Operation::FistpM16|Operation::FistpM32|Operation::FistpM64|Operation::FbstpM80);
+        let write=matches!(operation,Operation::FstM32|Operation::FstM64|Operation::FstpM32|Operation::FstpM64|Operation::FstpM80|Operation::FistM16|Operation::FistM32|Operation::FistpM16|Operation::FistpM32|Operation::FistpM64|Operation::FbstpM80);
         let pop=matches!(operation,Operation::FstpM32|Operation::FstpM64|Operation::FstpM80|Operation::FistpM16|Operation::FistpM32|Operation::FistpM64|Operation::FbstpM80);
         let bytes: u32=match operation {
-            Operation::FildM16|Operation::FistpM16=>2,
-            Operation::FldM32|Operation::FstpM32|Operation::FildM32|Operation::FistpM32=>4,
+            Operation::FildM16|Operation::FistM16|Operation::FistpM16=>2,
+            Operation::FldM32|Operation::FstM32|Operation::FstpM32|Operation::FildM32|Operation::FistM32|Operation::FistpM32=>4,
             Operation::FldM64|Operation::FstM64|Operation::FstpM64|Operation::FildM64|Operation::FistpM64=>8,
             Operation::FldM80|Operation::FstpM80|Operation::FbstpM80|Operation::FbldM80=>10,
             _=>return Outcome::Unsupported,
@@ -1051,7 +1091,7 @@ impl PresentFpu {
         let Some(value)=self.state.st(0) else {
             return self.stack_fault(StackError::Underflow);
         };
-        if matches!(operation,Operation::FistpM16|Operation::FistpM32|Operation::FistpM64) {
+        if matches!(operation,Operation::FistM16|Operation::FistM32|Operation::FistpM16|Operation::FistpM32|Operation::FistpM64) {
             for i in 0..bytes {
                 if ram.check_write(linear+i,MemWidth::Byte).is_err() {
                     return Outcome::MemoryFault;
@@ -1066,7 +1106,7 @@ impl PresentFpu {
             let Ok((ival,inexact,rounded_up))=convert::to_i64(value,self.state.control) else {
                 return self.invalid_operation();
             };
-            // A narrower FISTP must fit the signed destination. Out-of-range
+            // A narrower FIST/FISTP must fit the signed destination. Out-of-range
             // values signal invalid-operation without writing or popping.
             if (bytes==2 && i16::try_from(ival).is_err()) || (bytes==4 && i32::try_from(ival).is_err()) {
                 return self.invalid_operation();
@@ -1084,7 +1124,7 @@ impl PresentFpu {
             self.state.status &= !0x0200;
             if rounded_up { self.state.status |= 0x0200; }
             if inexact { self.state.status |= 0x0020; }
-            self.state.pop().expect("FISTP checked ST(0)");
+            if pop { self.state.pop().expect("FISTP checked ST(0)"); }
             if inexact_unmasked { return self.signal_error(); }
             return Outcome::Completed;
         }
