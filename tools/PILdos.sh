@@ -28,8 +28,27 @@ case "${1:-}" in
 esac
 
 if [ -z "$engine" ]; then engine=./target/release/pil; fi
+config_arg=
+if [ "${1:-}" = "--rust-text" ]; then
+    prev=
+    for arg in "$@"; do
+        if [ "$prev" = "--config" ]; then config_arg=$arg; break; fi
+        prev=$arg
+    done
+else
+    for arg in "$@"; do
+        case "$arg" in
+        -*) ;;
+        *) config_arg=$arg; break ;;
+        esac
+    done
+fi
 if [ -f tools/runtime_startup.py ]; then
-    python3 tools/runtime_startup.py --engine "$engine" || exit $?
+    if [ -n "$config_arg" ]; then
+        python3 tools/runtime_startup.py --engine "$engine" --config "$config_arg" || exit $?
+    else
+        python3 tools/runtime_startup.py --engine "$engine" || exit $?
+    fi
 fi
 if [ ! -x "$engine" ]; then
     echo "No PIL engine in $(pwd). Run: cargo build --release --locked" >&2
