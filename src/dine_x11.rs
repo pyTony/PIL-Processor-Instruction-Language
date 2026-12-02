@@ -355,7 +355,7 @@ fn events(shared:&Arc<Shared>,input:&Mutex<Option<mpsc::Sender<Input>>>){
                 if bit!=0{if down{buttons|=bit;shared.focus();}else{buttons&=!bit;}}
                 else{continue;}
                 let (px,py,pw,ph)=shared.picture();
-                send(Input::Mouse{x:i32::from(b.event_x)-px,y:i32::from(b.event_y)-py,width:pw,height:ph,buttons,shift:u16::from(b.state)&keys::SHIFT!=0});
+                send(Input::Mouse{x:i32::from(b.event_x)-px,y:i32::from(b.event_y)-py,width:pw,height:ph,buttons,shift:u16::from(b.state)&keys::SHIFT!=0,raw_deltas:false});
             },
             XEvent::MotionNotify(m)=>{
                 if let Ok(mut p)=shared.last_pointer.lock(){*p=(i32::from(m.event_x),i32::from(m.event_y));}
@@ -368,7 +368,7 @@ fn events(shared:&Arc<Shared>,input:&Mutex<Option<mpsc::Sender<Input>>>){
                     continue;
                 }
                 let (px,py,pw,ph)=shared.picture();
-                send(Input::Mouse{x:i32::from(m.event_x)-px,y:i32::from(m.event_y)-py,width:pw,height:ph,buttons,shift:u16::from(m.state)&keys::SHIFT!=0});
+                send(Input::Mouse{x:i32::from(m.event_x)-px,y:i32::from(m.event_y)-py,width:pw,height:ph,buttons,shift:u16::from(m.state)&keys::SHIFT!=0,raw_deltas:false});
             },
             XEvent::ClientMessage(c)=>{
                 if c.type_==protocols&&c.format==32{

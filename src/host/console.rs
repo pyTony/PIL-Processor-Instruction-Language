@@ -38,7 +38,9 @@ pub(crate) enum Event{
     Break,
     /// The pointer at a fraction of the drawn screen: x/width, y/height;
     /// `shift` when Shift is held (a drag then selects host text).
-    Mouse{x:i32,y:i32,width:i32,height:i32,buttons:u16,shift:bool},
+    Mouse{x:i32,y:i32,width:i32,height:i32,buttons:u16,shift:bool,raw_deltas:bool},
+    /// Raw relative hardware motion from the window (continues past screen edges).
+    MouseDelta{dx:i32,dy:i32,shift:bool},
     /// Ctrl+Shift+C: copy the selection, or the whole screen.
     Copy,
     /// Ctrl+Shift+V or Shift+Insert: type the host clipboard.
@@ -502,7 +504,7 @@ fn drive(session:&mut Session,front:&mut Front,rx:&mpsc::Receiver<Event>,sound:&
                     else if let Some((mode,msg))=host_pointer_command(id){front.host_pointer=mode;note=Some(msg.into());}
                     else if id!=0{note=front.media_command(session,id);}
                 },
-                Event::Mouse{x,y,width,height,buttons,shift}=>{
+                Event::Mouse{x,y,width,height,buttons,shift,raw_deltas}=>{
                     let pressed=buttons&2!=0&&!right_down;right_down=buttons&2!=0;
                     let serial_active=serial_mouse_active(session);
                     if !serial_active{last_serial_mouse=None;}
@@ -521,19 +523,35 @@ fn drive(session:&mut Session,front:&mut Front,rx:&mpsc::Receiver<Event>,sound:&
                         if serial_active{
                             let p=session.machine().ok_or("session state lost")?;
                             let (mw,mh)=serial_mouse_range(p);
-                            let gx=(x.clamp(0,width-1) as i64*i64::from(mw)/i64::from(width)) as i32;
-                            let gy=(y.clamp(0,height-1) as i64*i64::from(mh)/i64::from(height)) as i32;
+                            let gx=(i64::from(x)*i64::from(mw)).div_euclid(i64::from(width)) as i32;
+                            let gy=(i64::from(y)*i64::from(mh)).div_euclid(i64::from(height)) as i32;
                             let btns=buttons&3;
                             let (dx,dy,prev_btns)=last_serial_mouse.map_or((0,0,0),|(lx,ly,lb)|(gx-lx,gy-ly,lb));
-                            if dx!=0||dy!=0||btns!=prev_btns{
+                            if raw_deltas{
+                                if btns!=prev_btns{session.serial_mouse(0,0,btns)?;}
+                            }else if dx!=0||dy!=0||btns!=prev_btns{
                                 session.serial_mouse(dx,dy,btns)?;
                             }
                             last_serial_mouse=Some((gx,gy,btns));
                         }else{
                             let view=session.machine().map(|p|p.dos.mouse.view()).ok_or("session state lost")?;
-                            let fx=(x.clamp(0,width-1) as i64*(i64::from(view.max_x)+1)/i64::from(width)) as u16;
-                            let fy=(y.clamp(0,height-1) as i64*(i64::from(view.max_y)+1)/i64::from(height)) as u16;
-                            session.mouse(fx,fy,buttons)?;
+                            let fx=(i64::from(x)*(i64::from(view.max_x)+1)).div_euclid(i64::from(width)) as i32;
+                            let fy=(i64::from(y)*(i64::from(view.max_y)+1)).div_euclid(i64::from(height)) as i32;
+                            if raw_deltas{session.mouse_position(fx,fy,buttons)?;}else{session.mouse_signed(fx,fy,buttons)?;}
+                        }
+                    }
+                },
+                Event::MouseDelta{dx,dy,shift}=>{
+                    if !host_menu_open&&!paused&&(dx!=0||dy!=0){
+                        let serial_active=serial_mouse_active(session);
+                        let active=serial_active||session.machine().is_some_and(|p|p.dos.mouse.view().active);
+                        if active&&!front.selects(active,shift){
+                            if serial_active{
+                                let btns=last_serial_mouse.map_or(0,|(_,_,b)|b);
+                                session.serial_mouse(dx,dy,btns)?;
+                            }else{
+                                session.mouse_raw_delta(dx,dy)?;
+                            }
                         }
                     }
                 },
@@ -973,7 +991,8 @@ fn window_event(input:crate::dine_window::Input)->Option<Event>{
             Some(Event::Key(key,Mods{shift,ctrl,alt}))
         },
         Input::Key{vk,shift,ctrl,alt}=>windows_key(vk).map(|k|if k==Event::Break{k}else if let Event::Key(k,_)=k{Event::Key(k,Mods{shift,ctrl,alt})}else{k}),
-        Input::Mouse{x,y,width,height,buttons,shift}=>Some(Event::Mouse{x,y,width,height,buttons,shift}),
+        Input::Mouse{x,y,width,height,buttons,shift,raw_deltas}=>Some(Event::Mouse{x,y,width,height,buttons,shift,raw_deltas}),
+        Input::MouseDelta{dx,dy,shift}=>Some(Event::MouseDelta{dx,dy,shift}),
         Input::Menu{id}=>Some(Event::HostCommand(id)),
         Input::Physical{..}|Input::Text{..}|Input::DeadKey|Input::FocusLost=>None,
     }
