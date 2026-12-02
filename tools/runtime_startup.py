@@ -55,23 +55,80 @@ def fingerprint(root: Path) -> str:
     return digest.hexdigest()
 
 
+FORMS_MODELS = ("full", "compact", "none")
+
+
+def selected_config(root: Path, explicit: Path | None = None) -> Path | None:
+    if explicit is not None:
+        return explicit
+    env_config = os.environ.get("PILDOS_CONFIG", "").strip()
+    if env_config:
+        return Path(env_config)
+    default = root / "pildos.conf"
+    return default if default.is_file() else None
+
+
+def read_forms_model(root: Path, config: Path | None = None) -> str:
+    path = selected_config(root, config)
+    if path is None or not path.is_file():
+        return "full"
+    found: str | None = None
+    for index, raw in enumerate(path.read_text(encoding="utf-8-sig").splitlines(), start=1):
+        line = raw.strip()
+        if line.startswith("#@"):
+            line = line[2:].strip()
+        elif not line or line.startswith(("#", ";")):
+            continue
+        if "=" not in line:
+            continue
+        key, value = line.split("=", 1)
+        if key.strip().lower().replace("-", "_") == "forms_model":
+            if found is not None:
+                raise ValueError(f"duplicate forms_model on config line {index}")
+            model = value.strip().lower()
+            if model not in FORMS_MODELS:
+                raise ValueError(f"forms_model must be full, compact or none on config line {index}")
+            found = model
+    return found or "full"
+
+
+def cargo_features(kind: str, forms_model: str) -> list[str]:
+    if forms_model not in FORMS_MODELS:
+        raise ValueError(f"forms_model must be full, compact or none, got {forms_model!r}")
+    features = ["dine-library"] if kind == "library" else []
+    if forms_model == "compact":
+        features.append("common-forms")
+    elif forms_model == "none":
+        features.append("compact-interpreter")
+    return ["--features", ",".join(features)] if features else []
+
+
 def stamp_path(root: Path, output: Path) -> Path:
     identity = hashlib.sha256(str(output.resolve()).encode()).hexdigest()[:16]
     return root / "target" / "runtime-checks" / (identity + ".json")
 
 
-def current(root: Path, output: Path, kind: str) -> bool:
+def current(
+    root: Path,
+    output: Path,
+    kind: str,
+    *,
+    forms_model: str | None = None,
+    config: Path | None = None,
+) -> bool:
     if (root / "target" / "pil-build-in-progress").exists() or not output.is_file():
         return False
+    model = forms_model if forms_model is not None else read_forms_model(root, config)
     try:
         stamp = json.loads(stamp_path(root, output).read_text(encoding="utf-8"))
         return (isinstance(stamp, dict) and stamp.get("kind") == kind
+                and stamp.get("forms_model", "full") == model
                 and stamp.get("inputs") == fingerprint(root)
                 and stamp.get("output") == hashlib.sha256(output.read_bytes()).hexdigest())
     except (OSError, ValueError):
         # Adopt a pre-existing CLI build using the Retro launcher's original
-        # timestamp check. A library needs one Cargo check to verify its feature.
-        if kind == "cli":
+        # timestamp check. A library or non-default forms model needs one Cargo check.
+        if kind == "cli" and model == "full":
             inputs = [root / n for n in ("Cargo.toml", "Cargo.lock", "build.rs")]
             inputs += [p for folder in ("src", "crates", "isa", ".cargo") for p in (root / folder).rglob("*") if p.is_file()]
             return not any(p.is_file() and p.stat().st_mtime_ns > output.stat().st_mtime_ns for p in inputs)
@@ -116,16 +173,26 @@ def show_build_progress() -> None:
           file=sys.stderr, flush=True)
 
 
-def ensure(root: Path, output: Path, kind: str, *, check_only: bool = False, gui: bool = False) -> Path:
+def ensure(
+    root: Path,
+    output: Path,
+    kind: str,
+    *,
+    check_only: bool = False,
+    gui: bool = False,
+    forms_model: str | None = None,
+    config: Path | None = None,
+) -> Path:
     root, output = root.resolve(), output.resolve()
     if not output.is_relative_to(root) and output.is_file():
         print(f"Using explicitly selected external runtime: {output}", file=sys.stderr)
         return output
-    if current(root, output, kind):
+    model = forms_model if forms_model is not None else read_forms_model(root, config)
+    if current(root, output, kind, forms_model=model, config=config):
         stamp = stamp_path(root, output)
         if kind == "cli" and not stamp.exists() and not check_only and (root / "Cargo.toml").is_file():
             stamp.parent.mkdir(parents=True, exist_ok=True)
-            stamp.write_text(json.dumps({"kind": kind, "inputs": fingerprint(root),
+            stamp.write_text(json.dumps({"kind": kind, "forms_model": model, "inputs": fingerprint(root),
                                         "output": hashlib.sha256(output.read_bytes()).hexdigest()}) + "\n", encoding="utf-8")
         print(f"Runtime up to date: {output}", file=sys.stderr)
         return output
@@ -147,14 +214,15 @@ def ensure(root: Path, output: Path, kind: str, *, check_only: bool = False, gui
     if profile == "release":
         command.append("--release")
     if kind == "library":
-        command += ["--lib", "--features", "dine-library"]
+        command.append("--lib")
+    command += cargo_features(kind, model)
     env = os.environ.copy()
     env.pop("CARGO_BUILD_TARGET", None)
     env.pop("CARGO_TARGET_DIR", None)
     try:
         if gui:
             show_build_progress()
-        print(f"Checking/building shared {kind} runtime: {output}", file=sys.stderr)
+        print(f"Checking/building shared {kind} runtime ({model}): {output}", file=sys.stderr)
         subprocess.run(command, cwd=root, env=env, check=True)
         name = output.name if kind == "library" else ("pil.exe" if os.name == "nt" else "pil")
         built = root / "target" / profile / name
@@ -164,7 +232,7 @@ def ensure(root: Path, output: Path, kind: str, *, check_only: bool = False, gui
             shutil.copy2(built, output)
         stamp = stamp_path(root, output)
         stamp.parent.mkdir(parents=True, exist_ok=True)
-        stamp.write_text(json.dumps({"kind": kind, "inputs": inputs,
+        stamp.write_text(json.dumps({"kind": kind, "forms_model": model, "inputs": inputs,
                                     "output": hashlib.sha256(output.read_bytes()).hexdigest()}) + "\n", encoding="utf-8")
         return output
     finally:
@@ -176,12 +244,15 @@ def main() -> int:
     parser.add_argument("--root", type=Path, default=Path(__file__).resolve().parents[1])
     parser.add_argument("--engine", type=Path, required=True)
     parser.add_argument("--kind", choices=("cli", "library"), default="cli")
+    parser.add_argument("--config", type=Path)
+    parser.add_argument("--forms-model", choices=FORMS_MODELS)
     parser.add_argument("--check-only", action="store_true")
     parser.add_argument("--gui", action="store_true")
     args = parser.parse_args()
     try:
         git_status(args.root, gui=args.gui)
-        ensure(args.root, args.engine, args.kind, check_only=args.check_only, gui=args.gui)
+        ensure(args.root, args.engine, args.kind, check_only=args.check_only, gui=args.gui,
+               forms_model=args.forms_model, config=args.config)
         return 0
     except (OSError, ValueError, subprocess.CalledProcessError) as error:
         print(f"PIL startup: {error}", file=sys.stderr)

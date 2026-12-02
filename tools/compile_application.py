@@ -8,6 +8,7 @@ reference path. Inspect measured coverage before claiming complete native code.
 """
 import argparse
 import hashlib
+import importlib.util
 import json
 import os
 from pathlib import Path
@@ -16,6 +17,9 @@ import subprocess
 import sys
 
 ROOT = Path(__file__).resolve().parents[1]
+_startup_spec = importlib.util.spec_from_file_location("pil_runtime_startup", Path(__file__).with_name("runtime_startup.py"))
+runtime_startup = importlib.util.module_from_spec(_startup_spec)
+_startup_spec.loader.exec_module(runtime_startup)
 
 
 def run(command):
@@ -49,10 +53,14 @@ def main(argv=None):
     destination = output / runtime.name
     if destination.exists() and destination.resolve() != runtime.resolve() and hashlib.sha256(destination.read_bytes()).digest() != hashlib.sha256(runtime.read_bytes()).digest():
         parser.error('output directory contains a different shared runtime; choose a new output directory')
+    if args.engine is None or args.runtime is None:
+        forms_model = runtime_startup.read_forms_model(ROOT)
     if args.engine is None:
-        run(['cargo', 'build', '--release', '--locked', '--bin', 'pil'])
+        run(['cargo', 'build', '--release', '--locked', '--bin', 'pil',
+             *runtime_startup.cargo_features('cli', forms_model)])
     if args.runtime is None:
-        run(['cargo', 'build', '--release', '--locked', '--lib', '--features', 'dine-library'])
+        run(['cargo', 'build', '--release', '--locked', '--lib',
+             *runtime_startup.cargo_features('library', forms_model)])
     identity = hashlib.sha256(source.read_bytes()).hexdigest()
     build = target / 'native-applications' / (source.stem + '-' + identity[:16])
     build.mkdir(parents=True, exist_ok=True)

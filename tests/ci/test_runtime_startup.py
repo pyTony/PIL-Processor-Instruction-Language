@@ -2,6 +2,7 @@
 import contextlib
 import importlib.util
 import io
+import os
 from pathlib import Path
 import subprocess
 import tempfile
@@ -82,6 +83,60 @@ class RuntimeStartupTests(unittest.TestCase):
             self.assertIn("+2 -1", text)
             self.assertEqual("not dev/main" in text, branch not in ("dev", "main"))
             self.assertEqual(run.call_args.args[0], ["git", "status", "--porcelain=v2", "--branch"])
+
+    def test_read_forms_model_from_config_and_env(self):
+        self.assertEqual(startup.read_forms_model(self.root), "full")
+        conf = self.root / "pildos.conf"
+        conf.write_text("forms-model=compact\n", encoding="utf-8")
+        self.assertEqual(startup.read_forms_model(self.root), "compact")
+
+        other = self.root / "other.conf"
+        other.write_text("#@forms_model = NONE\n", encoding="utf-8")
+        with mock.patch.dict(os.environ, {"PILDOS_CONFIG": str(other)}):
+            self.assertEqual(startup.read_forms_model(self.root), "none")
+        self.assertEqual(startup.read_forms_model(self.root, other), "none")
+
+        bad = self.root / "bad.conf"
+        bad.write_text("forms_model=tiny\n", encoding="utf-8")
+        with self.assertRaises(ValueError):
+            startup.read_forms_model(self.root, bad)
+        bad.write_text("forms_model=full\nforms-model=compact\n", encoding="utf-8")
+        with self.assertRaises(ValueError):
+            startup.read_forms_model(self.root, bad)
+
+    def test_forms_model_selects_cargo_features_and_invalidates_stamp(self):
+        cli_output = self.root / ("target/release/pil.exe" if os.name == "nt" else "target/release/pil")
+        built_commands = []
+
+        def build(command, **kwargs):
+            built_commands.append(command)
+            target = self.output if "--lib" in command else cli_output
+            target.write_bytes(self.source.read_bytes())
+            return subprocess.CompletedProcess(command, 0)
+
+        conf = self.root / "pildos.conf"
+        with mock.patch.object(startup.shutil, "which", return_value="cargo"), \
+             mock.patch.object(startup.subprocess, "run", side_effect=build):
+            conf.write_text("forms_model=full\n", encoding="utf-8")
+            startup.ensure(self.root, self.output, "library")
+            startup.ensure(self.root, cli_output, "cli")
+            conf.write_text("forms_model=compact\n", encoding="utf-8")
+            startup.ensure(self.root, self.output, "library")
+            startup.ensure(self.root, cli_output, "cli")
+            conf.write_text("forms_model=none\n", encoding="utf-8")
+            startup.ensure(self.root, self.output, "library")
+            startup.ensure(self.root, cli_output, "cli")
+            # Reusing same model skips cargo.
+            startup.ensure(self.root, self.output, "library")
+            startup.ensure(self.root, cli_output, "cli")
+
+        self.assertEqual(len(built_commands), 6)
+        self.assertEqual(built_commands[0], ["cargo", "build", "--locked", "--release", "--lib", "--features", "dine-library"])
+        self.assertEqual(built_commands[1], ["cargo", "build", "--locked", "--release"])
+        self.assertEqual(built_commands[2], ["cargo", "build", "--locked", "--release", "--lib", "--features", "dine-library,common-forms"])
+        self.assertEqual(built_commands[3], ["cargo", "build", "--locked", "--release", "--features", "common-forms"])
+        self.assertEqual(built_commands[4], ["cargo", "build", "--locked", "--release", "--lib", "--features", "dine-library,compact-interpreter"])
+        self.assertEqual(built_commands[5], ["cargo", "build", "--locked", "--release", "--features", "compact-interpreter"])
 
 
 if __name__ == "__main__":
