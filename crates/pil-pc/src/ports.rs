@@ -356,7 +356,7 @@ pub fn transfer<F:Firmware>(p:&mut Machine<F>,first:u8,port:u16,width:u8)->Resul
             // it, so isolation and register reads float high.
             port if Some(port)==s.pnp_read_port=>0xff,
             0x81..=0x8f=>0xff,
-            0x61=>{s.refresh=!s.refresh;s.control|if s.refresh{0x10}else{0}},
+            0x61=>{let now=s.pit_now(p.clock_offset);s.refresh=!s.refresh;s.control|(if s.refresh{0x10}else{0})|(if s.counter2.out(now){0x20}else{0})},
             0x3da|0x3ba if !p.vga.status_active(port)=>0xff,
             0x3da|0x3ba=>{
                 p.vga.reset_attribute_flip_flop();
