@@ -5,8 +5,8 @@
 /// its gate low. Binary modes 0, 2 and 3 are timed; other speaker modes can still be written
 /// for audio but cannot be read as though they were modelled.
 #[derive(Clone,Debug)]
-pub struct Counter2{mode:u8,access:u8,reload:u32,epoch:u64,frozen:u32,gate:bool,low:Option<u8>,read_high:bool,latch:Option<(u16,bool)>}
-impl Default for Counter2{fn default()->Self{Self{mode:3,access:3,reload:65536,epoch:0,frozen:0,gate:false,low:None,read_high:false,latch:None}}}
+pub struct Counter2{mode:u8,access:u8,reload:u32,epoch:u64,frozen:u32,gate:bool,armed:bool,mode0_done:bool,low:Option<u8>,read_high:bool,latch:Option<(u16,bool)>}
+impl Default for Counter2{fn default()->Self{Self{mode:3,access:3,reload:65536,epoch:0,frozen:0,gate:false,armed:false,mode0_done:false,low:None,read_high:false,latch:None}}}
 impl Counter2{
     fn count_full(&self,now:u64)->u32{
         if !self.gate{return self.frozen;}
@@ -19,9 +19,23 @@ impl Counter2{
     }
     fn count(&self,now:u64)->u16{self.count_full(now)as u16}
     pub fn gate(&mut self,gate:bool,now:u64){
-        if self.gate&&!gate{self.frozen=self.count_full(now);}
+        if self.gate&&!gate{
+            if self.mode==0&&!self.armed&&now.saturating_sub(self.epoch)>=u64::from(self.frozen){
+                self.mode0_done=true;
+            }
+            self.frozen=self.count_full(now);
+        }
         if !self.gate&&gate{self.epoch=if self.mode==0{now}else{now.saturating_add(1)};}
         self.gate=gate;
+    }
+    /// Channel 2 OUT pin signal (read via system control port B, 61h bit 5).
+    pub fn out(&self,now:u64)->bool{
+        match self.mode{
+            0=>!self.armed&&(self.mode0_done||(self.gate&&now.saturating_sub(self.epoch)>=u64::from(self.frozen))),
+            2=>!self.gate||now.saturating_sub(self.epoch)%u64::from(self.reload)+1<u64::from(self.reload),
+            3=>!self.gate||now.saturating_sub(self.epoch)%u64::from(self.reload)<u64::from(self.reload).div_ceil(2),
+            _=>true,
+        }
     }
     /// The channel's OUT signal from `now` on, for the speaker. With the
     /// gate low, modes 2 and 3 hold OUT high (and mode 0 is taken as high
@@ -46,13 +60,13 @@ impl Counter2{
             if self.latch.is_none(){self.latch=Some((self.count(now),self.read_high));}
         }else{
             self.frozen=self.count_full(now);self.mode=if value&1!=0{255}else{match value>>1&7{6=>2,7=>3,n=>n}};
-            self.access=value>>4&3;self.low=None;self.read_high=false;self.latch=None;
+            self.access=value>>4&3;self.armed=true;self.mode0_done=false;self.low=None;self.read_high=false;self.latch=None;
         }
         Ok(())
     }
     pub fn write(&mut self,value:u8,now:u64){
         let raw=match self.access{1=>u16::from(value),2=>u16::from(value)<<8,3=>match self.low.take(){None=>{self.low=Some(value);return},Some(lo)=>u16::from_le_bytes([lo,value])},_=>return};
-        self.reload=if raw==0{65536}else{u32::from(raw)};self.frozen=self.reload;self.epoch=now.saturating_add(1);
+        self.reload=if raw==0{65536}else{u32::from(raw)};self.frozen=self.reload;self.epoch=now.saturating_add(1);self.armed=false;self.mode0_done=false;
     }
     pub fn read(&mut self,now:u64)->Result<u8,String>{
         if !matches!(self.mode,0|2|3){return Err("PIT channel 2 read requires a modelled binary mode 0, 2 or 3".into());}
@@ -144,6 +158,26 @@ mod tests{
         p.command(0x80,15).unwrap();assert_eq!(p.read(19).unwrap(),0xfb);assert_eq!(p.read(100).unwrap(),0xff);
         p.gate(false,101);let frozen=p.count(101);assert_eq!(p.count(500),frozen);p.gate(true,500);
         assert_eq!(p.count(501),frozen.wrapping_sub(1));assert_eq!(p.count(100000),frozen.wrapping_sub(99500u32 as u16));
+    }
+    #[test]fn channel_two_out_follows_modes_zero_two_and_three(){
+        let mut p=Counter2::default();
+        assert!(p.out(0));
+        // Mode 0: OUT stays low on control word and countdown, goes high at terminal count, and latches high if gated low after completion.
+        p.command(0xb0,0).unwrap();assert!(!p.out(0));
+        p.write(4,0);assert!(!p.out(0));
+        p.write(0,0);assert!(!p.out(0));
+        p.gate(true,10);assert!(!p.out(13));assert!(p.out(14));
+        p.gate(false,15);assert!(p.out(15));
+        // Mode 2: high with gate low, and high except final clock of each period with gate high.
+        p.command(0xb4,20).unwrap();p.write(4,20);p.write(0,20);
+        assert!(p.out(20));
+        p.gate(true,20);
+        assert!(p.out(21));assert!(p.out(22));assert!(p.out(23));assert!(!p.out(24));assert!(p.out(25));
+        // Mode 3: square wave when gated high (divisor 5: high for 3, low for 2).
+        p.gate(false,30);p.command(0xb6,30).unwrap();p.write(5,30);p.write(0,30);
+        assert!(p.out(30));
+        p.gate(true,30);
+        assert_eq!((31..=36).map(|t|p.out(t)).collect::<Vec<_>>(),vec![true,true,true,false,false,true]);
     }
     fn start(word:u8,count:u16,now:u64)->Counter0{let mut p=Counter0::default();p.command(word,now).unwrap();p.write(count as u8,now).unwrap();p.write((count>>8)as u8,now).unwrap();p}
     #[test]fn mode_two_uses_programmed_divisor_next_clock_load_and_periodic_edges(){

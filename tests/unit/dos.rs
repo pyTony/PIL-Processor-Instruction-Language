@@ -1736,11 +1736,18 @@ fn speaker_ports_take_watcoms_sound_and_nosound(){
  let mut loaded=r.loaded;let(changes,bells)=loaded.speaker.take_sound();
  assert_eq!(changes.iter().map(|c|c.1).collect::<Vec<_>>(),vec![Wave::Periodic{period:65536,high:32768},Wave::Periodic{period:0x52d,high:0x297}]);
  assert!(bells.is_empty());assert_eq!(loaded.speaker.take_sound(),(vec![],vec![]),"taken once");
- // nosound(): IN AL,61h; AND AL,FCh; OUT 61h,AL. Bit 4 toggles on each read.
+ // nosound(): IN AL,61h; AND AL,FCh; OUT 61h,AL. Bit 4 toggles on each read; bit 5 is PIT OUT2.
  let code=[0xe4,0x61,0x88,0xc3,0xe4,0x61,0x24,0xfc,0xe6,0x61,0xe4,0x61,0xfa,0xf4];
  let r=run(load(&code,"nosound.com").unwrap(),20).unwrap();assert!(matches!(r.stop,Stop::Monitor(_)),"{:?}",r.stop);
- assert_eq!((r.loaded.cpu.regs[3]&255,r.loaded.cpu.regs[0]&255,r.loaded.speaker.tone()),(0x10,0x10,0));
+ assert_eq!((r.loaded.cpu.regs[3]&255,r.loaded.cpu.regs[0]&255,r.loaded.speaker.tone()),(0x30,0x30,0));
  let mut loaded=r.loaded;assert_eq!(loaded.speaker.take_sound().0.iter().map(|c|c.1).collect::<Vec<_>>(),vec![Wave::Level(false)]);
+ // Port 61h bit 5 reflects PIT channel 2 OUT2: high in Mode 2 after enabling gate, low in Mode 0 before terminal count.
+ let code=[
+  0xb0,0xb4,0xe6,0x43, 0x32,0xc0,0xe6,0x42,0xe6,0x42, 0xb0,0x01,0xe6,0x61, 0xe4,0x61,0x24,0x20,0x88,0xc3,
+  0xb0,0xb0,0xe6,0x43, 0xb0,0x40,0xe6,0x42,0x32,0xc0,0xe6,0x42, 0xe4,0x61,0x24,0x20, 0xfa,0xf4,
+ ];
+ let r=run(load(&code,"out2.com").unwrap(),30).unwrap();assert!(matches!(r.stop,Stop::Monitor(_)),"{:?}",r.stop);
+ assert_eq!((r.loaded.cpu.regs[3]&255,r.loaded.cpu.regs[0]&255),(0x20,0x00));
  // Bit 1 alone with the gate low: OUT is high, the cone is pushed out (a click).
  let code=[0xb0,0x02,0xe6,0x61,0xb0,0x00,0xe6,0x61,0xfa,0xf4];
  let mut r=run(load(&code,"click.com").unwrap(),20).unwrap();
