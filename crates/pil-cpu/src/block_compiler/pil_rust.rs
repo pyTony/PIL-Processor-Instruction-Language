@@ -476,15 +476,447 @@ fn emit_effective_offset(address: Option<AddressContext>) -> String {
     }
 }
 
+const TRACKED_FLAGS: u32 =
+    (1 << 0) | (1 << 2) | (1 << 4) | (1 << 6) | (1 << 7) | (1 << 10) | (1 << 11);
+const MAX_SCC_BLOCKS: usize = 16;
+const MAX_LEAF_INSTRUCTIONS: usize = 12;
+
+fn flag_bit_mask(f: Flag) -> u32 {
+    1u32 << f.bit()
+}
+
+fn target_fits_16(p: &Program, a: usize) -> bool {
+    p.widths.get(a).copied().is_some_and(|w| w <= 16)
+        || p.tokens.iter().any(|t| {
+            matches!(
+                *t,
+                Token::Extend(out, input, _)
+                    if out == a && p.widths.get(input).copied().is_some_and(|w| w <= 16)
+            )
+        })
+}
+
+fn site_uses_static_branch_target(site: &CompiledSite, a: usize) -> Option<u32> {
+    if !site.program.uses_displacement
+        || site.program.operand_width > 16
+        || !target_fits_16(&site.program, a)
+    {
+        return None;
+    }
+    match site.terminator {
+        Terminator::ConditionalBranch(t)
+        | Terminator::UnconditionalJump(t)
+        | Terminator::Call(Some(t)) => Some(t),
+        _ => None,
+    }
+}
+
+fn site_flag_reads(site: &CompiledSite) -> u32 {
+    let mut reads = 0u32;
+    for t in &site.program.tokens {
+        match *t {
+            Token::ReadFlag(_, f) => reads |= flag_bit_mask(f),
+            Token::ReadFlags(_) => reads |= TRACKED_FLAGS,
+            _ => {}
+        }
+    }
+    reads
+}
+
+fn site_flag_kills(site: &CompiledSite) -> u32 {
+    let mut kills = 0u32;
+    for t in &site.program.tokens {
+        match *t {
+            Token::Flag(f, _) | Token::UndefFlag(f) => kills |= flag_bit_mask(f),
+            _ => {}
+        }
+    }
+    kills
+}
+
+fn site_has_flag_if(site: &CompiledSite) -> bool {
+    site.program
+        .tokens
+        .iter()
+        .any(|t| matches!(t, Token::FlagIf(..)))
+}
+
+fn site_has_dst_src_overlap(site: &CompiledSite) -> bool {
+    let p = &site.program;
+    let has_dst = p
+        .tokens
+        .iter()
+        .any(|t| matches!(t, Token::Write(..) | Token::WriteIf(..)));
+    let has_src = p
+        .tokens
+        .iter()
+        .any(|t| matches!(t, Token::WriteSource(..) | Token::WriteSourceIf(..)));
+    has_dst
+        && has_src
+        && site.dst.register == site.src.register
+        && ((mask(p.operand_width) << site.dst.low)
+            & (mask(p.source_width) << site.src.low))
+            != 0
+}
+
+fn site_may_exit_before_retire(site: &CompiledSite) -> bool {
+    if site_has_dst_src_overlap(site) {
+        return true;
+    }
+    let p = &site.program;
+    p.tokens.iter().any(|t| match *t {
+        Token::Load(..)
+        | Token::LoadSegment(..)
+        | Token::CheckSegment(..)
+        | Token::CheckWriteSegment(..)
+        | Token::Store(..)
+        | Token::StoreIf(..)
+        | Token::StoreSegment(..)
+        | Token::Require(..)
+        | Token::RaiseUnless(..) => true,
+        Token::BranchIf(a, _) => !(p.operand_width <= 16 && target_fits_16(p, a)),
+        _ => false,
+    })
+}
+
+fn site_may_exit_after_retire(site: &CompiledSite) -> bool {
+    site.program.tokens.iter().any(|t| {
+        matches!(
+            t,
+            Token::Store(..) | Token::StoreIf(..) | Token::StoreSegment(..)
+        )
+    })
+}
+
+fn compute_needed_ssa(
+    site: &CompiledSite,
+    flag_mask: u32,
+    include_side_effects: bool,
+) -> Vec<bool> {
+    let p = &site.program;
+    let mut needed = vec![false; p.widths.len()];
+    for t in p.tokens.iter().rev() {
+        match *t {
+            Token::Write(a) | Token::WriteSource(a) | Token::WriteGpr(_, a, _) => {
+                if include_side_effects {
+                    needed[a] = true;
+                }
+            }
+            Token::WriteIf(a, c) | Token::WriteSourceIf(a, c) => {
+                if include_side_effects {
+                    needed[a] = true;
+                    needed[c] = true;
+                }
+            }
+            Token::Load(_, a, _)
+            | Token::LoadSegment(_, a, _, _)
+            | Token::CheckSegment(_, a, _)
+            | Token::CheckWriteSegment(_, a, _)
+            | Token::Require(a)
+            | Token::RaiseUnless(a, _) => {
+                if include_side_effects {
+                    needed[a] = true;
+                }
+            }
+            Token::Store(a, v, _) | Token::StoreSegment(a, v, _, _) => {
+                if include_side_effects {
+                    needed[a] = true;
+                    needed[v] = true;
+                }
+            }
+            Token::StoreIf(a, v, c, _) => {
+                if include_side_effects {
+                    needed[a] = true;
+                    needed[v] = true;
+                    needed[c] = true;
+                }
+            }
+            Token::BranchIf(a, c) => {
+                if include_side_effects {
+                    if site_uses_static_branch_target(site, a).is_none() {
+                        needed[a] = true;
+                    }
+                    needed[c] = true;
+                }
+            }
+            Token::Flag(f, a) => {
+                if (flag_mask & flag_bit_mask(f)) != 0 {
+                    needed[a] = true;
+                }
+            }
+            Token::FlagIf(f, a, d, c) => {
+                if (flag_mask & flag_bit_mask(f)) != 0 {
+                    needed[a] = true;
+                    needed[d] = true;
+                    needed[c] = true;
+                }
+            }
+            Token::Extend(o, a, _)
+            | Token::SignExtend(o, a, _)
+            | Token::Truncate(o, a, _)
+            | Token::Not(o, a)
+            | Token::Bit(o, a, _)
+            | Token::Zero(o, a)
+            | Token::Parity(o, a) => {
+                if needed[o] {
+                    needed[a] = true;
+                }
+            }
+            Token::Binary(o, _, a, b) | Token::Shift(o, _, a, b) | Token::Less(o, a, b) => {
+                if needed[o] {
+                    needed[a] = true;
+                    needed[b] = true;
+                }
+            }
+            Token::Select(o, c, a, b) => {
+                if needed[o] {
+                    needed[c] = true;
+                    needed[a] = true;
+                    needed[b] = true;
+                }
+            }
+            Token::Read(..)
+            | Token::ReadGpr(..)
+            | Token::ReadSegment(..)
+            | Token::ReadFlag(..)
+            | Token::ReadFlags(..)
+            | Token::ReadIp(..)
+            | Token::ReadDisp(..)
+            | Token::ReadAddress(..)
+            | Token::Const(..)
+            | Token::PreserveFlags(..)
+            | Token::RequireRealMode
+            | Token::UndefFlag(..)
+            | Token::Retire => {}
+            _ => unreachable!("is_compilable filtered all unsupported tokens"),
+        }
+    }
+    needed
+}
+
+fn emit_pure_token(out: &mut String, site: &CompiledSite, t: &Token) -> Option<usize> {
+    let p = &site.program;
+    let inst_ip = site.ip;
+    match *t {
+        Token::Read(o, b, w) => {
+            let view = match b {
+                Binding::Dst => site.dst,
+                Binding::Src => site.src,
+            };
+            let m = mask(w);
+            if view.low == 0 {
+                writeln!(out, "let v{o}: u64 = (r{} as u64) & {m}u64;", view.register).unwrap();
+            } else {
+                writeln!(
+                    out,
+                    "let v{o}: u64 = ((r{} as u64) >> {}) & {m}u64;",
+                    view.register, view.low
+                )
+                .unwrap();
+            }
+            Some(o)
+        }
+        Token::ReadGpr(o, reg, w) => {
+            writeln!(out, "let v{o}: u64 = (r{reg} as u64) & {}u64;", mask(w)).unwrap();
+            Some(o)
+        }
+        Token::ReadSegment(o, seg) => {
+            writeln!(out, "let v{o}: u64 = selectors[{seg}] as u64;").unwrap();
+            Some(o)
+        }
+        Token::ReadFlag(o, f) => {
+            writeln!(out, "let v{o}: u64 = ((flags >> {}) & 1) as u64;", f.bit()).unwrap();
+            Some(o)
+        }
+        Token::ReadFlags(o) => {
+            writeln!(out, "let v{o}: u64 = flags as u64;").unwrap();
+            Some(o)
+        }
+        Token::ReadIp(o, next, w) => {
+            let v = if next { site.flow.next_eip } else { inst_ip };
+            writeln!(out, "let v{o}: u64 = ({v}u64) & {}u64;", mask(w)).unwrap();
+            Some(o)
+        }
+        Token::ReadDisp(o, w) => {
+            let v = (site.flow.displacement as u32 as u64) & mask(w);
+            writeln!(out, "let v{o}: u64 = {v}u64;").unwrap();
+            Some(o)
+        }
+        Token::ReadAddress(o) => {
+            writeln!(
+                out,
+                "let v{o}: u64 = {};",
+                emit_effective_offset(site.address)
+            )
+            .unwrap();
+            Some(o)
+        }
+        Token::Const(o, val) => {
+            writeln!(out, "let v{o}: u64 = {}u64;", val.bits).unwrap();
+            Some(o)
+        }
+        Token::Extend(o, a, w) | Token::Truncate(o, a, w) => {
+            writeln!(out, "let v{o}: u64 = v{a} & {}u64;", mask(w)).unwrap();
+            Some(o)
+        }
+        Token::SignExtend(o, a, w) => {
+            let in_w = p.widths[a];
+            writeln!(
+                out,
+                "let v{o}: u64 = (if v{a} & {}u64 != 0 {{ v{a} | !{}u64 }} else {{ v{a} }}) & {}u64;",
+                1u64 << (in_w - 1),
+                mask(in_w),
+                mask(w)
+            )
+            .unwrap();
+            Some(o)
+        }
+        Token::Binary(o, op, a, b) => {
+            let expr = match op {
+                Binary::Add => format!("v{a}.wrapping_add(v{b})"),
+                Binary::Sub => format!("v{a}.wrapping_sub(v{b})"),
+                Binary::Div => format!("if v{b} == 0 {{ 0 }} else {{ v{a} / v{b} }}"),
+                Binary::Rem => format!("if v{b} == 0 {{ 0 }} else {{ v{a} % v{b} }}"),
+                Binary::Mul => format!("v{a}.wrapping_mul(v{b})"),
+                Binary::Xor => format!("v{a} ^ v{b}"),
+                Binary::And => format!("v{a} & v{b}"),
+                Binary::Or => format!("v{a} | v{b}"),
+            };
+            writeln!(out, "let v{o}: u64 = ({expr}) & {}u64;", mask(p.widths[o])).unwrap();
+            Some(o)
+        }
+        Token::Shift(o, kind, a, b) => {
+            let w = p.widths[a];
+            let expr = match kind {
+                Shift::Left => format!("if v{b} >= {w}u64 {{ 0 }} else {{ v{a} << v{b} }}"),
+                Shift::Right => format!("if v{b} >= {w}u64 {{ 0 }} else {{ v{a} >> v{b} }}"),
+                Shift::Arithmetic => format!(
+                    "((((v{a} << {}) as i64) >> {}) >> v{b}.min({}u64)) as u64",
+                    64 - w,
+                    64 - w,
+                    w - 1
+                ),
+            };
+            writeln!(out, "let v{o}: u64 = ({expr}) & {}u64;", mask(w)).unwrap();
+            Some(o)
+        }
+        Token::Less(o, a, b) => {
+            writeln!(out, "let v{o}: u64 = u64::from(v{a} < v{b});").unwrap();
+            Some(o)
+        }
+        Token::Not(o, a) => {
+            writeln!(out, "let v{o}: u64 = (!v{a}) & {}u64;", mask(p.widths[o])).unwrap();
+            Some(o)
+        }
+        Token::Bit(o, a, bit) => {
+            writeln!(out, "let v{o}: u64 = (v{a} >> {bit}) & 1;").unwrap();
+            Some(o)
+        }
+        Token::Zero(o, a) => {
+            writeln!(out, "let v{o}: u64 = u64::from(v{a} == 0);").unwrap();
+            Some(o)
+        }
+        Token::Parity(o, a) => {
+            writeln!(
+                out,
+                "let v{o}: u64 = u64::from((v{a} as u8).count_ones() & 1 == 0);"
+            )
+            .unwrap();
+            Some(o)
+        }
+        Token::Select(o, c, a, b) => {
+            writeln!(
+                out,
+                "let v{o}: u64 = if v{c} != 0 {{ v{a} }} else {{ v{b} }};"
+            )
+            .unwrap();
+            Some(o)
+        }
+        _ => None,
+    }
+}
+
+fn emit_deferred_flags(
+    out: &mut String,
+    site: &CompiledSite,
+    already_bound: &[bool],
+    deferred_bits: u32,
+) {
+    if deferred_bits == 0 {
+        return;
+    }
+    let needed_cold = compute_needed_ssa(site, deferred_bits, false);
+    for t in &site.program.tokens {
+        match *t {
+            Token::Flag(f, a) => {
+                let m = flag_bit_mask(f);
+                if (deferred_bits & m) != 0 {
+                    writeln!(
+                        out,
+                        "undef &= !{m}u32; flags = (flags & !{m}u32) | ((v{a} as u32) << {});",
+                        f.bit()
+                    )
+                    .unwrap();
+                }
+            }
+            Token::UndefFlag(f) => {
+                let m = flag_bit_mask(f);
+                if (deferred_bits & m) != 0 {
+                    writeln!(out, "flags &= !{m}u32; undef |= {m}u32;").unwrap();
+                }
+            }
+            _ => {
+                if let Some(o) = pure_token_output(t) {
+                    if needed_cold[o] && !already_bound[o] {
+                        emit_pure_token(out, site, t);
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn pure_token_output(t: &Token) -> Option<usize> {
+    match *t {
+        Token::Read(o, ..)
+        | Token::ReadGpr(o, ..)
+        | Token::ReadSegment(o, _)
+        | Token::ReadFlag(o, _)
+        | Token::ReadFlags(o)
+        | Token::ReadIp(o, ..)
+        | Token::ReadDisp(o, _)
+        | Token::ReadAddress(o)
+        | Token::Const(o, _)
+        | Token::Extend(o, ..)
+        | Token::SignExtend(o, ..)
+        | Token::Truncate(o, ..)
+        | Token::Binary(o, ..)
+        | Token::Shift(o, ..)
+        | Token::Less(o, ..)
+        | Token::Not(o, _)
+        | Token::Bit(o, ..)
+        | Token::Zero(o, _)
+        | Token::Parity(o, _)
+        | Token::Select(o, ..) => Some(o),
+        _ => None,
+    }
+}
+
 fn emit_site_body(
     out: &mut String,
     site: &CompiledSite,
     idx_in_block: usize,
     is_last: bool,
-) {
+    live_flags_after: u32,
+    wrap_scope: bool,
+    mid_branch_taken_only: bool,
+) -> Vec<bool> {
     let p = &site.program;
     let inst_ip = site.ip;
     let mem_seg = static_segment(site.address);
+    let needed_hot = compute_needed_ssa(site, live_flags_after, true);
+    let mut already_bound = needed_hot.clone();
+
     let has_stores = p.tokens.iter().any(|t| {
         matches!(
             t,
@@ -495,27 +927,47 @@ fn emit_site_body(
         .tokens
         .iter()
         .any(|t| matches!(t, Token::Write(..) | Token::WriteIf(..)));
+    let has_dst_write_if = p.tokens.iter().any(|t| matches!(t, Token::WriteIf(..)));
     let has_src_write = p
         .tokens
         .iter()
         .any(|t| matches!(t, Token::WriteSource(..) | Token::WriteSourceIf(..)));
-    let has_flag_write = p
+    let has_src_write_if = p
         .tokens
         .iter()
-        .any(|t| matches!(t, Token::Flag(..) | Token::FlagIf(..) | Token::UndefFlag(..)));
+        .any(|t| matches!(t, Token::WriteSourceIf(..)));
+    let has_overlap = site_has_dst_src_overlap(site);
+    let dst_needs_option = has_dst_write_if || has_overlap;
+    let src_needs_option = has_src_write_if || has_overlap;
+    let emits_any_flag = p.tokens.iter().any(|t| match *t {
+        Token::Flag(f, _) | Token::FlagIf(f, ..) | Token::UndefFlag(f) => {
+            (live_flags_after & flag_bit_mask(f)) != 0
+        }
+        _ => false,
+    });
     let has_branch = p.tokens.iter().any(|t| matches!(t, Token::BranchIf(..)));
 
-    writeln!(out, "{{").unwrap();
+    if wrap_scope {
+        writeln!(out, "{{").unwrap();
+    }
     if has_stores {
         writeln!(out, "let mut modified: bool = false;").unwrap();
     }
     if has_dst_write {
-        writeln!(out, "let mut pending_dst: Option<u64> = None;").unwrap();
+        if dst_needs_option {
+            writeln!(out, "let mut pending_dst: Option<u64> = None;").unwrap();
+        } else {
+            writeln!(out, "let mut pending_dst: u64 = 0;").unwrap();
+        }
     }
     if has_src_write {
-        writeln!(out, "let mut pending_src: Option<u64> = None;").unwrap();
+        if src_needs_option {
+            writeln!(out, "let mut pending_src: Option<u64> = None;").unwrap();
+        } else {
+            writeln!(out, "let mut pending_src: u64 = 0;").unwrap();
+        }
     }
-    if has_flag_write {
+    if emits_any_flag {
         writeln!(
             out,
             "let mut pending_flags: u32 = flags;\nlet mut pending_undef: u32 = undef;"
@@ -523,7 +975,11 @@ fn emit_site_body(
         .unwrap();
     }
     if has_branch {
-        writeln!(out, "let mut next_ip: u32 = {}u32;", site.flow.next_eip).unwrap();
+        if mid_branch_taken_only {
+            writeln!(out, "let mut branch_taken: bool = false;").unwrap();
+        } else {
+            writeln!(out, "let mut next_ip: u32 = {}u32;", site.flow.next_eip).unwrap();
+        }
     }
 
     let mut staged_stores: Vec<(u8, String, String, u8, Option<String>)> = Vec::new();
@@ -535,10 +991,14 @@ fn emit_site_body(
             carry_skip -= 1;
             continue;
         }
-        if let Some(code) = crate::rust_codegen::carry_window(p, index) {
-            out.push_str(&code);
-            carry_skip = 3;
-            continue;
+        if let Some(cw) = crate::pil_opt::carry_window(p, index) {
+            if needed_hot[cw.result] && needed_hot[cw.cf] {
+                if let Some(code) = crate::rust_codegen::carry_window(p, index) {
+                    out.push_str(&code);
+                    carry_skip = 3;
+                    continue;
+                }
+            }
         }
         match *t {
             Token::PreserveFlags(_) => {}
@@ -568,26 +1028,6 @@ fn emit_site_body(
                     .unwrap();
                 }
             }
-            Token::Read(o, b, w) => {
-                let view = match b {
-                    Binding::Dst => site.dst,
-                    Binding::Src => site.src,
-                };
-                let m = mask(w);
-                if view.low == 0 {
-                    writeln!(out, "let v{o}: u64 = (r{} as u64) & {m}u64;", view.register).unwrap();
-                } else {
-                    writeln!(
-                        out,
-                        "let v{o}: u64 = ((r{} as u64) >> {}) & {m}u64;",
-                        view.register, view.low
-                    )
-                    .unwrap();
-                }
-            }
-            Token::ReadGpr(o, reg, w) => {
-                writeln!(out, "let v{o}: u64 = (r{reg} as u64) & {}u64;", mask(w)).unwrap();
-            }
             Token::WriteGpr(reg, a, w) => {
                 let m = mask(w);
                 writeln!(out, "let pending_gpr_{index}: u64 = v{a};").unwrap();
@@ -597,140 +1037,60 @@ fn emit_site_body(
                 )
                 .unwrap();
             }
-            Token::ReadSegment(o, seg) => {
-                writeln!(out, "let v{o}: u64 = selectors[{seg}] as u64;").unwrap();
-            }
-            Token::ReadFlag(o, f) => {
-                writeln!(out, "let v{o}: u64 = ((flags >> {}) & 1) as u64;", f.bit()).unwrap();
-            }
-            Token::ReadFlags(o) => {
-                writeln!(out, "let v{o}: u64 = flags as u64;").unwrap();
-            }
-            Token::ReadIp(o, next, w) => {
-                let v = if next { site.flow.next_eip } else { inst_ip };
-                writeln!(out, "let v{o}: u64 = ({v}u64) & {}u64;", mask(w)).unwrap();
-            }
-            Token::ReadDisp(o, w) => {
-                let v = (site.flow.displacement as u32 as u64) & mask(w);
-                writeln!(out, "let v{o}: u64 = {v}u64;").unwrap();
-            }
-            Token::ReadAddress(o) => {
-                writeln!(
-                    out,
-                    "let v{o}: u64 = {};",
-                    emit_effective_offset(site.address)
-                )
-                .unwrap();
-            }
-            Token::Const(o, val) => {
-                writeln!(out, "let v{o}: u64 = {}u64;", val.bits).unwrap();
-            }
-            Token::Extend(o, a, w) | Token::Truncate(o, a, w) => {
-                writeln!(out, "let v{o}: u64 = v{a} & {}u64;", mask(w)).unwrap();
-            }
-            Token::SignExtend(o, a, w) => {
-                let in_w = p.widths[a];
-                writeln!(
-                    out,
-                    "let v{o}: u64 = (if v{a} & {}u64 != 0 {{ v{a} | !{}u64 }} else {{ v{a} }}) & {}u64;",
-                    1u64 << (in_w - 1),
-                    mask(in_w),
-                    mask(w)
-                )
-                .unwrap();
-            }
-            Token::Binary(o, op, a, b) => {
-                let expr = match op {
-                    Binary::Add => format!("v{a}.wrapping_add(v{b})"),
-                    Binary::Sub => format!("v{a}.wrapping_sub(v{b})"),
-                    Binary::Div => format!("if v{b} == 0 {{ 0 }} else {{ v{a} / v{b} }}"),
-                    Binary::Rem => format!("if v{b} == 0 {{ 0 }} else {{ v{a} % v{b} }}"),
-                    Binary::Mul => format!("v{a}.wrapping_mul(v{b})"),
-                    Binary::Xor => format!("v{a} ^ v{b}"),
-                    Binary::And => format!("v{a} & v{b}"),
-                    Binary::Or => format!("v{a} | v{b}"),
-                };
-                writeln!(out, "let v{o}: u64 = ({expr}) & {}u64;", mask(p.widths[o])).unwrap();
-            }
-            Token::Shift(o, kind, a, b) => {
-                let w = p.widths[a];
-                let expr = match kind {
-                    Shift::Left => format!("if v{b} >= {w}u64 {{ 0 }} else {{ v{a} << v{b} }}"),
-                    Shift::Right => format!("if v{b} >= {w}u64 {{ 0 }} else {{ v{a} >> v{b} }}"),
-                    Shift::Arithmetic => format!(
-                        "((((v{a} << {}) as i64) >> {}) >> v{b}.min({}u64)) as u64",
-                        64 - w,
-                        64 - w,
-                        w - 1
-                    ),
-                };
-                writeln!(out, "let v{o}: u64 = ({expr}) & {}u64;", mask(w)).unwrap();
-            }
-            Token::Less(o, a, b) => {
-                writeln!(out, "let v{o}: u64 = u64::from(v{a} < v{b});").unwrap();
-            }
-            Token::Not(o, a) => {
-                writeln!(out, "let v{o}: u64 = (!v{a}) & {}u64;", mask(p.widths[o])).unwrap();
-            }
-            Token::Bit(o, a, bit) => {
-                writeln!(out, "let v{o}: u64 = (v{a} >> {bit}) & 1;").unwrap();
-            }
-            Token::Zero(o, a) => {
-                writeln!(out, "let v{o}: u64 = u64::from(v{a} == 0);").unwrap();
-            }
-            Token::Parity(o, a) => {
-                writeln!(
-                    out,
-                    "let v{o}: u64 = u64::from((v{a} as u8).count_ones() & 1 == 0);"
-                )
-                .unwrap();
-            }
-            Token::Select(o, c, a, b) => {
-                writeln!(
-                    out,
-                    "let v{o}: u64 = if v{c} != 0 {{ v{a} }} else {{ v{b} }};"
-                )
-                .unwrap();
-            }
             Token::Write(a) => {
-                writeln!(out, "pending_dst = Some(v{a});").unwrap();
+                if dst_needs_option {
+                    writeln!(out, "pending_dst = Some(v{a});").unwrap();
+                } else {
+                    writeln!(out, "pending_dst = v{a};").unwrap();
+                }
             }
             Token::WriteIf(a, c) => {
                 writeln!(out, "if v{c} != 0 {{ pending_dst = Some(v{a}); }}").unwrap();
             }
             Token::WriteSource(a) => {
-                writeln!(out, "pending_src = Some(v{a});").unwrap();
+                if src_needs_option {
+                    writeln!(out, "pending_src = Some(v{a});").unwrap();
+                } else {
+                    writeln!(out, "pending_src = v{a};").unwrap();
+                }
             }
             Token::WriteSourceIf(a, c) => {
                 writeln!(out, "if v{c} != 0 {{ pending_src = Some(v{a}); }}").unwrap();
             }
             Token::Flag(f, a) => {
-                let m = 1u32 << f.bit();
-                writeln!(
-                    out,
-                    "pending_undef &= !{m}u32; pending_flags = (pending_flags & !{m}u32) | ((v{a} as u32) << {});",
-                    f.bit()
-                )
-                .unwrap();
+                let m = flag_bit_mask(f);
+                if (live_flags_after & m) != 0 {
+                    writeln!(
+                        out,
+                        "pending_undef &= !{m}u32; pending_flags = (pending_flags & !{m}u32) | ((v{a} as u32) << {});",
+                        f.bit()
+                    )
+                    .unwrap();
+                }
             }
             Token::FlagIf(f, a, d, c) => {
-                let m = 1u32 << f.bit();
-                writeln!(
-                    out,
-                    "if v{c} != 0 {{ pending_flags &= !{m}u32; if v{d} != 0 {{ pending_flags |= (v{a} as u32) << {}; pending_undef &= !{m}u32; }} else {{ pending_undef |= {m}u32; }} }}",
-                    f.bit()
-                )
-                .unwrap();
+                let m = flag_bit_mask(f);
+                if (live_flags_after & m) != 0 {
+                    writeln!(
+                        out,
+                        "if v{c} != 0 {{ pending_flags &= !{m}u32; if v{d} != 0 {{ pending_flags |= (v{a} as u32) << {}; pending_undef &= !{m}u32; }} else {{ pending_undef |= {m}u32; }} }}",
+                        f.bit()
+                    )
+                    .unwrap();
+                }
             }
             Token::UndefFlag(f) => {
-                let m = 1u32 << f.bit();
-                writeln!(
-                    out,
-                    "pending_flags &= !{m}u32; pending_undef |= {m}u32;"
-                )
-                .unwrap();
+                let m = flag_bit_mask(f);
+                if (live_flags_after & m) != 0 {
+                    writeln!(
+                        out,
+                        "pending_flags &= !{m}u32; pending_undef |= {m}u32;"
+                    )
+                    .unwrap();
+                }
             }
             Token::Load(o, a, w) => {
+                already_bound[o] = true;
                 let bytes = w.bytes();
                 writeln!(
                     out,
@@ -739,6 +1099,7 @@ fn emit_site_body(
                 .unwrap();
             }
             Token::LoadSegment(o, a, w, seg) => {
+                already_bound[o] = true;
                 let bytes = w.bytes();
                 writeln!(
                     out,
@@ -807,20 +1168,22 @@ fn emit_site_body(
                 ));
             }
             Token::BranchIf(a, c) => {
-                writeln!(
-                    out,
-                    "if v{c} != 0 {{ if (v{a} as u32) > code_limit {{ ip = {inst_ip}u32; steps += {idx_in_block}u32; (*ctx).exit_kind = 1; break 'dispatch; }} next_ip = v{a} as u32; }}"
-                )
-                .unwrap();
+                if mid_branch_taken_only {
+                    writeln!(out, "if v{c} != 0 {{ branch_taken = true; }}").unwrap();
+                } else if let Some(static_t) = site_uses_static_branch_target(site, a) {
+                    writeln!(out, "if v{c} != 0 {{ next_ip = {static_t}u32; }}").unwrap();
+                } else if p.operand_width <= 16 && target_fits_16(p, a) {
+                    writeln!(out, "if v{c} != 0 {{ next_ip = v{a} as u32; }}").unwrap();
+                } else {
+                    writeln!(
+                        out,
+                        "if v{c} != 0 {{ if (v{a} as u32) > code_limit {{ ip = {inst_ip}u32; steps += {idx_in_block}u32; (*ctx).exit_kind = 1; break 'dispatch; }} next_ip = v{a} as u32; }}"
+                    )
+                    .unwrap();
+                }
             }
             Token::Retire => {
-                if has_dst_write
-                    && has_src_write
-                    && site.dst.register == site.src.register
-                    && ((mask(p.operand_width) << site.dst.low)
-                        & (mask(p.source_width) << site.src.low))
-                        != 0
-                {
+                if has_overlap {
                     let overlap = (mask(p.operand_width) << site.dst.low)
                         & (mask(p.source_width) << site.src.low);
                     writeln!(
@@ -842,49 +1205,460 @@ fn emit_site_body(
                 }
                 if has_dst_write {
                     let m = mask(p.operand_width) << site.dst.low;
-                    writeln!(
-                        out,
-                        "if let Some(value) = pending_dst {{ r{} = (((r{} as u64) & !{m}u64) | ((value << {}) & {m}u64)) as u32; }}",
-                        site.dst.register, site.dst.register, site.dst.low
-                    )
-                    .unwrap();
+                    if dst_needs_option {
+                        writeln!(
+                            out,
+                            "if let Some(value) = pending_dst {{ r{} = (((r{} as u64) & !{m}u64) | ((value << {}) & {m}u64)) as u32; }}",
+                            site.dst.register, site.dst.register, site.dst.low
+                        )
+                        .unwrap();
+                    } else {
+                        writeln!(
+                            out,
+                            "r{} = (((r{} as u64) & !{m}u64) | ((pending_dst << {}) & {m}u64)) as u32;",
+                            site.dst.register, site.dst.register, site.dst.low
+                        )
+                        .unwrap();
+                    }
                 }
                 if has_src_write {
                     let m = mask(p.source_width) << site.src.low;
-                    writeln!(
-                        out,
-                        "if let Some(value) = pending_src {{ r{} = (((r{} as u64) & !{m}u64) | ((value << {}) & {m}u64)) as u32; }}",
-                        site.src.register, site.src.register, site.src.low
-                    )
-                    .unwrap();
+                    if src_needs_option {
+                        writeln!(
+                            out,
+                            "if let Some(value) = pending_src {{ r{} = (((r{} as u64) & !{m}u64) | ((value << {}) & {m}u64)) as u32; }}",
+                            site.src.register, site.src.register, site.src.low
+                        )
+                        .unwrap();
+                    } else {
+                        writeln!(
+                            out,
+                            "r{} = (((r{} as u64) & !{m}u64) | ((pending_src << {}) & {m}u64)) as u32;",
+                            site.src.register, site.src.register, site.src.low
+                        )
+                        .unwrap();
+                    }
                 }
                 if !gpr_commits.is_empty() {
                     out.push_str(&gpr_commits);
                 }
-                if has_flag_write {
+                if emits_any_flag {
                     writeln!(out, "flags = pending_flags;\nundef = pending_undef;").unwrap();
                 }
-                let next_expr = if has_branch {
-                    "next_ip".to_string()
+                if mid_branch_taken_only {
+                    writeln!(out, "branch_taken").unwrap();
                 } else {
-                    format!("{}u32", site.flow.next_eip)
-                };
-                if has_stores {
-                    writeln!(
-                        out,
-                        "if modified {{ ip = {next_expr}; steps += {}u32; (*ctx).exit_kind = 2; break 'dispatch; }}",
-                        idx_in_block + 1
-                    )
-                    .unwrap();
-                }
-                if is_last {
-                    writeln!(out, "ip = {next_expr};").unwrap();
+                    let next_expr = if has_branch {
+                        "next_ip".to_string()
+                    } else {
+                        format!("{}u32", site.flow.next_eip)
+                    };
+                    if has_stores {
+                        writeln!(
+                            out,
+                            "if modified {{ ip = {next_expr}; steps += {}u32; (*ctx).exit_kind = 2; break 'dispatch; }}",
+                            idx_in_block + 1
+                        )
+                        .unwrap();
+                    }
+                    if is_last {
+                        writeln!(out, "ip = {next_expr};").unwrap();
+                    }
                 }
             }
-            _ => unreachable!("is_compilable filtered all unsupported tokens"),
+            _ => {
+                if let Some(o) = pure_token_output(t) {
+                    if needed_hot[o] {
+                        emit_pure_token(out, site, t);
+                    }
+                } else {
+                    unreachable!("is_compilable filtered all unsupported tokens");
+                }
+            }
         }
     }
-    writeln!(out, "}}").unwrap();
+    if wrap_scope {
+        writeln!(out, "}}").unwrap();
+    }
+    already_bound
+}
+
+fn build_chain<'a>(cfg: &'a DiscoveredCfg, start_ip: u32) -> Vec<&'a CompiledSite> {
+    let mut seen_blocks = BTreeSet::new();
+    let mut chain_sites = Vec::new();
+    let mut cur = start_ip;
+    loop {
+        if !seen_blocks.insert(cur) {
+            break;
+        }
+        let Some(seq) = cfg.blocks.get(&cur) else {
+            break;
+        };
+        if !chain_sites.is_empty() && chain_sites.len() + seq.len() > MAX_BLOCK_INSTRUCTIONS {
+            break;
+        }
+        for &site_ip in seq {
+            chain_sites.push(&cfg.sites[&site_ip]);
+        }
+        let last = chain_sites.last().unwrap();
+        let next = match last.terminator {
+            Terminator::Fallthrough => last.flow.next_eip,
+            Terminator::UnconditionalJump(t) => t,
+            Terminator::ConditionalBranch(_) if !site_may_exit_before_retire(last) => {
+                last.flow.next_eip
+            }
+            _ => break,
+        };
+        cur = next;
+    }
+    chain_sites
+}
+
+struct ChainLiveness {
+    live_after: Vec<u32>,
+    pair_deferred: Vec<u32>,
+    paired_prev: Vec<bool>,
+    paired_branch: Vec<bool>,
+}
+
+fn compute_chain_liveness(sites: &[&CompiledSite]) -> ChainLiveness {
+    let n = sites.len();
+    let mut live_after = vec![TRACKED_FLAGS; n];
+    let mut pair_deferred = vec![0u32; n];
+    let mut paired_prev = vec![false; n];
+    let mut paired_branch = vec![false; n];
+    if n == 0 {
+        return ChainLiveness {
+            live_after,
+            pair_deferred,
+            paired_prev,
+            paired_branch,
+        };
+    }
+    live_after[n - 1] = TRACKED_FLAGS;
+    let mut i = n - 1;
+    while i > 0 {
+        let cur = sites[i];
+        let is_mid_branch = matches!(cur.terminator, Terminator::ConditionalBranch(_))
+            && !site_may_exit_before_retire(cur);
+        if is_mid_branch {
+            let prev = sites[i - 1];
+            let can_defer = !site_may_exit_after_retire(prev)
+                && !site_may_exit_before_retire(cur)
+                && site_flag_kills(cur) == 0
+                && !site_has_flag_if(cur)
+                && !site_has_flag_if(prev);
+            let live_hot = live_after[i] | site_flag_reads(cur);
+            let deferred = if can_defer {
+                site_flag_kills(prev) & !live_hot
+            } else {
+                0
+            };
+            if deferred != 0 {
+                live_after[i - 1] = live_hot;
+                pair_deferred[i - 1] = deferred;
+                paired_prev[i - 1] = true;
+                paired_branch[i] = true;
+            } else {
+                // Any taken branch exits to an arbitrary block; require all flags before `cur`.
+                live_after[i - 1] = TRACKED_FLAGS;
+            }
+            i -= 1;
+            continue;
+        }
+        let live_in = if site_may_exit_before_retire(cur) {
+            TRACKED_FLAGS
+        } else {
+            let after_cur = if site_may_exit_after_retire(cur)
+                || paired_branch.get(i + 1).copied().unwrap_or(false)
+            {
+                TRACKED_FLAGS
+            } else {
+                live_after[i]
+            };
+            (after_cur & !site_flag_kills(cur)) | site_flag_reads(cur)
+        };
+        live_after[i - 1] = live_in;
+        i -= 1;
+    }
+    ChainLiveness {
+        live_after,
+        pair_deferred,
+        paired_prev,
+        paired_branch,
+    }
+}
+
+struct LoopScc {
+    members: Vec<u32>,
+    absorbed_leaves: Vec<u32>,
+    targets: BTreeSet<u32>,
+}
+
+fn compute_loop_sccs(cfg: &DiscoveredCfg) -> Vec<LoopScc> {
+    let nodes: Vec<u32> = cfg.blocks.keys().copied().collect();
+    let idx_map: BTreeMap<u32, usize> = nodes.iter().enumerate().map(|(i, &ip)| (ip, i)).collect();
+    let n = nodes.len();
+    let mut adj: Vec<Vec<usize>> = vec![Vec::new(); n];
+    for (u, &b_ip) in nodes.iter().enumerate() {
+        let seq = &cfg.blocks[&b_ip];
+        let last = &cfg.sites[seq.last().unwrap()];
+        let mut push_edge = |target_ip: u32| {
+            if let Some(&v) = idx_map.get(&target_ip) {
+                if !adj[u].contains(&v) {
+                    adj[u].push(v);
+                }
+            }
+        };
+        match last.terminator {
+            Terminator::Fallthrough => push_edge(last.flow.next_eip),
+            Terminator::UnconditionalJump(t) => push_edge(t),
+            Terminator::ConditionalBranch(t) => {
+                push_edge(t);
+                push_edge(last.flow.next_eip);
+            }
+            Terminator::Call(_) => push_edge(last.flow.next_eip),
+            Terminator::DynamicJump | Terminator::Return => {}
+        }
+    }
+
+    // Tarjan's strongly connected components.
+    struct State {
+        index: usize,
+        indices: Vec<usize>,
+        lowlink: Vec<usize>,
+        on_stack: Vec<bool>,
+        stack: Vec<usize>,
+        raw_sccs: Vec<Vec<usize>>,
+    }
+    fn strongconnect(v: usize, adj: &[Vec<usize>], st: &mut State) {
+        st.indices[v] = st.index;
+        st.lowlink[v] = st.index;
+        st.index += 1;
+        st.stack.push(v);
+        st.on_stack[v] = true;
+        for &w in &adj[v] {
+            if st.indices[w] == usize::MAX {
+                strongconnect(w, adj, st);
+                st.lowlink[v] = st.lowlink[v].min(st.lowlink[w]);
+            } else if st.on_stack[w] {
+                st.lowlink[v] = st.lowlink[v].min(st.indices[w]);
+            }
+        }
+        if st.lowlink[v] == st.indices[v] {
+            let mut comp = Vec::new();
+            loop {
+                let w = st.stack.pop().unwrap();
+                st.on_stack[w] = false;
+                comp.push(w);
+                if w == v {
+                    break;
+                }
+            }
+            st.raw_sccs.push(comp);
+        }
+    }
+
+    let mut st = State {
+        index: 0,
+        indices: vec![usize::MAX; n],
+        lowlink: vec![0; n],
+        on_stack: vec![false; n],
+        stack: Vec::new(),
+        raw_sccs: Vec::new(),
+    };
+    for v in 0..n {
+        if st.indices[v] == usize::MAX {
+            strongconnect(v, &adj, &mut st);
+        }
+    }
+
+    let mut result = Vec::new();
+    for mut comp in st.raw_sccs {
+        let is_loop = if comp.len() > 1 {
+            comp.len() <= MAX_SCC_BLOCKS
+        } else {
+            let u = comp[0];
+            adj[u].contains(&u)
+        };
+        if !is_loop {
+            continue;
+        }
+        comp.sort_by_key(|&u| nodes[u]);
+        let members: Vec<u32> = comp.iter().map(|&u| nodes[u]).collect();
+        let member_set: BTreeSet<u32> = members.iter().copied().collect();
+        let mut absorbed = BTreeSet::new();
+        for &m_ip in &members {
+            for &site_ip in &cfg.blocks[&m_ip] {
+                if let Terminator::Call(Some(callee_ip)) = cfg.sites[&site_ip].terminator {
+                    if !member_set.contains(&callee_ip) && cfg.blocks.contains_key(&callee_ip) {
+                        let leaf_chain = build_chain(cfg, callee_ip);
+                        let is_leaf = !leaf_chain.is_empty()
+                            && leaf_chain.len() <= MAX_LEAF_INSTRUCTIONS
+                            && matches!(leaf_chain.last().unwrap().terminator, Terminator::Return)
+                            && leaf_chain.iter().all(|s| {
+                                !matches!(
+                                    s.terminator,
+                                    Terminator::Call(_)
+                                        | Terminator::DynamicJump
+                                        | Terminator::ConditionalBranch(_)
+                                )
+                            });
+                        if is_leaf {
+                            absorbed.insert(callee_ip);
+                        }
+                    }
+                }
+            }
+        }
+        let absorbed_leaves: Vec<u32> = absorbed.into_iter().collect();
+        let mut targets: BTreeSet<u32> = member_set;
+        targets.extend(absorbed_leaves.iter().copied());
+        result.push(LoopScc {
+            members,
+            absorbed_leaves,
+            targets,
+        });
+    }
+    result.sort_by_key(|s| s.members[0]);
+    result
+}
+
+fn emit_chain(
+    out: &mut String,
+    cfg: &DiscoveredCfg,
+    start_ip: u32,
+    scc_ctx: Option<(&str, &BTreeSet<u32>, Option<u32>)>,
+) {
+    let sites = build_chain(cfg, start_ip);
+    let k = sites.len();
+    writeln!(
+        out,
+        "if steps + {k}u32 > budget {{ (*ctx).exit_kind = 0; break 'dispatch; }}"
+    )
+    .unwrap();
+    let liveness = compute_chain_liveness(&sites);
+    let mut i = 0usize;
+    while i < k {
+        let site = sites[i];
+        let is_last = i + 1 == k;
+        if liveness.paired_prev[i] {
+            let next_site = sites[i + 1];
+            let Terminator::ConditionalBranch(taken_ip) = next_site.terminator else {
+                unreachable!("paired_prev must be followed by ConditionalBranch");
+            };
+            let target_lbl = match scc_ctx {
+                Some((lbl, targets, _)) if targets.contains(&taken_ip) => lbl,
+                _ => "dispatch",
+            };
+            writeln!(out, "{{").unwrap();
+            let already_bound = emit_site_body(
+                out,
+                site,
+                i,
+                false,
+                liveness.live_after[i],
+                false,
+                false,
+            );
+            writeln!(out, "let branch_taken: bool = {{").unwrap();
+            let _ = emit_site_body(
+                out,
+                next_site,
+                i + 1,
+                false,
+                liveness.live_after[i + 1],
+                false,
+                true,
+            );
+            writeln!(out, "}};").unwrap();
+            writeln!(out, "if branch_taken {{").unwrap();
+            emit_deferred_flags(out, site, &already_bound, liveness.pair_deferred[i]);
+            writeln!(
+                out,
+                "ip = {taken_ip}u32; steps += {}u32; continue '{target_lbl};",
+                i + 2
+            )
+            .unwrap();
+            writeln!(out, "}}").unwrap();
+            writeln!(out, "}}").unwrap();
+            i += 2;
+            continue;
+        }
+        if !is_last {
+            if let Terminator::ConditionalBranch(taken_ip) = site.terminator {
+                let target_lbl = match scc_ctx {
+                    Some((lbl, targets, _)) if targets.contains(&taken_ip) => lbl,
+                    _ => "dispatch",
+                };
+                writeln!(out, "let branch_taken: bool = {{").unwrap();
+                let _ = emit_site_body(
+                    out,
+                    site,
+                    i,
+                    false,
+                    liveness.live_after[i],
+                    false,
+                    true,
+                );
+                writeln!(out, "}};").unwrap();
+                writeln!(
+                    out,
+                    "if branch_taken {{ ip = {taken_ip}u32; steps += {}u32; continue '{target_lbl}; }}",
+                    i + 1
+                )
+                .unwrap();
+                i += 1;
+                continue;
+            }
+        }
+        let _ = emit_site_body(
+            out,
+            site,
+            i,
+            is_last,
+            liveness.live_after[i],
+            true,
+            false,
+        );
+        i += 1;
+    }
+    writeln!(out, "steps += {k}u32;").unwrap();
+    if let Some((lbl, targets, single_ip)) = scc_ctx {
+        let last = sites.last().unwrap();
+        let exit_kind = match last.terminator {
+            Terminator::Fallthrough => Some(targets.contains(&last.flow.next_eip)),
+            Terminator::UnconditionalJump(t) => Some(targets.contains(&t)),
+            Terminator::ConditionalBranch(t) => {
+                let in_t = targets.contains(&t);
+                let in_f = targets.contains(&last.flow.next_eip);
+                if in_t && in_f {
+                    Some(true)
+                } else if !in_t && !in_f {
+                    Some(false)
+                } else {
+                    None
+                }
+            }
+            Terminator::Call(Some(t)) => Some(targets.contains(&t)),
+            Terminator::Call(None) | Terminator::DynamicJump | Terminator::Return => None,
+        };
+        match exit_kind {
+            Some(true) => writeln!(out, "continue '{lbl};").unwrap(),
+            Some(false) => writeln!(out, "continue 'dispatch;").unwrap(),
+            None => {
+                if let Some(ip_const) = single_ip {
+                    writeln!(
+                        out,
+                        "if ip == {ip_const}u32 {{ continue '{lbl}; }} continue 'dispatch;"
+                    )
+                    .unwrap();
+                } else {
+                    writeln!(out, "continue '{lbl};").unwrap();
+                }
+            }
+        }
+    }
 }
 
 /// Render a complete Rust source module implementing `run_compiled` and linking `dine`.
@@ -1046,19 +1820,52 @@ pub fn emit_application_rust(cfg: &DiscoveredCfg, img_include: &str, name: &str)
     )
     .unwrap();
 
-    for (&block_ip, seq) in &cfg.blocks {
-        let k = seq.len();
-        writeln!(
-            out,
-            "{block_ip}u32 => {{\n\
-             if steps + {k}u32 > budget {{ (*ctx).exit_kind = 0; break 'dispatch; }}"
-        )
-        .unwrap();
-        for (idx, &site_ip) in seq.iter().enumerate() {
-            let site = &cfg.sites[&site_ip];
-            emit_site_body(&mut out, site, idx, idx + 1 == k);
+    let sccs = compute_loop_sccs(cfg);
+    let mut scc_of: BTreeMap<u32, usize> = BTreeMap::new();
+    for (scc_idx, scc) in sccs.iter().enumerate() {
+        for &m in &scc.members {
+            scc_of.insert(m, scc_idx);
         }
-        writeln!(out, "steps += {k}u32;\n}}").unwrap();
+    }
+    let mut emitted_sccs = BTreeSet::new();
+
+    for &block_ip in cfg.blocks.keys() {
+        if let Some(&scc_idx) = scc_of.get(&block_ip) {
+            if !emitted_sccs.insert(scc_idx) {
+                continue;
+            }
+            let scc = &sccs[scc_idx];
+            let label = format!("scc_{scc_idx}");
+            if scc.members.len() == 1 && scc.absorbed_leaves.is_empty() {
+                let only_ip = scc.members[0];
+                writeln!(out, "{only_ip}u32 => {{\n'{label}: loop {{").unwrap();
+                emit_chain(&mut out, cfg, only_ip, Some((&label, &scc.targets, Some(only_ip))));
+                writeln!(out, "}}\n}}").unwrap();
+            } else {
+                let pat = scc
+                    .members
+                    .iter()
+                    .map(|ip| format!("{ip}u32"))
+                    .collect::<Vec<_>>()
+                    .join(" | ");
+                writeln!(out, "{pat} => {{\n'{label}: loop {{\nmatch ip {{").unwrap();
+                for &m in &scc.members {
+                    writeln!(out, "{m}u32 => {{").unwrap();
+                    emit_chain(&mut out, cfg, m, Some((&label, &scc.targets, None)));
+                    writeln!(out, "}}").unwrap();
+                }
+                for &leaf in &scc.absorbed_leaves {
+                    writeln!(out, "{leaf}u32 => {{").unwrap();
+                    emit_chain(&mut out, cfg, leaf, Some((&label, &scc.targets, None)));
+                    writeln!(out, "}}").unwrap();
+                }
+                writeln!(out, "_ => continue 'dispatch,\n}}\n}}\n}}").unwrap();
+            }
+        } else {
+            writeln!(out, "{block_ip}u32 => {{").unwrap();
+            emit_chain(&mut out, cfg, block_ip, None);
+            writeln!(out, "}}").unwrap();
+        }
     }
 
     writeln!(

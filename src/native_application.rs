@@ -1380,6 +1380,7 @@ impl CompiledPilBackend {
             )
             && image.selectors[1] == self.initial_cs
             && image.segments[1].base == self.cs_base
+            && machine.segments[1].limit >= 0xffff
             && cpu_eflags & 0x100 == 0
             && machine.ss_shadow == 0
             && machine.sti_shadow == 0
@@ -1396,6 +1397,7 @@ impl dos::InstructionBackend for CompiledPilBackend {
             || image.segments[1].default_32()
             || image.selectors[1] != self.initial_cs
             || image.segments[1].base != self.cs_base
+            || image.segments[1].limit < 0xffff
         {
             return false;
         }
@@ -1437,6 +1439,28 @@ impl dos::InstructionBackend for CompiledPilBackend {
     fn fallback_blocks(&self) -> bool {
         true
     }
+    fn covers_ip(&self, image: &Image, _ram: &Ram, ip: u32) -> bool {
+        if self.code_mask.is_empty()
+            || self.code_start >= self.code_end
+            || self.code_dirty
+            || !image.real_mode
+            || image.paging
+            || image.segments[1].default_32()
+            || image.selectors[1] != self.initial_cs
+            || image.segments[1].base != self.cs_base
+            || image.segments[1].limit < 0xffff
+        {
+            return false;
+        }
+        let Some(rel) = self
+            .cs_base
+            .checked_add(ip)
+            .and_then(|lin| lin.checked_sub(self.module_base))
+        else {
+            return false;
+        };
+        self.code_mask.get(rel as usize).copied().unwrap_or(0) != 0
+    }
     fn block_stats(&self) -> (u64, u64) {
         (self.blocks, self.instructions)
     }
@@ -1470,6 +1494,7 @@ impl dos::InstructionBackend for CompiledPilBackend {
                 return None;
             }
             self.code_dirty = false;
+            self.code_stamp = ram.watch_code(self.code_start, (self.code_end - self.code_start) as usize);
         }
         let effective_budget = if chain { budget } else { 1 };
         let seg_bases = machine.segments.map(|s| s.base);
@@ -2310,5 +2335,299 @@ mod tests {
         let parsed = PilImage::read(&img_bytes).unwrap();
         assert_eq!(parsed.resource.len(), bytes.len());
         assert!(!cfg.sites.is_empty());
+    }
+
+    #[test]
+    fn pil_rust_dce_and_scc_emission_eliminates_dead_flags_and_absorbs_leaf() {
+        // 0100: MOV CX, 3; MOV AX, 1; MOV BX, 2; MOV DX, 0
+        // 010C (loop): CALL 0124 (leaf: INC AX; RET)
+        // 010F: XOR SI, SI; XOR DI, DI; ADD DX, AX; CMP DX, 400h; JG 011F; SUB BX, AX; LOOP 010C
+        // 011F: MOV AX, 4C00h; INT 21h
+        // 0123: INT3 (unreachable pad); 0124: INC AX; RET
+        let com = [
+            0xb9, 0x03, 0x00, // 0100: MOV CX, 3
+            0xb8, 0x01, 0x00, // 0103: MOV AX, 1
+            0xbb, 0x02, 0x00, // 0106: MOV BX, 2
+            0xba, 0x00, 0x00, // 0109: MOV DX, 0
+            0xe8, 0x12, 0x00, // 010C: CALL 0121
+            0x31, 0xf6, // 010F: XOR SI, SI
+            0x31, 0xff, // 0111: XOR DI, DI
+            0x01, 0xc2, // 0113: ADD DX, AX
+            0x81, 0xfa, 0x00, 0x04, // 0115: CMP DX, 0400h
+            0x7f, 0x04, // 0119: JG 011F
+            0x29, 0xc3, // 011B: SUB BX, AX
+            0xe2, 0xed, // 011D: LOOP 010C
+            0xb8, 0x00, 0x4c, // 011F: MOV AX, 4C00h
+            0xcd, 0x21, // 0122: INT 21h
+        ];
+        let mut full = com.to_vec();
+        // Replace relative CALL offset at 010D..010F to target 0x0124 after INT 21h:
+        // next_eip = 0x010F, target = 0x0124 => disp = 0x0015.
+        full[13] = 0x15;
+        full[14] = 0x00;
+        full.extend_from_slice(&[0x40, 0xc3]); // 0124: INC AX; RET
+
+        let (_, cfg) = compile_pil(&full, "DCESCC.COM").unwrap();
+        let rust = crate::block_compiler::pil_rust::emit_application_rust(
+            &cfg,
+            "app.pilimg",
+            "DCESCC.COM",
+        );
+
+        let scc_pos = rust.find("'scc_0: loop").expect("expected loop SCC across CALL");
+        let scc_body = &rust[scc_pos..];
+        let scc_end = scc_body.find("_ => continue 'dispatch,").unwrap();
+        let scc_section = &scc_body[..scc_end];
+        // Leaf callee (0x124 = 292) must be absorbed inside 'scc_0.
+        assert!(scc_section.contains("292u32 =>"), "{scc_section}");
+
+        // Loop body block at 0x10F (= 271) chains XOR SI, XOR DI, ADD DX, CMP DX, JG, SUB BX, LOOP:
+        // XOR SI, XOR DI, ADD DX are all dead-flag eliminated (no count_ones),
+        // CMP DX defers its count_ones into `if branch_taken`, and only SUB BX has a hot count_ones.
+        let arm_271 = scc_section
+            .split("271u32 => {")
+            .nth(1)
+            .and_then(|s| s.split("283u32 => {").next())
+            .expect("missing arm for 271u32");
+        assert_eq!(arm_271.matches("count_ones").count(), 2, "{arm_271}");
+        let taken_branch = arm_271.split("if branch_taken {").nth(1).unwrap();
+        assert!(
+            taken_branch.contains("count_ones"),
+            "expected deferred parity in cold taken branch: {arm_271}"
+        );
+    }
+
+    #[test]
+    fn pil_rust_optimized_code_matches_interpreter_on_flags_faults_and_budgets() {
+        use std::{
+            fs,
+            process::Command,
+            time::{SystemTime, UNIX_EPOCH},
+        };
+
+        fn interp_run(com: &[u8], init_dx: u16, init_cx: u16, budget: usize) -> (u32, u32, u32, u32, u32, usize, Option<u16>) {
+            let mut p = dos::load(com, "EXACT.COM").unwrap();
+            p.blocks.mode = Some(crate::precompiled::Mode::Off);
+            p.cpu.regs[2] = u32::from(init_dx);
+            p.cpu.regs[1] = u32::from(init_cx);
+            if budget == 0 {
+                return (
+                    p.cpu.regs[0] & 0xffff,
+                    p.cpu.regs[1] & 0xffff,
+                    p.cpu.regs[2] & 0xffff,
+                    p.cpu.eflags & 0x8d5,
+                    p.cpu.undefined_flags & 0x8d5,
+                    0,
+                    Some(p.cpu.eip as u16),
+                );
+            }
+            let res = dos::run(p, budget).unwrap();
+            let fault_eip = match &res.stop {
+                dos::Stop::Exit(_) => res.loaded.cpu.eip.wrapping_sub(2),
+                _ => res.loaded.cpu.eip,
+            };
+            (
+                res.loaded.cpu.regs[0] & 0xffff,
+                res.loaded.cpu.regs[1] & 0xffff,
+                res.loaded.cpu.regs[2] & 0xffff,
+                res.loaded.cpu.eflags & 0x8d5,
+                res.loaded.cpu.undefined_flags & 0x8d5,
+                res.completed,
+                Some(fault_eip as u16),
+            )
+        }
+
+        // Fixture 1: ADD + CMP + JG with deferred CF/PF/AF, taken branch reads flags via PUSHF; POP AX.
+        // 0100: 01 CA       ADD DX, CX
+        // 0102: 83 FA 05    CMP DX, 5
+        // 0105: 7F 07       JG 010E
+        // 0107: 29 CB       SUB BX, CX
+        // 0109: B8 00 4C    MOV AX, 4C00h
+        // 010C: CD 21       INT 21h
+        // 010E: 9C          PUSHF
+        // 010F: 58          POP AX
+        // 0110: 89 C1       MOV CX, AX
+        // 0112: B8 00 4C    MOV AX, 4C00h
+        // 0115: CD 21       INT 21h
+        let f_cmp = [
+            0x01, 0xca, // 0100: ADD DX, CX
+            0x83, 0xfa, 0x05, // 0102: CMP DX, 5
+            0x7f, 0x07, // 0105: JG 010E
+            0x29, 0xcb, // 0107: SUB BX, CX
+            0xb8, 0x00, 0x4c, // 0109: MOV AX, 4C00h
+            0xcd, 0x21, // 010C: INT 21h
+            0x9c, // 010E: PUSHF
+            0x58, // 010F: POP AX
+            0x89, 0xc1, // 0110: MOV CX, AX
+            0xb8, 0x00, 0x4c, // 0112: MOV AX, 4C00h
+            0xcd, 0x21, // 0115: INT 21h
+        ];
+
+        // Fixture 2: ADD CX, DX followed by faulting MOV AX, [0FFFFh], followed by SUB CX, DX (kills ADD flags on fallthrough).
+        // 0100: 01 D1       ADD CX, DX
+        // 0102: A1 FF FF    MOV AX, [0FFFFh] (faults before retire: ADD's exact flags & undef must survive!)
+        // 0105: 29 D1       SUB CX, DX
+        // 0107: B8 00 4C    MOV AX, 4C00h
+        // 010A: CD 21       INT 21h
+        let f_fault = [
+            0x01, 0xd1, 0xa1, 0xff, 0xff, 0x29, 0xd1, 0xb8, 0x00, 0x4c, 0xcd, 0x21,
+        ];
+
+        // Fixture 3: Chained loop + CALL leaf for tight budget checks (budget = 1..=25).
+        // 0100: B9 04 00    MOV CX, 4
+        // 0103: B8 01 00    MOV AX, 1
+        // 0106: E8 06 00    CALL 010F
+        // 0109: E2 FB       LOOP 0106
+        // 010B: B8 00 4C    MOV AX, 4C00h
+        // 010E: CD 21       INT 21h
+        // 010F: 40          INC AX
+        // 0110: C3          RET
+        let f_loop = [
+            0xb9, 0x04, 0x00, 0xb8, 0x01, 0x00, 0xe8, 0x06, 0x00, 0xe2, 0xfb, 0xb8, 0x00, 0x4c,
+            0xcd, 0x21, 0x40, 0xc3,
+        ];
+
+        fn strip_for_harness(rust: &str) -> String {
+            let no_use = rust
+                .lines()
+                .filter(|l| {
+                    !l.starts_with("use std::ffi::")
+                        && !l.contains("link(name = \"dine\"")
+                        && !l.contains("fn dine_run_pil_v1")
+                        && !l.contains("fn dine_session_pil_v1")
+                })
+                .collect::<Vec<_>>()
+                .join("\n");
+            let end = no_use.find("fn main()").unwrap();
+            format!("use std::ffi::c_void;\n{}", &no_use[..end])
+        }
+
+        let (_, cfg1) = compile_pil(&f_cmp, "FCMP.COM").unwrap();
+        let (_, cfg2) = compile_pil(&f_fault, "FFAULT.COM").unwrap();
+        let (_, cfg3) = compile_pil(&f_loop, "FLOOP.COM").unwrap();
+        let m1 = strip_for_harness(&crate::block_compiler::pil_rust::emit_application_rust(&cfg1, "a", "A"));
+        let m2 = strip_for_harness(&crate::block_compiler::pil_rust::emit_application_rust(&cfg2, "b", "B"));
+        let m3 = strip_for_harness(&crate::block_compiler::pil_rust::emit_application_rust(&cfg3, "c", "C"));
+
+        let exp_cmp_fall = interp_run(&f_cmp, 2, 1, 1000);
+        let exp_cmp_taken = interp_run(&f_cmp, 4, 3, 1000);
+        let exp_cmp_eq = interp_run(&f_cmp, 5, 0, 1000);
+        let exp_fault = interp_run(&f_fault, 0x1234, 0xf001, 1000);
+        let mut loop_table = Vec::new();
+        for s in 0..=25 {
+            loop_table.push(interp_run(&f_loop, 0, 0, s));
+        }
+
+        let mut src = format!(
+            "mod m1 {{\n{m1}\n}}\nmod m2 {{\n{m2}\n}}\nmod m3 {{\n{m3}\n}}\n\
+             use std::ffi::c_void;\n\
+             #[no_mangle] pub unsafe extern \"C\" fn dine_pil_read(_h: *mut c_void, _s: u8, off: u32, bytes: u8, _eip: u32, out: *mut u32) -> i32 {{\n\
+                 let ram = &*(_h as *const Vec<u8>);\n\
+                 if off + bytes as u32 > 0x10000 {{ return -1; }}\n\
+                 let p = 0x10000usize + off as usize;\n\
+                 *out = match bytes {{ 1 => ram[p] as u32, 2 => u16::from_le_bytes([ram[p], ram[p+1]]) as u32, _ => 0 }};\n\
+                 0\n\
+             }}\n\
+             #[no_mangle] pub unsafe extern \"C\" fn dine_pil_write(_h: *mut c_void, _s: u8, off: u32, bytes: u8, val: u32, _eip: u32) -> i32 {{\n\
+                 let ram = &mut *(_h as *mut Vec<u8>);\n\
+                 if off + bytes as u32 > 0x10000 {{ return -1; }}\n\
+                 let p = 0x10000usize + off as usize;\n\
+                 match bytes {{ 1 => ram[p] = val as u8, 2 => ram[p..p+2].copy_from_slice(&(val as u16).to_le_bytes()), _ => return -1 }};\n\
+                 0\n\
+             }}\n\
+             #[no_mangle] pub unsafe extern \"C\" fn dine_pil_check_write(_h: *mut c_void, _s: u8, off: u32, bytes: u8, _eip: u32) -> i32 {{\n\
+                 if off + bytes as u32 > 0x10000 {{ -1 }} else {{ 0 }}\n\
+             }}\n\
+             #[no_mangle] pub unsafe extern \"C\" fn dine_pil_check_span(_h: *mut c_void, _s: u8, off: u64, bytes: u32, _eip: u32) -> i32 {{\n\
+                 if off + bytes as u64 > 0x10000 {{ -1 }} else {{ 0 }}\n\
+             }}\n\
+             macro_rules! run_case {{\n\
+                 ($m:ident, $code:expr, $dx:expr, $cx:expr, $budget:expr) => {{{{\n\
+                     let mut ram = vec![0u8; 0x30000];\n\
+                     ram[0x10100..0x10100+$code.len()].copy_from_slice($code);\n\
+                     let mut watch = vec![0u64; 4096];\n\
+                     let mut ctx = $m::DinePilCtx {{\n\
+                         regs: [0, $cx, $dx, 0, 0xfffe, 0, 0, 0],\n\
+                         eflags: 0x202, undefined: 0, eip: 0x100,\n\
+                         selectors: [0x1000; 6], seg_bases: [0x10000; 6],\n\
+                         seg_fast_mask: 0x3f, code_limit: 0xffff,\n\
+                         ram_ptr: ram.as_mut_ptr(), watch_ptr: watch.as_mut_ptr(),\n\
+                         ram_fast_limit: 0x20000, code_start: 0x10100, code_end: 0x10100 + $code.len() as u32,\n\
+                         steps_done: 0, exit_kind: 0, fault_eip: 0, fault_vector: 0,\n\
+                         host: (&mut ram as *mut Vec<u8>).cast(),\n\
+                     }};\n\
+                     unsafe {{ $m::run_compiled(&mut ctx, $budget); }}\n\
+                     (ctx.regs[0] & 0xffff, ctx.regs[1] & 0xffff, ctx.regs[2] & 0xffff, ctx.eflags & 0x8d5, ctx.undefined & 0x8d5, ctx.steps_done, ctx.eip, ctx.exit_kind)\n\
+                 }}}}\n\
+             }}\n\
+             fn main() {{\n\
+                 let f_cmp = {f_cmp:?};\n\
+                 let f_fault = {f_fault:?};\n\
+                 let f_loop = {f_loop:?};\n\
+                 let r = run_case!(m1, &f_cmp, 2, 1, 1000);\n\
+                 assert_eq!((r.0, r.1, r.2, r.3, r.4, r.6), ({}, {}, {}, {}, {}, {}));\n\
+                 let r = run_case!(m1, &f_cmp, 4, 3, 1000);\n\
+                 assert_eq!((r.0, r.1, r.2, r.3, r.4, r.6), ({}, {}, {}, {}, {}, {}));\n\
+                 let r = run_case!(m1, &f_cmp, 5, 0, 1000);\n\
+                 assert_eq!((r.0, r.1, r.2, r.3, r.4, r.6), ({}, {}, {}, {}, {}, {}));\n\
+                 let rf = run_case!(m2, &f_fault, 0x1234, 0xf001, 1000);\n\
+                 assert_eq!(rf.7, 3);\n\
+                 assert_eq!((rf.0, rf.1, rf.2, rf.3, rf.4, rf.6), ({}, {}, {}, {}, {}, {}));\n\
+                 let loop_table: [(u32, u32, u32, u32, u32, u16); 26] = [\n",
+            exp_cmp_fall.0, exp_cmp_fall.1, exp_cmp_fall.2, exp_cmp_fall.3, exp_cmp_fall.4, exp_cmp_fall.6.unwrap(),
+            exp_cmp_taken.0, exp_cmp_taken.1, exp_cmp_taken.2, exp_cmp_taken.3, exp_cmp_taken.4, exp_cmp_taken.6.unwrap(),
+            exp_cmp_eq.0, exp_cmp_eq.1, exp_cmp_eq.2, exp_cmp_eq.3, exp_cmp_eq.4, exp_cmp_eq.6.unwrap(),
+            exp_fault.0, exp_fault.1, exp_fault.2, exp_fault.3, exp_fault.4, exp_fault.6.unwrap(),
+        );
+        for exp in &loop_table {
+            use std::fmt::Write as _;
+            writeln!(
+                &mut src,
+                "    ({}, {}, {}, {}, {}, {}),",
+                exp.0, exp.1, exp.2, exp.3, exp.4, exp.6.unwrap()
+            )
+            .unwrap();
+        }
+        src.push_str(
+            "    ];\n\
+                 let rl = run_case!(m3, &f_loop, 0, 0, 1000);\n\
+                 assert_eq!(rl.7, 1);\n\
+                 assert_eq!((rl.0, rl.1, rl.2, rl.3, rl.4, rl.6 as u16), loop_table[rl.5 as usize]);\n\
+                 for b in 1..=25u32 {\n\
+                     let rb = run_case!(m3, &f_loop, 0, 0, b);\n\
+                     assert!(rb.5 <= b);\n\
+                     assert_eq!((rb.0, rb.1, rb.2, rb.3, rb.4, rb.6 as u16), loop_table[rb.5 as usize], \"budget={b}\");\n\
+                 }\n\
+             }\n",
+        );
+
+        let dir = std::env::temp_dir().join(format!(
+            "pil-rust-opt-test-{}-{}",
+            std::process::id(),
+            SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos()
+        ));
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("harness.rs");
+        fs::write(&path, src).unwrap();
+        let bin = dir.join(if cfg!(windows) { "harness.exe" } else { "harness" });
+        let compiled = Command::new(std::env::var_os("RUSTC").unwrap_or_else(|| "rustc".into()))
+            .args(["--edition=2021", "-Awarnings", "-O"])
+            .arg(&path)
+            .arg("-o")
+            .arg(&bin)
+            .output()
+            .unwrap();
+        assert!(
+            compiled.status.success(),
+            "rustc failed: {}",
+            String::from_utf8_lossy(&compiled.stderr)
+        );
+        let executed = Command::new(&bin).output().unwrap();
+        let _ = fs::remove_dir_all(&dir);
+        assert!(
+            executed.status.success(),
+            "harness failed: {}",
+            String::from_utf8_lossy(&executed.stderr)
+        );
     }
 }

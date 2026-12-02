@@ -1006,6 +1006,7 @@ pub(crate) trait InstructionBackend {
     fn reference_stats(&self)->Option<u64>{None}
     fn fallback_mode(&self)->Option<crate::precompiled::Mode>{None}
     fn fallback_blocks(&self)->bool{false}
+    fn covers_ip(&self,_image:&Image,_ram:&Ram,_ip:u32)->bool{false}
     fn diagnostics(&self)->String{String::new()}
     fn block(&mut self,_image:&Image,_cpu:&mut Cpu,_ram:&mut Ram,_machine:&mut super::address::SegmentState,_budget:usize,_chain:bool)->Option<(usize,Result<(),super::flow::ExecError>)>{None}
     fn execute(&mut self,image:&Image,decoded:&std::rc::Rc<super::guest::Decoded>,cpu:&mut Cpu,ram:&mut Ram,machine:&mut super::address::SegmentState)->Option<Result<(),super::flow::ExecError>>;
@@ -1377,7 +1378,7 @@ fn run_with_backend_inner(mut p:Loaded,budget:usize,output:&mut impl crate::host
                     }
                     if !handled&&blocks_enabled&&b.fallback_blocks(){
                         lazy.flush(&mut p.cpu.eflags,&mut p.cpu.undefined_flags);
-                        let fallback_chain=chain&&!may_compiled;
+                        let fallback_chain=chain&&!may_compiled&&!b.covers_ip(&p.image,&p.ram,p.cpu.eip);
                         if let Some(r)=p.blocks.run(&mut p.cache,&p.image,&mut p.cpu,&mut p.ram,&mut p.fpu,&mut machine,block_budget,fallback_chain){
                             p.image.set_segment_state(machine);p.selectors=machine.selectors;
                             execution_steps+=r.steps;completed+=r.steps;pil_steps+=r.pil_steps;
