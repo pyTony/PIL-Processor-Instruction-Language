@@ -15,7 +15,8 @@ use std::ffi::c_char;
 use std::{cell::OnceCell, path::Path, rc::Rc};
 
 const MAGIC: &[u8; 8] = b"PILAPP02";
-const MAX_RECORDS: usize = 2_097_152;
+const MAX_RECORDS: usize = dos::MAX_FILE + 1024 * 1024;
+const MAX_ARTIFACT_BYTES: usize = 256 * 1024 * 1024;
 const RESOURCE: u32 = 1 << 31;
 pub(crate) type Dispatch = unsafe extern "C" fn(u32) -> u32;
 
@@ -126,7 +127,7 @@ fn view(r: &mut Reader<'_>) -> Result<View, String> {
 
 impl Application {
     pub(crate) fn read(bytes: &[u8]) -> Result<Self, String> {
-        if bytes.len() > 128 * 1024 * 1024 {
+        if bytes.len() > MAX_ARTIFACT_BYTES {
             return Err("native application exceeds size bound".into());
         }
         let mut r = Reader { data: bytes, at: 0 };
@@ -919,7 +920,7 @@ pub(crate) fn compile(bytes: &[u8], name: &str) -> Result<(Vec<u8>, Vec<u32>), S
         put_varint(&mut out, form);
         previous = offset;
     }
-    if out.len() > 128 * 1024 * 1024 || offsets.len() > MAX_RECORDS {
+    if out.len() > MAX_ARTIFACT_BYTES || offsets.len() > MAX_RECORDS {
         return Err("compiled application exceeds artifact bounds".into());
     }
     Ok((out, offsets))
@@ -1042,7 +1043,7 @@ pub(crate) struct PilImage {
 
 impl PilImage {
     pub(crate) fn read(bytes: &[u8]) -> Result<Self, String> {
-        if bytes.len() > 128 * 1024 * 1024 {
+        if bytes.len() > MAX_ARTIFACT_BYTES {
             return Err("PIL native image exceeds size bound".into());
         }
         let mut r = Reader { data: bytes, at: 0 };
@@ -1157,6 +1158,9 @@ pub(crate) fn compile_pil(
     out.extend(&startup);
     out.extend(bytes);
     out.extend(&cfg.code_mask);
+    if out.len() > MAX_ARTIFACT_BYTES {
+        return Err("compiled PIL native image exceeds artifact bounds".into());
+    }
     Ok((out, cfg))
 }
 
@@ -1587,7 +1591,7 @@ unsafe fn pil_entry(
     protocol: bool,
 ) -> i32 {
     let run = || -> Result<i32, String> {
-        if data.is_null() || name.is_null() || tail.is_null() || len > 128 * 1024 * 1024 {
+        if data.is_null() || name.is_null() || tail.is_null() || len > MAX_ARTIFACT_BYTES {
             return Err("invalid PIL native application arguments".into());
         }
         let img = PilImage::read(unsafe { std::slice::from_raw_parts(data, len) })?;
@@ -1657,7 +1661,7 @@ unsafe fn application_entry(
     protocol: bool,
 ) -> i32 {
     let run = || -> Result<i32, String> {
-        if data.is_null() || name.is_null() || tail.is_null() || len > 128 * 1024 * 1024 {
+        if data.is_null() || name.is_null() || tail.is_null() || len > MAX_ARTIFACT_BYTES {
             return Err("invalid native application arguments".into());
         }
         let application = Application::read(unsafe { std::slice::from_raw_parts(data, len) })?;
@@ -2286,5 +2290,25 @@ mod tests {
         let (reply, _) = session.command(0, "snapshot").unwrap();
         assert!(reply.contains("\"pil_compiled_blocks\":1"), "{reply}");
         assert!(reply.contains("\"interpreter_instructions\":0"), "{reply}");
+    }
+
+    #[test]
+    fn pil_image_supports_mz_executables_larger_than_one_mib() {
+        let code = [0xb8, 0x00, 0x4c, 0xcd, 0x21];
+        let mut bytes = vec![0u8; 32];
+        bytes[..2].copy_from_slice(b"MZ");
+        let declared = bytes.len() + code.len();
+        bytes[2..4].copy_from_slice(&((declared % 512) as u16).to_le_bytes());
+        bytes[4..6].copy_from_slice(&(declared.div_ceil(512) as u16).to_le_bytes());
+        bytes[8..10].copy_from_slice(&2u16.to_le_bytes());
+        bytes[12..14].copy_from_slice(&0xffffu16.to_le_bytes());
+        bytes[16..18].copy_from_slice(&0xfffeu16.to_le_bytes());
+        bytes[24..26].copy_from_slice(&28u16.to_le_bytes());
+        bytes.extend_from_slice(&code);
+        bytes.resize(1_200_000, 0);
+        let (img_bytes, cfg) = compile_pil(&bytes, "BIGOVL.EXE").unwrap();
+        let parsed = PilImage::read(&img_bytes).unwrap();
+        assert_eq!(parsed.resource.len(), bytes.len());
+        assert!(!cfg.sites.is_empty());
     }
 }

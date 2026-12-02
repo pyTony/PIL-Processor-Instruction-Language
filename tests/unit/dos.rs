@@ -146,7 +146,9 @@ fn malformed_mz_headers_and_relocations_are_rejected(){
     }
     bad.push(b"MZ".to_vec());
     for b in bad{assert!(load(&b,"bad.exe").is_err(),"{b:02x?}");}
-    assert!(load(&[0x90],"bad.EXE").is_err());assert!(load(&[],"empty.com").is_err());assert!(load(&vec![0;MAX_FILE+1],"big.com").is_err());
+    assert!(load(&[0x90],"bad.EXE").is_err());assert!(load(&[],"empty.com").is_err());assert!(load(&vec![0;0xff01],"big64k.com").is_err());assert!(load(&vec![0;MAX_FILE+1],"big.com").is_err());
+    let mut large_mz=exe(&[0xb8,0,0x4c,0xcd,0x21],&[]);large_mz.resize(1024*1024+1024,0);
+    let loaded=load(&large_mz,"large.exe").unwrap();assert_eq!(loaded.dos.own_file.len(),large_mz.len());assert!(loaded.dos.trailing_bytes>1024*1024);
 }
 #[test]
 fn mz_allocation_and_stack_are_bounded_and_bytes_past_the_last_page_are_not_loaded(){

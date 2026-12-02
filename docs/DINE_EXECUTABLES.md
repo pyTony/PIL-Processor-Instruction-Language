@@ -45,7 +45,7 @@ sh tools/compile-dos.sh path/to/program.exe --run
 
 The cross-platform command is `python tools/build_dine.py PROGRAM`.
 Without a program argument, an interactive terminal prompts for the input
-path. Inputs may be DOS `.COM` or MZ `.EXE` files within Dine's 1 MiB limit.
+path. Inputs may be DOS `.COM` or MZ `.EXE` files within Dine's 16 MiB limit (.COM files remain bounded to 65,280 bytes).
 The builder checks file existence, extension and size; Dine validates the
 executable format when loading it. A successful build does not establish
 that every instruction or DOS service used by that input is supported.

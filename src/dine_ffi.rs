@@ -117,7 +117,7 @@ unsafe fn run_inner(guest:*const u8,guest_len:usize,name:*const c_char,tail:*con
             return Err("null argument to dine_run".into());
         }
         if guest_len == 0 || guest_len > crate::dos::MAX_FILE {
-            return Err("DOS program must contain 1..1048576 bytes".into());
+            return Err(format!("DOS program must contain 1..{} bytes", crate::dos::MAX_FILE));
         }
         let guest = unsafe { std::slice::from_raw_parts(guest, guest_len) };
         let name = unsafe { CStr::from_ptr(name) }
