@@ -22,7 +22,10 @@ fn text(scan:u8,ch:char,m:Mods)->Input{
     Input::Text{scan,extended:false,ch,shift:m.shift,ctrl:m.ctrl,alt:m.alt}
 }
 fn native(scan:u8,extended:bool,down:bool,key:Option<(Key,Mods)>)->Event{
-    Event::NativeKey{scan,extended,down,key}
+    Event::NativeKey{scan,extended,down,repeat:false,key}
+}
+fn native_repeat(scan:u8,extended:bool,key:Option<(Key,Mods)>)->Event{
+    Event::NativeKey{scan,extended,down:true,repeat:true,key}
 }
 #[test]
 fn native_printable_hold_repeat_release_and_layout_identity(){
@@ -31,7 +34,7 @@ fn native_printable_hold_repeat_release_and_layout_identity(){
     assert_eq!(keys.input(text(0x11,'w',NONE)),[native(0x11,false,true,Some((Key::Char('w'),NONE)))]);
     // Repeated WM_CHAR is a repeated make, never a break or a duplicate tap.
     assert!(keys.input(physical(0x57,0x11,false,true,SHIFT)).is_empty());
-    assert_eq!(keys.input(text(0x11,'W',SHIFT)),[native(0x11,false,true,Some((Key::Char('W'),SHIFT)))]);
+    assert_eq!(keys.input(text(0x11,'W',SHIFT)),[native_repeat(0x11,false,Some((Key::Char('W'),SHIFT)))]);
     assert_eq!(keys.input(physical(0x57,0x11,false,false,NONE)),[native(0x11,false,false,None)]);
     // A non-US layout can type a different letter from the same physical key.
     keys.input(physical(0x5a,0x15,false,true,NONE));
@@ -76,7 +79,10 @@ fn native_alt_f_key_repeats_focus_and_layout_scan_are_consistent(){
     let mut repeat=physical(0x46,0x21,false,true,alt);
     if let Input::Physical{ref mut repeat,..}=repeat{*repeat=3;}
     assert_eq!(keys.input(repeat),vec![
-        native(0x21,false,true,Some((Key::Char('F'),alt)));3]);
+        native(0x21,false,true,Some((Key::Char('F'),alt))),
+        native_repeat(0x21,false,Some((Key::Char('F'),alt))),
+        native_repeat(0x21,false,Some((Key::Char('F'),alt))),
+    ]);
     assert_eq!(keys.input(Input::FocusLost),
         [native(0x21,false,false,None)]);
     assert!(keys.input(text(0x21,'f',alt)).is_empty());
@@ -106,7 +112,7 @@ fn native_bios_modifier_state_is_visible_without_a_guest_irq_handler(){
     let mut keys=host_keys::WindowKeys::default();
     let mut deliver=|input:Input,expected:u8|{
         for event in keys.input(input){
-            if let Event::NativeKey{scan,extended,down,key}=event{
+            if let Event::NativeKey{scan,extended,down,key,..}=event{
                 assert!(PendingKey::Native{scan,extended,down,word:native_bios_word(scan,key)}.send(&mut session).unwrap());
             }else{panic!("unexpected event {event:?}");}
         }
@@ -154,7 +160,10 @@ fn native_modifiers_dead_keys_and_function_repeats_have_balanced_edges(){
     assert_eq!(keys.input(physical(0x11,0x1d,true,true,CTRL)),[native(0x1d,true,true,None)]);
     keys.input(physical(0xde,0x28,false,true,NONE));
     assert_eq!(keys.input(Input::DeadKey),[native(0x28,false,true,None)]);
-    for _ in 0..2{assert_eq!(keys.input(physical(0x70,0x3b,false,true,NONE)),[native(0x3b,false,true,Some((Key::F(1),NONE)))]);}
+    for i in 0..2{
+        let expected=if i==0{native(0x3b,false,true,Some((Key::F(1),NONE)))}else{native_repeat(0x3b,false,Some((Key::F(1),NONE)))};
+        assert_eq!(keys.input(physical(0x70,0x3b,false,true,NONE)),[expected]);
+    }
     assert_eq!(keys.input(Input::FocusLost),[native(0x1d,true,false,None),native(0x28,false,false,None),native(0x3b,false,false,None)]);
 }
 #[test]
@@ -162,7 +171,11 @@ fn native_batched_repeats_and_changed_shortcuts_release_previously_delivered_key
     let mut keys=host_keys::WindowKeys::default();
     let mut input=physical(0x26,0x48,true,true,NONE);
     if let Input::Physical{ref mut repeat,..}=input{*repeat=3;}
-    assert_eq!(keys.input(input),vec![native(0x48,true,true,Some((Key::Up,NONE)));3]);
+    assert_eq!(keys.input(input),vec![
+        native(0x48,true,true,Some((Key::Up,NONE))),
+        native_repeat(0x48,true,Some((Key::Up,NONE))),
+        native_repeat(0x48,true,Some((Key::Up,NONE))),
+    ]);
     keys.input(physical(0x43,0x2e,false,true,NONE));keys.input(text(0x2e,'c',NONE));
     let m=Mods{shift:true,ctrl:true,..NONE};
     keys.input(physical(0x43,0x2e,false,true,m));
@@ -202,7 +215,7 @@ fn native_window_events_keep_guest_sampled_state_until_focus_releases_it(){
     keys.input(physical(0x57,0x11,false,true,NONE));
     let deliver=|session:&mut Session,events:Vec<Event>|{
         for event in events{
-            if let Event::NativeKey{scan,extended,down,key}=event{
+            if let Event::NativeKey{scan,extended,down,key,..}=event{
                 assert!(PendingKey::Native{scan,extended,down,word:key.and_then(|(k,m)|bios_word(k,m))}.send(session).unwrap());
             }else{panic!("unexpected host event: {event:?}");}
         }
@@ -700,4 +713,99 @@ fn booted_serial_mouse_range_and_visibility_track_guest_port_state(){
         assert_eq!(serial_mouse_range(p),(320,200));
     }
     assert!(serial_mouse_active(&session));
+}
+
+#[test]
+fn native_backspace_repeats_are_tagged_and_dead_key_fallback_is_not(){
+    let mut keys=host_keys::WindowKeys::default();
+    assert!(keys.input(physical(0x08,0x0e,false,true,NONE)).is_empty());
+    assert_eq!(keys.input(text(0x0e,'\u{8}',NONE)),[native(0x0e,false,true,Some((Key::Backspace,NONE)))]);
+    // Held Backspace via repeated Physical + Text and coalesced WM_CHAR repeats.
+    assert!(keys.input(physical(0x08,0x0e,false,true,NONE)).is_empty());
+    assert_eq!(keys.input(text(0x0e,'\u{8}',NONE)),[native_repeat(0x0e,false,Some((Key::Backspace,NONE)))]);
+    assert_eq!(keys.input(text(0x0e,'\u{8}',NONE)),[native_repeat(0x0e,false,Some((Key::Backspace,NONE)))]);
+    assert_eq!(keys.input(physical(0x08,0x0e,false,false,NONE)),[native(0x0e,false,false,None)]);
+
+    // Dead-key fallback can emit two different characters on the same scan
+    // after one physical press; the second character must not be tagged repeat.
+    assert!(keys.input(physical(0x5a,0x15,false,true,NONE)).is_empty());
+    assert_eq!(keys.input(text(0x15,'^',NONE)),[native(0x15,false,true,Some((Key::Char('^'),NONE)))]);
+    assert_eq!(keys.input(text(0x15,'z',NONE)),[native(0x15,false,true,Some((Key::Char('z'),NONE)))]);
+    assert_eq!(keys.input(physical(0x5a,0x15,false,false,NONE)),[native(0x15,false,false,None)]);
+}
+
+#[test]
+fn repeat_pacer_drops_when_pending_busy_or_within_interval(){
+    let mut pacer=RepeatPacer::default();
+    let t0=Instant::now();
+    pacer.note_press(t0);
+    assert!(!pacer.accept(t0+Duration::from_millis(32),true,false));
+    assert!(!pacer.accept(t0+Duration::from_millis(64),true,false));
+    // Dropped when host queue or guest buffer is busy, without advancing timer.
+    assert!(!pacer.accept(t0+Duration::from_millis(80),false,false));
+    assert!(!pacer.accept(t0+Duration::from_millis(80),true,true));
+    // Once idle and >= REPEAT_INTERVAL, accept and advance timer.
+    assert!(pacer.accept(t0+Duration::from_millis(80),true,false));
+    assert!(!pacer.accept(t0+Duration::from_millis(120),true,false));
+    assert!(pacer.accept(t0+Duration::from_millis(160),true,false));
+    // Fresh press resets the repeat interval.
+    let t1=t0+Duration::from_millis(170);
+    pacer.note_press(t1);
+    assert!(!pacer.accept(t1+Duration::from_millis(50),true,false));
+    assert!(pacer.accept(t1+Duration::from_millis(80),true,false));
+}
+
+#[test]
+fn session_repeat_busy_tracks_bios_ring_and_irq_queue(){
+    // Unhooked COM program: BIOS ring tracks busy state.
+    let mut session=Session::new(crate::dos::load(&[0xfb,0xeb,0xfe],"ring-busy.com").unwrap());
+    assert!(!session.repeat_busy(true));
+    assert!(session.key(8,0x0e).unwrap());
+    assert!(session.repeat_busy(true));
+    assert!(!session.repeat_busy(false));
+    let p=session.machine_mut().unwrap();
+    let tail=p.ram.load(0x41c,MemWidth::Word).unwrap();
+    p.ram.store(0x41a,MemWidth::Word,tail).unwrap();
+    assert!(!session.repeat_busy(true));
+
+    // Hooked INT 09h handler: IRQ1 keyboard queue tracks busy state.
+    let mut code=vec![0x90;0x60];
+    let main=[0xba,0x40,0x01,0xb8,0x09,0x25,0xcd,0x21,0xfb,0xeb,0xfe];
+    let handler=[0x50,0xe4,0x60,0xb0,0x20,0xe6,0x20,0x58,0xcf];
+    code[..main.len()].copy_from_slice(&main);
+    code[0x40..0x40+handler.len()].copy_from_slice(&handler);
+    let mut hooked=Session::new(crate::dos::load(&code,"irq-busy.com").unwrap());
+    hooked.run(50).unwrap();
+    assert!(!hooked.repeat_busy(true));
+    assert!(hooked.native_key(0x0e,false,true,Some(0x0e08)).unwrap());
+    assert!(hooked.repeat_busy(true));
+    assert!(hooked.repeat_busy(false));
+    hooked.run(200).unwrap();
+    assert!(!hooked.repeat_busy(true));
+}
+
+#[test]
+fn window_raw_mouse_events_map_and_feed_session_deltas(){
+    assert_eq!(
+        window_event(crate::dine_window::Input::Mouse{x:10,y:20,width:800,height:600,buttons:1,shift:false,raw_deltas:true}),
+        Some(Event::Mouse{x:10,y:20,width:800,height:600,buttons:1,shift:false,raw_deltas:true})
+    );
+    assert_eq!(
+        window_event(crate::dine_window::Input::MouseDelta{dx:-15,dy:8,shift:false}),
+        Some(Event::MouseDelta{dx:-15,dy:8,shift:false})
+    );
+
+    let code=vec![
+        0xb8,0x00,0x00,0xcd,0x33, // reset mouse
+        0xeb,0xfe,                // spin
+    ];
+    let mut session=Session::new(crate::dos::load(&code,"raw-session.com").unwrap());
+    session.command(1,"mouse on").unwrap();
+    session.run(16).unwrap();
+    session.mouse_position(0,0,1).unwrap();
+    session.mouse_raw_delta(-20,12).unwrap();
+    let p=session.machine_mut().unwrap();
+    p.cpu.regs[0]=0x000b;
+    crate::dos::service(p,0x33,&mut Vec::new()).unwrap();
+    assert_eq!((p.cpu.regs[1] as i16,p.cpu.regs[2] as i16),(-20,12));
 }

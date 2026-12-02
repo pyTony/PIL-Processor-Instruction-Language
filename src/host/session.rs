@@ -186,10 +186,30 @@ impl Session{
     /// The host mouse at Microsoft virtual coordinates X, Y; BUTTONS bit 0/1/2
     /// is left/right/middle.
     pub(crate) fn mouse(&mut self,x:u16,y:u16,buttons:u16)->Result<(),String>{
+        self.mouse_signed(i32::from(x),i32::from(y),buttons)
+    }
+    /// Unclamped signed host mouse coordinates in virtual screen space; keeps
+    /// relative mickeys continuous across window/pillarbox borders.
+    pub(crate) fn mouse_signed(&mut self,x:i32,y:i32,buttons:u16)->Result<(),String>{
         let p=self.loaded.as_mut().ok_or("session state lost")?;
         let mode=p.ram.load(0x449,MemWidth::Byte).map_err(|e|format!("mouse mode: {e:?}"))?as u8;
         p.dos.mouse.set_vbe_bounds(p.vga.vbe.active.map(|v|(v.width.saturating_sub(1),v.height.saturating_sub(1))));
-        p.dos.mouse.host(x,y,buttons&7,mode);Ok(())
+        p.dos.mouse.host_signed(x,y,buttons&7,mode);Ok(())
+    }
+    /// Absolute virtual coordinates and button edges without computing mickeys
+    /// from coordinate diffs (used when `mouse_raw_delta` provides hardware motion).
+    pub(crate) fn mouse_position(&mut self,x:i32,y:i32,buttons:u16)->Result<(),String>{
+        let p=self.loaded.as_mut().ok_or("session state lost")?;
+        let mode=p.ram.load(0x449,MemWidth::Byte).map_err(|e|format!("mouse mode: {e:?}"))?as u8;
+        p.dos.mouse.set_vbe_bounds(p.vga.vbe.active.map(|v|(v.width.saturating_sub(1),v.height.saturating_sub(1))));
+        p.dos.mouse.host_position(x,y,buttons&7,mode);Ok(())
+    }
+    /// Relative hardware mouse deltas for INT 33h mickeys and motion callbacks.
+    pub(crate) fn mouse_raw_delta(&mut self,dx:i32,dy:i32)->Result<(),String>{
+        let p=self.loaded.as_mut().ok_or("session state lost")?;
+        let mode=p.ram.load(0x449,MemWidth::Byte).map_err(|e|format!("mouse mode: {e:?}"))?as u8;
+        p.dos.mouse.set_vbe_bounds(p.vga.vbe.active.map(|v|(v.width.saturating_sub(1),v.height.saturating_sub(1))));
+        p.dos.mouse.raw_motion(dx,dy,mode);Ok(())
     }
     /// Relative host pointer motion and buttons (`buttons`: bit 0 left, bit 1
     /// right) for a Microsoft serial mouse on COM1.
