@@ -32,6 +32,7 @@ const STATE_SIGNATURE:u16=0x4d44; // "DM": Dine mouse state
 pub(super) struct Mouse{
     enabled:bool,ready:bool,disabled:bool,mode:u8,x:u16,y:u16,buttons:u16,show:i16,
     xmin:u16,xmax:u16,ymin:u16,ymax:u16,screen_x:u16,screen_y:u16,
+    host_x:i32,host_y:i32,rem_x:i32,rem_y:i32,
     pressed:[Edge;3],released:[Edge;3],mx:i32,my:i32,ratio_x:u16,ratio_y:u16,
     sensitivity:(u16,u16),threshold:u16,
     /// AX=000Ah: 0 for the software cursor, then its screen and cursor masks.
@@ -48,11 +49,31 @@ pub(super) struct Mouse{
 }
 impl Default for Mouse{
     fn default()->Self{Self{enabled:false,ready:false,disabled:false,mode:3,x:320,y:96,buttons:0,show:-1,
-        xmin:0,xmax:639,ymin:0,ymax:199,screen_x:639,screen_y:199,
+        xmin:0,xmax:639,ymin:0,ymax:199,screen_x:639,screen_y:199,host_x:320,host_y:96,rem_x:0,rem_y:0,
         pressed:[Edge::default();3],released:[Edge::default();3],
         mx:0,my:0,ratio_x:8,ratio_y:16,sensitivity:(50,50),threshold:64,
         text_cursor:(0,0x77ff,0x7700),shape:None,region:None,
         handler:Handler::default(),events:VecDeque::new(),frame:None,previous_vector:0,vbe_bounds:None}}
+}
+fn accumulate_mickeys(delta:i32,ratio:u16,sensitivity:u16,rem:&mut i32,counter:&mut i32){
+    if delta==0{return;}
+    let sens=i64::from(sensitivity.clamp(1,100));
+    let num=i64::from(delta)*i64::from(ratio)*sens;
+    let den=8i64*50;
+    let total=i64::from(*rem)+num;
+    let steps=(total/den)as i32;
+    *rem=(total%den)as i32;
+    *counter=counter.saturating_add(steps);
+}
+fn accumulate_raw_mickeys(delta:i32,sensitivity:u16,rem:&mut i32,counter:&mut i32){
+    if delta==0{return;}
+    let sens=i64::from(sensitivity.clamp(1,100));
+    let num=i64::from(delta)*sens;
+    let den=50i64;
+    let total=i64::from(*rem)+num;
+    let steps=(total/den)as i32;
+    *rem=(total%den)as i32;
+    *counter=counter.saturating_add(steps);
 }
 fn low(r:&mut u32,v:u16){*r=(*r&0xffff0000)|u32::from(v);}
 fn bounds(mode:u8,vbe_bounds:Option<(u16,u16)>)->(u16,u16){
@@ -86,6 +107,7 @@ impl Mouse{
         self.ready=true;self.mode=mode;(self.screen_x,self.screen_y)=bounds(mode,self.vbe_bounds);
         self.xmax=self.screen_x;self.ymax=self.screen_y;
         self.x=(self.screen_x+1)/2;self.y=(self.screen_y+1)/2;self.clamp();
+        self.host_x=i32::from(self.x);self.host_y=i32::from(self.y);self.rem_x=0;self.rem_y=0;
     }
     fn sync(&mut self,mode:u8){
         let target=bounds(mode,self.vbe_bounds);
@@ -95,13 +117,45 @@ impl Mouse{
         self.x=self.x.clamp(self.xmin,self.xmax);self.y=self.y.clamp(self.ymin,self.ymax);
         if self.mode&0x7f<=3{self.x=self.x/8*8;self.y=self.y/8*8;}
     }
+    #[cfg_attr(not(test),allow(dead_code))]
     pub(super) fn host(&mut self,x:u16,y:u16,buttons:u16,mode:u8){
+        self.host_signed(i32::from(x),i32::from(y),buttons,mode);
+    }
+    #[cfg_attr(not(test),allow(dead_code))]
+    pub(super) fn host_signed(&mut self,x:i32,y:i32,buttons:u16,mode:u8){
+        self.update_host(x,y,buttons,mode,true);
+    }
+    /// Update absolute cursor position and button edges without generating
+    /// mickeys from host cursor coordinates (used when `raw_motion` feeds
+    /// hardware deltas directly).
+    pub(super) fn host_position(&mut self,x:i32,y:i32,buttons:u16,mode:u8){
+        self.update_host(x,y,buttons,mode,false);
+    }
+    /// Accumulate relative host hardware motion directly into INT 33h mickey
+    /// counters, keeping X and Y symmetric and continuous past window/screen edges.
+    pub(super) fn raw_motion(&mut self,dx:i32,dy:i32,mode:u8){
+        if !self.enabled||!self.ready||self.disabled||(dx==0&&dy==0){return;}
+        self.sync(mode);
+        accumulate_raw_mickeys(dx,self.sensitivity.0,&mut self.rem_x,&mut self.mx);
+        accumulate_raw_mickeys(dy,self.sensitivity.1,&mut self.rem_y,&mut self.my);
+        if self.handler.active()&&self.handler.mask&1!=0{
+            self.queue_event(1);
+        }
+    }
+    fn update_host(&mut self,x:i32,y:i32,buttons:u16,mode:u8,with_mickeys:bool){
         if !self.enabled||!self.ready||self.disabled{return;}
         self.sync(mode);
         let (ox,oy,ob)=(self.x,self.y,self.buttons);
-        self.x=x.min(self.screen_x);self.y=y.min(self.screen_y);self.clamp();
-        self.mx=self.mx.saturating_add((i32::from(self.x)-i32::from(ox))*i32::from(self.ratio_x)/8);
-        self.my=self.my.saturating_add((i32::from(self.y)-i32::from(oy))*i32::from(self.ratio_y)/8);
+        let dx=x-self.host_x;
+        let dy=y-self.host_y;
+        self.host_x=x;self.host_y=y;
+        self.x=x.clamp(0,i32::from(self.screen_x)) as u16;
+        self.y=y.clamp(0,i32::from(self.screen_y)) as u16;
+        self.clamp();
+        if with_mickeys{
+            accumulate_mickeys(dx,self.ratio_x,self.sensitivity.0,&mut self.rem_x,&mut self.mx);
+            accumulate_mickeys(dy,self.ratio_y,self.sensitivity.1,&mut self.rem_y,&mut self.my);
+        }
         self.buttons=buttons&7;
         let mut flags=if (ox,oy)!=(self.x,self.y){1u16}else{0};
         for i in 0..3{
@@ -113,19 +167,22 @@ impl Mouse{
             flags|=1<<(1+2*i+usize::from(!pressed));
         }
         if self.handler.active()&&flags&self.handler.mask!=0{
-            let event=Event{flags,buttons:self.buttons,x:self.x,y:self.y,mx:counter(self.mx),my:counter(self.my)};
-            // Replace pure motion with the latest position, but never merge
-            // a button edge into a neighboring update.
-            if flags==1&&self.events.back().is_some_and(|e|e.flags==1){
-                *self.events.back_mut().unwrap()=event;
-            }else{
-                if self.events.len()==EVENT_LIMIT{
-                    if let Some(i)=self.events.iter().position(|e|e.flags==1){
-                        self.events.remove(i);
-                    }else{self.events.pop_front();}
-                }
-                self.events.push_back(event);
+            self.queue_event(flags);
+        }
+    }
+    fn queue_event(&mut self,flags:u16){
+        let event=Event{flags,buttons:self.buttons,x:self.x,y:self.y,mx:counter(self.mx),my:counter(self.my)};
+        // Replace pure motion with the latest position, but never merge
+        // a button edge into a neighboring update.
+        if flags==1&&self.events.back().is_some_and(|e|e.flags==1){
+            *self.events.back_mut().unwrap()=event;
+        }else{
+            if self.events.len()==EVENT_LIMIT{
+                if let Some(i)=self.events.iter().position(|e|e.flags==1){
+                    self.events.remove(i);
+                }else{self.events.pop_front();}
             }
+            self.events.push_back(event);
         }
     }
     fn state(&self)->Vec<u16>{
@@ -151,6 +208,7 @@ impl Mouse{
         self.ymin=w[47].min(self.screen_y);self.ymax=w[48].clamp(self.ymin,self.screen_y);
         self.region=(w[49]!=0).then_some((w[50],w[51],w[52],w[53]));
         self.x=w[54];self.y=w[55];self.clamp();
+        self.host_x=i32::from(self.x);self.host_y=i32::from(self.y);self.rem_x=0;self.rem_y=0;
         self.handler=Handler{mask:w[56],offset:w[57],segment:w[58]};
         self.mx=i32::from(w[59]as i16);self.my=i32::from(w[60]as i16);
         for (i,e) in self.pressed.iter_mut().chain(self.released.iter_mut()).enumerate(){
@@ -198,13 +256,13 @@ impl Mouse{
             // the display page (1Dh) have no effect, as in CuteMouse; the
             // US driver ignores the message language (22h).
             0x0d|0x0e|0x12|0x1c|0x1d|0x22=>{},
-            0x0f=>{self.ratio_x=(r[1]as u16).max(1);self.ratio_y=(r[2]as u16).max(1);},
+            0x0f=>{self.ratio_x=(r[1]as u16).max(1);self.ratio_y=(r[2]as u16).max(1);self.rem_x=0;self.rem_y=0;},
             0x10=>{let(x0,y0,x1,y1)=(r[1]as u16,r[2]as u16,r[6]as u16,r[7]as u16);
                 self.region=Some((x0.min(x1),y0.min(y1),x0.max(x1),y0.max(y1)));},
             // No acceleration is modelled: the pointer follows the host's.
             0x13=>self.threshold=if r[2]as u16==0{64}else{r[2]as u16},
             0x15=>low(&mut r[3],STATE_BYTES),
-            0x1a=>{self.sensitivity=(r[3]as u16,r[1]as u16);self.threshold=r[2]as u16;},
+            0x1a=>{self.sensitivity=(r[3]as u16,r[1]as u16);self.threshold=r[2]as u16;self.rem_x=0;self.rem_y=0;},
             0x1b=>{low(&mut r[3],self.sensitivity.0);low(&mut r[1],self.sensitivity.1);low(&mut r[2],self.threshold);},
             0x1e=>low(&mut r[3],page),
             0x1f=>{
