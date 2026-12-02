@@ -1434,8 +1434,17 @@ impl dos::InstructionBackend for CompiledPilBackend {
     fn may_execute(&mut self, _image: &Image, _ram: &Ram, _ip: u32) -> bool {
         false
     }
+    fn fallback_blocks(&self) -> bool {
+        true
+    }
     fn block_stats(&self) -> (u64, u64) {
         (self.blocks, self.instructions)
+    }
+    fn diagnostics(&self) -> String {
+        format!(
+            ",\"pil_compiled_blocks\":{},\"pil_compiled_instructions\":{}",
+            self.blocks, self.instructions
+        )
     }
     fn block(
         &mut self,
@@ -2241,6 +2250,46 @@ mod tests {
                 Some(ExecError::StackSegment { eip: 0x102, .. })
             ));
         }
+    }
+
+    #[test]
+    fn pil_backend_uses_runtime_block_fallback_for_x87_and_uncompiled_code() {
+        unsafe extern "C" fn mock_entry(ctx: *mut DinePilCtx, _budget: u32) {
+            if (*ctx).eip == 0x100 {
+                (*ctx).regs[1] = 20;
+                (*ctx).eip = 0x103;
+                (*ctx).steps_done = 1;
+                (*ctx).exit_kind = 0;
+            } else {
+                (*ctx).exit_kind = 1;
+            }
+        }
+        // 0100: MOV CX, 20; 0103: FLDZ; 0105: FSTP ST(0); 0107: LOOP 0103; 0109: MOV AX, 4C00h; 010C: INT 21h
+        let com = [
+            0xb9, 0x14, 0x00, 0xd9, 0xee, 0xdd, 0xd8, 0xe2, 0xfa, 0xb8, 0x00, 0x4c, 0xcd, 0x21,
+        ];
+        let (img_bytes, _) = compile_pil(&com, "X87FALLBACK.COM").unwrap();
+        let img = PilImage::read(&img_bytes).unwrap();
+        let mut loaded = dos::load(&img.image, "X87FALLBACK.COM").unwrap();
+        loaded.select_fpu(true).unwrap();
+        let mut session = dos::session::Session::new(loaded);
+        img.attach(&mut session, mock_entry).unwrap();
+
+        session.run(1000).unwrap();
+        assert_eq!(session.exit_code(), Some(0));
+        let blocks = &session.machine().unwrap().blocks;
+        if precompiled::forms() > 0 {
+            assert!(blocks.blocks > 0, "expected runtime block fallback for x87 loop");
+            assert!(
+                blocks.runs < blocks.blocks,
+                "expected runtime fallback block chaining (runs={} < blocks={})",
+                blocks.runs,
+                blocks.blocks
+            );
+        }
+        let (reply, _) = session.command(0, "snapshot").unwrap();
+        assert!(reply.contains("\"pil_compiled_blocks\":1"), "{reply}");
+        assert!(reply.contains("\"interpreter_instructions\":0"), "{reply}");
     }
 
     #[test]
