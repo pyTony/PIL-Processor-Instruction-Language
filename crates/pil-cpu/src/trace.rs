@@ -10,6 +10,7 @@ pub fn fault(eip:u32,error:ExecError)->[u32;5] {
         ExecError::PageFault{eip,address,error_code}=>[13,eip,address,u32::from(error_code),0],
         ExecError::SegmentNotPresent{eip,error_code}=>[14,eip,u32::from(error_code),0,0],
         ExecError::InvalidTss{eip,error_code}=>[15,eip,u32::from(error_code),0,0],
+        ExecError::AlignmentCheck{eip}=>[16,eip,0,0,0],
         ExecError::InvalidBinding=>[8,eip,0,0,0],ExecError::InvalidContext=>[9,eip,0,0,0],
     }
 }
@@ -32,6 +33,7 @@ pub fn record_machine(out:&mut Vec<u8>,case:u32,status:[u32;5],regs:&[u32;8],fla
     state.push(u8::from(machine.paging));
     for value in machine.debug {state.extend_from_slice(&value.to_le_bytes());}
     state.push(machine.cpu_model as u8);
+    state.extend_from_slice(&machine.cr0_hi.to_le_bytes());
     record_state(out,case,status,regs,flags,undefined,eip,ram,rx,tx,&state);
 }
 fn record_state(out:&mut Vec<u8>,case:u32,status:[u32;5],regs:&[u32;8],flags:u32,undefined:u32,eip:u32,ram:&[u8],rx:&[u8],tx:&[u8],state:&[u8]){

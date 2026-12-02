@@ -27,13 +27,23 @@ pub struct PresentFpu {
     /// or the coprocessor reset (OUT F1h). While it is set the CPU waits on
     /// BUSY# before the next coprocessor instruction.
     pub busy: bool,
+    /// Latch for CR0.NE on 486+: true when native #MF reporting is active
+    /// for the executing instruction instead of the AT IRQ13/busy-latch path.
+    pub native_ne: bool,
 }
 impl PresentFpu {
+    fn reports_errors(&self) -> bool { self.error_irq || self.native_ne }
+
+    fn check_align(cpu: &Cpu, image: &Image, linear: u32, align_bytes: u8) -> bool {
+        image.segment_state().check_align(cpu.eflags, linear, align_bytes, cpu.eip).is_ok()
+    }
+
     pub fn execute(&mut self, instruction: &Instruction, cpu: &mut Cpu,
                    ram: &mut Ram, image: &Image) -> Outcome {
         // The CPU owns #NM delivery. EM or TS forces #NM on ESC even with a
         // physically installed 80387; WAIT traps only if MP and TS are set.
         let msw = image.msw;
+        self.native_ne = image.cpu_model.is_486() && (msw & 0x0020 != 0);
         let trap = if instruction.opcode == 0x9b {
             msw & 0x0a == 0x0a
         } else {
@@ -41,6 +51,13 @@ impl PresentFpu {
         };
         if trap { return Outcome::NotAvailable; }
         if instruction.opcode == 0x9b {
+            if self.native_ne {
+                return if self.state.status & 0x0080 != 0 {
+                    Outcome::MathFault
+                } else {
+                    Outcome::Completed
+                };
+            }
             return if self.busy { Outcome::Busy } else { Outcome::Completed };
         }
 
@@ -48,9 +65,9 @@ impl PresentFpu {
         let Ok(operation) = classify(instruction.opcode, modrm) else {
             return Outcome::Unsupported;
         };
-        // The 386 does not sample BUSY# on the no-wait control/store-status
-        // forms (FNINIT, FNCLEX, FNSTSW, FNSTCW, FNSTENV, FNSAVE), so an IRQ13
-        // handler can clear or save 387 status before writing port F0h.
+        // The 386/486 does not sample ERROR#/BUSY# on the no-wait
+        // control/store-status forms (FNINIT, FNCLEX, FNSTSW, FNSTCW, FNSTENV,
+        // FNSAVE), so a fault handler can save or clear x87 status first.
         let no_wait = matches!(
             operation,
             Operation::Finit
@@ -61,8 +78,13 @@ impl PresentFpu {
                 | Operation::Fnstenv
                 | Operation::Fnsave
         );
-        if self.busy && !no_wait {
-            return Outcome::Busy;
+        if !no_wait {
+            if self.native_ne && self.state.status & 0x0080 != 0 {
+                return Outcome::MathFault;
+            }
+            if self.busy {
+                return Outcome::Busy;
+            }
         }
         let one = Extended80::from_bits(0x8000_0000_0000_0000, 0x3fff);
         let result: Result<(), StackError> = match operation {
@@ -107,7 +129,7 @@ impl PresentFpu {
                     Err(_) => return Outcome::Unsupported,
                 };
                 let inexact_unmasked = computed.inexact && self.state.control & 0x0020 == 0;
-                if inexact_unmasked && !self.error_irq {
+                if inexact_unmasked && !self.reports_errors() {
                     return Outcome::Unsupported;
                 }
                 self.state.store(0, computed.value);
@@ -135,7 +157,7 @@ impl PresentFpu {
                 };
                 let inexact = sin_c.inexact || cos_c.inexact;
                 let inexact_unmasked = inexact && self.state.control & 0x0020 == 0;
-                if inexact_unmasked && !self.error_irq {
+                if inexact_unmasked && !self.reports_errors() {
                     return Outcome::Unsupported;
                 }
                 let mut next_state = self.state.clone();
@@ -163,7 +185,7 @@ impl PresentFpu {
                     Err(_) => return Outcome::Unsupported,
                 };
                 let inexact_unmasked = computed.inexact && self.state.control & 0x0020 == 0;
-                if inexact_unmasked && !self.error_irq { return Outcome::Unsupported; }
+                if inexact_unmasked && !self.reports_errors() { return Outcome::Unsupported; }
                 let mut next_state = self.state.clone();
                 next_state.store(0, computed.value);
                 if let Err(err) = next_state.push(one) { return self.stack_fault(err); }
@@ -185,7 +207,7 @@ impl PresentFpu {
                     Err(_) => return Outcome::Unsupported,
                 };
                 let inexact_unmasked = computed.inexact && self.state.control & 0x0020 == 0;
-                if inexact_unmasked && !self.error_irq { return Outcome::Unsupported; }
+                if inexact_unmasked && !self.reports_errors() { return Outcome::Unsupported; }
                 self.state.store(1, computed.value);
                 self.state.pop().expect("checked FPATAN ST(0)");
                 self.state.status &= !0x0600;
@@ -220,7 +242,7 @@ impl PresentFpu {
                     Err(_) => return Outcome::Unsupported,
                 };
                 let inexact_unmasked = computed.inexact && self.state.control & 0x0020 == 0;
-                if inexact_unmasked && !self.error_irq {
+                if inexact_unmasked && !self.reports_errors() {
                     return Outcome::Unsupported;
                 }
                 self.state.store(0, computed.value);
@@ -241,7 +263,7 @@ impl PresentFpu {
                     Err(_) => return Outcome::Unsupported,
                 };
                 let inexact_unmasked = computed.inexact && self.state.control & 0x0020 == 0;
-                if inexact_unmasked && !self.error_irq {
+                if inexact_unmasked && !self.reports_errors() {
                     return Outcome::Unsupported;
                 }
                 self.state.store(0, computed.value);
@@ -291,7 +313,7 @@ impl PresentFpu {
                     Err(_) => return Outcome::Unsupported,
                 };
                 let inexact_unmasked = computed.inexact && self.state.control & 0x0020 == 0;
-                if inexact_unmasked && !self.error_irq {
+                if inexact_unmasked && !self.reports_errors() {
                     return Outcome::Unsupported;
                 }
                 self.state.store(0, computed.value);
@@ -312,7 +334,7 @@ impl PresentFpu {
                     Err(_) => return Outcome::Unsupported,
                 };
                 let inexact_unmasked = computed.inexact && self.state.control & 0x0020 == 0;
-                if inexact_unmasked && !self.error_irq {
+                if inexact_unmasked && !self.reports_errors() {
                     return Outcome::Unsupported;
                 }
                 self.state.store(0, computed.value);
@@ -333,7 +355,7 @@ impl PresentFpu {
                     Err(_) => return Outcome::Unsupported,
                 };
                 let inexact_unmasked = computed.inexact && self.state.control & 0x0020 == 0;
-                if inexact_unmasked && !self.error_irq {
+                if inexact_unmasked && !self.reports_errors() {
                     return Outcome::Unsupported;
                 }
                 self.state.store(1, computed.value);
@@ -355,7 +377,7 @@ impl PresentFpu {
                     Err(_) => return Outcome::Unsupported,
                 };
                 let inexact_unmasked = computed.inexact && self.state.control & 0x0020 == 0;
-                if inexact_unmasked && !self.error_irq {
+                if inexact_unmasked && !self.reports_errors() {
                     return Outcome::Unsupported;
                 }
                 self.state.store(1, computed.value);
@@ -455,6 +477,9 @@ impl PresentFpu {
         let Ok(linear)=context.translate_span(u64::from(offset),2,write,cpu.eip) else {
             return Outcome::MemoryFault;
         };
+        if !Self::check_align(cpu,image,linear,2) {
+            return Outcome::AlignmentCheck;
+        }
         if write {
             if ram.check_write(linear,MemWidth::Word).is_err() {
                 return Outcome::MemoryFault;
@@ -490,6 +515,9 @@ impl PresentFpu {
         let Ok(linear) = context.translate_span(u64::from(offset), span, store, cpu.eip) else {
             return Outcome::MemoryFault;
         };
+        if !Self::check_align(cpu, image, linear, if wide { 4 } else { 2 }) {
+            return Outcome::AlignmentCheck;
+        }
         let step = if wide { 4u32 } else { 2u32 };
         if store {
             for i in 0..7u32 {
@@ -563,6 +591,9 @@ impl PresentFpu {
         let Ok(linear) = context.translate_span(u64::from(offset), env + 80, store, cpu.eip) else {
             return Outcome::MemoryFault;
         };
+        if !Self::check_align(cpu, image, linear, if instruction.operand_32 { 4 } else { 2 }) {
+            return Outcome::AlignmentCheck;
+        }
         if store {
             for i in 0..env + 80 {
                 if ram.check_write(linear + i, MemWidth::Byte).is_err() { return Outcome::MemoryFault; }
@@ -634,7 +665,7 @@ impl PresentFpu {
         if bytes == 4 {
             let exp = low & 0x7f80_0000;
             let frac = low & 0x007f_ffff;
-            if exp == 0 && frac != 0 && self.error_irq && self.state.control & 0x0002 == 0 {
+            if exp == 0 && frac != 0 && self.reports_errors() && self.state.control & 0x0002 == 0 {
                 return Err(self.denormal_operand());
             }
             if exp == 0x7f80_0000 && frac != 0 {
@@ -654,7 +685,7 @@ impl PresentFpu {
             let bits = u64::from(low) | (u64::from(upper) << 32);
             let exp = bits & 0x7ff0_0000_0000_0000;
             let frac = bits & 0x000f_ffff_ffff_ffff;
-            if exp == 0 && frac != 0 && self.error_irq && self.state.control & 0x0002 == 0 {
+            if exp == 0 && frac != 0 && self.reports_errors() && self.state.control & 0x0002 == 0 {
                 return Err(self.denormal_operand());
             }
             if exp == 0x7ff0_0000_0000_0000 && frac != 0 {
@@ -682,6 +713,9 @@ impl PresentFpu {
         let Ok(linear) = context.translate_span(u64::from(offset), bytes, false, cpu.eip) else {
             return Outcome::MemoryFault;
         };
+        if !Self::check_align(cpu, image, linear, bytes as u8) {
+            return Outcome::AlignmentCheck;
+        }
         let rhs = match self.read_ieee_memory(bytes, linear, false, ram) {
             Ok(v) => v,
             Err(stop) => return stop,
@@ -703,6 +737,9 @@ impl PresentFpu {
             .map_err(|_|Outcome::MemoryFault)?;
         let linear=context.translate_span(u64::from(offset),bytes,false,cpu.eip)
             .map_err(|_|Outcome::MemoryFault)?;
+        if !Self::check_align(cpu,image,linear,bytes as u8) {
+            return Err(Outcome::AlignmentCheck);
+        }
         let raw=ram.load(linear,width).map_err(|_|Outcome::MemoryFault)?;
         let value=if bytes==2 { i32::from(raw as u16 as i16) } else { raw as i32 };
         // Every m16int/m32int is representable exactly in x87 extended precision.
@@ -753,7 +790,7 @@ impl PresentFpu {
             Err(math::MathError::InvalidOperation) => return self.invalid_operation(),
             Err(math::MathError::Denormal) => return self.denormal_operand(),
             Err(math::MathError::Overflow { value, inexact, rounded_up }) => {
-                if !self.error_irq || self.state.control & 0x0008 != 0 {
+                if !self.reports_errors() || self.state.control & 0x0008 != 0 {
                     return Outcome::Unsupported;
                 }
                 self.state.store(dst, value);
@@ -764,7 +801,7 @@ impl PresentFpu {
                 return self.signal_error();
             }
             Err(math::MathError::Underflow { value, inexact, rounded_up }) => {
-                if !self.error_irq || self.state.control & 0x0010 != 0 {
+                if !self.reports_errors() || self.state.control & 0x0010 != 0 {
                     return Outcome::Unsupported;
                 }
                 self.state.store(dst, value);
@@ -778,7 +815,7 @@ impl PresentFpu {
         };
         let zero_unmasked = computed.zero_divide && self.state.control & 0x0004 == 0;
         let inexact_unmasked = computed.inexact && self.state.control & 0x0020 == 0;
-        if (zero_unmasked || inexact_unmasked) && !self.error_irq {
+        if (zero_unmasked || inexact_unmasked) && !self.reports_errors() {
             return Outcome::Unsupported;
         }
         if zero_unmasked {
@@ -797,7 +834,7 @@ impl PresentFpu {
     }
 
     fn stack_fault(&mut self, err: StackError) -> Outcome {
-        if self.error_irq && self.state.control & 0x0001 == 0 {
+        if self.reports_errors() && self.state.control & 0x0001 == 0 {
             self.state.status = (self.state.status & !0x0200) | 0x0041
                 | if err == StackError::Overflow { 0x0200 } else { 0 };
             return self.signal_error();
@@ -806,7 +843,7 @@ impl PresentFpu {
     }
 
     fn invalid_operation(&mut self) -> Outcome {
-        if self.error_irq && self.state.control & 0x0001 == 0 {
+        if self.reports_errors() && self.state.control & 0x0001 == 0 {
             self.state.status = (self.state.status & !0x0200) | 0x0001;
             return self.signal_error();
         }
@@ -814,7 +851,7 @@ impl PresentFpu {
     }
 
     fn denormal_operand(&mut self) -> Outcome {
-        if self.error_irq && self.state.control & 0x0002 == 0 {
+        if self.reports_errors() && self.state.control & 0x0002 == 0 {
             self.state.status = (self.state.status & !0x0200) | 0x0002;
             return self.signal_error();
         }
@@ -822,7 +859,7 @@ impl PresentFpu {
     }
 
     fn zero_divide(&mut self) -> Outcome {
-        if self.error_irq && self.state.control & 0x0004 == 0 {
+        if self.reports_errors() && self.state.control & 0x0004 == 0 {
             self.state.status = (self.state.status & !0x0200) | 0x0004;
             return self.signal_error();
         }
@@ -830,12 +867,17 @@ impl PresentFpu {
     }
 
     /// An unmasked exception: the error summary (ES) and busy (B) bits go
-    /// on and ERROR# is signalled; the AT busy latch holds BUSY# until the
-    /// IRQ13 handler writes port F0h.
+    /// on. On 486+ with CR0.NE=1 the instruction retires cleanly and the next
+    /// wait/numeric instruction delivers native #MF; otherwise ERROR# sets the
+    /// AT busy latch (IRQ13) until port F0h is written.
     fn signal_error(&mut self) -> Outcome {
         self.state.status |= 0x8080;
-        self.busy = true;
-        Outcome::ErrorSignalled
+        if self.native_ne {
+            Outcome::Completed
+        } else {
+            self.busy = true;
+            Outcome::ErrorSignalled
+        }
     }
 
     /// Comparisons change only C0/C1/C2/C3 and optionally pop the stack.
@@ -904,6 +946,9 @@ impl PresentFpu {
         let Ok(linear)=context.translate_span(u64::from(offset),bytes,false,cpu.eip) else {
             return Outcome::MemoryFault;
         };
+        if !Self::check_align(cpu,image,linear,bytes as u8) {
+            return Outcome::AlignmentCheck;
+        }
         let rhs=match self.read_ieee_memory(bytes,linear,true,ram){
             Ok(v)=>v,
             Err(stop)=>return stop,
@@ -930,6 +975,12 @@ impl PresentFpu {
         let Ok(linear)=context.translate_span(u64::from(offset),bytes,write,cpu.eip) else {
             return Outcome::MemoryFault;
         };
+        let align=if bytes==10 {
+            if matches!(operation,Operation::FbldM80|Operation::FbstpM80){1}else{2}
+        } else { bytes as u8 };
+        if !Self::check_align(cpu,image,linear,align) {
+            return Outcome::AlignmentCheck;
+        }
         if bytes==2 && !write {
             let Ok(raw)=ram.load(linear,MemWidth::Word) else {
                 return Outcome::MemoryFault;
@@ -985,7 +1036,7 @@ impl PresentFpu {
                     return self.invalid_operation();
                 };
                 let inexact_unmasked=inexact && self.state.control & 0x0020 == 0;
-                if inexact_unmasked && !self.error_irq {
+                if inexact_unmasked && !self.reports_errors() {
                     return Outcome::Unsupported;
                 }
                 let lo=u32::from_le_bytes([raw[0],raw[1],raw[2],raw[3]]);
@@ -1072,7 +1123,7 @@ impl PresentFpu {
                 return self.invalid_operation();
             }
             let inexact_unmasked=inexact && self.state.control & 0x0020 == 0;
-            if inexact_unmasked && !self.error_irq {
+            if inexact_unmasked && !self.reports_errors() {
                 return Outcome::Unsupported;
             }
             let bits=ival as u64;
@@ -1104,7 +1155,7 @@ impl PresentFpu {
         let result=match converted {
             Ok(r)=>r,
             Err(convert::ConversionError::OutOfRange)=>{
-                if self.error_irq && self.state.control & 0x0008 == 0 {
+                if self.reports_errors() && self.state.control & 0x0008 == 0 {
                     self.state.status = (self.state.status & !0x0200) | 0x0008;
                     return self.signal_error();
                 }
@@ -1122,7 +1173,7 @@ impl PresentFpu {
             Err(convert::ConversionError::UnsupportedRounding)=>return Outcome::Unsupported,
         };
         if result.underflow && self.state.control & 0x0010 == 0 {
-            if self.error_irq {
+            if self.reports_errors() {
                 self.state.status = (self.state.status & !0x0200) | 0x0010;
                 return self.signal_error();
             }
@@ -1130,7 +1181,7 @@ impl PresentFpu {
         }
         let exceptions=u16::from(result.inexact)<<5 | u16::from(result.underflow)<<4;
         let inexact_unmasked=result.inexact && self.state.control & 0x0020 == 0;
-        if inexact_unmasked && !self.error_irq {
+        if inexact_unmasked && !self.reports_errors() {
             return Outcome::Unsupported;
         }
         if ram.store(linear,MemWidth::Dword,result.bits as u32).is_err(){

@@ -28,10 +28,11 @@ impl AccessFault {
         }
     }
 }
-/// Paging state while CR0.PG is set: the page directory base (CR3) and
-/// whether accesses are user-level (CPL 3).
+/// Paging state while CR0.PG is set: the page directory base (CR3),
+/// whether accesses are user-level (CPL 3), and whether CR0.WP enforces
+/// read-only pages on supervisor writes (486+).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Paging {pub directory:u32,pub user:bool}
+pub struct Paging {pub directory:u32,pub user:bool,pub wp:bool}
 
 // Host cache metadata, never guest write protection. Every write to RAM
 // counts in its 64-byte line; a stamp holds the sum of the counts over the
@@ -363,11 +364,12 @@ impl Ram {
     pub fn translate(&self,linear:u32,write:bool)->Result<u32,AccessFault>{
         let Some(paging)=self.paging.get() else{return Ok(linear);};
         let code=(u8::from(write)<<1)|(u8::from(paging.user)<<2);
+        let write_blocked=write&&(paging.user||paging.wp);
         let fault=|p:u8|AccessFault{address:linear,bytes:1,write,page:Some(code|p)};
         let page=linear>>12;
         if let Some(m)=self.micro_tlb.get(){
             if m.directory==paging.directory&&m.page==page{
-                if paging.user&&(m.bits&4==0||(write&&m.bits&2==0)){return Err(fault(1));}
+                if (paging.user&&m.bits&4==0)||(write_blocked&&m.bits&2==0){return Err(fault(1));}
                 if !write||m.bits&0x40!=0{return Ok(m.frame|(linear&0xfff));}
             }
         }
@@ -376,7 +378,7 @@ impl Ram {
             let tlb=self.tlb.borrow();
             if tlb.directory==Some(paging.directory)&&tlb.tags[slot]==(page<<1|1){
                 let bits=tlb.bits[slot];
-                if paging.user&&(bits&4==0||(write&&bits&2==0)){return Err(fault(1));}
+                if (paging.user&&bits&4==0)||(write_blocked&&bits&2==0){return Err(fault(1));}
                 // A write to a page not yet dirty walks, to set the D bit.
                 if !write||bits&0x40!=0{
                     self.micro_tlb.set(Some(MicroTlb{directory:paging.directory,page,frame:tlb.frames[slot],bits}));
@@ -391,7 +393,7 @@ impl Ram {
         let pte=self.entry(pte_at,linear,write)?;
         if pte&1==0{return Err(fault(0));}
         let both=pde&pte;
-        if paging.user&&(both&4==0||(write&&both&2==0)){return Err(fault(1));}
+        if (paging.user&&both&4==0)||(write_blocked&&both&2==0){return Err(fault(1));}
         let mut marks=self.marks.borrow_mut();
         if pde&0x20==0{marks.push((self.physical_address(pde_at)as usize,0x20));}
         let bits:u8=0x20|if write{0x40}else{0};
@@ -694,7 +696,7 @@ mod micro_tlb_tests {
         let pte4_initial: u32 = 0x5023;
         ram.data[0x2010..0x2014].copy_from_slice(&pte4_initial.to_le_bytes());
 
-        ram.set_paging(Some(Paging { directory: 0x1000, user: false }));
+        ram.set_paging(Some(Paging { directory: 0x1000, user: false, wp: false }));
         // First walk populates Tlb; second access on same page hits Tlb and populates MicroTlb; third hits MicroTlb.
         assert_eq!(ram.translate(0x4123, false).unwrap(), 0x5123);
         assert_eq!(ram.translate(0x4456, false).unwrap(), 0x5456);
@@ -702,11 +704,11 @@ mod micro_tlb_tests {
         assert_eq!(ram.translate(0x4789, false).unwrap(), 0x5789);
 
         // Changing page directory flushes MicroTlb
-        ram.set_paging(Some(Paging { directory: 0x1800, user: false }));
+        ram.set_paging(Some(Paging { directory: 0x1800, user: false, wp: false }));
         assert!(ram.micro_tlb.get().is_none());
 
         // Re-enable paging on 0x1000, populate MicroTlb, then overwrite PTE[4] -> frame 0x6000
-        ram.set_paging(Some(Paging { directory: 0x1000, user: false }));
+        ram.set_paging(Some(Paging { directory: 0x1000, user: false, wp: false }));
         assert_eq!(ram.translate(0x4010, false).unwrap(), 0x5010);
         assert_eq!(ram.translate(0x4020, false).unwrap(), 0x5020);
         assert!(ram.micro_tlb.get().is_some());
@@ -730,7 +732,7 @@ mod micro_tlb_tests {
         ram.rom(0x20000, 0x100).unwrap();
         assert_eq!(ram.fast_conventional_limit(), 0x20000);
 
-        ram.set_paging(Some(Paging { directory: 0x1000, user: false }));
+        ram.set_paging(Some(Paging { directory: 0x1000, user: false, wp: false }));
         assert_eq!(ram.fast_conventional_limit(), 0);
     }
 }

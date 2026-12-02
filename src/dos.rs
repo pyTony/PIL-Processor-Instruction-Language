@@ -555,7 +555,7 @@ fn load_program(bytes:&[u8],name:&str,drives:Vec<Source>,path:Option<&str>,compi
     system[1]=(vectors::ENTRIES,vectors::END);
     // Raw DOS extenders load executable code above 1 MiB themselves.
     system[2]=(0x100000,PHYSICAL_RAM as u32);
-    with_upper_memory(Loaded{dos:Dos{arena,format,relocations,module_bytes,header_bytes,module_base,allocated_end:allocation_end as u32,trailing_bytes:trailing,open_handles:0x1f,dos_error:0,dta:(PSP,0x80),pending_scan:None,flushed:false,line:None,input_wait:false,alloc_strategy:0,resident:None,own_file:std::sync::Arc::new(if compiled { Vec::new() } else { bytes.to_vec() }),own_name:base_name(name.as_bytes()),drive,psp:PSP,exec:Vec::new(),in_memory:Vec::new(),load_only:Vec::new(),return_code:0,con_pending:Vec::new(),break_check:false,verify:false,dos_date_adjust:0,country:1,breaks:Vec::new(),mouse:mouse::Mouse::default(),xms:xms::Xms::default()},cpu,ram,image:Image{fetch_base:psp_base,start:0,end:allocation_end as u32-psp_base,system,segments,selectors,msw:0x10,real_mode:true,ss_shadow:0,sti_shadow:0,tables:[(0,0),crate::interrupt::RESET_IDTR],controls:[0;2],flag_checkpoint:None,ldt_tr:[Default::default(),super::address::TR_RESET],paging:false,debug:super::address::DEBUG_RESET,cpu_model:super::address::CpuModel::I386},selectors,timer_ticks:0,timer_tick_adjust:0,speaker:ports::Speaker::default(),sb:soundblaster::SoundBlaster::default(),clock_offset:None,cmos_index:0,cmos_shutdown:0,rtc:rtc::Rtc::default(),com1:None,cache:super::cache::DecodeCache::default(),rom_mode:false,fpu:super::fpu::Fpu::default(),vga:vga::Vga::default(),blocks:Default::default(),history:history::History::from_env(),services_trace:history::ServiceTrace::default(),disks:Default::default(),booted:false,fdc:Default::default(),ata:Default::default()})
+    with_upper_memory(Loaded{dos:Dos{arena,format,relocations,module_bytes,header_bytes,module_base,allocated_end:allocation_end as u32,trailing_bytes:trailing,open_handles:0x1f,dos_error:0,dta:(PSP,0x80),pending_scan:None,flushed:false,line:None,input_wait:false,alloc_strategy:0,resident:None,own_file:std::sync::Arc::new(if compiled { Vec::new() } else { bytes.to_vec() }),own_name:base_name(name.as_bytes()),drive,psp:PSP,exec:Vec::new(),in_memory:Vec::new(),load_only:Vec::new(),return_code:0,con_pending:Vec::new(),break_check:false,verify:false,dos_date_adjust:0,country:1,breaks:Vec::new(),mouse:mouse::Mouse::default(),xms:xms::Xms::default()},cpu,ram,image:Image{fetch_base:psp_base,start:0,end:allocation_end as u32-psp_base,system,segments,selectors,msw:0x10,real_mode:true,ss_shadow:0,sti_shadow:0,tables:[(0,0),crate::interrupt::RESET_IDTR],controls:[0;2],flag_checkpoint:None,ldt_tr:[Default::default(),super::address::TR_RESET],paging:false,debug:super::address::DEBUG_RESET,cpu_model:super::address::CpuModel::I386,cr0_hi:0},selectors,timer_ticks:0,timer_tick_adjust:0,speaker:ports::Speaker::default(),sb:soundblaster::SoundBlaster::default(),clock_offset:None,cmos_index:0,cmos_shutdown:0,rtc:rtc::Rtc::default(),com1:None,cache:super::cache::DecodeCache::default(),rom_mode:false,fpu:super::fpu::Fpu::default(),vga:vga::Vga::default(),blocks:Default::default(),history:history::History::from_env(),services_trace:history::ServiceTrace::default(),disks:Default::default(),booted:false,fdc:Default::default(),ata:Default::default()})
 }
 /// DOS=UMB comes with the XMS driver (dos_memory_arena::set_umbs).
 fn with_upper_memory(mut p:Loaded)->Result<Loaded,String>{
@@ -1121,7 +1121,7 @@ pub(crate) trait InstructionBackend {
 /// state and any difference stops the session.
 fn precompiled_step(m:crate::precompiled::Mode,decoded:&super::guest::Decoded,p:&mut Loaded,machine:&mut super::address::SegmentState,lazy:&mut super::LazyFlags)->Option<Result<(),super::flow::ExecError>>{
     use crate::precompiled::Mode;
-    if m==Mode::Off{return None;}
+    if m==Mode::Off||machine.ac_active(p.cpu.eflags){return None;}
     let native=decoded.native()?;
     let Operation::Pil{program,dst,src,flow,address}=&decoded.operation else{return None};
     lazy.flush(&mut p.cpu.eflags,&mut p.cpu.undefined_flags);
@@ -1517,7 +1517,8 @@ fn run_with_backend_inner(mut p:Loaded,budget:usize,output:&mut impl crate::host
         match numerics {
             Ok(Some(instruction))=>{
                 lazy.flush(&mut p.cpu.eflags,&mut p.cpu.undefined_flags);
-                match p.fpu.execute(&instruction,&mut p.cpu,&mut p.ram,&p.image){
+                let outcome=p.fpu.execute(&instruction,&mut p.cpu,&mut p.ram,&p.image);
+                match outcome{
                     super::fpu::Outcome::Completed=>{
                         let mask=if p.image.segments[SegmentRegister::Cs.index()].default_32(){u32::MAX}else{0xffff};
                         p.cpu.eip=p.cpu.eip.wrapping_add(instruction.length)&mask;
@@ -1543,32 +1544,39 @@ fn run_with_backend_inner(mut p:Loaded,budget:usize,output:&mut impl crate::host
                         *instructions.entry("80387 BUSY# wait".into()).or_insert(0)+=1;
                         continue;
                     },
-                    super::fpu::Outcome::NotAvailable=>{
+                    super::fpu::Outcome::NotAvailable
+                    |super::fpu::Outcome::MathFault
+                    |super::fpu::Outcome::AlignmentCheck=>{
+                        let (vector,error_code,key,name)=match outcome{
+                            super::fpu::Outcome::NotAvailable=>(7u8,None,"#NM (vector 07h)","#NM"),
+                            super::fpu::Outcome::MathFault=>(16,None,"#MF (vector 10h)","#MF"),
+                            super::fpu::Outcome::AlignmentCheck=>(17,Some(0),"#AC (vector 11h)","#AC"),
+                            _=>unreachable!(),
+                        };
                         let fault_ip=p.cpu.eip;
-                        // #NM is a fault, not an unsupported x87 opcode. In
-                        // protected mode its handler is an IDT gate, not an
-                        // entry in the DOS real-mode IVT. In particular CR0.TS
-                        // may be set deliberately until the handler runs CLTS.
+                        // #NM, #MF, and #AC are CPU faults/traps. In protected
+                        // mode their handler is an IDT gate rather than a DOS
+                        // real-mode IVT entry.
                         let deliver=if p.image.real_mode{
-                            match vectors::answered(&p,7){
-                                Ok(false)=>vectors::deliver_fault(&mut p,7,fault_ip),
-                                Ok(true)=>Err("no guest #NM handler (vector 07h)".into()),
+                            match vectors::answered(&p,vector){
+                                Ok(false)=>vectors::deliver_fault(&mut p,vector,fault_ip),
+                                Ok(true)=>Err(format!("no guest {name} handler (vector {vector:02x}h)")),
                                 Err(message)=>Err(message),
                             }
                         }else{
                             vectors::deliver_protected(&mut p,crate::interrupt::Event{
-                                vector:7,error_code:None,return_eip:fault_ip,
+                                vector,error_code,return_eip:fault_ip,
                                 software:false,cr2:None,
                             })
                         };
                         match deliver{
                             Ok(())=>{
                                 execution_steps+=1;
-                                *instructions.entry("#NM (vector 07h)".into()).or_insert(0)+=1;
+                                *instructions.entry(key.into()).or_insert(0)+=1;
                                 continue;
                             },
                             Err(message)=>break Stop::Fault(format!(
-                                "{}; #NM (vector 07h); CS:IP={:04x}:{:08x}; MSW={:04x}; bytes={}; delivery: {message}",
+                                "{}; {key}; CS:IP={:04x}:{:08x}; MSW={:04x}; bytes={}; delivery: {message}",
                                 p.fpu.name(),p.selectors[1],fault_ip,p.image.msw,
                                 instruction.bytes[..instruction.length as usize].iter()
                                     .map(|b|format!("{b:02x}")).collect::<Vec<_>>().join(" "))),

@@ -41,6 +41,7 @@ pub fn vector(error:&ExecError)->Option<u8>{
         ExecError::PageFault{..}=>Some(14),
         ExecError::SegmentNotPresent{..}=>Some(11),
         ExecError::InvalidTss{..}=>Some(10),
+        ExecError::AlignmentCheck{..}=>Some(17),
         _=>None,
     }
 }
@@ -78,6 +79,7 @@ impl Event{
         let (error_code,cr2)=match *error{
             ExecError::GeneralProtection{error_code,..}|ExecError::StackSegment{error_code,..}|ExecError::SegmentNotPresent{error_code,..}|ExecError::InvalidTss{error_code,..}=>(Some(error_code),None),
             ExecError::PageFault{address,error_code,..}=>(Some(error_code),Some(address)),
+            ExecError::AlignmentCheck{..}=>(Some(0),None),
             _=>(None,None),
         };
         Some(Self{vector,error_code,return_eip:eip,software:false,cr2})
@@ -201,7 +203,7 @@ fn protected_frame(cpu:&mut Cpu,image:&mut Image,ram:&mut Ram,event:&Event)->Res
 
 /// Short mnemonic for a vector, for reports.
 pub fn name(vector:u8)->&'static str{
-    match vector{0=>"#DE",1=>"#DB",3=>"#BP",4=>"#OF",5=>"#BR",6=>"#UD",7=>"#NM",8=>"#DF",10=>"#TS",11=>"#NP",12=>"#SS",13=>"#GP",14=>"#PF",_=>"INT"}
+    match vector{0=>"#DE",1=>"#DB",3=>"#BP",4=>"#OF",5=>"#BR",6=>"#UD",7=>"#NM",8=>"#DF",10=>"#TS",11=>"#NP",12=>"#SS",13=>"#GP",14=>"#PF",16=>"#MF",17=>"#AC",_=>"INT"}
 }
 
 /// The real-mode handler address (segment, offset) for vector `n`.

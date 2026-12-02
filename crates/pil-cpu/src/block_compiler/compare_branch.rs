@@ -214,6 +214,7 @@ mod tests {
             uses_displacement: displacement != 0,
             uses_memory: false,
             has_read_address: false,
+            has_read_table: false,
             flushes_lazy: false,
             partial: false,
             checkpoint_flags: false,

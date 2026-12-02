@@ -637,6 +637,7 @@ impl dos::InstructionBackend for Backend {
             uses_displacement: false,
             uses_memory: record.effective.is_some(),
             has_read_address: false,
+            has_read_table: false,
             flushes_lazy: true,
             partial: record.partial,
             checkpoint_flags: false,

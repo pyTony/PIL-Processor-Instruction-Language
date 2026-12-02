@@ -320,7 +320,7 @@ fn make_pm_paged_ram(cpu_model: CpuModel, bytes: &[u8], dpl: u8, v86: bool) -> (
     ram.store(0x11000, MemWidth::Dword, 0x00007).unwrap();
     ram.store(0x11000 + 2 * 4, MemWidth::Dword, 0x02007).unwrap();
     ram.store(0x11000 + 3 * 4, MemWidth::Dword, 0x03007).unwrap();
-    ram.set_paging(Some(memory::Paging { directory: 0x10000, user: dpl == 3 || v86 }));
+    ram.set_paging(Some(memory::Paging { directory: 0x10000, user: dpl == 3 || v86, wp: false }));
     (image, ram, cpu)
 }
 
@@ -732,7 +732,7 @@ fn emitted_486_instructions_match_interpreter() {
              let mut ram = Ram::new(0x20000);\n\
              let code_access = SegmentAccess::Code {{ readable: true, conforming: false, big: true, dpl: 0 }};\n\
              let data_access = SegmentAccess::Data {{ writable: true, expand_down: false, big: true, dpl: 0 }};\n\
-             let mut m = SegmentState {{ segments: [SegmentCache {{ base: 0, limit: 0xffff_ffff, access: data_access }}; 6], selectors: [8; 6], msw: 0x11, real_mode: false, ss_shadow: 0, sti_shadow: 0, tables: [(0, 0); 2], controls: [0x11, 0], flag_checkpoint: None, ldt_tr: [SystemSegment::default(); 2], paging: false, debug: [0; 6], cpu_model: CpuModel::I486Dx }};\n\
+             let mut m = SegmentState {{ segments: [SegmentCache {{ base: 0, limit: 0xffff_ffff, access: data_access }}; 6], selectors: [8; 6], msw: 0x11, real_mode: false, ss_shadow: 0, sti_shadow: 0, tables: [(0, 0); 2], controls: [0x11, 0], flag_checkpoint: None, ldt_tr: [SystemSegment::default(); 2], paging: false, debug: [0; 6], cpu_model: CpuModel::I486Dx, cr0_hi: 0 }};\n\
              m.segments[1] = SegmentCache {{ base: 0, limit: 0xffff_ffff, access: code_access }};\n\
              {mem_init}{setup_paging}\
              let mut regs = {init_regs:?}; let mut flags = {init_flags}u32; let mut undef = {init_undef}u32; let mut ip = {init_eip}u32;\n\
@@ -957,4 +957,408 @@ fn host_x86_64_oracle_486_instructions() {
         assert_eq!((cpu.regs[0], cpu.regs[1]), (0x1111_2200 | u32::from(hw_acc8), 0x3333_4400 | u32::from(hw_dst8)), "CMPXCHG8 acc={acc:#x} dst={dst:#x}");
         assert_eq!(cpu.eflags & ARITH_6_FLAGS, (hw_flags as u32) & ARITH_6_FLAGS);
     }
+}
+
+#[test]
+fn cr0_and_cr3_486dx_bits_and_386_compatibility() {
+    // MOV CR0, EAX (0F 22 C0) on I486Dx accepts NE, WP, AM, NW, CD and reads back identically.
+    let (mut image, mut ram, mut cpu) = setup_cpu(&[0x0f, 0x22, 0xc0], CpuModel::I486Dx, true, true);
+    cpu.regs[0] = 0x6005_0031; // PE | NE | WP | AM | NW | CD
+    step_one(&mut image, &mut ram, &mut cpu).unwrap();
+    assert_eq!(image.segment_state().cr0(), 0x6005_0031);
+    assert_eq!(image.cr0_hi, 0x6005);
+
+    // MOV EAX, CR0 (0F 20 C0) & SMSW AX (0F 01 E0).
+    let (mut image2, mut ram2, mut cpu2) = setup_cpu(&[0x0f, 0x20, 0xc0, 0x0f, 0x01, 0xe0], CpuModel::I486Dx, false, false);
+    image2.msw = 0x0031;
+    image2.cr0_hi = 0x6005;
+    image2.real_mode = false;
+    image2.paging = true;
+    cpu2.regs[0] = 0;
+    cpu2.regs[1] = 0xffff_0000;
+    step_one(&mut image2, &mut ram2, &mut cpu2).unwrap();
+    assert_eq!(cpu2.regs[0], 0xe005_0031);
+    // SMSW CX (66 0F 01 E1) preserves upper 16 bits and reports low CR0; SMSW ECX (0F 01 E1) writes full CR0.
+    let (mut image_smsw, mut ram_smsw, mut cpu_smsw) = setup_cpu(&[0x66, 0x0f, 0x01, 0xe1, 0x0f, 0x01, 0xe1], CpuModel::I486Dx, true, true);
+    image_smsw.msw = 0x0031;
+    image_smsw.cr0_hi = 0x6005;
+    image_smsw.real_mode = false;
+    cpu_smsw.regs[1] = 0xabcd_0000;
+    step_one(&mut image_smsw, &mut ram_smsw, &mut cpu_smsw).unwrap();
+    assert_eq!(cpu_smsw.regs[1], 0xabcd_0031);
+    step_one(&mut image_smsw, &mut ram_smsw, &mut cpu_smsw).unwrap();
+    assert_eq!(cpu_smsw.regs[1], 0x6005_0031);
+
+    // NW=1 with CD=0 must raise #GP(0) on 486DX without altering CR0.
+    let (mut image, mut ram, mut cpu) = setup_cpu(&[0x0f, 0x22, 0xc0], CpuModel::I486Dx, true, true);
+    cpu.regs[0] = 0x2000_0001;
+    assert_eq!(
+        step_one(&mut image, &mut ram, &mut cpu),
+        Err(ExecError::GeneralProtection { eip: 0x100, error_code: 0 })
+    );
+    assert_eq!(image.cr0_hi, 0);
+
+    // LMSW AX (0F 01 F0) preserves NE, PE, PG, and cr0_hi.
+    let (mut image, mut ram, mut cpu) = setup_cpu(&[0x0f, 0x01, 0xf0], CpuModel::I486Dx, true, true);
+    image.msw = 0x0021; // PE | NE
+    image.cr0_hi = 0x6005;
+    image.real_mode = false;
+    image.paging = true;
+    cpu.regs[0] = 0x0002; // attempt to clear PE and NE, set MP
+    step_one(&mut image, &mut ram, &mut cpu).unwrap();
+    assert_eq!(image.segment_state().cr0(), 0xe005_0023);
+
+    // MOV CR3, EAX (0F 22 D8) / MOV EAX, CR3 (0F 20 D8): PWT|PCD (0x018) allowed on 486DX, rejected on 386.
+    let (mut image, mut ram, mut cpu) = setup_cpu(&[0x0f, 0x22, 0xd8, 0x0f, 0x20, 0xd8], CpuModel::I486Dx, true, true);
+    cpu.regs[0] = 0x0001_2018;
+    step_one(&mut image, &mut ram, &mut cpu).unwrap();
+    assert_eq!(image.controls[1], 0x0001_2018);
+    cpu.regs[0] = 0;
+    step_one(&mut image, &mut ram, &mut cpu).unwrap();
+    assert_eq!(cpu.regs[0], 0x0001_2018);
+
+    // Other low reserved CR3 bits still fault on 486DX.
+    for bad_cr3 in [0x0001_2004u32, 0x0001_2020u32] {
+        let (mut image, mut ram, mut cpu) = setup_cpu(&[0x0f, 0x22, 0xd8], CpuModel::I486Dx, true, true);
+        cpu.regs[0] = bad_cr3;
+        assert_eq!(
+            step_one(&mut image, &mut ram, &mut cpu),
+            Err(ExecError::UnsupportedControl { eip: 0x100, register: 3, value: bad_cr3 })
+        );
+    }
+
+    // I386 keeps rejecting all 486-only CR0 and CR3 bits.
+    for bad_cr0 in [0x0000_0021u32, 0x0001_0001, 0x0004_0001, 0x6000_0001] {
+        let (mut image, mut ram, mut cpu) = setup_cpu(&[0x0f, 0x22, 0xc0], CpuModel::I386, true, true);
+        cpu.regs[0] = bad_cr0;
+        assert_eq!(
+            step_one(&mut image, &mut ram, &mut cpu),
+            Err(ExecError::UnsupportedControl { eip: 0x100, register: 0, value: bad_cr0 })
+        );
+    }
+    let (mut image, mut ram, mut cpu) = setup_cpu(&[0x0f, 0x22, 0xd8], CpuModel::I386, true, true);
+    cpu.regs[0] = 0x0001_2018;
+    assert_eq!(
+        step_one(&mut image, &mut ram, &mut cpu),
+        Err(ExecError::UnsupportedControl { eip: 0x100, register: 3, value: 0x0001_2018 })
+    );
+}
+
+#[test]
+fn cr0_wp_enforces_supervisor_write_protection_including_after_tlb_warmup() {
+    for pte_flags in [0x001u32, 0x005u32] {
+        // Code:
+        //   8b 05 00 20 00 00       MOV EAX, [0x2000]        ; warm TLB/MicroTLB
+        //   c7 05 00 20 00 00 ef be ad de ; MOV DWORD PTR [0x2000], 0xdeadbeef (WP=0 ok)
+        //   b8 01 00 01 80          MOV EAX, 0x8001_0001
+        //   0f 22 c0                MOV CR0, EAX             ; enable WP=1
+        //   c7 05 00 20 00 00 44 33 22 11 ; MOV DWORD PTR [0x2000], 0x11223344 (#PF WP=1)
+        let code = [
+            0x8b, 0x05, 0x00, 0x20, 0x00, 0x00,
+            0xc7, 0x05, 0x00, 0x20, 0x00, 0x00, 0xef, 0xbe, 0xad, 0xde,
+            0xb8, 0x01, 0x00, 0x01, 0x80,
+            0x0f, 0x22, 0xc0,
+            0xc7, 0x05, 0x00, 0x20, 0x00, 0x00, 0x44, 0x33, 0x22, 0x11,
+        ];
+        let (mut image, mut ram, mut cpu) = make_pm_paged_ram(CpuModel::I486Dx, &code, 0, false);
+        // Set page 0x2000 read-only in PT (located at 0x1000.. in make_pm_paged_ram).
+        // Override PTE for 0x2000 directly after inspecting current PT base from PDE 0.
+        ram.set_paging(None);
+        let pde0 = ram.load(image.controls[1], MemWidth::Dword).unwrap();
+        let pt_base = pde0 & !0xfff;
+        ram.store(pt_base + 2 * 4, MemWidth::Dword, 0x2000 | pte_flags).unwrap();
+        ram.store(0x2000, MemWidth::Dword, 0x1234_5678).unwrap();
+        ram.set_paging(image.segment_state().ram_paging());
+
+        step_one(&mut image, &mut ram, &mut cpu).unwrap();
+        assert_eq!(cpu.regs[0], 0x1234_5678);
+        step_one(&mut image, &mut ram, &mut cpu).unwrap(); // write succeeds with WP=0
+        step_one(&mut image, &mut ram, &mut cpu).unwrap(); // MOV EAX, 0x8001_0001
+        step_one(&mut image, &mut ram, &mut cpu).unwrap(); // MOV CR0, EAX (WP=1)
+        assert!(image.segment_state().cr0_wp());
+
+        // Write with warm TLB + MicroTLB and WP=1 must #PF with error_code=3 (P=1, W=1, U=0).
+        let fault = step_one(&mut image, &mut ram, &mut cpu);
+        assert_eq!(
+            fault,
+            Err(ExecError::PageFault { eip: 0x118, error_code: 0x03, address: 0x2000 }),
+            "pte_flags={pte_flags:#x}"
+        );
+        ram.set_paging(None);
+        assert_eq!(ram.load(0x2000, MemWidth::Dword).unwrap(), 0xdead_beef);
+    }
+
+    // I386 ignores WP even if PTE is read-only.
+    let (mut image, mut ram, mut cpu) = make_pm_paged_ram(CpuModel::I386, &[0xc7, 0x05, 0x00, 0x20, 0x00, 0x00, 0x55, 0x66, 0x77, 0x88], 0, false);
+    ram.set_paging(None);
+    let pde0 = ram.load(image.controls[1], MemWidth::Dword).unwrap();
+    ram.store((pde0 & !0xfff) + 2 * 4, MemWidth::Dword, 0x2001).unwrap();
+    ram.set_paging(image.segment_state().ram_paging());
+    step_one(&mut image, &mut ram, &mut cpu).unwrap();
+    ram.set_paging(None);
+    assert_eq!(ram.load(0x2000, MemWidth::Dword).unwrap(), 0x8877_6655);
+}
+
+#[test]
+fn native_fpu_math_fault_cr0_ne_and_dos_delivery() {
+    use crate::fpu::{decode_with_default, Outcome, PresentFpu};
+
+    // 1. Unit PresentFpu behavior with CR0.NE=1 vs CR0.NE=0.
+    let mut fpu = PresentFpu { error_irq: false, ..Default::default() };
+    let (mut image, mut ram, mut cpu) = setup_cpu(&[0x90], CpuModel::I486Dx, true, true);
+    image.segments[3] = SegmentCache {
+        base: 0,
+        limit: 0xffff_ffff,
+        access: SegmentAccess::Data { writable: true, expand_down: false, big: true, dpl: 0 },
+    };
+    image.msw = 0x0021; // PE | NE
+    ram.store(0x2000, MemWidth::Word, 0x037b).unwrap(); // unmask ZM (bit 2 = 0)
+    let ins_seq: [&[u8]; 9] = [
+        &[0xdb, 0xe3],                   // FNINIT
+        &[0xd9, 0x2d, 0x00, 0x20, 0, 0], // FLDCW [0x2000]
+        &[0xd9, 0xee],                   // FLDZ (ST1 after FLD1)
+        &[0xd9, 0xe8],                   // FLD1 (ST0 = 1.0)
+        &[0xd8, 0xf1],                   // FDIV ST(0), ST(1) -> unmasked ZE
+        &[0x9b],                         // FWAIT -> #MF
+        &[0xd9, 0xe8],                   // FLD1 -> #MF (wait-checking ESC)
+        &[0xdf, 0xe0],                   // FNSTSW AX -> no-wait succeeds
+        &[0xdb, 0xe2],                   // FNCLEX -> no-wait clears ES
+    ];
+    let exec_fpu = |fpu: &mut PresentFpu, bytes: &[u8], cpu: &mut crate::Cpu, ram: &mut crate::Ram, image: &crate::guest::Image| {
+        let ins = decode_with_default(|o| Ok::<u8, ()>(bytes[o as usize]), true).unwrap().unwrap();
+        fpu.execute(&ins, cpu, ram, image)
+    };
+    for s in &ins_seq[..4] {
+        assert_eq!(exec_fpu(&mut fpu, s, &mut cpu, &mut ram, &image), Outcome::Completed);
+    }
+    // FDIV with NE=1 retires cleanly with ES/ZE set and busy=false.
+    assert_eq!(exec_fpu(&mut fpu, ins_seq[4], &mut cpu, &mut ram, &image), Outcome::Completed);
+    assert_ne!(fpu.state.status & 0x0084, 0);
+    assert!(!fpu.busy);
+    // Next WAIT and wait-checking ESC raise MathFault.
+    assert_eq!(exec_fpu(&mut fpu, ins_seq[5], &mut cpu, &mut ram, &image), Outcome::MathFault);
+    assert_eq!(exec_fpu(&mut fpu, ins_seq[6], &mut cpu, &mut ram, &image), Outcome::MathFault);
+    // No-wait FNSTSW AX and FNCLEX still succeed and clear ES so FWAIT completes afterwards.
+    assert_eq!(exec_fpu(&mut fpu, ins_seq[7], &mut cpu, &mut ram, &image), Outcome::Completed);
+    assert_ne!(cpu.regs[0] & 0x0080, 0);
+    assert_eq!(exec_fpu(&mut fpu, ins_seq[8], &mut cpu, &mut ram, &image), Outcome::Completed);
+    assert_eq!(exec_fpu(&mut fpu, ins_seq[5], &mut cpu, &mut ram, &image), Outcome::Completed);
+
+    // With CR0.NE=0 and error_irq=true, legacy ErrorSignalled + busy latch path stays active.
+    let mut fpu_irq = PresentFpu { error_irq: true, ..Default::default() };
+    image.msw = 0x0001; // PE, NE=0
+    for s in &ins_seq[..4] {
+        assert_eq!(exec_fpu(&mut fpu_irq, s, &mut cpu, &mut ram, &image), Outcome::Completed);
+    }
+    assert_eq!(exec_fpu(&mut fpu_irq, ins_seq[4], &mut cpu, &mut ram, &image), Outcome::ErrorSignalled);
+    assert!(fpu_irq.busy);
+    assert_eq!(exec_fpu(&mut fpu_irq, ins_seq[5], &mut cpu, &mut ram, &image), Outcome::Busy);
+
+    // 2. End-to-end DOS run: IDT vector 16 (#MF) runs FNCLEX; IRETD and retries FWAIT cleanly.
+    let mut p = crate::dos::load(&[0xf4], "mf486.com").unwrap();
+    p.select_fpu(true).unwrap();
+    p.image.cpu_model = CpuModel::I486Dx;
+    p.image.real_mode = false;
+    p.image.msw = 0x0021; // PE | NE
+    p.image.fetch_base = 0;
+    p.image.start = 0;
+    p.image.end = 0x10000;
+    p.image.tables = [(0x17, 0x1000), (0xff, 0x2000)];
+    p.ram.write_bytes(0x1008, &0x00cf_9a00_0000_ffffu64.to_le_bytes()).unwrap();
+    p.ram.write_bytes(0x1010, &0x00cf_9200_0000_ffffu64.to_le_bytes()).unwrap();
+    let gate_16 = 0x5000u64 | (0x08u64 << 16) | (0x8eu64 << 40);
+    p.ram.write_bytes(0x2000 + 16 * 8, &gate_16.to_le_bytes()).unwrap();
+    p.ram.store(0x2800, MemWidth::Word, 0x037b).unwrap();
+    // FNINIT; FLDCW [0x2800]; FLDZ; FLD1; FDIV ST(0),ST(1); FWAIT; CLI; HLT
+    p.ram.write_bytes(0x600, &[
+        0xdb, 0xe3,
+        0xd9, 0x2d, 0x00, 0x28, 0x00, 0x00,
+        0xd9, 0xee,
+        0xd9, 0xe8,
+        0xd8, 0xf1,
+        0x9b,
+        0xfa, 0xf4,
+    ]).unwrap();
+    // #MF handler at 0x5000: INC EDX; FNCLEX; IRETD
+    p.ram.write_bytes(0x5000, &[0x42, 0xdb, 0xe2, 0xcf]).unwrap();
+    let code = SegmentCache { base: 0, limit: u32::MAX, access: SegmentAccess::Code { readable: true, conforming: false, big: true, dpl: 0 } };
+    let data = SegmentCache { base: 0, limit: u32::MAX, access: SegmentAccess::Data { writable: true, expand_down: false, big: true, dpl: 0 } };
+    p.image.selectors = [0x10, 0x08, 0x10, 0x10, 0x10, 0x10];
+    p.image.segments = [data; 6];
+    p.image.segments[1] = code;
+    p.selectors = p.image.selectors;
+    p.cpu.eip = 0x600;
+    p.cpu.regs[4] = 0x9000;
+    p.cpu.regs[2] = 0;
+    p.cpu.eflags = 0x202;
+    let res = crate::dos::run(p, 20).unwrap();
+    assert_eq!(res.instructions.get("#MF (vector 10h)"), Some(&1));
+    assert_eq!(res.loaded.cpu.regs[2], 1, "handler must execute once");
+    assert!(matches!(res.stop, crate::dos::Stop::Monitor(_)), "must reach HLT after IRETD retry: {:?}", res.stop);
+}
+
+fn setup_ring3_ac_cpu(bytes: &[u8], model: CpuModel, cr0_am: bool, eflags_ac: bool, dpl: u8) -> (crate::guest::Image, crate::Ram, crate::Cpu) {
+    let (mut image, ram, mut cpu) = setup_cpu(bytes, model, true, true);
+    let sel_cs = 0x18 | u16::from(dpl);
+    let sel_ds = 0x20 | u16::from(dpl);
+    image.selectors = [sel_ds, sel_cs, sel_ds, sel_ds, sel_ds, sel_ds];
+    image.segments[1] = SegmentCache {
+        base: 0,
+        limit: 0xffff_ffff,
+        access: SegmentAccess::Code { readable: true, conforming: false, big: true, dpl },
+    };
+    let data = SegmentCache {
+        base: 0,
+        limit: 0xffff_ffff,
+        access: SegmentAccess::Data { writable: true, expand_down: false, big: true, dpl },
+    };
+    for seg in [0, 2, 3, 4, 5] {
+        image.segments[seg] = data;
+    }
+    image.cr0_hi = if cr0_am { 0x0004 } else { 0 };
+    cpu.eflags = if eflags_ac { 0x0004_0202 } else { 0x0000_0202 };
+    cpu.regs[4] = 0x8000;
+    (image, ram, cpu)
+}
+
+#[test]
+fn alignment_check_486dx_instructions_fpu_priority_and_idt_delivery() {
+    use crate::fpu::{decode_with_default, Outcome, PresentFpu};
+    use crate::interrupt::{name as fault_name, vector as fault_vector, Event};
+
+    // 1. Interrupt mapping for ExecError::AlignmentCheck.
+    let ac_err = ExecError::AlignmentCheck { eip: 0x123 };
+    assert_eq!(fault_vector(&ac_err), Some(17));
+    assert_eq!(Event::fault(&ac_err, 0x123), Some(Event { vector: 17, error_code: Some(0), return_eip: 0x123, software: false, cr2: None }));
+    assert_eq!(fault_name(17), "#AC");
+    assert_eq!(fault_name(16), "#MF");
+
+    // 2. Unaligned GPR loads/stores, stack PUSH/POP, and strings fault with #AC when AM=1, AC=1, CPL=3 on I486Dx.
+    let fault_cases: [(&str, &[u8], [u32; 8]); 8] = [
+        ("load16", &[0x66, 0x8b, 0x05, 0x01, 0x20, 0x00, 0x00], [0, 0, 0, 0, 0x8000, 0, 0, 0]),
+        ("store16", &[0x66, 0x89, 0x05, 0x01, 0x20, 0x00, 0x00], [0, 0, 0, 0, 0x8000, 0, 0, 0]),
+        ("load32", &[0x8b, 0x05, 0x02, 0x20, 0x00, 0x00], [0, 0, 0, 0, 0x8000, 0, 0, 0]),
+        ("store32", &[0x89, 0x05, 0x02, 0x20, 0x00, 0x00], [0, 0, 0, 0, 0x8000, 0, 0, 0]),
+        ("push32", &[0x50], [0, 0, 0, 0, 0x8002, 0, 0, 0]),
+        ("pop32", &[0x58], [0, 0, 0, 0, 0x8002, 0, 0, 0]),
+        ("movsw", &[0x66, 0xa5], [0, 1, 0, 0, 0x8000, 0, 0x2001, 0x3000]),
+        ("stosd", &[0xab], [0, 1, 0, 0, 0x8000, 0, 0, 0x3002]),
+    ];
+    for (name, bytes, regs) in fault_cases {
+        let (mut image, mut ram, mut cpu) = setup_ring3_ac_cpu(bytes, CpuModel::I486Dx, true, true, 3);
+        cpu.regs = regs;
+        assert_eq!(
+            step_one(&mut image, &mut ram, &mut cpu),
+            Err(ExecError::AlignmentCheck { eip: 0x100 }),
+            "{name} must raise #AC"
+        );
+    }
+
+    // 3. Aligned, 8-bit odd, and SGDT/SIDT at 2-byte alignment must succeed.
+    let ok_cases: [(&str, &[u8]); 5] = [
+        ("load8_odd", &[0x8a, 0x05, 0x01, 0x20, 0x00, 0x00]),
+        ("store8_odd", &[0x88, 0x05, 0x01, 0x20, 0x00, 0x00]),
+        ("load16_even", &[0x66, 0x8b, 0x05, 0x02, 0x20, 0x00, 0x00]),
+        ("load32_aligned", &[0x8b, 0x05, 0x04, 0x20, 0x00, 0x00]),
+        ("sgdt_2align", &[0x0f, 0x01, 0x05, 0x02, 0x20, 0x00, 0x00]),
+    ];
+    for (name, bytes) in ok_cases {
+        let (mut image, mut ram, mut cpu) = setup_ring3_ac_cpu(bytes, CpuModel::I486Dx, true, true, 3);
+        assert_eq!(step_one(&mut image, &mut ram, &mut cpu), Ok(()), "{name} must succeed");
+    }
+
+    // 4. Disabled gates (AM=0, AC=0, CPL=0, I386) do NOT raise #AC.
+    for (label, model, am, ac, dpl) in [
+        ("am0", CpuModel::I486Dx, false, true, 3),
+        ("ac0", CpuModel::I486Dx, true, false, 3),
+        ("cpl0", CpuModel::I486Dx, true, true, 0),
+        ("i386", CpuModel::I386, true, true, 3),
+    ] {
+        let (mut image, mut ram, mut cpu) = setup_ring3_ac_cpu(&[0x8b, 0x05, 0x01, 0x20, 0x00, 0x00], model, am, ac, dpl);
+        assert_eq!(step_one(&mut image, &mut ram, &mut cpu), Ok(()), "{label} must ignore unaligned access");
+    }
+
+    // 5. x87 FPU memory operand alignment checks.
+    let (image, mut ram, cpu) = setup_ring3_ac_cpu(&[0x90], CpuModel::I486Dx, true, true, 3);
+    let mut fpu = PresentFpu::default();
+    let fpu_ac_cases: [(&str, &[u8]); 5] = [
+        ("fldcw_odd", &[0xd9, 0x2d, 0x01, 0x20, 0x00, 0x00]),
+        ("fld32_mod2", &[0xd9, 0x05, 0x02, 0x20, 0x00, 0x00]),
+        ("fld64_mod4", &[0xdd, 0x05, 0x04, 0x20, 0x00, 0x00]),
+        ("fld80_odd", &[0xdb, 0x2d, 0x01, 0x20, 0x00, 0x00]),
+        ("fnstenv_mod2", &[0xd9, 0x35, 0x02, 0x20, 0x00, 0x00]),
+    ];
+    for (name, bytes) in fpu_ac_cases {
+        let ins = decode_with_default(|o| Ok::<u8, ()>(bytes[o as usize]), true).unwrap().unwrap();
+        assert_eq!(fpu.execute(&ins, &mut cpu.clone(), &mut ram, &image), Outcome::AlignmentCheck, "{name}");
+    }
+    // Aligned tbyte (mod2) and byte-aligned FBLD succeed alignment check.
+    ram.store(0x2002, MemWidth::Dword, 0).unwrap();
+    let ins_tbyte_ok = decode_with_default(|o| Ok::<u8, ()>([0xdb, 0x2d, 0x02, 0x20, 0x00, 0x00][o as usize]), true).unwrap().unwrap();
+    assert_ne!(fpu.execute(&ins_tbyte_ok, &mut cpu.clone(), &mut ram, &image), Outcome::AlignmentCheck);
+    let ins_fbld_odd = decode_with_default(|o| Ok::<u8, ()>([0xdf, 0x25, 0x01, 0x20, 0x00, 0x00][o as usize]), true).unwrap().unwrap();
+    assert_ne!(fpu.execute(&ins_fbld_odd, &mut cpu.clone(), &mut ram, &image), Outcome::AlignmentCheck);
+
+    // 6. Priority: #GP (segment limit) beats #AC; #AC beats #PF (non-present page).
+    let (mut image, mut ram, mut cpu) = setup_ring3_ac_cpu(&[0x8b, 0x05, 0x01, 0x10, 0x00, 0x00], CpuModel::I486Dx, true, true, 3);
+    image.segments[3].limit = 0x0fff;
+    assert_eq!(step_one(&mut image, &mut ram, &mut cpu), Err(ExecError::GeneralProtection { eip: 0x100, error_code: 0 }));
+
+    let (mut image, mut ram, mut cpu) = make_pm_paged_ram(CpuModel::I486Dx, &[0x8b, 0x05, 0x01, 0x20, 0x00, 0x00], 3, false);
+    image.cr0_hi = 0x0004;
+    cpu.eflags = 0x0004_0202;
+    ram.set_paging(None);
+    let pde0 = ram.load(image.controls[1], MemWidth::Dword).unwrap();
+    ram.store((pde0 & !0xfff) + 2 * 4, MemWidth::Dword, 0).unwrap(); // mark 0x2000 non-present
+    ram.set_paging(image.segment_state().ram_paging());
+    assert_eq!(step_one(&mut image, &mut ram, &mut cpu), Err(ExecError::AlignmentCheck { eip: 0x100 }));
+
+    // 7. End-to-end DOS run with block compiler enabled: ring-3 unaligned read delivers IDT vector 17 (#AC) with error code 0.
+    let mut p = crate::dos::load(&[0xf4], "ac486.com").unwrap();
+    p.image.cpu_model = CpuModel::I486Dx;
+    p.image.real_mode = false;
+    p.image.msw = 0x0001;
+    p.image.cr0_hi = 0x0004; // AM=1
+    p.image.fetch_base = 0;
+    p.image.start = 0;
+    p.image.end = 0x10000;
+    p.image.tables = [(0x2f, 0x1000), (0xff, 0x2000)];
+    // GDT: 0x08 ring-0 code, 0x10 ring-0 data, 0x18 ring-3 code, 0x20 ring-3 data, 0x28 32-bit TSS at 0x3000.
+    p.ram.write_bytes(0x1008, &0x00cf_9a00_0000_ffffu64.to_le_bytes()).unwrap();
+    p.ram.write_bytes(0x1010, &0x00cf_9200_0000_ffffu64.to_le_bytes()).unwrap();
+    p.ram.write_bytes(0x1018, &0x00cf_fa00_0000_ffffu64.to_le_bytes()).unwrap();
+    p.ram.write_bytes(0x1020, &0x00cf_f200_0000_ffffu64.to_le_bytes()).unwrap();
+    p.ram.write_bytes(0x1028, &0x0000_8900_3000_0067u64.to_le_bytes()).unwrap();
+    p.image.ldt_tr[1] = crate::address::SystemSegment { selector: 0x28, base: 0x3000, limit: 0x67, kind: 0x0b };
+    p.ram.store(0x3004, MemWidth::Dword, 0x9000).unwrap(); // TSS ESP0
+    p.ram.store(0x3008, MemWidth::Word, 0x0010).unwrap();  // TSS SS0
+    let gate_17 = 0x5000u64 | (0x08u64 << 16) | (0x8eu64 << 40); // interrupt gate DPL 0 -> 0x5000
+    p.ram.write_bytes(0x2000 + 17 * 8, &gate_17.to_le_bytes()).unwrap();
+    // Ring-3 code at 0x600: NOP; MOV EAX, [0x2002] (unaligned dword)
+    p.ram.write_bytes(0x600, &[0x90, 0x8b, 0x05, 0x02, 0x20, 0x00, 0x00]).unwrap();
+    // Handler at 0x5000: POP ECX (error code 0); ADD DWORD PTR [ESP+8], 0xfffbffff (clear AC); POP EDX; ... wait: keep simple: POP ECX (errcode->ECX); MOV EDX, [ESP] (fault EIP->EDX); HLT
+    p.ram.write_bytes(0x5000, &[0x59, 0x8b, 0x14, 0x24, 0xf4]).unwrap();
+    let code3 = SegmentCache { base: 0, limit: u32::MAX, access: SegmentAccess::Code { readable: true, conforming: false, big: true, dpl: 3 } };
+    let data3 = SegmentCache { base: 0, limit: u32::MAX, access: SegmentAccess::Data { writable: true, expand_down: false, big: true, dpl: 3 } };
+    p.image.selectors = [0x23, 0x1b, 0x23, 0x23, 0x23, 0x23];
+    p.image.segments = [data3; 6];
+    p.image.segments[1] = code3;
+    p.selectors = p.image.selectors;
+    p.cpu.eip = 0x600;
+    p.cpu.regs[4] = 0x8000;
+    p.cpu.regs[1] = 0xdead_beef;
+    p.cpu.eflags = 0x0004_0002; // AC=1, IF=0
+    p.blocks.mode = Some(crate::precompiled::Mode::On);
+    let res = crate::dos::run(p, 20).unwrap();
+    assert_eq!(res.instructions.get("#AC (vector 11h)"), Some(&1));
+    assert_eq!(res.loaded.cpu.regs[1], 0, "#AC error code must be 0");
+    assert_eq!(res.loaded.cpu.regs[2], 0x601, "#AC return EIP must point at unaligned MOV");
+    assert!(matches!(res.stop, crate::dos::Stop::Monitor(_)));
+
+    // 8. Emitted Rust parity for #AC: verify emitted body returns ExecError::AlignmentCheck too.
+    let (image, ram, cpu) = setup_ring3_ac_cpu(&[0x8b, 0x03], CpuModel::I486Dx, true, true, 3);
+    let decoded = image.decode(&ram, cpu.eip).unwrap();
+    let crate::guest::Operation::Pil { program, .. } = &decoded.operation else { panic!() };
+    let emitted = crate::emit_rust_body(program, None);
+    assert!(emitted.contains("check_align"), "emitted Rust must enforce alignment check: {emitted}");
 }

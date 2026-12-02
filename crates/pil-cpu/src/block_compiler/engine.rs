@@ -324,7 +324,7 @@ impl Blocks {
     /// whether ERROR# was signalled, the PIL result, and whether the block
     /// ran to its end on an instruction after which another block may follow.
     fn enter(&mut self,cache:&mut DecodeCache,image:&Image,cpu:&mut Cpu,ram:&mut Ram,fpu:&mut crate::fpu::Fpu,machine:&mut SegmentState,budget:usize,from:Option<usize>,chain:bool,flags:&mut crate::LazyFlags)->Option<(usize,usize,usize,bool,Result<(),ExecError>,bool)>{
-        if budget==0||cpu.eflags&0x100!=0||machine.ss_shadow!=0||machine.sti_shadow!=0{return None;}
+        if budget==0||cpu.eflags&0x100!=0||machine.ss_shadow!=0||machine.sti_shadow!=0||machine.ac_active(cpu.eflags){return None;}
         let slot=self.find(cache,image,ram,fpu.available(),machine,cpu.eip,from)?;
         let block=&mut self.slots[slot].1;
         let mut total = 0;
