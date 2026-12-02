@@ -28,7 +28,7 @@ const SYSVARS:u16=0x0026;
 const CON_LINE:u16=0x0300;
 /// BIOS timer ticks in 24 hours (INT1A, BDA 0040:006C).
 use crate::pc::TICKS_PER_DAY;
-pub const MAX_FILE:usize=1024*1024;
+pub const MAX_FILE:usize=16*1024*1024;
 pub const MAX_STEPS:usize=1_000_000;
 /// test386 runs tens of millions of instructions (its LEA test alone).
 pub const MAX_ROM_STEPS:usize=1_000_000_000;
@@ -308,7 +308,7 @@ pub fn hello(format:&str)->Result<Vec<u8>,String>{
 pub fn read_file(path:&Path)->Result<Vec<u8>,String>{
     let file=std::fs::File::open(path).map_err(|e|e.to_string())?;let mut bytes=Vec::new();
     file.take((MAX_FILE+1)as u64).read_to_end(&mut bytes).map_err(|e|e.to_string())?;
-    if bytes.len()>MAX_FILE{return Err("DOS input exceeds 1 MiB file limit".into());}Ok(bytes)
+    if bytes.len()>MAX_FILE{return Err(format!("DOS input exceeds {} MiB file limit",MAX_FILE>>20));}Ok(bytes)
 }
 fn base_name(path:&[u8])->Vec<u8>{
     let start=path.iter().rposition(|&b|matches!(b,b'/'|b'\\'|b':')).map_or(0,|i|i+1);
@@ -469,7 +469,7 @@ fn load_program(bytes:&[u8],name:&str,drives:Vec<Source>,path:Option<&str>,compi
         Some(path)=>path.bytes().map(|b|if b==b'/'{b'\\'}else{b.to_ascii_uppercase()}).filter(|b|b.is_ascii_graphic()).take(64).collect(),
         None=>base_name(name.as_bytes()),
     };
-    if (!compiled&&bytes.is_empty())||bytes.len()>MAX_FILE{return Err("DOS input must contain 1..1048576 bytes".into());}
+    if (!compiled&&bytes.is_empty())||bytes.len()>MAX_FILE{return Err(format!("DOS input must contain 1..{MAX_FILE} bytes"));}
     let mz=!compiled&&(bytes.starts_with(b"MZ")||bytes.starts_with(b"ZM"));
     if !compiled&&!mz&&Path::new(name).extension().is_some_and(|x|x.to_str().is_some_and(|s|s.eq_ignore_ascii_case("exe"))){
         return Err(".EXE input requires a DOS MZ/ZM header; not a raw monitor image".into());
