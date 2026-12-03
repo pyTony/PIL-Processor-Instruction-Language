@@ -1,0 +1,29 @@
+# Z80 NEG: A = 0 - A, flags as SUB 0, A.
+read b dst 8
+const a 8 0
+zext aw a 9
+zext bw b 9
+sub wide aw bw
+trunc r wide 8
+bit cf wide 8
+xor ab a b
+xor ar a r
+and overflow ab ar
+bit pf overflow 7
+xor abr ab r
+bit hf abr 4
+bit sf r 7
+zero zf r
+bit xf r 3
+bit yf r 5
+const nf 1 1
+write dst r
+flag CF cf
+flag NF nf
+flag PF pf
+flag XF xf
+flag HF hf
+flag YF yf
+flag ZF zf
+flag SF sf
+retire

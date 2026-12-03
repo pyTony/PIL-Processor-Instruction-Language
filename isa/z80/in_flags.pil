@@ -1,0 +1,17 @@
+# Z80 ED IN r,(C): update SZ53P flags from read byte, clear H/N, preserve CF.
+read v dst 8
+const zero 1 0
+bit sf v 7
+zero zf v
+parity pf v
+bit xf v 3
+bit yf v 5
+preserve_flag CF
+flag NF zero
+flag PF pf
+flag XF xf
+flag HF zero
+flag YF yf
+flag ZF zf
+flag SF sf
+retire

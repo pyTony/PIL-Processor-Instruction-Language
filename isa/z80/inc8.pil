@@ -1,0 +1,26 @@
+# Z80 8-bit INC: adapted from isa/i386/inc.pil; preserves CF, clears NF.
+read a dst 8
+const b 8 1
+add r a b
+xor ab a b
+not nab ab
+xor ar a r
+and overflow nab ar
+bit pf overflow 7
+xor abr ab r
+bit hf abr 4
+bit sf r 7
+zero zf r
+bit xf r 3
+bit yf r 5
+const nf 1 0
+write dst r
+preserve_flag CF
+flag NF nf
+flag PF pf
+flag XF xf
+flag HF hf
+flag YF yf
+flag ZF zf
+flag SF sf
+retire

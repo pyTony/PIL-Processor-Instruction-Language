@@ -1,0 +1,21 @@
+# Z80 CB SLA: 8-bit shift left arithmetic (bit 0 becomes 0).
+read a dst 8
+const one8 8 1
+const zero 1 0
+bit c a 7
+shl r a one8
+bit sf r 7
+zero zf r
+parity pf r
+bit xf r 3
+bit yf r 5
+write dst r
+flag CF c
+flag NF zero
+flag PF pf
+flag XF xf
+flag HF zero
+flag YF yf
+flag ZF zf
+flag SF sf
+retire

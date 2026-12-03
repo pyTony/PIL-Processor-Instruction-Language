@@ -1,0 +1,15 @@
+[package]
+name = "pil-z80"
+version = "0.38.0-alpha.1"
+edition = "2021"
+publish = false
+
+# Z80 CPU canary built exclusively on top of the ISA-agnostic `pil-ir` crate
+# (zero dependency on pil-cpu, pil-pc, or pil-bios), proving PIL processor
+# independence with a full Z80 decoder and CP/M 2.2 host-folder runner.
+[lib]
+name = "pil_z80"
+path = "src/lib.rs"
+
+[dependencies]
+pil-ir = { path = "../pil-ir" }

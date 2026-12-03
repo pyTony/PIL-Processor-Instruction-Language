@@ -1,0 +1,41 @@
+# Z80 DAA: unified decimal adjust for both addition (NF=0) and subtraction (NF=1).
+read a dst 8
+read_flag old_cf CF
+read_flag old_nf NF
+read_flag old_hf HF
+const mask_low 8 15
+and low a mask_low
+const nine 8 9
+ult low_gt_9 nine low
+or adj_low old_hf low_gt_9
+const limit_hi 8 153
+ult a_gt_99 limit_hi a
+or adj_high old_cf a_gt_99
+const six8 8 6
+const sixty8 8 96
+const zero8 8 0
+select corr_low adj_low six8 zero8
+select corr_high adj_high sixty8 zero8
+or corr corr_low corr_high
+add r_add a corr
+sub r_sub a corr
+select r old_nf r_sub r_add
+const six_cmp 8 6
+ult low_lt_6 low six_cmp
+and hf_sub old_hf low_lt_6
+select hf old_nf hf_sub low_gt_9
+bit sf r 7
+zero zf r
+parity pf r
+bit xf r 3
+bit yf r 5
+write dst r
+flag CF adj_high
+flag NF old_nf
+flag PF pf
+flag XF xf
+flag HF hf
+flag YF yf
+flag ZF zf
+flag SF sf
+retire
