@@ -55,7 +55,7 @@ def windows():
         "$shell = New-Object -ComObject WScript.Shell\n"
         "$link = $shell.CreateShortcut((Join-Path $desktop 'PIL CP-M.lnk'))\n"
         f"$link.TargetPath = {powershell_quote(engine)}\n"
-        f"$link.Arguments = {powershell_quote('--disk ' + str(disk_root))}\n"
+        f"$link.Arguments = {powershell_quote('--disk "' + str(disk_root) + '"')}\n"
         f"$link.WorkingDirectory = {powershell_quote(root)}\n"
         f"$link.IconLocation = {powershell_quote(str(icon) + ',0')}\n"
         "$link.Description = 'PIL CP/M 2.2'\n"
