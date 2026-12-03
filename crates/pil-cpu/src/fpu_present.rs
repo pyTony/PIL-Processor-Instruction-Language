@@ -317,7 +317,7 @@ impl PresentFpu {
                     Err(math::MathError::InvalidOperation) => return self.invalid_operation(),
                     Err(math::MathError::Denormal) => return self.denormal_operand(),
                     Err(math::MathError::Underflow { value, inexact, rounded_up }) => {
-                        if !self.error_irq || self.state.control & 0x0010 != 0 {
+                        if !self.reports_errors() || self.state.control & 0x0010 != 0 {
                             return Outcome::Unsupported;
                         }
                         self.state.store(0, value);
