@@ -1012,6 +1012,7 @@ std::process::exit(if status<0{1}else{status});
 
 const PIL_IMG_MAGIC: &[u8; 8] = b"PILIMG01";
 
+#[cfg(any(feature = "dine-library", test))]
 #[repr(C)]
 pub struct DinePilCtx {
     pub regs: [u32; 8],
@@ -1034,14 +1035,17 @@ pub struct DinePilCtx {
     pub host: *mut std::ffi::c_void,
 }
 
+#[cfg(any(feature = "dine-library", test))]
 pub(crate) type PilEntryFn = unsafe extern "C" fn(*mut DinePilCtx, u32);
 
+#[cfg(any(feature = "dine-library", test))]
 pub(crate) struct PilImage {
     image: Vec<u8>,
     resource: Vec<u8>,
     code_mask: Vec<u8>,
 }
 
+#[cfg(any(feature = "dine-library", test))]
 impl PilImage {
     pub(crate) fn read(bytes: &[u8]) -> Result<Self, String> {
         if bytes.len() > MAX_ARTIFACT_BYTES {
@@ -1193,6 +1197,7 @@ pub(crate) fn emit_pil(input: &str, output: &str) -> Result<String, String> {
     ))
 }
 
+#[cfg(any(feature = "dine-library", test))]
 struct HostMem<'a> {
     ram: *mut Ram,
     segments: &'a [address::SegmentCache; 6],
@@ -1203,6 +1208,7 @@ struct HostMem<'a> {
     fault: Option<ExecError>,
 }
 
+#[cfg(any(feature = "dine-library", test))]
 fn translate_seg(
     segments: &[address::SegmentCache; 6],
     seg: u8,
@@ -1353,6 +1359,7 @@ pub unsafe extern "C" fn dine_pil_write(
     0
 }
 
+#[cfg(any(feature = "dine-library", test))]
 struct CompiledPilBackend {
     original: Vec<u8>,
     code_mask: Vec<u8>,
@@ -1369,6 +1376,7 @@ struct CompiledPilBackend {
     instructions: u64,
 }
 
+#[cfg(any(feature = "dine-library", test))]
 impl CompiledPilBackend {
     fn eligible(&self, image: &Image, cpu_eflags: u32, machine: &address::SegmentState) -> bool {
         !self.code_mask.is_empty()
@@ -1388,6 +1396,7 @@ impl CompiledPilBackend {
     }
 }
 
+#[cfg(any(feature = "dine-library", test))]
 impl dos::InstructionBackend for CompiledPilBackend {
     fn may_block(&mut self, image: &Image, ram: &Ram, ip: u32) -> bool {
         if self.code_mask.is_empty()
