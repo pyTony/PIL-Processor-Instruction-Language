@@ -261,3 +261,30 @@ LAHF/SAHF verification: Windows/Linux CI40446250754 atf2056e69 passed
 340,920 native cases per host,64 variants and40 known answers. CPUID allowed
 the new forms on both hosts;neither was skipped. Both PIL backends matched.
 No ARM or complete386 verification claim is made.
+
+## Planned v2: dynamic trampoline for post-486 verification
+
+`SingleStepTests/80386` covers 80386 silicon, whereas post-486 user-mode
+extensions (`CMPXCHG8B`, `CMOVcc`, `FCOMI`/`FCMOV`, x87 rounding/NaN/denormal
+edge cases, `MMX` + `EMMS`/x87 tag aliasing, and `SSE`/`SSE2`) have no
+`SingleStepTests` capture suite and match modern x86-64 hardware
+architecturally. Before implementing post-486 (`0.50+`) ISA extensions, expand
+the development-only oracle beyond hardcoded inline `asm!` stubs to a dynamic
+trampoline harness (separate from guest execution and program-independent
+libraries):
+
+- **Shared vector & full-state diffing:** execute the exact same instruction
+  bytes, initial 8 GPRs, `EFLAGS`, `FXSAVE`/`FXRSTOR` state (x87/MMX/XMM/`MXCSR`),
+  and scratch RAM page across the PIL interpreter, generated/block-compiled
+  Rust, and real x86 silicon, comparing full post-state including dirty RAM
+  bytes.
+- **64-bit RWX trampoline (Windows x64 + Linux x64):** run arbitrary
+  64-bit-valid post-486 instruction sequences and memory operands directly in an
+  in-process executable buffer for differential fuzzing.
+- **32-bit-only forms & legacy layouts:** for 32-bit-only instructions and
+  32-bit `FNSTENV`/`FSAVE` layouts, add either an optional Linux x86-64
+  compatibility-mode (`CS=0x23`) `retf` trampoline or a small `i686` helper test
+  process (running under WoW64 on Windows and 32-bit compat on Linux).
+- **Policy & host gating:** preserve the independent flag-policy model (never
+  deriving expected masks from the DUT's `undefined_flags`) and keep the
+  hardware oracle ignored/gated on non-x86-64 hosts.

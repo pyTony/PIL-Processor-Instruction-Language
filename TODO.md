@@ -15,51 +15,54 @@ compiler TODO is archived at
 - Keep paths portable everywhere (`tools/check_portable_paths.py --self-test`)
   and keep the `386` CPU profile as the strict default.
 
-## Active roadmap — 486DX completion, post-486 CPU/FPU, and Windows/OS support
+## Version milestones (`0.40`, `0.90`, `1.00`)
 
-See [docs/development/486DX_SVGA_WINDOWS_PLAN.md](docs/development/486DX_SVGA_WINDOWS_PLAN.md).
+- **`0.40.0` — Complete 486DX PC Platform (Next Major Delivery to `main`):**
+  486DX Stages 1–5 (`CPUID`, precompiled 486 forms), full 80387/486DX x87, VBE 2.0 SVGA, configurable `--ram` + `INT 15h AX=E820h`, large LBA28 file-backed fixed disks (>504 MiB) + `INT 13h` EDD (`AH=41h–48h`), ATAPI CD-ROM (El Torito ISO boot + data reads), 32-bit port I/O, `INT 15h AH=C0h`, 8259A PIC OCW3 special-mask mode, soft reset / CMOS `0Fh`, RTC periodic IRQ8; headline proof booting **Microcore Linux** (`i486DX`, 28 MiB min -> `--ram 32`) / **Tiny Core Linux** (`i486DX`, 46 MiB min, VBE 2.0 -> `--ram 64`) and/or Linux 2.x, plus Windows 3.1 Enhanced Mode / Windows 95 OSR2 (`--cpu 486dx --ram 32|64`).
+- *Between `0.40` and `0.90` (`0.50`–`0.70`):*
+  Native x86/x86-64 Hardware Oracle v2 (real-silicon differential fuzzing for post-486 extensions), Pentium/P6 (`i586`/`i686` + MMX — meeting Tiny Core's recommended **Pentium II + 128 MiB RAM + swap** tier, plus Windows 98 / ReactOS), FAT32/VFAT (and optional ext2) host folder bridges, and block-compiler side exits.
+- **`0.90.0` — Feature-Complete Beta & API Freeze:**
+  At least one second ("canary") non-x86 ISA (e.g. 6502, Z80, or RISC-V RV32I) on the shared PIL compiler, interpreter, and code generator (proving processor independence); full `386`/`486dx`/`i586`/`i686` + PC target matrix verified in CI (`SingleStepTests/80386` + Native Hardware Oracle v2 with 0 backend disagreements; DOS, Linux, and Windows 3.1/9x smoke tests); frozen `.pil` syntax, `pil-cpu`/`pil-pc`/`pil-bios` crate boundaries, `dine` C ABI, `PILAPP02` format, CLI flags, and `pildos.conf` schema; docs and Windows/Linux standalone packaging synced.
+- **`1.0.0` — First Stable Release (Compatibility Promise):**
+  `0.90` soak-tested with zero soundness regressions across the PIL interpreter, generated Rust backend, precompiled forms, and block compiler on Windows and Linux CI; SemVer backward-compatibility commitment for `.pil`, CLI/config, `PILAPP02`, and `dine` C ABI; clean reproducible `main` release artifacts.
 
-### Completed baseline
+## Active roadmap — toward `0.40` (486DX & PC platform) and beyond
+
+See [docs/development/486DX_SVGA_WINDOWS_PLAN.md](docs/development/486DX_SVGA_WINDOWS_PLAN.md),
+[docs/development/LINUX_BOOT_PLAN.md](docs/development/LINUX_BOOT_PLAN.md), and
+[docs/development/HOST_CPU_ORACLE.md](docs/development/HOST_CPU_ORACLE.md).
+
+### Completed baseline (`dev`)
 - **486DX Stages 1–4:** `CpuModel` (`I386`/`I486Dx`), `EFLAGS.AC`, Stage 2 instructions (`BSWAP`, `XADD`, `CMPXCHG`, `INVLPG`, `INVD`, `WBINVD`), `CR0` (`NE`, `WP`, `AM`, `NW`, `CD`) / `CR3` (`PWT`/`PCD`), supervisor `CR0.WP` enforcement, native `#MF` (vector 16), and `#AC` (vector 17).
 - **VESA VBE 2.0 SVGA (PR #342):** 4 MiB banked + LFB VRAM, `INT 10h AH=4Fh` (`4F00h`–`4F09h`), Win32/X11 SVGA rendering, and VBE mouse bounds.
 - **`Setup` TUI scrolling:** viewport scrolling in `src/host/setup.rs`.
 - **Standard 80387/486DX x87 instruction set:** complete, including `FLDL2T`, `FLDL2E`, `FST m32fp`, `FIST m16int`, `FIST m32int`, `FNOP`, `FDECSTP`, `FINCSTP`, `FFREE ST(i)`, `FPREM`, and `FPREM1`.
 
-### 1. Finish 486DX Stage 5
-- Regenerate `crates/pil-cpu/src/precompiled/forms.rs` / `common_forms.rs` with 486DX forms (`BSWAP`, `XADD`, `CMPXCHG` in compiled blocks; verify block termination on `INVLPG`/`INVD`/`WBINVD`).
-- Add `EFLAGS.ID` (bit 21) and `CPUID` (`0F A2`, leaves 0/1).
-- Sync `docs/development/486DX_SVGA_WINDOWS_PLAN.md` with current completion status.
-- Bump workspace version past `0.38.0-alpha.1` (`Cargo.toml`, `crates/*/Cargo.toml`, `Cargo.lock`, and release/runtime delivery docs) at latest when 486DX is complete.
+### 1. Staged branches awaiting merge into `dev`
+- **`feat/486dx-stage5-cpuid`:** `EFLAGS.ID` (bit 21), `CPUID` (`0F A2`, leaves 0/1), precompiled 486DX forms (`crates/pil-cpu/src/precompiled/forms.rs` / `common_forms.rs`), workspace version `0.39.0-alpha.1` (plus sync of `docs/development/486DX_SVGA_WINDOWS_PLAN.md`).
+- **`feat/configurable-ram-e820`:** `--ram` / `ram=` (`2..=1024` MiB, default `16`), dynamic TLB table tracking above 16 MiB, `Ram::resize`, and real-mode `INT 15h AX=E820h` 20-byte ARD map.
 
-### 2. Post-486 x87 FPU (P6 / Pentium Pro + SSE3 + edge cases)
-- `FCMOVcc ST(0), ST(i)` (`DA C0..DF`, `DB C0..DF`).
-- `FUCOMI` (`DB E8..EF`), `FCOMI` (`DB F0..F7`), `FUCOMIP` (`DF E8..EF`), `FCOMIP` (`DF F0..F7`).
-- `FISTTP` (`DF /1`, `DB /1`, `DD /1` — SSE3 truncating integer store).
-- `FXSAVE` (`0F AE /0`) / `FXRSTOR` (`0F AE /1`).
-- Remaining x87 edge cases currently returning `Outcome::Unsupported` (non-default rounding/precision control modes, denormal/unnormal/NaN/infinity paths on `FLD`/`FSTP m80` and math ops).
-
-### 3. Post-486 CPU Profiles (Pentium / i586 -> P6 / i686)
-*(Keep `CpuModel::I386` as the strict default.)*
-- Extend `CpuModel` (`Pentium` / `P6` or `I586` / `I686`, CLI/config/session plumbing).
-- **Pentium (i586):** `RDTSC` (`0F 31`) + `CR4.TSD`, `CMPXCHG8B m64` (`0F C7 /1`, `LOCK`-eligible), `CR4` (`VME`, `PVI`, `TSD`, `DE`, `PSE` 4 MiB pages), `RDMSR` (`0F 32`) / `WRMSR` (`0F 30`).
-- **P6 / Pentium Pro (i686):** `CMOVcc r, r/m` (`0F 40..4F`), `UD2` (`0F 0B`), P6 x87 (`FCMOVcc`, `FCOMI*`/`FUCOMI*`), `CR4.PGE`, `RDPMC` (`0F 33`), optional `SYSENTER`/`SYSEXIT` (`0F 34`/`0F 35`).
-- Optional SIMD later: MMX (`0F 60..7F` + `EMMS` `0F 77` aliasing x87 registers) -> SSE/SSE2.
-
-### 4. Remaining PC / BIOS / SVGA Items (Protected-Mode Windows & 32-bit OSes)
-- Soft reset & CMOS shutdown (`0Fh`): wire 8042 `FEh` and port `92h` bit 0 through `cmos_shutdown` (`05h`/`0Ah`).
-- 32-bit port I/O: dword `IN`/`OUT` (`EAX, DX`) and `INSD`/`OUTSD` in `crates/pil-pc/src/ports.rs`.
-- Configurable `--ram` (16–64+ MiB) and `INT 15h AX=E820h` alongside `AH=88h` / `AX=E801h`.
+### 2. `0.40` PC / BIOS / Storage Platform (486DX, Microcore/Tiny Core min spec, Win3.1/Win95)
+- Large file-backed fixed disks (>504 MiB, LBA28 without loading whole images into host RAM) and BIOS `INT 13h` Extensions / EDD (`AH=41h–44h, 47h, 48h`).
+- ATAPI CD-ROM on secondary IDE (ISO 9660 / El Torito `no-emul` & floppy-emul CD boot + data reads) and optional direct Linux `bzImage` + `initrd` boot helper (`vmlinuz` + `core.gz`).
+- 32-bit port I/O (`IN EAX, DX` / `OUT DX, EAX` / `INSD` / `OUTSD`) in `crates/pil-pc/src/ports.rs`.
 - BIOS `INT 15h AH=C0h` system configuration table.
-- RTC periodic IRQ8 (CMOS status B `PIE` / status C read-to-clear) and PIC OCW3 special-mask mode.
-- Optional: Tseng ET4000AX SVGA registers (`3CDh` + extended CRTC/TS/ATC); low-priority PS/2 AUX mouse (`IRQ12`, `INT 15h AH=C2h`).
-- Target boot ladder: FreeDOS 1.4 / DOS -> Windows 3.1 Standard Mode (`win /s`) -> Windows 3.1 / WfW 3.11 386 Enhanced Mode (`win /3`) -> Windows 95.
+- 8259A PIC OCW3 special-mask mode (`0x48` / `0x68`).
+- Soft reset & CMOS shutdown (`0Fh`): wire 8042 `FEh` and port `92h` bit 0 through `cmos_shutdown` (`05h`/`0Ah`).
+- RTC periodic IRQ8 (CMOS status B `PIE` / status C read-to-clear).
+- Optional: Tseng ET4000AX SVGA registers (`3CDh` + extended CRTC/TS/ATC); PS/2 AUX mouse (`IRQ12`, `INT 15h AH=C2h`).
+- Target boot ladder (`--cpu 486dx --ram 32|64`): FreeDOS 1.4 / DOS -> Windows 3.1 Standard (`win /s`) -> Windows 3.1 / WfW 3.11 386 Enhanced (`win /3`) -> Microcore Linux (28 MiB min / `--ram 32`) -> Tiny Core Linux (46 MiB min / `--ram 64`, VBE 2.0) / Linux 2.x -> Windows 95 OSR2.
 
-## Longer-term follow-ons
-
-- **VGA & Linux guests** ([docs/development/LINUX_BOOT_PLAN.md](docs/development/LINUX_BOOT_PLAN.md)):
-  VGA Mode X (`vgatest` 6–8), 2-colour modes, SVGA chipsets and X under Linux;
-  later Linux 2.0/2.2 with initrd and serial console.
-- **Block compiler** ([docs/development/BLOCK_COMPILER.md](docs/development/BLOCK_COMPILER.md)):
-  side exits past branches/stores within a single compiled block.
-- **Processor independence**: a second ("canary") ISA on top of the shared
-  machine layer.
+### 3. `0.50`–`0.90` Native Hardware Oracle v2, Post-486 CPU/FPU, Filesystems, and Canary ISA
+*(Keep `CpuModel::I386` and `16 MiB` RAM as strict defaults.)*
+- **Native x86/x86-64 Hardware Oracle v2** ([docs/development/HOST_CPU_ORACLE.md](docs/development/HOST_CPU_ORACLE.md)): build ahead of post-486 ISA work; dynamic executable-buffer trampoline with `FXSAVE`/`FXRSTOR`, 8 GPRs, `EFLAGS`, and dirty-RAM diffing across PIL interpreter, generated/block-compiled Rust, and real x86 silicon (Windows x64 + Linux x64 RWX trampoline for 64-bit-valid post-486 forms; optional Linux `compat32` `CS=0x23` trampoline or `i686` helper for 32-bit-only forms and 32-bit `FNSTENV`/`FSAVE` layouts).
+- **Post-486 CPU Profiles (Pentium / `i586` -> P6 / Pentium II / `i686` + MMX):**
+  - Extend `CpuModel` (`I586` / `I686`, CLI/config/session plumbing).
+  - **Pentium (`i586`):** `RDTSC` (`0F 31`) + `CR4.TSD`, `CMPXCHG8B m64` (`0F C7 /1`, `LOCK`-eligible), `CR4` (`VME`, `PVI`, `TSD`, `DE`, `PSE` 4 MiB pages), `RDMSR` (`0F 32`) / `WRMSR` (`0F 30`).
+  - **P6 / Pentium II (`i686`):** `CMOVcc r, r/m` (`0F 40..4F`), `UD2` (`0F 0B`), P6 x87 (`FCMOVcc`, `FCOMI*`/`FUCOMI*`), `CR4.PGE`, `RDPMC` (`0F 33`), optional `SYSENTER`/`SYSEXIT` (`0F 34`/`0F 35`), and **MMX** (`0F 60..7F` + `EMMS` `0F 77` aliasing x87 registers) -> optional `SSE`/`SSE2` later.
+  - Recommended Tiny Core configuration target (`--cpu pentium2 --ram 128` + swap on LBA28 disk), plus Windows 98 and ReactOS.
+- **Post-486 x87 & Edge Cases:** `FCMOVcc ST(0), ST(i)` (`DA C0..DF`, `DB C0..DF`), `FUCOMI`/`FCOMI`/`FUCOMIP`/`FCOMIP`, `FISTTP` (`DF /1`, `DB /1`, `DD /1`), `FXSAVE`/`FXRSTOR` (`0F AE /0` & `/1`), plus remaining `Outcome::Unsupported` x87 rounding/precision/denormal edge cases.
+- **Host Filesystem Bridges:** FAT32 + VFAT long filenames (and optional ext2) in `src/containers.rs` / `src/host/folder_disk.rs`.
+- **VGA & Linux guests** ([docs/development/LINUX_BOOT_PLAN.md](docs/development/LINUX_BOOT_PLAN.md)): VGA Mode X (`vgatest` 6–8), 2-colour modes, SVGA chipsets, and X under Linux.
+- **Block compiler** ([docs/development/BLOCK_COMPILER.md](docs/development/BLOCK_COMPILER.md)): side exits past branches/stores within a single compiled block.
+- **Processor independence (`0.90` gate):** a second ("canary") non-x86 ISA on top of the shared PIL core and machine layer, plus frozen APIs/formats before `1.00`.

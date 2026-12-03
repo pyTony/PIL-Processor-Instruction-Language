@@ -180,6 +180,33 @@ through the registers, which a booted machine now follows (vgatest 5 and
 4, vgamand in 320x200x256 and 640x480x16). Open: mode X (vgatest 6-8),
 the 2-colour modes, SVGA chipsets, then X.
 
+## Next Linux targets: Microcore and Tiny Core (`0.40` -> `0.50+`)
+
+Once the 486DX + PC platform (`0.40`) is in place, Microcore and Tiny Core Linux
+give clean, modern-toolchain targets whose documented hardware floor matches
+PIL's 486DX and post-486 milestones:
+
+- **Upstream hardware targets:**
+  - **Microcore (`Core`):** minimum **i486DX** (with FPU) and **28 MiB** RAM
+    (`--cpu 486dx --ram 32`, BusyBox shell over VGA text or COM1
+    `console=ttyS0`).
+  - **Tiny Core:** minimum **i486DX** and **46 MiB** RAM (`--cpu 486dx --ram 64`,
+    `Xvesa` / `vesafb` over VBE 2.0 LFB); recommended **Pentium II + 128 MiB RAM +
+    swap** (`0.50+` `i686`/MMX profile plus an LBA28 swap disk).
+- **Generic PC/BIOS prerequisites (no distro-specific code):**
+  - Configurable `--ram` + `INT 15h AX=E820h` (`feat/configurable-ram-e820`)
+    and 486DX Stage 5 `CPUID` + precompiled 486 forms (`feat/486dx-stage5-cpuid`).
+  - **Boot medium:** ATAPI CD-ROM on secondary IDE (El Torito ISO boot + ISO
+    9660 data reads) and/or an optional direct Linux `bzImage` + `initrd` boot
+    helper (`vmlinuz` + `core.gz`) alongside the existing ATA + `INT 13h` LBA
+    disk path.
+  - Clean open-bus / not-present responses on PCI (`0CF8h`/`0CFCh`) and
+    ACPI/APIC probes, plus VBE 2.0 LFB mode queries and COM1 serial or optional
+    PS/2 AUX mouse input for graphical Tiny Core.
+- **Stepping stone:** verify Microcore (`Core`) first and prefer an earlier
+  486-era Tiny Core release before newer 6.x kernels to keep `core.gz`
+  initramfs decompression and boot iteration fast.
+
 ## Principles
 - **Program independence:** PIL and Dine stay program-independent. Every
   device follows its datasheet or the documented PC/AT behaviour, tested
