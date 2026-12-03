@@ -15,21 +15,19 @@ compiler TODO is archived at
 - Keep paths portable everywhere (`tools/check_portable_paths.py --self-test`)
   and keep the `386` CPU profile as the strict default.
 
-## Active roadmap — 486DX completion, post-486 CPU/FPU, and Windows/OS support
+## Active roadmap — Post-486 CPU/FPU, CD-ROM, and Windows/OS support
 
 See [docs/development/486DX_SVGA_WINDOWS_PLAN.md](docs/development/486DX_SVGA_WINDOWS_PLAN.md).
 
-### Completed baseline
-- **486DX Stages 1–4:** `CpuModel` (`I386`/`I486Dx`), `EFLAGS.AC`, Stage 2 instructions (`BSWAP`, `XADD`, `CMPXCHG`, `INVLPG`, `INVD`, `WBINVD`), `CR0` (`NE`, `WP`, `AM`, `NW`, `CD`) / `CR3` (`PWT`/`PCD`), supervisor `CR0.WP` enforcement, native `#MF` (vector 16), and `#AC` (vector 17).
+### Completed baseline (`0.39.0-alpha.1`)
+- **486DX Stages 1–5 (complete):** `CpuModel` (`I386`/`I486Dx`), `EFLAGS.AC` & `EFLAGS.ID`, Stage 2 instructions (`BSWAP`, `XADD`, `CMPXCHG`, `INVLPG`, `INVD`, `WBINVD`), `CPUID` (`0F A2`, leaves 0/1), `CR0` (`NE`, `WP`, `AM`, `NW`, `CD`) / `CR3` (`PWT`/`PCD`), supervisor `CR0.WP` enforcement, native `#MF` (vector 16), `#AC` (vector 17), and precompiled 486DX forms.
 - **VESA VBE 2.0 SVGA (PR #342):** 4 MiB banked + LFB VRAM, `INT 10h AH=4Fh` (`4F00h`–`4F09h`), Win32/X11 SVGA rendering, and VBE mouse bounds.
 - **`Setup` TUI scrolling:** viewport scrolling in `src/host/setup.rs`.
 - **Standard 80387/486DX x87 instruction set:** complete, including `FLDL2T`, `FLDL2E`, `FST m32fp`, `FIST m16int`, `FIST m32int`, `FNOP`, `FDECSTP`, `FINCSTP`, `FFREE ST(i)`, `FPREM`, and `FPREM1`.
 
-### 1. Finish 486DX Stage 5
-- Regenerate `crates/pil-cpu/src/precompiled/forms.rs` / `common_forms.rs` with 486DX forms (`BSWAP`, `XADD`, `CMPXCHG` in compiled blocks; verify block termination on `INVLPG`/`INVD`/`WBINVD`).
-- Add `EFLAGS.ID` (bit 21) and `CPUID` (`0F A2`, leaves 0/1).
-- Sync `docs/development/486DX_SVGA_WINDOWS_PLAN.md` with current completion status.
-- Bump workspace version past `0.38.0-alpha.1` (`Cargo.toml`, `crates/*/Cargo.toml`, `Cargo.lock`, and release/runtime delivery docs) at latest when 486DX is complete.
+### 1. CD-ROM / El Torito Boot & ISO Support
+- `--cdrom` image attachment, El Torito boot (1.44 MB floppy emulation for Win95/Win98 ISOs and no-emulation mode for ReactOS FreeLdr).
+- BIOS `INT 13h` Extensions (`AH=41h`/`42h`/`48h`/`4Bh`) and secondary IDE ATAPI CD-ROM (`170h–177h`/`376h`, `IRQ15`).
 
 ### 2. Post-486 x87 FPU (P6 / Pentium Pro + SSE3 + edge cases)
 - `FCMOVcc ST(0), ST(i)` (`DA C0..DF`, `DB C0..DF`).

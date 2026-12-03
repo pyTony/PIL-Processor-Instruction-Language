@@ -139,7 +139,7 @@ dependencies = [
 
 [[package]]
 name = "pil"
-version = "0.38.0-alpha.1"
+version = "0.39.0-alpha.1"
 dependencies = [
  "crossterm",
  "pil-bios",
@@ -150,7 +150,7 @@ dependencies = [
 
 [[package]]
 name = "pil-bios"
-version = "0.38.0-alpha.1"
+version = "0.39.0-alpha.1"
 dependencies = [
  "pil-cpu",
  "pil-pc",
@@ -158,11 +158,11 @@ dependencies = [
 
 [[package]]
 name = "pil-cpu"
-version = "0.38.0-alpha.1"
+version = "0.39.0-alpha.1"
 
 [[package]]
 name = "pil-pc"
-version = "0.38.0-alpha.1"
+version = "0.39.0-alpha.1"
 dependencies = [
  "pil-cpu",
 ]

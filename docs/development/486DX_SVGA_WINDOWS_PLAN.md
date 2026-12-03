@@ -43,7 +43,7 @@ validation remain strictly unchanged. Select `486dx` explicitly via `--cpu 486dx
   `cpu`, `ram`, and SVGA fields in that TUI later will require viewport
   scrolling in `src/host/setup.rs`.)*
 
-### Stage 2 — The 6 new 486 instructions (gated on `CpuModel::I486Dx`)
+### Stage 2 — The 6 new 486 instructions (gated on `CpuModel::I486Dx`) (Done)
 1. `BSWAP r32` (`0F C8..CF`) — 32-bit byte swap (plus defined 16-bit handling).
 2. `XADD r/m, r` (`0F C0/C1`, 8/16/32-bit, `LOCK`-eligible on memory).
 3. `CMPXCHG r/m, r` (`0F B0/B1`, 8/16/32-bit, `LOCK`-eligible on memory).
@@ -68,11 +68,13 @@ validation remain strictly unchanged. Select `486dx` explicitly via `--cpu 486dx
   user data accesses before commit and raise `#AC` (vector 17, error code `0`).
 - Gate compiled blocks on `ac_active` so normal execution remains fast.
 
-### Stage 5 — Precompiled forms & optional `CPUID` (SL-enhanced 486DX)
-- Regenerate `forms.rs` / `common_forms.rs` with the new 486 forms (`BSWAP`,
-  `XADD`, `CMPXCHG` inside blocks; block termination on `INVLPG`/`INVD`/`WBINVD`).
-- Optional SL-enhanced `EFLAGS.ID` (bit 21) and `CPUID` (`0F A2`) leaf 0/1
-  (`GenuineIntel`, family 4 DX/DX2 signature + FPU feature bit).
+### Stage 5 — Precompiled forms & optional `CPUID` (SL-enhanced 486DX) (Done — `0.39.0-alpha.1`)
+- Regenerated `forms.rs` / `common_forms.rs` with the new 486 forms (`BSWAP`,
+  `XADD`, `CMPXCHG`, `CPUID`, and `PUSHFD`/`POPFD` with `AC`/`ID` inside blocks;
+  block termination on `INVLPG`/`INVD`/`WBINVD`).
+- Added SL-enhanced `EFLAGS.ID` (bit 21) and `CPUID` (`0F A2`) leaf 0/1
+  (`GenuineIntel`, family 4 model 3 signature `0x0000_0430` + FPU feature bit).
+- Bumped workspace version to `0.39.0-alpha.1`.
 
 ---
 
@@ -93,19 +95,18 @@ PS/2 mouse hardware is low priority. (`INT 15h AH=C0h` stays in Milestone D.)
 
 ---
 
-## Milestone C — SVGA Graphics (VESA VBE 1.2/2.0 + Tseng ET4000AX)
+## Milestone C — SVGA Graphics (VESA VBE 1.2/2.0 (Done) + optional Tseng ET4000AX)
 
-- **Video RAM & aperture:** expand SVGA video memory to 1–2 MiB behind the
-  64 KiB banked `A0000h` window (plus optional VBE 2.0 Linear Framebuffer for
-  32-bit OSes / `VBEMP`).
-- **VESA VBE (`INT 10h AH=4Fh`):** controller info (`4F00h`), mode info (`4F01h`),
+- **Video RAM & aperture (Done):** 4 MiB SVGA VRAM behind the 64 KiB banked
+  `A0000h` window plus VBE 2.0 Linear Framebuffer (PR #342).
+- **VESA VBE (`INT 10h AH=4Fh`) (Done):** controller info (`4F00h`), mode info (`4F01h`),
   set/get mode (`4F02h`/`4F03h`), bank window control (`4F05h`), scanline length
   (`4F06h`), display start (`4F07h`), DAC palette (`4F08h`/`4F09h`), covering
   `640x480`, `800x600`, `1024x768` at 4/8/16/24 bpp.
-- **Tseng ET4000AX registers:** segment select port `3CDh` plus extended CRTC /
+- **Tseng ET4000AX registers (optional):** segment select port `3CDh` plus extended CRTC /
   TS / ATC overflow and width registers, supported in-box by Windows 3.1,
   WfW 3.11, Windows 95, and MCC Linux `svgalib 1.1` / XFree86.
-- **Display front ends:** generalize `vga::Display` and `--window` (Win32/X11)
+- **Display front ends (Done):** generalized `vga::Display` and `--window` (Win32/X11)
   to render arbitrary SVGA resolutions and pixel formats (4-bit planar, 8-bit
   DAC-indexed, 15/16/24/32-bit RGB).
 

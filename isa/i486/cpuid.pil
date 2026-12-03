@@ -1,0 +1,24 @@
+# CPUID (0F A2): SL-enhanced Intel486 DX2 identification.
+# Leaf 0: EAX=1, EBX/EDX/ECX="GenuineIntel".
+# Leaf 1 (and any EAX > 1): EAX=0x00000430 (family 4, model 3, stepping 0),
+# EBX=0, ECX=0, EDX=1 (on-chip x87 FPU). Preserves all flags.
+require_width 32
+read_gpr leaf 0 32
+zero is_leaf0 leaf
+const max_leaf 32 1
+const sig 32 0x00000430
+const genu 32 0x756e6547
+const inei 32 0x49656e69
+const ntel 32 0x6c65746e
+const zero32 32 0
+const feat_fpu 32 1
+select out_eax is_leaf0 max_leaf sig
+select out_ebx is_leaf0 genu zero32
+select out_ecx is_leaf0 ntel zero32
+select out_edx is_leaf0 inei feat_fpu
+write_gpr 0 out_eax
+write_gpr 3 out_ebx
+write_gpr 1 out_ecx
+write_gpr 2 out_edx
+preserve_flags all
+retire

@@ -26,9 +26,9 @@ what was kept for a later in-engine block compiler is described in
 [Dine executables](DINE_EXECUTABLES.md) are small launchers that carry one
 guest program and load the shared dine library.
 
-## Current development version: 0.38.0-alpha.1
+## Current development version: 0.39.0-alpha.1
 
-The `dev` branch reports version **0.38.0-alpha.1** in
+The `dev` branch reports version **0.39.0-alpha.1** in
 [`Cargo.toml`](../Cargo.toml). PIL and Dine run DOS COM/MZ executables
 through a shared Rust DOS/BIOS runtime with console and graphics, mounted
 drives, and selected PC-compatible devices. The emulator remains a

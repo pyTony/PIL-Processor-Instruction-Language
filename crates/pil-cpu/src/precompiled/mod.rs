@@ -180,7 +180,7 @@ fn is_common_opcode(op:u32)->bool{
         |0xc0|0xc1|0xd0..=0xd3
         |0x50..=0x5f|0x68|0x6a|0x8f|0x70..=0x7f|0x180..=0x18f|0xe8|0xe9|0xeb|0xc2|0xc3|0xc9|0xe2
         |0xa4..=0xa7|0xaa..=0xaf
-        |0x90|0xf8|0xf9|0xfc|0xfd|0x190..=0x19f|0x1a3|0x1ab|0x1b3|0x1bb|0x1ba)
+        |0x90|0xf8|0xf9|0xfc|0xfd|0x190..=0x19f|0x1a2|0x1a3|0x1ab|0x1b0|0x1b1|0x1b3|0x1bb|0x1ba|0x1c0|0x1c1|0x1c8..=0x1cf)
 }
 
 fn common_modrm_included(op:u32,modrm:u8)->bool{
@@ -201,7 +201,8 @@ pub fn enumerate_common(machines:&[(guest::Image,Ram)])->Collected{
     let threads=std::thread::available_parallelism().map_or(1,|n|n.get()).clamp(1,16);
     let opcodes:Vec<u32>=(0..512).filter(|&op|is_common_opcode(op)).collect();
     let chunks:Vec<Vec<u32>>=(0..threads).map(|t|opcodes.iter().copied().filter(|o|*o as usize%threads==t).collect()).collect();
-    let common_machines:Vec<_>=machines.iter().take(2).cloned().collect();
+    let mut common_machines:Vec<_>=machines.iter().take(2).cloned().collect();
+    if machines.len()>=6{common_machines.extend(machines[4..6].iter().cloned());}
     let parts:Vec<Collected>=std::thread::scope(|scope|{
         let handles:Vec<_>=chunks.iter().map(|chunk|{let machines=common_machines.clone();scope.spawn(move||{
             let mut found=Collected::new();

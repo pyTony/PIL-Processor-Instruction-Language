@@ -259,8 +259,8 @@ impl Image {
             0x9c|0x9d=>{
                 let stack_bits=if matches!(self.segments[2].access,SegmentAccess::Data{big:true,..}){32}else{16};
                 let name=if opcode==0x9c{"pushf"}else{"popf"};
-                let ac_visible=if w==32&&self.cpu_model.is_486(){"294869"}else{"32725"};
-                let ac_pop=if w==32&&self.cpu_model.is_486(){"bit f18 packed 18\nflag AC f18"}else{""};
+                let ac_visible=if w==32&&self.cpu_model.is_486(){"2392021"}else{"32725"};
+                let ac_pop=if w==32&&self.cpu_model.is_486(){"bit f18 packed 18\nflag AC f18\nbit f21 packed 21\nflag ID f21"}else{""};
                 let text=description(name).map_err(GuestError::Decode)?.replace("$S",&stack_bits.to_string()).replace("$BYTES",&(w/8).to_string()).replace("$VISIBLE",ac_visible).replace("$AC",ac_pop);
                 (format!("{}{}",name.to_ascii_uppercase(),if w==32{"D"}else{""}),compile(&instantiate(text,w),w))
             }
@@ -315,7 +315,7 @@ impl Image {
                 let stack_bits=if matches!(self.segments[2].access,SegmentAccess::Data{big:true,..}){32}else{16};
                 // VM sits in bit 17, so only IRETD's flags dword can carry it.
                 let vm_check=if w==32{"bit vm packed 17\nand vm_return vm ring0"}else{"const vm_return 1 0"};
-                let ac_pop=if w==32&&self.cpu_model.is_486(){"bit f18 packed 18\nflag AC f18"}else{""};
+                let ac_pop=if w==32&&self.cpu_model.is_486(){"bit f18 packed 18\nflag AC f18\nbit f21 packed 21\nflag ID f21"}else{""};
                 let text=description(if self.real_mode||self.segment_state().v86(){"iret"}else{"iret_protected"}).map_err(GuestError::Decode)?.replace("$VM_CHECK",vm_check).replace("$AC",ac_pop).replace("$S",&stack_bits.to_string()).replace("$BYTES",&(w/8).to_string()).replace("$FRAME",&(w/8*3).to_string());
                 (if w==32{"IRETD".into()}else{"IRET".into()},compile(&instantiate(text,w),w))
             }
@@ -551,6 +551,9 @@ impl Image {
                     ("CLTS".into(),compile(include_str!("../../../isa/i386/clts.pil"),w))
                 }else if matches!(second,0x08|0x09)&&self.cpu_model.is_486(){
                     (if second==0x08{"INVD"}else{"WBINVD"}.into(),compile(include_str!("../../../isa/i486/invd.pil"),w))
+                }else if second==0xa2&&self.cpu_model.is_486(){
+                    dst=view(0,32);src=dst;
+                    ("CPUID".into(),compile(include_str!("../../../isa/i486/cpuid.pil"),32))
                 }else if (0xc8..=0xcf).contains(&second)&&self.cpu_model.is_486(){
                     dst=view((second&7)as usize,w);src=dst;
                     let text=if w==32{include_str!("../../../isa/i486/bswap.pil")}else{"const zero 16 0\nwrite dst zero\npreserve_flags all\nretire"};

@@ -61,12 +61,11 @@ fn form_machines()->Result<Vec<(guest::Image,Ram)>,String>{
     pm16.selectors=[0x13,0x0b,0x13,0x13,0x13,0x13];
     let mut real32_stack=real16.clone();
     real32_stack.segments[2]=data32;
-    Ok(vec![
-        (real16,p.ram.clone()),
-        (pm32,p.ram.clone()),
-        (pm16,p.ram.clone()),
-        (real32_stack,p.ram),
-    ])
+    let base_machines=[real16,pm32,pm16,real32_stack];
+    let mut all=Vec::with_capacity(8);
+    for m in &base_machines{all.push((m.clone(),p.ram.clone()));}
+    for mut m in base_machines{m.cpu_model=address::CpuModel::I486Dx;all.push((m,p.ram.clone()));}
+    Ok(all)
 }
 
 const CLI_HELP:&str = "PIL - Processor Instruction Language

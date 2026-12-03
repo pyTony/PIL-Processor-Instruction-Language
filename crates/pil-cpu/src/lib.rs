@@ -37,17 +37,17 @@ pub enum Shift { Left, Right, Arithmetic }
 #[derive(Clone, Copy, Debug)]
 pub enum Binary { Add, Sub, Mul, Div, Rem, Xor, And, Or }
 #[derive(Clone, Copy, Debug)]
-pub enum Flag { CF, PF, AF, ZF, SF, TF, IF, DF, OF, IOPL0, IOPL1, NT, VM, AC }
+pub enum Flag { CF, PF, AF, ZF, SF, TF, IF, DF, OF, IOPL0, IOPL1, NT, VM, AC, ID }
 impl Flag {
     pub fn bit(self) -> u8 { match self {
         Self::CF => 0, Self::PF => 2, Self::AF => 4,
-        Self::ZF => 6, Self::SF => 7, Self::TF => 8, Self::IF => 9, Self::DF => 10, Self::OF => 11, Self::IOPL0 => 12, Self::IOPL1 => 13, Self::NT => 14, Self::VM => 17, Self::AC => 18,
+        Self::ZF => 6, Self::SF => 7, Self::TF => 8, Self::IF => 9, Self::DF => 10, Self::OF => 11, Self::IOPL0 => 12, Self::IOPL1 => 13, Self::NT => 14, Self::VM => 17, Self::AC => 18, Self::ID => 21,
     }}
 }
 pub fn parse_flag(name: &str) -> R<Flag> {
     match name {
         "CF" => Ok(Flag::CF), "PF" => Ok(Flag::PF), "AF" => Ok(Flag::AF),
-        "TF" => Ok(Flag::TF), "IF" => Ok(Flag::IF), "IOPL0" => Ok(Flag::IOPL0), "IOPL1" => Ok(Flag::IOPL1), "NT" => Ok(Flag::NT), "VM" => Ok(Flag::VM), "AC" => Ok(Flag::AC),
+        "TF" => Ok(Flag::TF), "IF" => Ok(Flag::IF), "IOPL0" => Ok(Flag::IOPL0), "IOPL1" => Ok(Flag::IOPL1), "NT" => Ok(Flag::NT), "VM" => Ok(Flag::VM), "AC" => Ok(Flag::AC), "ID" => Ok(Flag::ID),
         "ZF" => Ok(Flag::ZF), "SF" => Ok(Flag::SF), "DF" => Ok(Flag::DF), "OF" => Ok(Flag::OF),
         _ => Err(format!("unknown flag: {name}")),
     }

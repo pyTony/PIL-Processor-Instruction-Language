@@ -658,6 +658,8 @@ fn emitted_486_instructions_match_interpreter() {
         Case { name: "cmpxchg_mem", bytes: &[0x0f, 0xb1, 0x0d, 0x00, 0x10, 0x00, 0x00], regs: [0x99, 0x44, 0, 0, 0x8000, 0, 0, 0], mem: Some((0x1000, 0x99)), paged: false },
         Case { name: "invlpg", bytes: &[0x0f, 0x01, 0x3d, 0x00, 0x20, 0x00, 0x00], regs: [0, 0, 0, 0, 0x8000, 0, 0, 0], mem: Some((0x2000, 0xaa)), paged: true },
         Case { name: "invd", bytes: &[0x0f, 0x08], regs: [0x12, 0x34, 0, 0, 0x8000, 0, 0, 0], mem: None, paged: false },
+        Case { name: "cpuid_leaf0", bytes: &[0x0f, 0xa2], regs: [0, 0, 0, 0, 0x8000, 0, 0, 0], mem: None, paged: false },
+        Case { name: "cpuid_leaf1", bytes: &[0x0f, 0xa2], regs: [1, 0x11, 0x22, 0x33, 0x8000, 0, 0, 0], mem: None, paged: false },
     ];
 
     let mut source = emit_rust_support();
@@ -1361,4 +1363,157 @@ fn alignment_check_486dx_instructions_fpu_priority_and_idt_delivery() {
     let crate::guest::Operation::Pil { program, .. } = &decoded.operation else { panic!() };
     let emitted = crate::emit_rust_body(program, None);
     assert!(emitted.contains("check_align"), "emitted Rust must enforce alignment check: {emitted}");
+}
+
+#[test]
+fn eflags_id_probe_and_cpuid_on_486dx_vs_386() {
+    // 1. Classic EFLAGS.ID (bit 21 = 0x200000) probe: 386 masks it, 486DX toggles it.
+    let probe = [
+        0x66, 0x9c,                   // pushfd
+        0x66, 0x58,                   // pop eax
+        0x66, 0x89, 0xc1,             // mov ecx, eax
+        0x66, 0x35, 0x00, 0x00, 0x20, 0x00, // xor eax, 0x200000
+        0x66, 0x50,                   // push eax
+        0x66, 0x9d,                   // popfd
+        0x66, 0x9c,                   // pushfd
+        0x66, 0x58,                   // pop eax
+        0x66, 0x31, 0xc8,             // xor eax, ecx
+        0x66, 0x51,                   // push ecx
+        0x66, 0x9d,                   // popfd
+    ];
+    for (model, expected_id) in [(CpuModel::I386, 0u32), (CpuModel::I486Dx, 0x0020_0000u32)] {
+        let (mut image, mut ram, mut cpu) = setup_cpu(&probe, model, false, false);
+        let end = 0x100 + probe.len() as u32;
+        while cpu.eip < end {
+            step_one(&mut image, &mut ram, &mut cpu).unwrap();
+        }
+        assert_eq!(cpu.regs[0] & 0x0020_0000, expected_id, "model={model:?}");
+        assert_eq!(cpu.eflags & 0x0020_0000, 0, "final POPFD restored ID");
+    }
+
+    // 2. 16-bit POPF and 16-bit IRET preserve EFLAGS.ID on 486DX.
+    let code16 = [
+        0x66, 0x68, 0x02, 0x02, 0x20, 0x00, // push dword 0x200202
+        0x66, 0x9d,                         // popfd
+        0x68, 0x46, 0x02,                   // push word 0x0246
+        0x9d,                               // popf (16-bit: preserves ID)
+    ];
+    let (mut image, mut ram, mut cpu) = setup_cpu(&code16, CpuModel::I486Dx, false, false);
+    let end = 0x100 + code16.len() as u32;
+    while cpu.eip < end {
+        step_one(&mut image, &mut ram, &mut cpu).unwrap();
+    }
+    assert_ne!(cpu.eflags & 0x0020_0000, 0, "16-bit POPF must preserve ID");
+
+    let (mut image, mut ram, mut cpu) = setup_cpu(&[0xcf], CpuModel::I486Dx, false, false);
+    cpu.eflags |= 0x0020_0000;
+    ram.store(0x8000, MemWidth::Word, 0x0150).unwrap();
+    ram.store(0x8002, MemWidth::Word, 0x0000).unwrap();
+    ram.store(0x8004, MemWidth::Word, 0x0202).unwrap();
+    step_one(&mut image, &mut ram, &mut cpu).unwrap();
+    assert_ne!(cpu.eflags & 0x0020_0000, 0, "16-bit IRET must preserve ID");
+
+    // 3. 32-bit IRETD (real, PM, V86) and 32-bit TSS switch restore ID on 486DX and mask on 386.
+    for (model, expect_set) in [(CpuModel::I386, false), (CpuModel::I486Dx, true)] {
+        let (mut image, mut ram, mut cpu) = setup_cpu(&[0x66, 0xcf], model, false, false);
+        ram.store(0x8000, MemWidth::Dword, 0x0120).unwrap();
+        ram.store(0x8004, MemWidth::Dword, 0x0000).unwrap();
+        ram.store(0x8008, MemWidth::Dword, 0x0020_0202).unwrap();
+        step_one(&mut image, &mut ram, &mut cpu).unwrap();
+        assert_eq!(cpu.eflags & 0x0020_0000 != 0, expect_set, "real IRETD {model:?}");
+
+        let (mut image, mut ram, mut cpu) = setup_cpu(&[0xcf], model, true, true);
+        image.selectors = [0x10, 0x08, 0x10, 0x10, 0x10, 0x10];
+        image.tables[0] = (0x20, 0x1000);
+        ram.store(0x1008, MemWidth::Dword, 0x0000_ffff).unwrap();
+        ram.store(0x100c, MemWidth::Dword, 0x00cf_9a00).unwrap();
+        ram.store(0x1010, MemWidth::Dword, 0x0000_ffff).unwrap();
+        ram.store(0x1014, MemWidth::Dword, 0x00cf_9200).unwrap();
+        ram.store(0x8000, MemWidth::Dword, 0x0140).unwrap();
+        ram.store(0x8004, MemWidth::Dword, 0x0008).unwrap();
+        ram.store(0x8008, MemWidth::Dword, 0x0020_0202).unwrap();
+        step_one(&mut image, &mut ram, &mut cpu).unwrap();
+        assert_eq!(cpu.eflags & 0x0020_0000 != 0, expect_set, "PM IRETD {model:?}");
+
+        let (mut image, mut ram, mut cpu) = setup_cpu(&[0x66, 0xcf], model, false, false);
+        image.real_mode = false;
+        image.msw = 0x11;
+        image.segments = [0u16; 6].map(SegmentCache::v86);
+        cpu.eflags = 0x0002_3202;
+        ram.store(0x8000, MemWidth::Dword, 0x0130).unwrap();
+        ram.store(0x8004, MemWidth::Dword, 0x0000).unwrap();
+        ram.store(0x8008, MemWidth::Dword, 0x0022_3202).unwrap();
+        step_one(&mut image, &mut ram, &mut cpu).unwrap();
+        assert_eq!(cpu.eflags & 0x0020_0000 != 0, expect_set, "V86 IRETD {model:?}");
+
+        let (image, mut ram, mut cpu) = setup_cpu(&[0x90], model, true, true);
+        let mut state = image.segment_state();
+        state.tables[0] = (0x40, 0x1000);
+        for (idx, desc) in [(1u32, 0x00cf_9a00_0000_ffffu64), (2, 0x00cf_9200_0000_ffffu64), (3, 0x0000_8b00_2000_0067u64), (4, 0x0000_8900_2100_0067u64)] {
+            ram.store(0x1000 + idx * 8, MemWidth::Dword, desc as u32).unwrap();
+            ram.store(0x1000 + idx * 8 + 4, MemWidth::Dword, (desc >> 32) as u32).unwrap();
+        }
+        state.ldt_tr[1] = crate::address::SystemSegment { selector: 0x18, base: 0x2000, limit: 0x67, kind: 0x0b };
+        ram.store(0x2120, MemWidth::Dword, 0x150).unwrap();
+        ram.store(0x2124, MemWidth::Dword, 0x0020_0202).unwrap();
+        ram.store(0x2138, MemWidth::Dword, 0x9000).unwrap();
+        for (off, sel) in [(0x48, 0x10), (0x4c, 0x08), (0x50, 0x10), (0x54, 0x10), (0x58, 0x10), (0x5c, 0x10)] {
+            ram.store(0x2100 + off, MemWidth::Word, sel).unwrap();
+        }
+        let transfer = switch(&state, &ram, &cpu.regs, cpu.eflags, 0x105, 0x20, Entry::Jump, None, 0, 0x100).unwrap();
+        transfer.commit(&mut cpu.regs, &mut cpu.eflags, &mut cpu.undefined_flags, &mut cpu.eip, &mut state, &mut ram).unwrap();
+        assert_eq!(cpu.eflags & 0x0020_0000 != 0, expect_set, "TSS {model:?}");
+    }
+
+    // 4. I386 rejects CPUID (0F A2); I486Dx executes it in 16-bit (with/without 66h) and 32-bit PM.
+    let (image_386, ram_386, _) = setup_cpu(&[0x0f, 0xa2], CpuModel::I386, false, false);
+    assert!(image_386.decode(&ram_386, 0x100).is_err(), "I386 must reject CPUID");
+
+    let (image_lock, ram_lock, _) = setup_cpu(&[0xf0, 0x0f, 0xa2], CpuModel::I486Dx, false, false);
+    assert!(image_lock.decode(&ram_lock, 0x100).is_err(), "LOCK CPUID must be rejected");
+
+    for (big_code, bytes) in [(false, &[0x0f, 0xa2][..]), (false, &[0x66, 0x0f, 0xa2][..]), (true, &[0x0f, 0xa2][..])] {
+        // Leaf 0 -> EAX=1, EBX/EDX/ECX="GenuineIntel", flags preserved.
+        let (mut image, mut ram, mut cpu) = setup_cpu(bytes, CpuModel::I486Dx, big_code, big_code);
+        cpu.regs[0] = 0;
+        cpu.eflags = 0x0024_08d5;
+        let saved_flags = cpu.eflags;
+        step_one(&mut image, &mut ram, &mut cpu).unwrap();
+        assert_eq!(cpu.regs[0], 1);
+        let mut vendor = Vec::new();
+        vendor.extend_from_slice(&cpu.regs[3].to_le_bytes());
+        vendor.extend_from_slice(&cpu.regs[2].to_le_bytes());
+        vendor.extend_from_slice(&cpu.regs[1].to_le_bytes());
+        assert_eq!(&vendor, b"GenuineIntel");
+        assert_eq!(cpu.eflags, saved_flags);
+
+        // Leaf 1 and high leaf 0x8000_0000 -> EAX=0x430, EBX=0, ECX=0, EDX=1 (FPU).
+        for leaf in [1u32, 0x8000_0000] {
+            let (mut image, mut ram, mut cpu) = setup_cpu(bytes, CpuModel::I486Dx, big_code, big_code);
+            cpu.regs = [leaf, 0x1111_1111, 0x2222_2222, 0x3333_3333, 0x8000, 0, 0, 0];
+            cpu.eflags = 0x0246;
+            step_one(&mut image, &mut ram, &mut cpu).unwrap();
+            assert_eq!(cpu.regs[0], 0x0000_0430, "leaf={leaf:#x}");
+            assert_eq!(cpu.regs[3], 0, "leaf={leaf:#x}");
+            assert_eq!(cpu.regs[1], 0, "leaf={leaf:#x}");
+            assert_eq!(cpu.regs[2], 1, "leaf={leaf:#x}");
+            assert_eq!(cpu.eflags, 0x0246);
+        }
+    }
+
+    // 5. Precompiled table contains native 486DX forms for BSWAP, XADD, CMPXCHG, CPUID, and 486DX PUSHFD/POPFD.
+    let precompiled_cases: &[&[u8]] = &[
+        &[0x0f, 0xc8],                   // BSWAP EAX
+        &[0x0f, 0xc1, 0xd8],             // XADD EAX, EBX
+        &[0x0f, 0xb1, 0xcb],             // CMPXCHG EBX, ECX
+        &[0x0f, 0xa2],                   // CPUID
+        &[0x66, 0x9c],                   // PUSHFD (16-bit CS)
+        &[0x66, 0x9d],                   // POPFD (16-bit CS)
+    ];
+    for bytes in precompiled_cases {
+        let (image, ram, _) = setup_cpu(bytes, CpuModel::I486Dx, false, false);
+        let decoded = image.decode(&ram, 0x100).unwrap();
+        let guest::Operation::Pil { program, .. } = &decoded.operation else { panic!() };
+        assert!(crate::precompiled::resolve(program).is_some(), "missing precompiled form for {:02x?}", bytes);
+    }
 }

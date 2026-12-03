@@ -3,7 +3,7 @@
 #![allow(unused_variables,unused_mut,unused_assignments,unused_parens,unused_braces,dead_code,clippy::all)]
 #[allow(unused_imports)]
 use crate::{FlowContext,ExecError,Ram,MemWidth,address,privilege,task};
-pub static FORMS:[(u128,&[Option<u64>],super::FormFn);506]=[
+pub static FORMS:[(u128,&[Option<u64>],super::FormFn);541]=[
 (0x230853f40bc7721b45e85b7dc2f33496,&[],f0),
 (0xf27dd16a16df7739f7030da8e62187a6,&[None,Some(0)],f1),
 (0xf7c029beac8df0114c5da536611459ae,&[None,Some(0)],f2),
@@ -31,485 +31,520 @@ pub static FORMS:[(u128,&[Option<u64>],super::FormFn);506]=[
 (0xb1a10594f4ca70f11b16eea716f2c2c0,&[Some(31),Some(15),Some(16),Some(1)],f24),
 (0x74c8e4b55a69bda0b52ec5f891d5b787,&[None,Some(31),Some(15),Some(16),Some(1),Some(1)],f25),
 (0x469b9f47947126a873a94f7c636542d3,&[Some(31),Some(15),Some(16),Some(1),Some(1)],f26),
-(0x4863aba33c5c0eddaed8bd7c63ff4462,&[None],f27),
-(0x1b245910552a8f89b337035c72d0f10e,&[],f28),
-(0xb728b8ae032a5a00568799abbf2a5a99,&[None],f29),
-(0xf1f019a4ddfbd76c71934104e4a35fa5,&[],f30),
-(0xfc3ceef6982783dd6c2953572ac16eb8,&[Some(0)],f31),
-(0xa6e37723d35f4e5c554c29ad8cb7129d,&[None],f32),
-(0x66326ea6d71c162b6e28863f03887a02,&[None],f33),
-(0x09a0b61d618a8048c8b52ccb69c24a0b,&[Some(1)],f34),
-(0x5041ce258d63c354fe3b5f7264cfc319,&[],f35),
-(0xa1ea0c65986076e3a8ddf646b32bd306,&[],f36),
-(0x159b589fc2ff5fd519c45f1956d4eb8a,&[None],f37),
-(0xf236128e0b63115832de23f3f9d9bd11,&[Some(1)],f38),
-(0xd6977a25cb8dac35c9c5b337c290b3a6,&[],f39),
-(0x4b992ad793065cfceb6fdb44f55b5b45,&[],f40),
-(0x0f7a767a2cdaca4bb7fbd06de4ad63c2,&[None],f41),
-(0x789de8e300ee23e95e513cb0882884ac,&[],f42),
-(0x3b97d5bee8c001e0cc533fde32880365,&[],f43),
-(0xff76c5c522be07929ac3a964cda0e78d,&[],f44),
-(0xe52b172cbc0d17471beea0f1c2a7d52e,&[],f45),
-(0xdff71ef2a49f1088b17c1016d2fccfd9,&[None],f46),
-(0x009137e82c7b22e6b6a013a15b69832f,&[],f47),
-(0x3526c405922c8ab7f770548eb859bd00,&[None],f48),
-(0x52321810f4889af34dee777b2cedb4c4,&[None],f49),
-(0x6aa79ac2c8d9867549af7a1eee2a91d8,&[],f50),
-(0x7330a78c2f720a94e976b2f7423fe7c5,&[Some(16)],f51),
-(0xe5fa490c3b95500b066072cef9c191b8,&[Some(16),Some(16)],f52),
-(0x1cf94a68926b158fdaae590be40ffa54,&[Some(16),Some(0)],f53),
-(0x64a1dee9471aaea9d8ebea342cede250,&[Some(16)],f54),
-(0x779591232650c64a15a8a1bcfdb3566b,&[Some(2),Some(0)],f55),
-(0x93659653d96e0dc33356c32332fb6fcc,&[Some(2),Some(0)],f56),
-(0xb556e8444dbce2b264945b1eda9b0b43,&[Some(2),Some(0)],f57),
-(0xa40adaee8dc98187bbbfee3575675b24,&[Some(2),Some(0)],f58),
-(0x4ae0845c44d1ac1672c95f241c41fd29,&[None,Some(2)],f59),
-(0xb27a1bb53396555fa1d9d8a24c83b7e0,&[Some(2)],f60),
-(0x31d92930c0d4c90b7afed5425e9de452,&[Some(2),Some(4294901760)],f61),
-(0xe8de9b2e9a78416ebb4f2bc7a5887e31,&[None,Some(2)],f62),
-(0xa6193cc85abb0e8f44ff6c715f67ce68,&[Some(2)],f63),
-(0x1a68e85449fec063b534cf8b4dcc5fd2,&[Some(2),Some(0)],f64),
-(0xf1e6899243455d66a161cc45bdee316b,&[Some(2),Some(0)],f65),
-(0x9b2772e40ce59166d34cd5e258b31cf3,&[Some(2),Some(0)],f66),
-(0xfa1c575d06cee9e72c9e9a8a4b3de51a,&[Some(2),Some(0)],f67),
-(0x296ac3ad5a7a2a8e28ae585133aacdcb,&[Some(2),Some(0)],f68),
-(0x8fae2cb27338ed877cb3b679d72610ee,&[Some(2),Some(0)],f69),
-(0xfa49ca70f890bc4695e135e77ab4b7e3,&[Some(2),Some(0)],f70),
-(0xbeff216d45b9ad8468a65fdc398da455,&[Some(2)],f71),
-(0xe5e01ea8af162d73aab85eded4808ece,&[Some(2)],f72),
-(0xcdaef27321b001e22f7758fbf9f2a78f,&[Some(2)],f73),
-(0x429e8997be1e2f89947c6763c6d0ce80,&[Some(2)],f74),
-(0x5694f1be9f77e8d0ec53bb1e177d1979,&[Some(2)],f75),
-(0xa8f9f3dbff68351f02e13a5a9a57a2d2,&[Some(2)],f76),
-(0x703feae32095731ec3f0c9df71215d23,&[Some(2)],f77),
-(0x59851a48b179c3254c0551c74a07dff4,&[Some(2)],f78),
-(0xf075bbd0bfde90118e258e37efb892d4,&[Some(2)],f79),
-(0x35eaa9e3876d9dfce9ad8ad52f610a01,&[Some(2)],f80),
-(0x9ee7ba2839e2226b32a57bd17618487a,&[Some(2)],f81),
-(0x74002ee62072da7a5d8d07138f87906b,&[Some(2)],f82),
-(0x2b083de9d9bb9c01f48ff6cedd130bfc,&[Some(2)],f83),
-(0x50049cad5bd422c82f9a79c2983ca93d,&[Some(2)],f84),
-(0x6de62c6537c58d77903accc665a57316,&[Some(2)],f85),
-(0xd1957fdb100005162c8b79508d6afb77,&[Some(2)],f86),
-(0x70f52cd742973b3d0ea9e998b17990c8,&[Some(2)],f87),
-(0x730f7bad47e3a7bd936110e907ffc89c,&[Some(2)],f88),
-(0x85fd1c4438dec9240a128453c6ad23cf,&[Some(0)],f89),
-(0xcf39c7bdc47202ce780259bbcd391ea3,&[Some(0)],f90),
-(0xd18b998f4ddfded4dc313b8af7d54f53,&[Some(0)],f91),
-(0xcfbfeb1cec84807e6deed3cdcdbc17a9,&[],f92),
-(0xf8b8c6f9ba47881154b4472d4c8fce5c,&[],f93),
-(0xc2be713b2b4fa014163e26a817b1dfa3,&[Some(0)],f94),
-(0xc81e9882e18aae0a4f8848486af6258b,&[],f95),
-(0xfc9c587358b9b07ee11e397b3412b82f,&[],f96),
-(0xd21ccc0c3710c24e3b2689945f9351bd,&[],f97),
-(0x51f5a02594c2697d2c45d8edeec88d2e,&[],f98),
-(0x40ac3d00512f9c2ca724ce9aa77b6b47,&[None,Some(0)],f99),
-(0x3204fe7a533aaa13a33ec1adeefde4f6,&[None,Some(0)],f100),
-(0xa8681c6da0eb87319f8bb2fac939daf2,&[None,Some(0)],f101),
-(0x6964e4a51706cc7ff22423a89a079ffe,&[None,Some(0)],f102),
-(0x4b79516ff53c948a16e8e27f72c817e9,&[Some(0)],f103),
-(0xa12efd11c49770a95f95d75c22fcb770,&[Some(0)],f104),
-(0xbc1069907ffc93c7e834683646056dc4,&[Some(0)],f105),
-(0x8271a6706719fcc1750332fa9dd4856c,&[Some(0)],f106),
-(0xf4a13e5afce1a81a4a44e8c4eb34bf29,&[None,Some(31),Some(1),Some(16),Some(1),Some(0)],f107),
-(0x65395a3d3a53b20581b50f2aa0b80752,&[None,Some(31),Some(1),Some(16),Some(1),Some(0)],f108),
-(0xe3c5e3c6a1a467b85164e19356f20f1b,&[Some(31),Some(1),Some(16),Some(1),Some(0)],f109),
-(0xa5efb30b6ff6151f3ab837274820df90,&[Some(31),Some(1),Some(16),Some(1),Some(0)],f110),
-(0x3859ab05252d75675b8b29813c772304,&[None,Some(31),Some(1),Some(16),Some(1),Some(0),Some(1),Some(0)],f111),
-(0xad6f2c3d2a159fe9d945baec0ee38d66,&[Some(31),Some(1),Some(16),Some(1),Some(0),Some(1),Some(0)],f112),
-(0x99e53ffae7f2c34df052a830a2d015d6,&[None,Some(31),Some(15),Some(16),Some(1)],f113),
-(0x7195c680bdf2c1cb6d6ddc7b73af3540,&[Some(31),Some(15),Some(16),Some(1)],f114),
-(0x4ffe3d67a3ba61bd108d2154b3c89cfa,&[None,Some(31),Some(15),Some(16),Some(1),Some(1)],f115),
-(0x56b087395e43c26f3535168cdc8cd888,&[Some(31),Some(15),Some(16),Some(1),Some(1)],f116),
-(0xac96c512fea275d3f2b4607dc7400a4a,&[None],f117),
-(0xb144ee3fd301454967252d47af16d578,&[],f118),
-(0x6a848680125fc9961cbcc6c80a6f0081,&[None],f119),
-(0x5200e648bb36af48d48b12c9e1bdc723,&[],f120),
-(0xeb6027fdd96568fd2720b48d84331c50,&[None],f121),
-(0x061f8d3805959dadebf735938c30a6ee,&[None],f122),
-(0x9c553d2748b008319872cbd19109ae44,&[Some(1)],f123),
-(0xc19d8df01c12271f83e3a472934c3d1e,&[],f124),
-(0xf8a924f120c944cfe9fd37601cb987ac,&[],f125),
-(0x3cc3d9dc6e179f612dceba295b3889f8,&[None],f126),
-(0x961d3c3eec33684fcec6dfc6a2269da4,&[Some(1)],f127),
-(0xb07eb4fc23210b0fcb3f64dde736fbe2,&[],f128),
-(0x08c9274daa29571c621a11417b5f685f,&[None],f129),
-(0xb8cb1e3d601cd21ac0f472f59388dcbb,&[],f130),
-(0xf9adff39ca3f7a6ba84be8ed53ce43aa,&[],f131),
-(0x3d031724731526eadfb1bef6e2e8cc53,&[],f132),
-(0x65a5a09d7eb703d6295989a36d1da12b,&[],f133),
-(0x430f74f7daa9ca100e7a31ff2b4d79df,&[None],f134),
-(0x39e1fa615f72c6db0f7c7a8c4e8e3ad6,&[],f135),
-(0x5e8e22cda6934f302e971be81a5ceb53,&[],f136),
-(0xbae0f2318709662f57c79db5ece91274,&[],f137),
-(0x72baac3aea74bdfe078c6f1d2704f749,&[],f138),
-(0xfafe1e79e86ae8acc9878612536fc101,&[Some(2)],f139),
-(0x1399b02d53c098083b0974f53fc5d84d,&[Some(2)],f140),
-(0x358fccd4a82a3fb2b94be9992efa5555,&[Some(16),Some(0)],f141),
-(0xf84f66f2cbc33da452bb63c065cbbc95,&[Some(16)],f142),
-(0x49b4071b3bfda4dee97bac7c1d051355,&[Some(16)],f143),
-(0x2bbfa114d6ad0475e9a3ce184b6d33be,&[Some(16),Some(16)],f144),
-(0x8e686a1663c3db620a2a909934ff7b35,&[Some(1)],f145),
-(0x1c4a8adfdaeb1d2c6ed03c333c72e317,&[Some(1),Some(2),None],f146),
-(0x6ae9350c924a2117e2d14933b8e80370,&[Some(2),Some(1)],f147),
-(0x57d5d6493e3917fbd3909f69182edf18,&[Some(2),Some(1)],f148),
-(0x68e86a3a0a039f4e355afbbf1d381f11,&[Some(1),Some(2),None],f149),
-(0x9db9b38fdd12049ae21def321e32f87d,&[Some(1)],f150),
-(0x611a049730bcc1952625eb7ed322046c,&[Some(2),Some(1)],f151),
-(0x04e6fac2de7ee3216cfaff4f39d17a14,&[Some(2),Some(1)],f152),
-(0x62025940805f43ddfbb69ed36489ab84,&[Some(2),Some(0),Some(1)],f153),
-(0x671e306543d578bd5daa84d6124532ac,&[Some(2),Some(0),Some(1)],f154),
-(0x2ecc2b0239d2abdeef7fece3a43f5253,&[Some(2),Some(0),Some(1)],f155),
-(0xa8512d22cdd82cdb0f849a3b9213f67a,&[Some(2),Some(0),Some(1)],f156),
-(0xd446a92aac140ddbac29af5c5fbbb812,&[Some(2),Some(0),Some(1)],f157),
-(0x1ea21bb40b3e5ede797de62a64ebb4d3,&[Some(2),Some(0),Some(1)],f158),
-(0xa115a9b04fb41a720bce4e0614fb3eff,&[Some(2),Some(0),Some(1)],f159),
-(0x1dff508ab452f17977fd3c867a96a324,&[Some(2),Some(0),Some(1)],f160),
-(0x8a03491ba04dd9ee0a25732927d56eaf,&[Some(2),Some(0),Some(1)],f161),
-(0x7d1b624d97096c7999bf13b004fa3f6c,&[Some(2),Some(0),Some(1)],f162),
-(0x271d2cabeb9135b5ad26f1856d537694,&[Some(2),Some(0),Some(1)],f163),
-(0x4bc54d0e9a9dbe76b8763df3b2a1863b,&[Some(2),Some(0),Some(1)],f164),
-(0xba496981803eb3b1519f4a89574c8540,&[Some(2),Some(0),Some(1)],f165),
-(0x0c6fe71742ac8bf2c5c7d0c609bfd79b,&[Some(2),Some(0),Some(1)],f166),
-(0x19a83b2edd172bb73ad336fa44096c28,&[],f167),
-(0xd076423fd86b998a457fe39ac0e5f78d,&[],f168),
-(0x28cb35f7a922f56e7fe24ee35b96258f,&[],f169),
-(0x7c552e7f89b88adb7ba7bb63ca956ee2,&[],f170),
-(0xf897a7f6f36ee494513b3991ee4bb98d,&[],f171),
-(0xa9c897a58a3d1d29468e8cf1716f2e28,&[],f172),
-(0x2a527ad6355e07ca36cb8ef6a4611f93,&[],f173),
-(0xee005e07875782f7915e198c9fe80f06,&[],f174),
-(0x0fb8fa1ea6035f156fec656c9d2face2,&[],f175),
-(0x54397419982333507426f8ec2e30638f,&[],f176),
-(0x7dd6d0926a96359b65bb425aeaddbcec,&[],f177),
-(0x4068adc81bd2eb2ee272a77199ed0f41,&[],f178),
-(0xe2aea5eb6713a3e985a2c39572824d06,&[],f179),
-(0x17f657e9f34d44542b1038ff76fb5d93,&[],f180),
-(0x6eed0d9406074fefc051d7dca71f3070,&[],f181),
-(0x78b560bc87fb8cc20299ad7b167c5a35,&[],f182),
-(0xdba2f404021234b39cff0bf98f9a869a,&[Some(1)],f183),
-(0x22d415d140b89144c51326c9fb8452e1,&[Some(1)],f184),
-(0xcc7acbaf4095758c4eda0558f82f0961,&[Some(1)],f185),
-(0x75c751b21cf02f39d6ba2dce2715c076,&[Some(2),Some(1)],f186),
-(0xd7ae00c9711324cd039dfe3fb8d228e2,&[Some(2),Some(1)],f187),
-(0x1f7b9a0d5f9166ca33a0e4dfdc413095,&[],f188),
-(0x6678741bded98d5fa1903e9f3d380a5c,&[],f189),
-(0x852d01b78e9444ef5d6cd05588b6856a,&[],f190),
-(0x625793835aab947a3b5c41fd4c01275f,&[],f191),
-(0xae201b79cc0c5673cb5f8b588197fb80,&[None],f192),
-(0x0fbd1b9aea64d0d721ddae44f62bf344,&[None],f193),
-(0xbe514e339d5424e549356c2c52d3bc40,&[],f194),
-(0xd90901e3cbdf15092efe05e3bf0a7ad2,&[None,Some(0)],f195),
-(0xfae7a8b710367b61470228d96a0ebe6a,&[None,Some(0)],f196),
-(0xd48ac2e11fd63edd529d4cfbb7a3d310,&[None,Some(0)],f197),
-(0x8c839294c1877d518cc5ca6128f72a66,&[None,Some(0)],f198),
-(0x479c14fa8d845b85aebffb3208690c72,&[Some(0)],f199),
-(0x3ffa0b9383a2cfcd68435d1709b9734a,&[Some(0)],f200),
-(0xda1930e9b580d5694b068acc2f0fbff0,&[Some(0)],f201),
-(0xeda63fbfe6ffd3b551faa45ece8784c6,&[Some(0)],f202),
-(0xec4087848d49fcbd3cc168cf1159bef4,&[None,Some(31),Some(1)],f203),
-(0xacf0026ffcf019a9391e2a6e9639b280,&[Some(31),Some(1)],f204),
-(0xa632ae41da45aba662b267c92b2c46f7,&[None,Some(31),Some(1)],f205),
-(0x8933f9deb026c102f1dd84a9410569d1,&[None,Some(31),Some(1)],f206),
-(0x6f7820846b9645d23d69aeeb4c4dad13,&[Some(31),Some(1)],f207),
-(0x6a00acff771b69b68059fd7e47d9c8d5,&[Some(31),Some(1)],f208),
-(0x07f8920248e83429b3d912f19a31e33e,&[None,Some(31),Some(1)],f209),
-(0x218c2eb8887a14f5828dde7ef6829f2a,&[Some(31),Some(1)],f210),
-(0x578c5a3ee7e9c56a22a1ed945f1573e5,&[None,Some(31),Some(1),Some(32),Some(1),Some(0)],f211),
-(0x1a581743c6acd47c1618c3ed6b1e9447,&[None,Some(31),Some(1),Some(32),Some(1),Some(0)],f212),
-(0x9e878cd248f19d6ad79aecd7805f7871,&[Some(31),Some(1),Some(32),Some(1),Some(0)],f213),
-(0x18bf7df409a9ac7c14a6ea369830e0cb,&[Some(31),Some(1),Some(32),Some(1),Some(0)],f214),
-(0x8c2fbc84e3eb563fa433fa325882ad8c,&[None,Some(31),Some(1),Some(32),Some(1),Some(0),Some(1),Some(0)],f215),
-(0x7fee803d3b3e3ee77c386244c7d31a0c,&[Some(31),Some(1),Some(32),Some(1),Some(0),Some(1),Some(0)],f216),
-(0x99193109cf7c612769c23a86726680ea,&[None,Some(31),Some(31),Some(32),Some(1)],f217),
-(0x634fffccf36ca33b1685148c4ca88d4a,&[Some(31),Some(31),Some(32),Some(1)],f218),
-(0x7d32e5e8b7bb2d2e2e8baa37b2c644bd,&[None,Some(31),Some(31),Some(32),Some(1),Some(1)],f219),
-(0xc62d0183bf730d72640641b12322c43d,&[Some(31),Some(31),Some(32),Some(1),Some(1)],f220),
-(0xfb8491f4b4b40c7b9c602a0e569fe560,&[None],f221),
-(0xc6fbfb5c1101df876b62d1aa47a4aa8c,&[],f222),
-(0xb3c080a240fa36987ea8de4d25a8742d,&[None],f223),
-(0x94dcff21160341c0d126d24efdadb3ad,&[],f224),
-(0x8231ef9832f97429a4bf80b4d67f2dd4,&[Some(0)],f225),
-(0x40e71bc1a37e79ec3ef9f2e9c0106b7d,&[None],f226),
-(0x0be6a4d60c8130bb8723c0133dde2922,&[None],f227),
-(0xa1276fadbd5d06b88aa34d9eadf0236b,&[Some(1)],f228),
-(0xd4f83d19209ce2b4a7fc05c3a9c5fc11,&[],f229),
-(0x79f596d2c30375830ce05eddcc6532be,&[],f230),
-(0x1ba8513d871388af40c6d3ce53e6e764,&[None],f231),
-(0xd90a0da6dff25f8695eaec71ca43108f,&[Some(1)],f232),
-(0x5b4d062eccd60b13613aebc31e72ea7c,&[],f233),
-(0x3045731f4eb9fd40a52b25d42a98826d,&[],f234),
-(0xacc2fd2a0e0a2e13e0aef3727a08c706,&[None],f235),
-(0x6cee388d11e62e703ccbe22364305b6b,&[],f236),
-(0x41d39e3d5e552e5fd90c8ff1b616e64a,&[],f237),
-(0x69b79fc7010cc334a767f595fe3bfca1,&[None],f238),
-(0x365670a4cd036abed5e17267323013db,&[],f239),
-(0x07521db84125ae41741e0d709924c158,&[],f240),
-(0x54d191efa3a869719084eb0328190520,&[Some(32)],f241),
-(0x744370737cd2e9c6c8d54af8e46c7145,&[Some(32),Some(32)],f242),
-(0x0f1c362917aa4e4e732770a673cc3405,&[Some(32),Some(0)],f243),
-(0x1f76921b4bc93269287857819b542d78,&[Some(32)],f244),
-(0x9da542fec0c6b768f27959416572cf97,&[Some(4),Some(0)],f245),
-(0xaf49bcfd60383c53aa4db6c0f1635c72,&[Some(4),Some(0)],f246),
-(0x57b5b74381cb74b721c9ab83947e0166,&[Some(4),Some(0)],f247),
-(0xf5b19f7cacd58c1002a648e492283d63,&[Some(4),Some(0)],f248),
-(0x8601a32c296dc9658bc4aaee76e42dd8,&[Some(4),Some(4294901760)],f249),
-(0x3d46aa41471981443c9d6b22e7942ca9,&[None,Some(4)],f250),
-(0x7a90672a09bd0cb322cdef735aacac72,&[Some(4)],f251),
-(0x5d9c034623ec3981fe4f60a857beb430,&[Some(4),Some(0)],f252),
-(0x7e9aabb47d117094f4d2479d1c3384ed,&[None,Some(4)],f253),
-(0x191ba2f0eaab487764183e6b7070581a,&[Some(4)],f254),
-(0xb6a9acd5a43acc4a1209c3670eb3fb03,&[Some(4),Some(0)],f255),
-(0x22333792f7e9e4976a3d4ee7ecac89b2,&[Some(4),Some(0)],f256),
-(0x0142768dc9ddd66ea4378a61de8cb6c1,&[Some(4),Some(0)],f257),
-(0x3909d5bfa5e103c7b6d09f9bbe1b67b6,&[Some(4),Some(0)],f258),
-(0xd444e5259cbeebd2db6c229ffb6f8953,&[Some(4),Some(0)],f259),
-(0xa6180f4ce660715a9edf995a27968191,&[Some(4),Some(0)],f260),
-(0x386042ce0dec3b06e92e53f2f51ef1ad,&[Some(4)],f261),
-(0xed865c30a3f4cfd58f81ae38a57bfede,&[Some(4)],f262),
-(0x3fb4607f34ac39a08063f4100ffffa87,&[Some(4)],f263),
-(0x3c3c9f610f8e79af694cfb0df6a22c58,&[Some(4)],f264),
-(0xfa6f8a98adc91bfa900edcd2cafc3e11,&[Some(4)],f265),
-(0x5548ef6cc57c6099f3ecf1b4879af1b2,&[Some(4)],f266),
-(0x9505432c672da9b49ced6b117bf9139b,&[Some(4)],f267),
-(0xcc54cf596fe0d3e393d7a7b271ea492c,&[Some(4)],f268),
-(0x5404bf46d0b32753a887169e10a62cc8,&[Some(4)],f269),
-(0x89d790df4ef943563c4a05cbf9c60fc1,&[Some(4)],f270),
-(0x0de089115e2660a5132069aac25a13e2,&[Some(4)],f271),
-(0x26307909e0803fb08316bf2c480a62cb,&[Some(4)],f272),
-(0x90933cbce586e1bf26e293de3f6eb51c,&[Some(4)],f273),
-(0x31b666208779ff0a38700c9de9d2afdd,&[Some(4)],f274),
-(0x3a6009cebcced3a963c9201a2f17260e,&[Some(4)],f275),
-(0x47a5035515c55684b9b5bcc13ade1137,&[Some(4)],f276),
-(0x82f4370530136133be650f6c29e07148,&[Some(4)],f277),
-(0x9b8c5797112ad5470cc5a4a8a3b64ab8,&[Some(4)],f278),
-(0xc2593c80c6788ac6c04ed134b859fd9b,&[],f279),
-(0xecb99f507c62a4cffd6ac6f02959bf9a,&[],f280),
-(0x22284c230a84008629f3ad52a6102ae7,&[Some(0)],f281),
-(0x660634be7e63dfcc4077c8b4154d074b,&[Some(0)],f282),
-(0x8ee69ef9c739d90669527ad3dd6cb4bf,&[Some(0)],f283),
-(0xa047c7aed4d7e7aa9cd414382a91d0af,&[None,Some(0)],f284),
-(0x3f5a194cd1d9d6e5edd696b4266c51fc,&[None,Some(0)],f285),
-(0x42ce43869397b113f07552b89e87f3e8,&[None,Some(0)],f286),
-(0xf5de77f0f2226221a79e7f100983a098,&[None,Some(0)],f287),
-(0x4c40c98fab5d8520f2fbd36cecf71e1d,&[Some(0)],f288),
-(0xf0fe98b8d5ac73c782299fdbf0f79ed6,&[Some(0)],f289),
-(0xc3cb9b9442de85edead7a2b835cfba5a,&[Some(0)],f290),
-(0x372377ec33f4875fa655625724d7e82e,&[Some(0)],f291),
-(0x111e661e85df7fb0b223af1df62de76f,&[None,Some(31),Some(1),Some(32),Some(1),Some(0)],f292),
-(0x916981de5352da399bffdc353d15b8fe,&[None,Some(31),Some(1),Some(32),Some(1),Some(0)],f293),
-(0xa1021075058102f20fd28ab100436079,&[Some(31),Some(1),Some(32),Some(1),Some(0)],f294),
-(0x360514fa1cbe70d7eeb634f5a9184a6c,&[Some(31),Some(1),Some(32),Some(1),Some(0)],f295),
-(0xaa16de1ec3d4d37b977ba933604e5244,&[None,Some(31),Some(1),Some(32),Some(1),Some(0),Some(1),Some(0)],f296),
-(0x96b785c94c132739a11be348159dc9ae,&[Some(31),Some(1),Some(32),Some(1),Some(0),Some(1),Some(0)],f297),
-(0xd621c8d78a081233df135520a71409c8,&[None,Some(31),Some(31),Some(32),Some(1)],f298),
-(0x2959c00c4bf3fb49b7a60c31b9743bb6,&[Some(31),Some(31),Some(32),Some(1)],f299),
-(0x30b0ad74e69e2ec17eb835d4e542f6f2,&[None,Some(31),Some(31),Some(32),Some(1),Some(1)],f300),
-(0x04fe65f0179a369b40d557a6fa17ff84,&[Some(31),Some(31),Some(32),Some(1),Some(1)],f301),
-(0x91fa7b7b4938c4f4e17014bc1ba837e9,&[],f302),
-(0x226fb0d9b268e4e949901988c41ef1c0,&[None],f303),
-(0xa5b017542ebefab3b90f19b1f42a399e,&[],f304),
-(0x8335424e55c79ae7c7a23801a16da918,&[],f305),
-(0x8aa1d81e27bfca7a9d124bdb1db62331,&[None],f306),
-(0x75a3cfa6054149409008845f0f7d1dab,&[],f307),
-(0x2c5099d3528c54646c990c155a8dc4bf,&[Some(0)],f308),
-(0xc763fd4cd1b51d748e483ab97a281c53,&[],f309),
-(0x29e9a03f2251e7e4536751169c9feb37,&[],f310),
-(0x0a55f1b040063ac7ff0c924dca75ba48,&[None],f311),
-(0xc7e923acda6d6f410c6509a832c923e6,&[None],f312),
-(0xac35458fd75d0b65b102e495df72f4bc,&[Some(1)],f313),
-(0x8306e05cfd07f2a16ce68363d64d5a42,&[],f314),
-(0x0a795dc35fc6598fd6c6fcc190f54204,&[],f315),
-(0xdbe8ab66fb0cf0d0820ddb62b6436281,&[],f316),
-(0x091405b7c2d35e6bc3dd2e0a73bfa46a,&[None],f317),
-(0x48fb2c326ddc781d5b3a9debd4511282,&[Some(1)],f318),
-(0xbdc90d72a851147d71dc17b9209b284c,&[],f319),
-(0xa12a835eaa123437f27b4fc17017ab9e,&[],f320),
-(0x621c13bfb781b96e5bd1da3a62568587,&[None],f321),
-(0x65809c436fa5ba044babbb63745815a5,&[],f322),
-(0x0b2343c16b293fc2a193f777ef7e7323,&[],f323),
-(0x96966b07ec28e99478c3042f9a456799,&[None],f324),
-(0x546f8e0e46ab26c1d213ab6d27404d02,&[],f325),
-(0xf0aef9c5c6218e44c95ce5c3b7d4b005,&[],f326),
-(0xd812ce05670c6d1f31e3d3bd4d92f1d0,&[],f327),
-(0x8bcb1391b7d7b0de29c95d3ae4b72565,&[],f328),
-(0xf1b05d6970b09014eea38ed2fb66d3d1,&[Some(4)],f329),
-(0x48a679d1e32f77c4e0ec05a48f837f79,&[Some(4)],f330),
-(0x4eec79f87ea5c21b5c1dd22fd88c1e42,&[Some(32)],f331),
-(0x338931ebef80ca3e53afd1f357527a17,&[Some(32),Some(32)],f332),
-(0xbb54817f84ae727f9f4da37022e867c2,&[Some(32),Some(0)],f333),
-(0x74ce96c821597c044b148f6d66fc6c73,&[Some(32)],f334),
-(0xa40f7f2cc5c78a9649f5110a78a1e371,&[Some(1)],f335),
-(0x54bccf4a94b9d7123512232288f3aeff,&[Some(1),Some(4),None],f336),
-(0x1c1439a822df8f30495bd50ffb9d3159,&[Some(1),Some(4),None],f337),
-(0xc39bb7780b37c2635b0e6b5835b9ff52,&[Some(4),Some(1)],f338),
-(0x0718f091bd55d44bdf81f7da14afd642,&[Some(4),Some(1)],f339),
-(0x9499e9db58aa66ba60adfed37d139cb3,&[Some(1)],f340),
-(0x7be7fa54c83d8effd184e34a2321614e,&[Some(4),Some(1)],f341),
-(0x39a1fb40f8df6d8381f24f6a3faefd86,&[Some(4),Some(1)],f342),
-(0x6d29950fe75228ade994b1d370725fa2,&[Some(4),Some(0),Some(1)],f343),
-(0xcc96cf7d87e51b6120e128d5ce488df2,&[Some(4),Some(0),Some(1)],f344),
-(0xb21c86aa27269882ff075c542e10f4b7,&[Some(4),Some(0),Some(1)],f345),
-(0x9c267bdf5847db595ae1b2732b2f41d2,&[Some(4),Some(0),Some(1)],f346),
-(0xc5e44ddb43c0d8f93ebd80aad21ea806,&[Some(4),Some(0),Some(1)],f347),
-(0x645a5aaf926e7f127c20b223ec34aca7,&[Some(4),Some(0),Some(1)],f348),
-(0x133bcb89c1410436624ebe195bb90acd,&[Some(4),Some(0),Some(1)],f349),
-(0x05678f98d83ff5936107686fe29bac80,&[Some(4),Some(0),Some(1)],f350),
-(0xb694d25824dde7fa25dcf3751798f2b9,&[Some(4),Some(0),Some(1)],f351),
-(0x07e4880700c7c18796379fe5f4148030,&[Some(4),Some(0),Some(1)],f352),
-(0x3bc00c25bab2c3bd735748f448905f1c,&[Some(4),Some(0),Some(1)],f353),
-(0xccb399bc51fa742e1a525e23c090b41b,&[Some(4),Some(0),Some(1)],f354),
-(0x06783f182277625169f244426add4fe8,&[Some(4),Some(0),Some(1)],f355),
-(0xa2222ba40ef63c627be6b1a472df124b,&[Some(4),Some(0),Some(1)],f356),
-(0x52f52b4c4565058586364c4194937b66,&[],f357),
-(0xe7189146a5129b402d2c52cd03d8bff3,&[],f358),
-(0xbbfc42416ba53ee093128389e2602531,&[],f359),
-(0x5a8bdce5427c4aa5d89bea204de3799c,&[],f360),
-(0xb384394a2cc7675a53d64d9e77e4aa83,&[],f361),
-(0xf442ed5ddd176747b7b5c499f2b2d636,&[],f362),
-(0x9bb84100170fe6a4ea1d4312b89e0bfd,&[],f363),
-(0xdd5608d67ee5fcf98b55cd9340644258,&[],f364),
-(0xea0adfd0c00ee927ab3353ac308715cc,&[],f365),
-(0x2c9c007de506beba497852d9bab6e421,&[],f366),
-(0xec2b46c13560b159a7afbc68a4657742,&[],f367),
-(0x52006569c94a2b049de7694022713a6f,&[],f368),
-(0x8da29d174a66c68b1edd38e7ca15db08,&[],f369),
-(0x4daac28d0b7342de2dffe55cebe1db6d,&[],f370),
-(0xe55b8a661cb3941d6f630974383cd5ae,&[],f371),
-(0x31acb71351402078acd12c3e8700201b,&[],f372),
-(0x8e1dce8320a86d0d7109e4d105badf30,&[Some(1)],f373),
-(0x071d26065c07fe620b450fb7c13c71d7,&[Some(1)],f374),
-(0x51a4af5974aa5772297a018579e95567,&[Some(1)],f375),
-(0x5560aae047a04e2b9415c602a3a59aa6,&[Some(4),Some(1)],f376),
-(0x6690e949bd6b891beeed408429decb42,&[Some(4),Some(1)],f377),
-(0x9d7699b34354f87c6bc832dec0fa89bb,&[],f378),
-(0xfa6a9e7f0c1cc72d2063cacac9e901c6,&[],f379),
-(0x71a92e2782e0dd2b916e0fb4c04f988a,&[Some(1),Some(0)],f380),
-(0xaea401e594dd3a94815be0cca58c67f9,&[Some(1),Some(0)],f381),
-(0x338ac2716d1c96c0449da375b4a515ef,&[Some(1),Some(0)],f382),
-(0x34712f9c3b467f874014c8c3c9a0a8c8,&[Some(1),Some(0)],f383),
-(0x4949e1ed26d70b6a0478a5fe62cef561,&[Some(1),Some(0)],f384),
-(0xbe6bf474629cf9d925f0c18259e83392,&[Some(1),Some(0)],f385),
-(0x9f6dd3b86f9443a43a30fadca50a5783,&[Some(1),Some(0)],f386),
-(0x763dcb14c06a617b944d601a8479b2ec,&[Some(1),Some(0)],f387),
-(0x137ed14569e9c61db41ae8be17fb35e0,&[Some(1),Some(0)],f388),
-(0xc6ce6af55c8b90ceb6d17b9dc4ef31a7,&[Some(1),Some(0)],f389),
-(0x29f4ee0a6b30e9771ab5eb613027cefe,&[Some(1),Some(0)],f390),
-(0x9ad5991eb699e3709de7799d5426e6cd,&[Some(1),Some(0)],f391),
-(0xddde0767ea6e5109e8ea2d77f0b1bec4,&[Some(1),Some(0)],f392),
-(0x8fd5c03bc806599a63a5de869363311b,&[Some(1),Some(0)],f393),
-(0x145bdaa5c34bd51338260dc056f171d2,&[Some(1),Some(0)],f394),
-(0xa77e9c3b54ad8afc7bb79519344fa6a1,&[Some(1),Some(0)],f395),
-(0xcfb8f9d44fdeb6e59be60626c2ead67e,&[None,Some(0)],f396),
-(0x6f6b83c79c422e6da3c8df73cc84c406,&[None,Some(0)],f397),
-(0x05db731b39ca7c0f9c1232ce9c113df2,&[None,Some(0)],f398),
-(0x9dadb444407f921d5668ee18bbcafbf6,&[None,Some(0)],f399),
-(0x0844621a162059f3729689078d5fd014,&[Some(0)],f400),
-(0xcc5ab66007b203af66c9560013cd6de0,&[Some(0)],f401),
-(0x555767e5699924e9390d7ed8e9371104,&[Some(0)],f402),
-(0x48631e3feee9288b8fa358e433f5fc5c,&[Some(0)],f403),
-(0x4325384a766bade90f5eb4d7cbe5f544,&[None,Some(31),Some(1),Some(8),Some(1),Some(0)],f404),
-(0xf9a0ff1ca7661f1197b50de92b8021e4,&[None,Some(31),Some(1),Some(8),Some(1),Some(0)],f405),
-(0x4a07fcfeb2cd2e236b0f26b57e331fe2,&[Some(31),Some(1),Some(8),Some(1),Some(0)],f406),
-(0x1d66a8476e33225b8211a3d3b2de72aa,&[Some(31),Some(1),Some(8),Some(1),Some(0)],f407),
-(0xfb828c2e39c01353c67fd074c51628b4,&[None,Some(31),Some(1),Some(8),Some(1),Some(0),Some(1),Some(0)],f408),
-(0xa79835cc9d0ca0a9742ed07a9ec1b282,&[Some(31),Some(1),Some(8),Some(1),Some(0),Some(1),Some(0)],f409),
-(0x73b9f009c6c0a708276875c21dbd2a27,&[None,Some(31),Some(7),Some(8),Some(1)],f410),
-(0x8567b02b3ae8322668af3dcfd9be31dd,&[Some(31),Some(7),Some(8),Some(1)],f411),
-(0x7e0d6ad526520293e62d7a83371fbc3e,&[None,Some(31),Some(7),Some(8),Some(1),Some(1)],f412),
-(0x3419d913ec00d0f1a094f2b59b6b6104,&[Some(31),Some(7),Some(8),Some(1),Some(1)],f413),
-(0x4b603115ef8d5e8c76090817ef6748fd,&[None],f414),
-(0xe4b640879067ed2ed2840f1d6b9fd227,&[],f415),
-(0x80f2947eb08111b43eaeb75f2d3107e5,&[None],f416),
-(0xed3185f79cf85d7e897a987d153b23db,&[],f417),
-(0x63476cc61b51bc6b5a7afd114d92c62e,&[Some(0)],f418),
-(0x77f2bf9a1e1df9681a1fbee12c29ff21,&[None],f419),
-(0x326e9454da3fcd7f898ade167a06d34e,&[None],f420),
-(0x3374bfed2382213cb8c386c7ef180e57,&[Some(1)],f421),
-(0x5ecbb9491cbbc1221e4576077c5470a7,&[],f422),
-(0x2240bbae7397a8499c4a5071c094f01c,&[],f423),
-(0x626082229a54d3e4a21ca016eba853bd,&[None],f424),
-(0xeeabf1990632860f0ebdac5b6742e520,&[Some(1)],f425),
-(0x80ab38da6499722a7cb3727b88126383,&[],f426),
-(0x1ecf3916daf336313f4de05a64426054,&[],f427),
-(0xe9967ae1afb530454ed9f0aec45ee244,&[],f428),
-(0xb4d3bea705415d583adc75e2fe0c80fd,&[None],f429),
-(0x12ec7e613a477ea4bd19fc3ee046a9e9,&[],f430),
-(0x889ca1d4d0339bf18c6d822302dbd002,&[Some(0),Some(8)],f431),
-(0x90f382bd5e67de7959c42385204cd288,&[Some(8)],f432),
-(0x0fedb6f85808e081b3ea05200777a3d4,&[Some(8)],f433),
-(0x38cb036a8199eacaadd4e668bf7a90a9,&[],f434),
-(0x03da8dad7ca9081006316a3ee8234e1d,&[Some(1),Some(0)],f435),
-(0x09ee18dd044e3f1e40fa120acef2da13,&[Some(1),Some(0)],f436),
-(0xf2cb00a4fef8136c701307ad07dc2051,&[Some(1),Some(0)],f437),
-(0x67a4cff87d8288da1670f10096d38fbf,&[Some(1),Some(0)],f438),
-(0xbcd6e2f09347f265d1e25808e0805756,&[Some(1),Some(0)],f439),
-(0x872d243fb08496839fa2ba8904819b02,&[Some(1),Some(0)],f440),
-(0xc1f59bf8635f096a8d6758596066a24f,&[Some(1),Some(0)],f441),
-(0x9a6b836f53bdf7359bf64dcddb3601be,&[Some(1),Some(0)],f442),
-(0xc9bb08209f8b19836c5ac7647924ffa6,&[Some(1),Some(0)],f443),
-(0x27c05e8e073e6e429f3fc2d1339b6103,&[Some(1),Some(0)],f444),
-(0xb644c7c0a90cbc75b86ae15c3172ac50,&[None,Some(0)],f445),
-(0xce51a9c0e200d906f3df11fe86f2a2b9,&[None,Some(0)],f446),
-(0x8369e37331b474e47864fe378faf1a45,&[None,Some(0)],f447),
-(0xc4dcb3996a2a0a32346dc92263e4af99,&[None,Some(0)],f448),
-(0xd0b05318c821e77553499d5e2fa5ab24,&[Some(0)],f449),
-(0x973c7ecd1c94d206e58de0c5337ffec5,&[Some(0)],f450),
-(0xdc236ed3bcba17e421393e9d33df5bc1,&[Some(0)],f451),
-(0x8dc788a5a4be0332a90e6413d45294ad,&[Some(0)],f452),
-(0x82c3f60cd044d3d88492217a6008fc8f,&[None,Some(31),Some(1),Some(8),Some(1),Some(0)],f453),
-(0x883e7dc4637400d9b3b6999c01ae4516,&[None,Some(31),Some(1),Some(8),Some(1),Some(0)],f454),
-(0x17cf829c8adc96b891f862232cc2050f,&[Some(31),Some(1),Some(8),Some(1),Some(0)],f455),
-(0x63f32a365b073f79b403eb8246733d96,&[Some(31),Some(1),Some(8),Some(1),Some(0)],f456),
-(0x509ca529c30ce8e2c50e5b350b938f17,&[None,Some(31),Some(1),Some(8),Some(1),Some(0),Some(1),Some(0)],f457),
-(0x37c63751feeb26a222ff700ffd49960b,&[Some(31),Some(1),Some(8),Some(1),Some(0),Some(1),Some(0)],f458),
-(0x1894596e51ad9a09ce3240bae4098292,&[None,Some(31),Some(7),Some(8),Some(1)],f459),
-(0xdc0a2c0f6e0784a9c5c130cdc2dfdaee,&[Some(31),Some(7),Some(8),Some(1)],f460),
-(0xf9167243803e472d2aa6c559b48a0fc2,&[None,Some(31),Some(7),Some(8),Some(1),Some(1)],f461),
-(0x4dc4e58ce6a0d46d4044b8e4afc2a84e,&[Some(31),Some(7),Some(8),Some(1),Some(1)],f462),
-(0x10c36cd30e200631af2833a900dbf950,&[None],f463),
-(0x35365573f87d36457995088bd45e3b10,&[],f464),
-(0x3cf30eda27c7e9bb14152c972a16d7a2,&[None],f465),
-(0xdd2f27cbc6a8c69f592d05c47e33ec86,&[],f466),
-(0x15c48066c7750f161cda0eeb0a267829,&[None],f467),
-(0xecbd2681d4d94c66af681916beed1b7b,&[None],f468),
-(0x8be3359d3bf79e3cedc48d5416094dd3,&[Some(1)],f469),
-(0x1986ba93cfad8f52999653b067fb6ac5,&[],f470),
-(0x2990fb68dc43d74248eff3570dc7bd77,&[],f471),
-(0x40b939a6b5e4060de9dc1cdbb4773ee4,&[None],f472),
-(0xd2f256e1635a11ab6520ada8f3f42c80,&[Some(1)],f473),
-(0x1c5233bd210cfe2df5cf101b9c087c78,&[],f474),
-(0x70f55c3a582202906aef2fe9c4f335c9,&[],f475),
-(0x598a08fdcccd52de806149f0a7b27ee9,&[None],f476),
-(0xee63274c079ad5cc47b46a022b033e77,&[],f477),
-(0x776d071a35810d1cbdd74ce6096ea173,&[],f478),
-(0xb15d58a7635d82a7b37e396060a325ba,&[Some(0)],f479),
-(0x1d5f4bb83b6bc1e1bf693c6f0bb8a156,&[Some(0)],f480),
-(0xecd45ae770bf082749f8ec5f2b9f42ee,&[Some(0)],f481),
-(0xf95b4656a43e4fd83d1bfd68cd62b4db,&[],f482),
-(0xddd85016bc41b156a8b3f21c70764115,&[],f483),
-(0x3fea2391c76a2b671a0c1f71393beb82,&[Some(0)],f484),
-(0xa200e09e2351e9215c3c50613a1a31b2,&[],f485),
-(0x43fc78ef5c0e0c596a6a99b702cb3486,&[],f486),
-(0xff2caeef3f32111881aa547de816d15f,&[],f487),
-(0x3f40bbc87250bdb0a80e0daf5382106b,&[Some(0),Some(8)],f488),
-(0x2c173ca46cf1faa7f827b6e60f0b8c94,&[Some(8)],f489),
-(0xbda0b4a2ba59c9c7f84652a5a8874ef4,&[Some(8)],f490),
-(0x7362c70096c03632f892a910147fe9e5,&[],f491),
-(0xf99bfe5f0f695935b03246813f08faa8,&[Some(1),Some(0),Some(1)],f492),
-(0x4a58bc694b15aae53b40f7f0ff4b858c,&[Some(1),Some(0),Some(1)],f493),
-(0xd762a8b1cd8c64fd5494eed115fc0f6a,&[Some(1),Some(0),Some(1)],f494),
-(0xfd9c070e7ae2e7b300216d132e953752,&[Some(1),Some(0),Some(1)],f495),
-(0xe306002869dc2385f6d0f3b10fcc8e1e,&[Some(1),Some(0),Some(1)],f496),
-(0x7e2d0ed1fad8c1534a6ccde34920dae2,&[Some(1),Some(0),Some(1)],f497),
-(0x5f6021f718fbf0df0d90ecd5f17d1488,&[Some(1),Some(0),Some(1)],f498),
-(0xcd67662266428f1c01bc0c2df64d3d7b,&[Some(1),Some(0),Some(1)],f499),
-(0x2ea5f3fe0e6dd8ef2ef7f1393b0afa48,&[Some(1),Some(0),Some(1)],f500),
-(0x0ccac1f795125be42173d045f1a77b5f,&[Some(1),Some(0),Some(1)],f501),
-(0xf2ebd60df17e2befbb62c43bacb19d3a,&[Some(1),Some(0),Some(1)],f502),
-(0x6e400e83a310e27830a9cdea70d74fb9,&[Some(1),Some(0),Some(1)],f503),
-(0x9bde2e2df9d548fb3cdb2d8d36c7da6e,&[Some(1),Some(0),Some(1)],f504),
-(0x44f2edd02dde38ec5bc0812f1f97cce9,&[Some(1),Some(0),Some(1)],f505),
+(0xe1f7c13df3f9b7e3e18fbfb79e16f240,&[],f27),
+(0xf98977ee646445f01047a659c68ba273,&[],f28),
+(0x09765e956754a33d57856175257acf22,&[],f29),
+(0x286ca7a459071c52dbee7f6d7d38538d,&[],f30),
+(0xb1c541380526b03f1eb8424089ef2dcc,&[],f31),
+(0xfc9a75bb43a1a87c522da51545b4b64f,&[],f32),
+(0x1ae52ebf6bf6895980f8cc8b55741b0e,&[],f33),
+(0xcced7ffc9926077ebe99d7b78ad9fc69,&[],f34),
+(0x4863aba33c5c0eddaed8bd7c63ff4462,&[None],f35),
+(0x1b245910552a8f89b337035c72d0f10e,&[],f36),
+(0xb728b8ae032a5a00568799abbf2a5a99,&[None],f37),
+(0xf1f019a4ddfbd76c71934104e4a35fa5,&[],f38),
+(0xfc3ceef6982783dd6c2953572ac16eb8,&[Some(0)],f39),
+(0xa6e37723d35f4e5c554c29ad8cb7129d,&[None],f40),
+(0x66326ea6d71c162b6e28863f03887a02,&[None],f41),
+(0x09a0b61d618a8048c8b52ccb69c24a0b,&[Some(1)],f42),
+(0x5041ce258d63c354fe3b5f7264cfc319,&[],f43),
+(0xa1ea0c65986076e3a8ddf646b32bd306,&[],f44),
+(0x159b589fc2ff5fd519c45f1956d4eb8a,&[None],f45),
+(0xf236128e0b63115832de23f3f9d9bd11,&[Some(1)],f46),
+(0xd6977a25cb8dac35c9c5b337c290b3a6,&[],f47),
+(0xea72f81578e69d14a2539e0034c3395b,&[],f48),
+(0x4b992ad793065cfceb6fdb44f55b5b45,&[],f49),
+(0x0f7a767a2cdaca4bb7fbd06de4ad63c2,&[None],f50),
+(0x789de8e300ee23e95e513cb0882884ac,&[],f51),
+(0x3b97d5bee8c001e0cc533fde32880365,&[],f52),
+(0xff76c5c522be07929ac3a964cda0e78d,&[],f53),
+(0xe52b172cbc0d17471beea0f1c2a7d52e,&[],f54),
+(0xdff71ef2a49f1088b17c1016d2fccfd9,&[None],f55),
+(0x009137e82c7b22e6b6a013a15b69832f,&[],f56),
+(0x3526c405922c8ab7f770548eb859bd00,&[None],f57),
+(0x52321810f4889af34dee777b2cedb4c4,&[None],f58),
+(0x6aa79ac2c8d9867549af7a1eee2a91d8,&[],f59),
+(0x7330a78c2f720a94e976b2f7423fe7c5,&[Some(16)],f60),
+(0xe5fa490c3b95500b066072cef9c191b8,&[Some(16),Some(16)],f61),
+(0x1cf94a68926b158fdaae590be40ffa54,&[Some(16),Some(0)],f62),
+(0x64a1dee9471aaea9d8ebea342cede250,&[Some(16)],f63),
+(0x779591232650c64a15a8a1bcfdb3566b,&[Some(2),Some(0)],f64),
+(0x93659653d96e0dc33356c32332fb6fcc,&[Some(2),Some(0)],f65),
+(0xb556e8444dbce2b264945b1eda9b0b43,&[Some(2),Some(0)],f66),
+(0xa40adaee8dc98187bbbfee3575675b24,&[Some(2),Some(0)],f67),
+(0x4ae0845c44d1ac1672c95f241c41fd29,&[None,Some(2)],f68),
+(0xb27a1bb53396555fa1d9d8a24c83b7e0,&[Some(2)],f69),
+(0x31d92930c0d4c90b7afed5425e9de452,&[Some(2),Some(4294901760)],f70),
+(0xe8de9b2e9a78416ebb4f2bc7a5887e31,&[None,Some(2)],f71),
+(0xa6193cc85abb0e8f44ff6c715f67ce68,&[Some(2)],f72),
+(0x1a68e85449fec063b534cf8b4dcc5fd2,&[Some(2),Some(0)],f73),
+(0xf1e6899243455d66a161cc45bdee316b,&[Some(2),Some(0)],f74),
+(0x9b2772e40ce59166d34cd5e258b31cf3,&[Some(2),Some(0)],f75),
+(0xfa1c575d06cee9e72c9e9a8a4b3de51a,&[Some(2),Some(0)],f76),
+(0x296ac3ad5a7a2a8e28ae585133aacdcb,&[Some(2),Some(0)],f77),
+(0x8fae2cb27338ed877cb3b679d72610ee,&[Some(2),Some(0)],f78),
+(0xfa49ca70f890bc4695e135e77ab4b7e3,&[Some(2),Some(0)],f79),
+(0xbeff216d45b9ad8468a65fdc398da455,&[Some(2)],f80),
+(0xe5e01ea8af162d73aab85eded4808ece,&[Some(2)],f81),
+(0xcdaef27321b001e22f7758fbf9f2a78f,&[Some(2)],f82),
+(0x429e8997be1e2f89947c6763c6d0ce80,&[Some(2)],f83),
+(0x5694f1be9f77e8d0ec53bb1e177d1979,&[Some(2)],f84),
+(0xa8f9f3dbff68351f02e13a5a9a57a2d2,&[Some(2)],f85),
+(0x703feae32095731ec3f0c9df71215d23,&[Some(2)],f86),
+(0x59851a48b179c3254c0551c74a07dff4,&[Some(2)],f87),
+(0xf075bbd0bfde90118e258e37efb892d4,&[Some(2)],f88),
+(0x35eaa9e3876d9dfce9ad8ad52f610a01,&[Some(2)],f89),
+(0x9ee7ba2839e2226b32a57bd17618487a,&[Some(2)],f90),
+(0x74002ee62072da7a5d8d07138f87906b,&[Some(2)],f91),
+(0x2b083de9d9bb9c01f48ff6cedd130bfc,&[Some(2)],f92),
+(0x50049cad5bd422c82f9a79c2983ca93d,&[Some(2)],f93),
+(0x6de62c6537c58d77903accc665a57316,&[Some(2)],f94),
+(0xd1957fdb100005162c8b79508d6afb77,&[Some(2)],f95),
+(0x70f52cd742973b3d0ea9e998b17990c8,&[Some(2)],f96),
+(0x730f7bad47e3a7bd936110e907ffc89c,&[Some(2)],f97),
+(0xf69d505933617cd89501d2165989f4e9,&[],f98),
+(0x85fd1c4438dec9240a128453c6ad23cf,&[Some(0)],f99),
+(0xcf39c7bdc47202ce780259bbcd391ea3,&[Some(0)],f100),
+(0xd18b998f4ddfded4dc313b8af7d54f53,&[Some(0)],f101),
+(0xcfbfeb1cec84807e6deed3cdcdbc17a9,&[],f102),
+(0xf8b8c6f9ba47881154b4472d4c8fce5c,&[],f103),
+(0xc2be713b2b4fa014163e26a817b1dfa3,&[Some(0)],f104),
+(0xc81e9882e18aae0a4f8848486af6258b,&[],f105),
+(0xfc9c587358b9b07ee11e397b3412b82f,&[],f106),
+(0xd21ccc0c3710c24e3b2689945f9351bd,&[],f107),
+(0x51f5a02594c2697d2c45d8edeec88d2e,&[],f108),
+(0x40ac3d00512f9c2ca724ce9aa77b6b47,&[None,Some(0)],f109),
+(0x3204fe7a533aaa13a33ec1adeefde4f6,&[None,Some(0)],f110),
+(0xa8681c6da0eb87319f8bb2fac939daf2,&[None,Some(0)],f111),
+(0x6964e4a51706cc7ff22423a89a079ffe,&[None,Some(0)],f112),
+(0x4b79516ff53c948a16e8e27f72c817e9,&[Some(0)],f113),
+(0xa12efd11c49770a95f95d75c22fcb770,&[Some(0)],f114),
+(0xbc1069907ffc93c7e834683646056dc4,&[Some(0)],f115),
+(0x8271a6706719fcc1750332fa9dd4856c,&[Some(0)],f116),
+(0xf4a13e5afce1a81a4a44e8c4eb34bf29,&[None,Some(31),Some(1),Some(16),Some(1),Some(0)],f117),
+(0x65395a3d3a53b20581b50f2aa0b80752,&[None,Some(31),Some(1),Some(16),Some(1),Some(0)],f118),
+(0xe3c5e3c6a1a467b85164e19356f20f1b,&[Some(31),Some(1),Some(16),Some(1),Some(0)],f119),
+(0xa5efb30b6ff6151f3ab837274820df90,&[Some(31),Some(1),Some(16),Some(1),Some(0)],f120),
+(0x3859ab05252d75675b8b29813c772304,&[None,Some(31),Some(1),Some(16),Some(1),Some(0),Some(1),Some(0)],f121),
+(0xad6f2c3d2a159fe9d945baec0ee38d66,&[Some(31),Some(1),Some(16),Some(1),Some(0),Some(1),Some(0)],f122),
+(0x99e53ffae7f2c34df052a830a2d015d6,&[None,Some(31),Some(15),Some(16),Some(1)],f123),
+(0x7195c680bdf2c1cb6d6ddc7b73af3540,&[Some(31),Some(15),Some(16),Some(1)],f124),
+(0x4ffe3d67a3ba61bd108d2154b3c89cfa,&[None,Some(31),Some(15),Some(16),Some(1),Some(1)],f125),
+(0x56b087395e43c26f3535168cdc8cd888,&[Some(31),Some(15),Some(16),Some(1),Some(1)],f126),
+(0xac96c512fea275d3f2b4607dc7400a4a,&[None],f127),
+(0xb144ee3fd301454967252d47af16d578,&[],f128),
+(0x6a848680125fc9961cbcc6c80a6f0081,&[None],f129),
+(0x5200e648bb36af48d48b12c9e1bdc723,&[],f130),
+(0xeb6027fdd96568fd2720b48d84331c50,&[None],f131),
+(0x061f8d3805959dadebf735938c30a6ee,&[None],f132),
+(0x9c553d2748b008319872cbd19109ae44,&[Some(1)],f133),
+(0xc19d8df01c12271f83e3a472934c3d1e,&[],f134),
+(0xf8a924f120c944cfe9fd37601cb987ac,&[],f135),
+(0x3cc3d9dc6e179f612dceba295b3889f8,&[None],f136),
+(0x961d3c3eec33684fcec6dfc6a2269da4,&[Some(1)],f137),
+(0xb07eb4fc23210b0fcb3f64dde736fbe2,&[],f138),
+(0xeb17ab8c36b1ea7bedd63c43c921807a,&[],f139),
+(0x08c9274daa29571c621a11417b5f685f,&[None],f140),
+(0xb8cb1e3d601cd21ac0f472f59388dcbb,&[],f141),
+(0xf9adff39ca3f7a6ba84be8ed53ce43aa,&[],f142),
+(0x3d031724731526eadfb1bef6e2e8cc53,&[],f143),
+(0x65a5a09d7eb703d6295989a36d1da12b,&[],f144),
+(0x430f74f7daa9ca100e7a31ff2b4d79df,&[None],f145),
+(0x39e1fa615f72c6db0f7c7a8c4e8e3ad6,&[],f146),
+(0x5e8e22cda6934f302e971be81a5ceb53,&[],f147),
+(0xbae0f2318709662f57c79db5ece91274,&[],f148),
+(0x72baac3aea74bdfe078c6f1d2704f749,&[],f149),
+(0xfafe1e79e86ae8acc9878612536fc101,&[Some(2)],f150),
+(0x1399b02d53c098083b0974f53fc5d84d,&[Some(2)],f151),
+(0x358fccd4a82a3fb2b94be9992efa5555,&[Some(16),Some(0)],f152),
+(0xf84f66f2cbc33da452bb63c065cbbc95,&[Some(16)],f153),
+(0x49b4071b3bfda4dee97bac7c1d051355,&[Some(16)],f154),
+(0x2bbfa114d6ad0475e9a3ce184b6d33be,&[Some(16),Some(16)],f155),
+(0x8e686a1663c3db620a2a909934ff7b35,&[Some(1)],f156),
+(0x1c4a8adfdaeb1d2c6ed03c333c72e317,&[Some(1),Some(2),None],f157),
+(0x6ae9350c924a2117e2d14933b8e80370,&[Some(2),Some(1)],f158),
+(0x57d5d6493e3917fbd3909f69182edf18,&[Some(2),Some(1)],f159),
+(0x68e86a3a0a039f4e355afbbf1d381f11,&[Some(1),Some(2),None],f160),
+(0x9db9b38fdd12049ae21def321e32f87d,&[Some(1)],f161),
+(0x611a049730bcc1952625eb7ed322046c,&[Some(2),Some(1)],f162),
+(0x04e6fac2de7ee3216cfaff4f39d17a14,&[Some(2),Some(1)],f163),
+(0x62025940805f43ddfbb69ed36489ab84,&[Some(2),Some(0),Some(1)],f164),
+(0x671e306543d578bd5daa84d6124532ac,&[Some(2),Some(0),Some(1)],f165),
+(0x2ecc2b0239d2abdeef7fece3a43f5253,&[Some(2),Some(0),Some(1)],f166),
+(0xa8512d22cdd82cdb0f849a3b9213f67a,&[Some(2),Some(0),Some(1)],f167),
+(0xd446a92aac140ddbac29af5c5fbbb812,&[Some(2),Some(0),Some(1)],f168),
+(0x1ea21bb40b3e5ede797de62a64ebb4d3,&[Some(2),Some(0),Some(1)],f169),
+(0xa115a9b04fb41a720bce4e0614fb3eff,&[Some(2),Some(0),Some(1)],f170),
+(0x1dff508ab452f17977fd3c867a96a324,&[Some(2),Some(0),Some(1)],f171),
+(0x8a03491ba04dd9ee0a25732927d56eaf,&[Some(2),Some(0),Some(1)],f172),
+(0x7d1b624d97096c7999bf13b004fa3f6c,&[Some(2),Some(0),Some(1)],f173),
+(0x271d2cabeb9135b5ad26f1856d537694,&[Some(2),Some(0),Some(1)],f174),
+(0x4bc54d0e9a9dbe76b8763df3b2a1863b,&[Some(2),Some(0),Some(1)],f175),
+(0xba496981803eb3b1519f4a89574c8540,&[Some(2),Some(0),Some(1)],f176),
+(0x0c6fe71742ac8bf2c5c7d0c609bfd79b,&[Some(2),Some(0),Some(1)],f177),
+(0x19a83b2edd172bb73ad336fa44096c28,&[],f178),
+(0xd076423fd86b998a457fe39ac0e5f78d,&[],f179),
+(0x28cb35f7a922f56e7fe24ee35b96258f,&[],f180),
+(0x7c552e7f89b88adb7ba7bb63ca956ee2,&[],f181),
+(0xf897a7f6f36ee494513b3991ee4bb98d,&[],f182),
+(0xa9c897a58a3d1d29468e8cf1716f2e28,&[],f183),
+(0x2a527ad6355e07ca36cb8ef6a4611f93,&[],f184),
+(0xee005e07875782f7915e198c9fe80f06,&[],f185),
+(0x0fb8fa1ea6035f156fec656c9d2face2,&[],f186),
+(0x54397419982333507426f8ec2e30638f,&[],f187),
+(0x7dd6d0926a96359b65bb425aeaddbcec,&[],f188),
+(0x4068adc81bd2eb2ee272a77199ed0f41,&[],f189),
+(0xe2aea5eb6713a3e985a2c39572824d06,&[],f190),
+(0x17f657e9f34d44542b1038ff76fb5d93,&[],f191),
+(0x6eed0d9406074fefc051d7dca71f3070,&[],f192),
+(0x78b560bc87fb8cc20299ad7b167c5a35,&[],f193),
+(0xdba2f404021234b39cff0bf98f9a869a,&[Some(1)],f194),
+(0x22d415d140b89144c51326c9fb8452e1,&[Some(1)],f195),
+(0xcc7acbaf4095758c4eda0558f82f0961,&[Some(1)],f196),
+(0x75c751b21cf02f39d6ba2dce2715c076,&[Some(2),Some(1)],f197),
+(0xd7ae00c9711324cd039dfe3fb8d228e2,&[Some(2),Some(1)],f198),
+(0x1f7b9a0d5f9166ca33a0e4dfdc413095,&[],f199),
+(0x6678741bded98d5fa1903e9f3d380a5c,&[],f200),
+(0x852d01b78e9444ef5d6cd05588b6856a,&[],f201),
+(0x625793835aab947a3b5c41fd4c01275f,&[],f202),
+(0xae201b79cc0c5673cb5f8b588197fb80,&[None],f203),
+(0x0fbd1b9aea64d0d721ddae44f62bf344,&[None],f204),
+(0xbe514e339d5424e549356c2c52d3bc40,&[],f205),
+(0xd90901e3cbdf15092efe05e3bf0a7ad2,&[None,Some(0)],f206),
+(0xfae7a8b710367b61470228d96a0ebe6a,&[None,Some(0)],f207),
+(0xd48ac2e11fd63edd529d4cfbb7a3d310,&[None,Some(0)],f208),
+(0x8c839294c1877d518cc5ca6128f72a66,&[None,Some(0)],f209),
+(0x479c14fa8d845b85aebffb3208690c72,&[Some(0)],f210),
+(0x3ffa0b9383a2cfcd68435d1709b9734a,&[Some(0)],f211),
+(0xda1930e9b580d5694b068acc2f0fbff0,&[Some(0)],f212),
+(0xeda63fbfe6ffd3b551faa45ece8784c6,&[Some(0)],f213),
+(0xec4087848d49fcbd3cc168cf1159bef4,&[None,Some(31),Some(1)],f214),
+(0xacf0026ffcf019a9391e2a6e9639b280,&[Some(31),Some(1)],f215),
+(0xa632ae41da45aba662b267c92b2c46f7,&[None,Some(31),Some(1)],f216),
+(0x8933f9deb026c102f1dd84a9410569d1,&[None,Some(31),Some(1)],f217),
+(0x6f7820846b9645d23d69aeeb4c4dad13,&[Some(31),Some(1)],f218),
+(0x6a00acff771b69b68059fd7e47d9c8d5,&[Some(31),Some(1)],f219),
+(0x07f8920248e83429b3d912f19a31e33e,&[None,Some(31),Some(1)],f220),
+(0x218c2eb8887a14f5828dde7ef6829f2a,&[Some(31),Some(1)],f221),
+(0x578c5a3ee7e9c56a22a1ed945f1573e5,&[None,Some(31),Some(1),Some(32),Some(1),Some(0)],f222),
+(0x1a581743c6acd47c1618c3ed6b1e9447,&[None,Some(31),Some(1),Some(32),Some(1),Some(0)],f223),
+(0x9e878cd248f19d6ad79aecd7805f7871,&[Some(31),Some(1),Some(32),Some(1),Some(0)],f224),
+(0x18bf7df409a9ac7c14a6ea369830e0cb,&[Some(31),Some(1),Some(32),Some(1),Some(0)],f225),
+(0x8c2fbc84e3eb563fa433fa325882ad8c,&[None,Some(31),Some(1),Some(32),Some(1),Some(0),Some(1),Some(0)],f226),
+(0x7fee803d3b3e3ee77c386244c7d31a0c,&[Some(31),Some(1),Some(32),Some(1),Some(0),Some(1),Some(0)],f227),
+(0x99193109cf7c612769c23a86726680ea,&[None,Some(31),Some(31),Some(32),Some(1)],f228),
+(0x634fffccf36ca33b1685148c4ca88d4a,&[Some(31),Some(31),Some(32),Some(1)],f229),
+(0x7d32e5e8b7bb2d2e2e8baa37b2c644bd,&[None,Some(31),Some(31),Some(32),Some(1),Some(1)],f230),
+(0xc62d0183bf730d72640641b12322c43d,&[Some(31),Some(31),Some(32),Some(1),Some(1)],f231),
+(0xc395c5a6582953dea0d02c7e6f46b8d1,&[Some(255),Some(65280),Some(16711680),Some(4278190080),Some(8),Some(24)],f232),
+(0x4379ebc264c248d30f935caec6370d44,&[],f233),
+(0x5ee0a7189a6e0bc0f3133a1365ec71d7,&[],f234),
+(0x7757f7f114faf5b58f43d95827a4a6ae,&[],f235),
+(0x9ea9e7c09f9ce80a68da9ee304c13919,&[],f236),
+(0xf175514e162fa977f93f97d9c4836f20,&[],f237),
+(0xa3499441d81c0964f6c5b6c31b073033,&[],f238),
+(0x7afc98469dbce8b991d7ab72721a93ea,&[],f239),
+(0xa8dedfd242d03fce3d6059ba26cc1715,&[],f240),
+(0xfb8491f4b4b40c7b9c602a0e569fe560,&[None],f241),
+(0xc6fbfb5c1101df876b62d1aa47a4aa8c,&[],f242),
+(0xb3c080a240fa36987ea8de4d25a8742d,&[None],f243),
+(0x94dcff21160341c0d126d24efdadb3ad,&[],f244),
+(0x8231ef9832f97429a4bf80b4d67f2dd4,&[Some(0)],f245),
+(0x40e71bc1a37e79ec3ef9f2e9c0106b7d,&[None],f246),
+(0x0be6a4d60c8130bb8723c0133dde2922,&[None],f247),
+(0xa1276fadbd5d06b88aa34d9eadf0236b,&[Some(1)],f248),
+(0xd4f83d19209ce2b4a7fc05c3a9c5fc11,&[],f249),
+(0x79f596d2c30375830ce05eddcc6532be,&[],f250),
+(0x1ba8513d871388af40c6d3ce53e6e764,&[None],f251),
+(0xd90a0da6dff25f8695eaec71ca43108f,&[Some(1)],f252),
+(0x5b4d062eccd60b13613aebc31e72ea7c,&[],f253),
+(0xb0af1acdd336985ac06e43c7cb253fa9,&[],f254),
+(0x3045731f4eb9fd40a52b25d42a98826d,&[],f255),
+(0xacc2fd2a0e0a2e13e0aef3727a08c706,&[None],f256),
+(0x6cee388d11e62e703ccbe22364305b6b,&[],f257),
+(0x41d39e3d5e552e5fd90c8ff1b616e64a,&[],f258),
+(0x69b79fc7010cc334a767f595fe3bfca1,&[None],f259),
+(0x365670a4cd036abed5e17267323013db,&[],f260),
+(0x07521db84125ae41741e0d709924c158,&[],f261),
+(0x54d191efa3a869719084eb0328190520,&[Some(32)],f262),
+(0x744370737cd2e9c6c8d54af8e46c7145,&[Some(32),Some(32)],f263),
+(0x0f1c362917aa4e4e732770a673cc3405,&[Some(32),Some(0)],f264),
+(0x1f76921b4bc93269287857819b542d78,&[Some(32)],f265),
+(0xf57ef16bd256e658e9d097fa350d7985,&[Some(1),Some(1072),Some(1970169159),Some(1231384169),Some(1818588270),Some(0),Some(1)],f266),
+(0x9da542fec0c6b768f27959416572cf97,&[Some(4),Some(0)],f267),
+(0xaf49bcfd60383c53aa4db6c0f1635c72,&[Some(4),Some(0)],f268),
+(0x57b5b74381cb74b721c9ab83947e0166,&[Some(4),Some(0)],f269),
+(0xf5b19f7cacd58c1002a648e492283d63,&[Some(4),Some(0)],f270),
+(0x8601a32c296dc9658bc4aaee76e42dd8,&[Some(4),Some(4294901760)],f271),
+(0x3d46aa41471981443c9d6b22e7942ca9,&[None,Some(4)],f272),
+(0x7a90672a09bd0cb322cdef735aacac72,&[Some(4)],f273),
+(0x5d9c034623ec3981fe4f60a857beb430,&[Some(4),Some(0)],f274),
+(0x7e9aabb47d117094f4d2479d1c3384ed,&[None,Some(4)],f275),
+(0x191ba2f0eaab487764183e6b7070581a,&[Some(4)],f276),
+(0xb6a9acd5a43acc4a1209c3670eb3fb03,&[Some(4),Some(0)],f277),
+(0x22333792f7e9e4976a3d4ee7ecac89b2,&[Some(4),Some(0)],f278),
+(0x0142768dc9ddd66ea4378a61de8cb6c1,&[Some(4),Some(0)],f279),
+(0x3909d5bfa5e103c7b6d09f9bbe1b67b6,&[Some(4),Some(0)],f280),
+(0xd444e5259cbeebd2db6c229ffb6f8953,&[Some(4),Some(0)],f281),
+(0xa6180f4ce660715a9edf995a27968191,&[Some(4),Some(0)],f282),
+(0x386042ce0dec3b06e92e53f2f51ef1ad,&[Some(4)],f283),
+(0xed865c30a3f4cfd58f81ae38a57bfede,&[Some(4)],f284),
+(0x3fb4607f34ac39a08063f4100ffffa87,&[Some(4)],f285),
+(0x3c3c9f610f8e79af694cfb0df6a22c58,&[Some(4)],f286),
+(0xfa6f8a98adc91bfa900edcd2cafc3e11,&[Some(4)],f287),
+(0x5548ef6cc57c6099f3ecf1b4879af1b2,&[Some(4)],f288),
+(0x9505432c672da9b49ced6b117bf9139b,&[Some(4)],f289),
+(0xcc54cf596fe0d3e393d7a7b271ea492c,&[Some(4)],f290),
+(0x5404bf46d0b32753a887169e10a62cc8,&[Some(4)],f291),
+(0x89d790df4ef943563c4a05cbf9c60fc1,&[Some(4)],f292),
+(0x0de089115e2660a5132069aac25a13e2,&[Some(4)],f293),
+(0x26307909e0803fb08316bf2c480a62cb,&[Some(4)],f294),
+(0x90933cbce586e1bf26e293de3f6eb51c,&[Some(4)],f295),
+(0x31b666208779ff0a38700c9de9d2afdd,&[Some(4)],f296),
+(0x3a6009cebcced3a963c9201a2f17260e,&[Some(4)],f297),
+(0x47a5035515c55684b9b5bcc13ade1137,&[Some(4)],f298),
+(0x82f4370530136133be650f6c29e07148,&[Some(4)],f299),
+(0x9b8c5797112ad5470cc5a4a8a3b64ab8,&[Some(4)],f300),
+(0xc2593c80c6788ac6c04ed134b859fd9b,&[],f301),
+(0xecb99f507c62a4cffd6ac6f02959bf9a,&[],f302),
+(0x22284c230a84008629f3ad52a6102ae7,&[Some(0)],f303),
+(0x660634be7e63dfcc4077c8b4154d074b,&[Some(0)],f304),
+(0x8ee69ef9c739d90669527ad3dd6cb4bf,&[Some(0)],f305),
+(0xa047c7aed4d7e7aa9cd414382a91d0af,&[None,Some(0)],f306),
+(0x3f5a194cd1d9d6e5edd696b4266c51fc,&[None,Some(0)],f307),
+(0x42ce43869397b113f07552b89e87f3e8,&[None,Some(0)],f308),
+(0xf5de77f0f2226221a79e7f100983a098,&[None,Some(0)],f309),
+(0x4c40c98fab5d8520f2fbd36cecf71e1d,&[Some(0)],f310),
+(0xf0fe98b8d5ac73c782299fdbf0f79ed6,&[Some(0)],f311),
+(0xc3cb9b9442de85edead7a2b835cfba5a,&[Some(0)],f312),
+(0x372377ec33f4875fa655625724d7e82e,&[Some(0)],f313),
+(0x111e661e85df7fb0b223af1df62de76f,&[None,Some(31),Some(1),Some(32),Some(1),Some(0)],f314),
+(0x916981de5352da399bffdc353d15b8fe,&[None,Some(31),Some(1),Some(32),Some(1),Some(0)],f315),
+(0xa1021075058102f20fd28ab100436079,&[Some(31),Some(1),Some(32),Some(1),Some(0)],f316),
+(0x360514fa1cbe70d7eeb634f5a9184a6c,&[Some(31),Some(1),Some(32),Some(1),Some(0)],f317),
+(0xaa16de1ec3d4d37b977ba933604e5244,&[None,Some(31),Some(1),Some(32),Some(1),Some(0),Some(1),Some(0)],f318),
+(0x96b785c94c132739a11be348159dc9ae,&[Some(31),Some(1),Some(32),Some(1),Some(0),Some(1),Some(0)],f319),
+(0xd621c8d78a081233df135520a71409c8,&[None,Some(31),Some(31),Some(32),Some(1)],f320),
+(0x2959c00c4bf3fb49b7a60c31b9743bb6,&[Some(31),Some(31),Some(32),Some(1)],f321),
+(0x30b0ad74e69e2ec17eb835d4e542f6f2,&[None,Some(31),Some(31),Some(32),Some(1),Some(1)],f322),
+(0x04fe65f0179a369b40d557a6fa17ff84,&[Some(31),Some(31),Some(32),Some(1),Some(1)],f323),
+(0x0280d6744bde18dc2d227121ca6de37d,&[],f324),
+(0x91fa7b7b4938c4f4e17014bc1ba837e9,&[],f325),
+(0x226fb0d9b268e4e949901988c41ef1c0,&[None],f326),
+(0xa5b017542ebefab3b90f19b1f42a399e,&[],f327),
+(0x8335424e55c79ae7c7a23801a16da918,&[],f328),
+(0x8aa1d81e27bfca7a9d124bdb1db62331,&[None],f329),
+(0x75a3cfa6054149409008845f0f7d1dab,&[],f330),
+(0x2c5099d3528c54646c990c155a8dc4bf,&[Some(0)],f331),
+(0xc763fd4cd1b51d748e483ab97a281c53,&[],f332),
+(0x29e9a03f2251e7e4536751169c9feb37,&[],f333),
+(0x0a55f1b040063ac7ff0c924dca75ba48,&[None],f334),
+(0xc7e923acda6d6f410c6509a832c923e6,&[None],f335),
+(0xac35458fd75d0b65b102e495df72f4bc,&[Some(1)],f336),
+(0x8306e05cfd07f2a16ce68363d64d5a42,&[],f337),
+(0x0a795dc35fc6598fd6c6fcc190f54204,&[],f338),
+(0xdbe8ab66fb0cf0d0820ddb62b6436281,&[],f339),
+(0x091405b7c2d35e6bc3dd2e0a73bfa46a,&[None],f340),
+(0x48fb2c326ddc781d5b3a9debd4511282,&[Some(1)],f341),
+(0xbdc90d72a851147d71dc17b9209b284c,&[],f342),
+(0x5db3d10b466ccbd97fb5c28a26f86104,&[],f343),
+(0xa12a835eaa123437f27b4fc17017ab9e,&[],f344),
+(0x621c13bfb781b96e5bd1da3a62568587,&[None],f345),
+(0x65809c436fa5ba044babbb63745815a5,&[],f346),
+(0x0b2343c16b293fc2a193f777ef7e7323,&[],f347),
+(0x96966b07ec28e99478c3042f9a456799,&[None],f348),
+(0x546f8e0e46ab26c1d213ab6d27404d02,&[],f349),
+(0xf0aef9c5c6218e44c95ce5c3b7d4b005,&[],f350),
+(0xd812ce05670c6d1f31e3d3bd4d92f1d0,&[],f351),
+(0x8bcb1391b7d7b0de29c95d3ae4b72565,&[],f352),
+(0xf1b05d6970b09014eea38ed2fb66d3d1,&[Some(4)],f353),
+(0x48a679d1e32f77c4e0ec05a48f837f79,&[Some(4)],f354),
+(0x4eec79f87ea5c21b5c1dd22fd88c1e42,&[Some(32)],f355),
+(0x338931ebef80ca3e53afd1f357527a17,&[Some(32),Some(32)],f356),
+(0xbb54817f84ae727f9f4da37022e867c2,&[Some(32),Some(0)],f357),
+(0x74ce96c821597c044b148f6d66fc6c73,&[Some(32)],f358),
+(0xa40f7f2cc5c78a9649f5110a78a1e371,&[Some(1)],f359),
+(0x54bccf4a94b9d7123512232288f3aeff,&[Some(1),Some(4),None],f360),
+(0x1c1439a822df8f30495bd50ffb9d3159,&[Some(1),Some(4),None],f361),
+(0xc39bb7780b37c2635b0e6b5835b9ff52,&[Some(4),Some(1)],f362),
+(0x0718f091bd55d44bdf81f7da14afd642,&[Some(4),Some(1)],f363),
+(0x9499e9db58aa66ba60adfed37d139cb3,&[Some(1)],f364),
+(0x7be7fa54c83d8effd184e34a2321614e,&[Some(4),Some(1)],f365),
+(0x39a1fb40f8df6d8381f24f6a3faefd86,&[Some(4),Some(1)],f366),
+(0x6d29950fe75228ade994b1d370725fa2,&[Some(4),Some(0),Some(1)],f367),
+(0xcc96cf7d87e51b6120e128d5ce488df2,&[Some(4),Some(0),Some(1)],f368),
+(0xb21c86aa27269882ff075c542e10f4b7,&[Some(4),Some(0),Some(1)],f369),
+(0x9c267bdf5847db595ae1b2732b2f41d2,&[Some(4),Some(0),Some(1)],f370),
+(0xc5e44ddb43c0d8f93ebd80aad21ea806,&[Some(4),Some(0),Some(1)],f371),
+(0x645a5aaf926e7f127c20b223ec34aca7,&[Some(4),Some(0),Some(1)],f372),
+(0x133bcb89c1410436624ebe195bb90acd,&[Some(4),Some(0),Some(1)],f373),
+(0x05678f98d83ff5936107686fe29bac80,&[Some(4),Some(0),Some(1)],f374),
+(0xb694d25824dde7fa25dcf3751798f2b9,&[Some(4),Some(0),Some(1)],f375),
+(0x07e4880700c7c18796379fe5f4148030,&[Some(4),Some(0),Some(1)],f376),
+(0x3bc00c25bab2c3bd735748f448905f1c,&[Some(4),Some(0),Some(1)],f377),
+(0xccb399bc51fa742e1a525e23c090b41b,&[Some(4),Some(0),Some(1)],f378),
+(0x06783f182277625169f244426add4fe8,&[Some(4),Some(0),Some(1)],f379),
+(0xa2222ba40ef63c627be6b1a472df124b,&[Some(4),Some(0),Some(1)],f380),
+(0x52f52b4c4565058586364c4194937b66,&[],f381),
+(0xe7189146a5129b402d2c52cd03d8bff3,&[],f382),
+(0xbbfc42416ba53ee093128389e2602531,&[],f383),
+(0x5a8bdce5427c4aa5d89bea204de3799c,&[],f384),
+(0xb384394a2cc7675a53d64d9e77e4aa83,&[],f385),
+(0xf442ed5ddd176747b7b5c499f2b2d636,&[],f386),
+(0x9bb84100170fe6a4ea1d4312b89e0bfd,&[],f387),
+(0xdd5608d67ee5fcf98b55cd9340644258,&[],f388),
+(0xea0adfd0c00ee927ab3353ac308715cc,&[],f389),
+(0x2c9c007de506beba497852d9bab6e421,&[],f390),
+(0xec2b46c13560b159a7afbc68a4657742,&[],f391),
+(0x52006569c94a2b049de7694022713a6f,&[],f392),
+(0x8da29d174a66c68b1edd38e7ca15db08,&[],f393),
+(0x4daac28d0b7342de2dffe55cebe1db6d,&[],f394),
+(0xe55b8a661cb3941d6f630974383cd5ae,&[],f395),
+(0x31acb71351402078acd12c3e8700201b,&[],f396),
+(0x8e1dce8320a86d0d7109e4d105badf30,&[Some(1)],f397),
+(0x071d26065c07fe620b450fb7c13c71d7,&[Some(1)],f398),
+(0x51a4af5974aa5772297a018579e95567,&[Some(1)],f399),
+(0x5560aae047a04e2b9415c602a3a59aa6,&[Some(4),Some(1)],f400),
+(0x6690e949bd6b891beeed408429decb42,&[Some(4),Some(1)],f401),
+(0x9d7699b34354f87c6bc832dec0fa89bb,&[],f402),
+(0xfa6a9e7f0c1cc72d2063cacac9e901c6,&[],f403),
+(0x71a92e2782e0dd2b916e0fb4c04f988a,&[Some(1),Some(0)],f404),
+(0xaea401e594dd3a94815be0cca58c67f9,&[Some(1),Some(0)],f405),
+(0x338ac2716d1c96c0449da375b4a515ef,&[Some(1),Some(0)],f406),
+(0x34712f9c3b467f874014c8c3c9a0a8c8,&[Some(1),Some(0)],f407),
+(0x4949e1ed26d70b6a0478a5fe62cef561,&[Some(1),Some(0)],f408),
+(0xbe6bf474629cf9d925f0c18259e83392,&[Some(1),Some(0)],f409),
+(0x9f6dd3b86f9443a43a30fadca50a5783,&[Some(1),Some(0)],f410),
+(0x763dcb14c06a617b944d601a8479b2ec,&[Some(1),Some(0)],f411),
+(0x137ed14569e9c61db41ae8be17fb35e0,&[Some(1),Some(0)],f412),
+(0xc6ce6af55c8b90ceb6d17b9dc4ef31a7,&[Some(1),Some(0)],f413),
+(0x29f4ee0a6b30e9771ab5eb613027cefe,&[Some(1),Some(0)],f414),
+(0x9ad5991eb699e3709de7799d5426e6cd,&[Some(1),Some(0)],f415),
+(0xddde0767ea6e5109e8ea2d77f0b1bec4,&[Some(1),Some(0)],f416),
+(0x8fd5c03bc806599a63a5de869363311b,&[Some(1),Some(0)],f417),
+(0x145bdaa5c34bd51338260dc056f171d2,&[Some(1),Some(0)],f418),
+(0xa77e9c3b54ad8afc7bb79519344fa6a1,&[Some(1),Some(0)],f419),
+(0x63ffee3b82a5da841e71d7fada91559f,&[Some(8)],f420),
+(0x5174c0f3fe582cd3e1bcf0f83ebe7fb0,&[Some(8)],f421),
+(0xc1cd8417787bf692e0278a39eed66005,&[Some(8)],f422),
+(0x68d1df46c7f44a29646a587ef84c55ae,&[Some(8)],f423),
+(0xcfb8f9d44fdeb6e59be60626c2ead67e,&[None,Some(0)],f424),
+(0x6f6b83c79c422e6da3c8df73cc84c406,&[None,Some(0)],f425),
+(0x05db731b39ca7c0f9c1232ce9c113df2,&[None,Some(0)],f426),
+(0x9dadb444407f921d5668ee18bbcafbf6,&[None,Some(0)],f427),
+(0x0844621a162059f3729689078d5fd014,&[Some(0)],f428),
+(0xcc5ab66007b203af66c9560013cd6de0,&[Some(0)],f429),
+(0x555767e5699924e9390d7ed8e9371104,&[Some(0)],f430),
+(0x48631e3feee9288b8fa358e433f5fc5c,&[Some(0)],f431),
+(0x4325384a766bade90f5eb4d7cbe5f544,&[None,Some(31),Some(1),Some(8),Some(1),Some(0)],f432),
+(0xf9a0ff1ca7661f1197b50de92b8021e4,&[None,Some(31),Some(1),Some(8),Some(1),Some(0)],f433),
+(0x4a07fcfeb2cd2e236b0f26b57e331fe2,&[Some(31),Some(1),Some(8),Some(1),Some(0)],f434),
+(0x1d66a8476e33225b8211a3d3b2de72aa,&[Some(31),Some(1),Some(8),Some(1),Some(0)],f435),
+(0xfb828c2e39c01353c67fd074c51628b4,&[None,Some(31),Some(1),Some(8),Some(1),Some(0),Some(1),Some(0)],f436),
+(0xa79835cc9d0ca0a9742ed07a9ec1b282,&[Some(31),Some(1),Some(8),Some(1),Some(0),Some(1),Some(0)],f437),
+(0x73b9f009c6c0a708276875c21dbd2a27,&[None,Some(31),Some(7),Some(8),Some(1)],f438),
+(0x8567b02b3ae8322668af3dcfd9be31dd,&[Some(31),Some(7),Some(8),Some(1)],f439),
+(0x7e0d6ad526520293e62d7a83371fbc3e,&[None,Some(31),Some(7),Some(8),Some(1),Some(1)],f440),
+(0x3419d913ec00d0f1a094f2b59b6b6104,&[Some(31),Some(7),Some(8),Some(1),Some(1)],f441),
+(0x16558c91b1a105d131d053efd4c5588a,&[],f442),
+(0x2a4fa5c86e662daa5dc3cb98c0f94431,&[],f443),
+(0x65515f61f345f283909173bb4cf50a14,&[],f444),
+(0x33e6f36fe5ce3f340283888886b2cbe3,&[],f445),
+(0x4b603115ef8d5e8c76090817ef6748fd,&[None],f446),
+(0xe4b640879067ed2ed2840f1d6b9fd227,&[],f447),
+(0x80f2947eb08111b43eaeb75f2d3107e5,&[None],f448),
+(0xed3185f79cf85d7e897a987d153b23db,&[],f449),
+(0x63476cc61b51bc6b5a7afd114d92c62e,&[Some(0)],f450),
+(0x77f2bf9a1e1df9681a1fbee12c29ff21,&[None],f451),
+(0x326e9454da3fcd7f898ade167a06d34e,&[None],f452),
+(0x3374bfed2382213cb8c386c7ef180e57,&[Some(1)],f453),
+(0x5ecbb9491cbbc1221e4576077c5470a7,&[],f454),
+(0x2240bbae7397a8499c4a5071c094f01c,&[],f455),
+(0x626082229a54d3e4a21ca016eba853bd,&[None],f456),
+(0xeeabf1990632860f0ebdac5b6742e520,&[Some(1)],f457),
+(0x80ab38da6499722a7cb3727b88126383,&[],f458),
+(0x45d11bbb64065587921a7255cbbe2e2a,&[],f459),
+(0x1ecf3916daf336313f4de05a64426054,&[],f460),
+(0xe9967ae1afb530454ed9f0aec45ee244,&[],f461),
+(0xb4d3bea705415d583adc75e2fe0c80fd,&[None],f462),
+(0x12ec7e613a477ea4bd19fc3ee046a9e9,&[],f463),
+(0x889ca1d4d0339bf18c6d822302dbd002,&[Some(0),Some(8)],f464),
+(0x90f382bd5e67de7959c42385204cd288,&[Some(8)],f465),
+(0x0fedb6f85808e081b3ea05200777a3d4,&[Some(8)],f466),
+(0x38cb036a8199eacaadd4e668bf7a90a9,&[],f467),
+(0x03da8dad7ca9081006316a3ee8234e1d,&[Some(1),Some(0)],f468),
+(0x09ee18dd044e3f1e40fa120acef2da13,&[Some(1),Some(0)],f469),
+(0xf2cb00a4fef8136c701307ad07dc2051,&[Some(1),Some(0)],f470),
+(0x67a4cff87d8288da1670f10096d38fbf,&[Some(1),Some(0)],f471),
+(0xbcd6e2f09347f265d1e25808e0805756,&[Some(1),Some(0)],f472),
+(0x872d243fb08496839fa2ba8904819b02,&[Some(1),Some(0)],f473),
+(0xc1f59bf8635f096a8d6758596066a24f,&[Some(1),Some(0)],f474),
+(0x9a6b836f53bdf7359bf64dcddb3601be,&[Some(1),Some(0)],f475),
+(0xc9bb08209f8b19836c5ac7647924ffa6,&[Some(1),Some(0)],f476),
+(0x27c05e8e073e6e429f3fc2d1339b6103,&[Some(1),Some(0)],f477),
+(0xb644c7c0a90cbc75b86ae15c3172ac50,&[None,Some(0)],f478),
+(0xce51a9c0e200d906f3df11fe86f2a2b9,&[None,Some(0)],f479),
+(0x8369e37331b474e47864fe378faf1a45,&[None,Some(0)],f480),
+(0xc4dcb3996a2a0a32346dc92263e4af99,&[None,Some(0)],f481),
+(0xd0b05318c821e77553499d5e2fa5ab24,&[Some(0)],f482),
+(0x973c7ecd1c94d206e58de0c5337ffec5,&[Some(0)],f483),
+(0xdc236ed3bcba17e421393e9d33df5bc1,&[Some(0)],f484),
+(0x8dc788a5a4be0332a90e6413d45294ad,&[Some(0)],f485),
+(0x82c3f60cd044d3d88492217a6008fc8f,&[None,Some(31),Some(1),Some(8),Some(1),Some(0)],f486),
+(0x883e7dc4637400d9b3b6999c01ae4516,&[None,Some(31),Some(1),Some(8),Some(1),Some(0)],f487),
+(0x17cf829c8adc96b891f862232cc2050f,&[Some(31),Some(1),Some(8),Some(1),Some(0)],f488),
+(0x63f32a365b073f79b403eb8246733d96,&[Some(31),Some(1),Some(8),Some(1),Some(0)],f489),
+(0x509ca529c30ce8e2c50e5b350b938f17,&[None,Some(31),Some(1),Some(8),Some(1),Some(0),Some(1),Some(0)],f490),
+(0x37c63751feeb26a222ff700ffd49960b,&[Some(31),Some(1),Some(8),Some(1),Some(0),Some(1),Some(0)],f491),
+(0x1894596e51ad9a09ce3240bae4098292,&[None,Some(31),Some(7),Some(8),Some(1)],f492),
+(0xdc0a2c0f6e0784a9c5c130cdc2dfdaee,&[Some(31),Some(7),Some(8),Some(1)],f493),
+(0xf9167243803e472d2aa6c559b48a0fc2,&[None,Some(31),Some(7),Some(8),Some(1),Some(1)],f494),
+(0x4dc4e58ce6a0d46d4044b8e4afc2a84e,&[Some(31),Some(7),Some(8),Some(1),Some(1)],f495),
+(0x10c36cd30e200631af2833a900dbf950,&[None],f496),
+(0x35365573f87d36457995088bd45e3b10,&[],f497),
+(0x3cf30eda27c7e9bb14152c972a16d7a2,&[None],f498),
+(0xdd2f27cbc6a8c69f592d05c47e33ec86,&[],f499),
+(0x15c48066c7750f161cda0eeb0a267829,&[None],f500),
+(0xecbd2681d4d94c66af681916beed1b7b,&[None],f501),
+(0x8be3359d3bf79e3cedc48d5416094dd3,&[Some(1)],f502),
+(0x1986ba93cfad8f52999653b067fb6ac5,&[],f503),
+(0x2990fb68dc43d74248eff3570dc7bd77,&[],f504),
+(0x40b939a6b5e4060de9dc1cdbb4773ee4,&[None],f505),
+(0xd2f256e1635a11ab6520ada8f3f42c80,&[Some(1)],f506),
+(0x1c5233bd210cfe2df5cf101b9c087c78,&[],f507),
+(0x72e8ee354f7e6029255d829534d949f8,&[],f508),
+(0x70f55c3a582202906aef2fe9c4f335c9,&[],f509),
+(0x598a08fdcccd52de806149f0a7b27ee9,&[None],f510),
+(0xee63274c079ad5cc47b46a022b033e77,&[],f511),
+(0x776d071a35810d1cbdd74ce6096ea173,&[],f512),
+(0xb15d58a7635d82a7b37e396060a325ba,&[Some(0)],f513),
+(0x1d5f4bb83b6bc1e1bf693c6f0bb8a156,&[Some(0)],f514),
+(0xecd45ae770bf082749f8ec5f2b9f42ee,&[Some(0)],f515),
+(0xf95b4656a43e4fd83d1bfd68cd62b4db,&[],f516),
+(0xddd85016bc41b156a8b3f21c70764115,&[],f517),
+(0x3fea2391c76a2b671a0c1f71393beb82,&[Some(0)],f518),
+(0xa200e09e2351e9215c3c50613a1a31b2,&[],f519),
+(0x43fc78ef5c0e0c596a6a99b702cb3486,&[],f520),
+(0xff2caeef3f32111881aa547de816d15f,&[],f521),
+(0x3d8142de75a42100bc81ed4a416907dd,&[],f522),
+(0x3f40bbc87250bdb0a80e0daf5382106b,&[Some(0),Some(8)],f523),
+(0x2c173ca46cf1faa7f827b6e60f0b8c94,&[Some(8)],f524),
+(0xbda0b4a2ba59c9c7f84652a5a8874ef4,&[Some(8)],f525),
+(0x7362c70096c03632f892a910147fe9e5,&[],f526),
+(0xf99bfe5f0f695935b03246813f08faa8,&[Some(1),Some(0),Some(1)],f527),
+(0x4a58bc694b15aae53b40f7f0ff4b858c,&[Some(1),Some(0),Some(1)],f528),
+(0xd762a8b1cd8c64fd5494eed115fc0f6a,&[Some(1),Some(0),Some(1)],f529),
+(0xfd9c070e7ae2e7b300216d132e953752,&[Some(1),Some(0),Some(1)],f530),
+(0xe306002869dc2385f6d0f3b10fcc8e1e,&[Some(1),Some(0),Some(1)],f531),
+(0x7e2d0ed1fad8c1534a6ccde34920dae2,&[Some(1),Some(0),Some(1)],f532),
+(0x5f6021f718fbf0df0d90ecd5f17d1488,&[Some(1),Some(0),Some(1)],f533),
+(0xcd67662266428f1c01bc0c2df64d3d7b,&[Some(1),Some(0),Some(1)],f534),
+(0x2ea5f3fe0e6dd8ef2ef7f1393b0afa48,&[Some(1),Some(0),Some(1)],f535),
+(0x0ccac1f795125be42173d045f1a77b5f,&[Some(1),Some(0),Some(1)],f536),
+(0xf2ebd60df17e2befbb62c43bacb19d3a,&[Some(1),Some(0),Some(1)],f537),
+(0x6e400e83a310e27830a9cdea70d74fb9,&[Some(1),Some(0),Some(1)],f538),
+(0x9bde2e2df9d548fb3cdb2d8d36c7da6e,&[Some(1),Some(0),Some(1)],f539),
+(0x44f2edd02dde38ec5bc0812f1f97cce9,&[Some(1),Some(0),Some(1)],f540),
 ];
 #[inline(never)] fn f0(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
@@ -1328,35 +1363,36 @@ if dst.0>=8||src.0>=8||dst.1 as u16+16u16>32||src.1 as u16+16u16>32{return Err(E
 context.validate(16,false)?;
 let mut pending_flags=*flags;let mut pending_undefined=*undefined;
 let mut pending_dst:Option<u64>=None;
-let v0:u64=((regs[dst.0] as u64)>>dst.1)&65535u64;
-let v1:u64=k[0];
-let v2:u64=v0&131071u64;
-let v3:u64=v1&131071u64;
-let v4:u64=((*flags>>0)&1) as u64;
-let v5:u64=v4&131071u64;
-let v6:u64=v2.wrapping_sub(v3) & 131071u64;
-let (carry_p7,carry_a7)=(v2 as u16).overflowing_sub(v3 as u16);
-let (carry_r7,carry_b7)=carry_p7.overflowing_sub(v5 as u16);
-let v8:u64=carry_r7 as u64;
-let v9:u64=u64::from(carry_a7|carry_b7);
-let v7:u64=v8|(v9<<16);
-let v10:u64=(v0^v1)&65535u64;
-let v11:u64=(v0^v8)&65535u64;
-let v12:u64=(v10&v11)&65535u64;
-let v13:u64=(v12>>15)&1;
-let v14:u64=(v10^v8)&65535u64;
-let v15:u64=(v14>>4)&1;
-let v16:u64=(v8>>15)&1;
-let v17:u64=u64::from(v8==0);
-let v18:u64=u64::from((v8 as u8).count_ones()%2==0);
-pending_dst=Some(v8);
-pending_undefined&=!1u32;pending_flags=(pending_flags&!1u32)|((v9 as u32)<<0);
-pending_undefined&=!4u32;pending_flags=(pending_flags&!4u32)|((v18 as u32)<<2);
-pending_undefined&=!16u32;pending_flags=(pending_flags&!16u32)|((v15 as u32)<<4);
-pending_undefined&=!64u32;pending_flags=(pending_flags&!64u32)|((v17 as u32)<<6);
-pending_undefined&=!128u32;pending_flags=(pending_flags&!128u32)|((v16 as u32)<<7);
-pending_undefined&=!2048u32;pending_flags=(pending_flags&!2048u32)|((v13 as u32)<<11);
+let mut pending_src:Option<u64>=None;
+let v0:u64=((regs[src.0] as u64)>>src.1)&65535u64;
+let v1:u64=(regs[0] as u64)&65535u64;
+let v2:u64=((regs[dst.0] as u64)>>dst.1)&65535u64;
+let v3:u64=v0&131071u64;
+let v4:u64=v2&131071u64;
+let v5:u64=(v3.wrapping_sub(v4))&131071u64;
+let v6:u64=v5&65535u64;
+let v7:u64=(v5>>16)&1;
+let v8:u64=(v0^v2)&65535u64;
+let v9:u64=(v0^v6)&65535u64;
+let v10:u64=(v8&v9)&65535u64;
+let v11:u64=(v10>>15)&1;
+let v12:u64=(v8^v6)&65535u64;
+let v13:u64=(v12>>4)&1;
+let v14:u64=(v6>>15)&1;
+let v15:u64=u64::from(v6==0);
+let v16:u64=u64::from((v6 as u8).count_ones()%2==0);
+let v17:u64=(!v15)&1u64;
+if v15!=0{pending_dst=Some(v1);}
+if v17!=0{pending_src=Some(v2);}
+pending_undefined&=!1u32;pending_flags=(pending_flags&!1u32)|((v7 as u32)<<0);
+pending_undefined&=!4u32;pending_flags=(pending_flags&!4u32)|((v16 as u32)<<2);
+pending_undefined&=!16u32;pending_flags=(pending_flags&!16u32)|((v13 as u32)<<4);
+pending_undefined&=!64u32;pending_flags=(pending_flags&!64u32)|((v15 as u32)<<6);
+pending_undefined&=!128u32;pending_flags=(pending_flags&!128u32)|((v14 as u32)<<7);
+pending_undefined&=!2048u32;pending_flags=(pending_flags&!2048u32)|((v11 as u32)<<11);
+if let(Some(a),Some(b))=(pending_dst,pending_src){let overlap=(65535u64<<dst.1)&(65535u64<<src.1);if dst.0==src.0&&((a<<dst.1)^(b<<src.1))&overlap!=0{return Err(ExecError::InvalidBinding);}}
 if let Some(value)=pending_dst{let m=65535u64<<dst.1;regs[dst.0]=(((regs[dst.0] as u64)&!m)|((value<<dst.1)&m)) as u32;}
+if let Some(value)=pending_src{let m=65535u64<<src.1;regs[src.0]=(((regs[src.0] as u64)&!m)|((value<<src.1)&m)) as u32;}
 *flags=pending_flags;*undefined=pending_undefined;
 *eip=context.next_eip;
 machine.retired();Ok(())
@@ -1368,6 +1404,333 @@ if dst.0>=8||src.0>=8||dst.1 as u16+16u16>32||src.1 as u16+16u16>32{return Err(E
 context.validate(16,false)?;
 let mut pending_flags=*flags;let mut pending_undefined=*undefined;
 let mut pending_dst:Option<u64>=None;
+let mut pending_src:Option<u64>=None;
+let v0:u64=((regs[src.0] as u64)>>src.1)&65535u64;
+let v1:u64=(regs[1] as u64)&65535u64;
+let v2:u64=((regs[dst.0] as u64)>>dst.1)&65535u64;
+let v3:u64=v0&131071u64;
+let v4:u64=v2&131071u64;
+let v5:u64=(v3.wrapping_sub(v4))&131071u64;
+let v6:u64=v5&65535u64;
+let v7:u64=(v5>>16)&1;
+let v8:u64=(v0^v2)&65535u64;
+let v9:u64=(v0^v6)&65535u64;
+let v10:u64=(v8&v9)&65535u64;
+let v11:u64=(v10>>15)&1;
+let v12:u64=(v8^v6)&65535u64;
+let v13:u64=(v12>>4)&1;
+let v14:u64=(v6>>15)&1;
+let v15:u64=u64::from(v6==0);
+let v16:u64=u64::from((v6 as u8).count_ones()%2==0);
+let v17:u64=(!v15)&1u64;
+if v15!=0{pending_dst=Some(v1);}
+if v17!=0{pending_src=Some(v2);}
+pending_undefined&=!1u32;pending_flags=(pending_flags&!1u32)|((v7 as u32)<<0);
+pending_undefined&=!4u32;pending_flags=(pending_flags&!4u32)|((v16 as u32)<<2);
+pending_undefined&=!16u32;pending_flags=(pending_flags&!16u32)|((v13 as u32)<<4);
+pending_undefined&=!64u32;pending_flags=(pending_flags&!64u32)|((v15 as u32)<<6);
+pending_undefined&=!128u32;pending_flags=(pending_flags&!128u32)|((v14 as u32)<<7);
+pending_undefined&=!2048u32;pending_flags=(pending_flags&!2048u32)|((v11 as u32)<<11);
+if let(Some(a),Some(b))=(pending_dst,pending_src){let overlap=(65535u64<<dst.1)&(65535u64<<src.1);if dst.0==src.0&&((a<<dst.1)^(b<<src.1))&overlap!=0{return Err(ExecError::InvalidBinding);}}
+if let Some(value)=pending_dst{let m=65535u64<<dst.1;regs[dst.0]=(((regs[dst.0] as u64)&!m)|((value<<dst.1)&m)) as u32;}
+if let Some(value)=pending_src{let m=65535u64<<src.1;regs[src.0]=(((regs[src.0] as u64)&!m)|((value<<src.1)&m)) as u32;}
+*flags=pending_flags;*undefined=pending_undefined;
+*eip=context.next_eip;
+machine.retired();Ok(())
+}
+#[inline(never)] fn f29(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
+ram.set_paging(machine.ram_paging());
+if dst.0>=8||src.0>=8||dst.1 as u16+16u16>32||src.1 as u16+16u16>32{return Err(ExecError::InvalidBinding);}
+context.validate(16,false)?;
+let mut pending_flags=*flags;let mut pending_undefined=*undefined;
+let mut pending_dst:Option<u64>=None;
+let mut pending_src:Option<u64>=None;
+let v0:u64=((regs[src.0] as u64)>>src.1)&65535u64;
+let v1:u64=(regs[2] as u64)&65535u64;
+let v2:u64=((regs[dst.0] as u64)>>dst.1)&65535u64;
+let v3:u64=v0&131071u64;
+let v4:u64=v2&131071u64;
+let v5:u64=(v3.wrapping_sub(v4))&131071u64;
+let v6:u64=v5&65535u64;
+let v7:u64=(v5>>16)&1;
+let v8:u64=(v0^v2)&65535u64;
+let v9:u64=(v0^v6)&65535u64;
+let v10:u64=(v8&v9)&65535u64;
+let v11:u64=(v10>>15)&1;
+let v12:u64=(v8^v6)&65535u64;
+let v13:u64=(v12>>4)&1;
+let v14:u64=(v6>>15)&1;
+let v15:u64=u64::from(v6==0);
+let v16:u64=u64::from((v6 as u8).count_ones()%2==0);
+let v17:u64=(!v15)&1u64;
+if v15!=0{pending_dst=Some(v1);}
+if v17!=0{pending_src=Some(v2);}
+pending_undefined&=!1u32;pending_flags=(pending_flags&!1u32)|((v7 as u32)<<0);
+pending_undefined&=!4u32;pending_flags=(pending_flags&!4u32)|((v16 as u32)<<2);
+pending_undefined&=!16u32;pending_flags=(pending_flags&!16u32)|((v13 as u32)<<4);
+pending_undefined&=!64u32;pending_flags=(pending_flags&!64u32)|((v15 as u32)<<6);
+pending_undefined&=!128u32;pending_flags=(pending_flags&!128u32)|((v14 as u32)<<7);
+pending_undefined&=!2048u32;pending_flags=(pending_flags&!2048u32)|((v11 as u32)<<11);
+if let(Some(a),Some(b))=(pending_dst,pending_src){let overlap=(65535u64<<dst.1)&(65535u64<<src.1);if dst.0==src.0&&((a<<dst.1)^(b<<src.1))&overlap!=0{return Err(ExecError::InvalidBinding);}}
+if let Some(value)=pending_dst{let m=65535u64<<dst.1;regs[dst.0]=(((regs[dst.0] as u64)&!m)|((value<<dst.1)&m)) as u32;}
+if let Some(value)=pending_src{let m=65535u64<<src.1;regs[src.0]=(((regs[src.0] as u64)&!m)|((value<<src.1)&m)) as u32;}
+*flags=pending_flags;*undefined=pending_undefined;
+*eip=context.next_eip;
+machine.retired();Ok(())
+}
+#[inline(never)] fn f30(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
+ram.set_paging(machine.ram_paging());
+if dst.0>=8||src.0>=8||dst.1 as u16+16u16>32||src.1 as u16+16u16>32{return Err(ExecError::InvalidBinding);}
+context.validate(16,false)?;
+let mut pending_flags=*flags;let mut pending_undefined=*undefined;
+let mut pending_dst:Option<u64>=None;
+let mut pending_src:Option<u64>=None;
+let v0:u64=((regs[src.0] as u64)>>src.1)&65535u64;
+let v1:u64=(regs[3] as u64)&65535u64;
+let v2:u64=((regs[dst.0] as u64)>>dst.1)&65535u64;
+let v3:u64=v0&131071u64;
+let v4:u64=v2&131071u64;
+let v5:u64=(v3.wrapping_sub(v4))&131071u64;
+let v6:u64=v5&65535u64;
+let v7:u64=(v5>>16)&1;
+let v8:u64=(v0^v2)&65535u64;
+let v9:u64=(v0^v6)&65535u64;
+let v10:u64=(v8&v9)&65535u64;
+let v11:u64=(v10>>15)&1;
+let v12:u64=(v8^v6)&65535u64;
+let v13:u64=(v12>>4)&1;
+let v14:u64=(v6>>15)&1;
+let v15:u64=u64::from(v6==0);
+let v16:u64=u64::from((v6 as u8).count_ones()%2==0);
+let v17:u64=(!v15)&1u64;
+if v15!=0{pending_dst=Some(v1);}
+if v17!=0{pending_src=Some(v2);}
+pending_undefined&=!1u32;pending_flags=(pending_flags&!1u32)|((v7 as u32)<<0);
+pending_undefined&=!4u32;pending_flags=(pending_flags&!4u32)|((v16 as u32)<<2);
+pending_undefined&=!16u32;pending_flags=(pending_flags&!16u32)|((v13 as u32)<<4);
+pending_undefined&=!64u32;pending_flags=(pending_flags&!64u32)|((v15 as u32)<<6);
+pending_undefined&=!128u32;pending_flags=(pending_flags&!128u32)|((v14 as u32)<<7);
+pending_undefined&=!2048u32;pending_flags=(pending_flags&!2048u32)|((v11 as u32)<<11);
+if let(Some(a),Some(b))=(pending_dst,pending_src){let overlap=(65535u64<<dst.1)&(65535u64<<src.1);if dst.0==src.0&&((a<<dst.1)^(b<<src.1))&overlap!=0{return Err(ExecError::InvalidBinding);}}
+if let Some(value)=pending_dst{let m=65535u64<<dst.1;regs[dst.0]=(((regs[dst.0] as u64)&!m)|((value<<dst.1)&m)) as u32;}
+if let Some(value)=pending_src{let m=65535u64<<src.1;regs[src.0]=(((regs[src.0] as u64)&!m)|((value<<src.1)&m)) as u32;}
+*flags=pending_flags;*undefined=pending_undefined;
+*eip=context.next_eip;
+machine.retired();Ok(())
+}
+#[inline(never)] fn f31(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
+ram.set_paging(machine.ram_paging());
+if dst.0>=8||src.0>=8||dst.1 as u16+16u16>32||src.1 as u16+16u16>32{return Err(ExecError::InvalidBinding);}
+context.validate(16,false)?;
+let mut pending_flags=*flags;let mut pending_undefined=*undefined;
+let mut pending_dst:Option<u64>=None;
+let mut pending_src:Option<u64>=None;
+let v0:u64=((regs[src.0] as u64)>>src.1)&65535u64;
+let v1:u64=(regs[4] as u64)&65535u64;
+let v2:u64=((regs[dst.0] as u64)>>dst.1)&65535u64;
+let v3:u64=v0&131071u64;
+let v4:u64=v2&131071u64;
+let v5:u64=(v3.wrapping_sub(v4))&131071u64;
+let v6:u64=v5&65535u64;
+let v7:u64=(v5>>16)&1;
+let v8:u64=(v0^v2)&65535u64;
+let v9:u64=(v0^v6)&65535u64;
+let v10:u64=(v8&v9)&65535u64;
+let v11:u64=(v10>>15)&1;
+let v12:u64=(v8^v6)&65535u64;
+let v13:u64=(v12>>4)&1;
+let v14:u64=(v6>>15)&1;
+let v15:u64=u64::from(v6==0);
+let v16:u64=u64::from((v6 as u8).count_ones()%2==0);
+let v17:u64=(!v15)&1u64;
+if v15!=0{pending_dst=Some(v1);}
+if v17!=0{pending_src=Some(v2);}
+pending_undefined&=!1u32;pending_flags=(pending_flags&!1u32)|((v7 as u32)<<0);
+pending_undefined&=!4u32;pending_flags=(pending_flags&!4u32)|((v16 as u32)<<2);
+pending_undefined&=!16u32;pending_flags=(pending_flags&!16u32)|((v13 as u32)<<4);
+pending_undefined&=!64u32;pending_flags=(pending_flags&!64u32)|((v15 as u32)<<6);
+pending_undefined&=!128u32;pending_flags=(pending_flags&!128u32)|((v14 as u32)<<7);
+pending_undefined&=!2048u32;pending_flags=(pending_flags&!2048u32)|((v11 as u32)<<11);
+if let(Some(a),Some(b))=(pending_dst,pending_src){let overlap=(65535u64<<dst.1)&(65535u64<<src.1);if dst.0==src.0&&((a<<dst.1)^(b<<src.1))&overlap!=0{return Err(ExecError::InvalidBinding);}}
+if let Some(value)=pending_dst{let m=65535u64<<dst.1;regs[dst.0]=(((regs[dst.0] as u64)&!m)|((value<<dst.1)&m)) as u32;}
+if let Some(value)=pending_src{let m=65535u64<<src.1;regs[src.0]=(((regs[src.0] as u64)&!m)|((value<<src.1)&m)) as u32;}
+*flags=pending_flags;*undefined=pending_undefined;
+*eip=context.next_eip;
+machine.retired();Ok(())
+}
+#[inline(never)] fn f32(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
+ram.set_paging(machine.ram_paging());
+if dst.0>=8||src.0>=8||dst.1 as u16+16u16>32||src.1 as u16+16u16>32{return Err(ExecError::InvalidBinding);}
+context.validate(16,false)?;
+let mut pending_flags=*flags;let mut pending_undefined=*undefined;
+let mut pending_dst:Option<u64>=None;
+let mut pending_src:Option<u64>=None;
+let v0:u64=((regs[src.0] as u64)>>src.1)&65535u64;
+let v1:u64=(regs[5] as u64)&65535u64;
+let v2:u64=((regs[dst.0] as u64)>>dst.1)&65535u64;
+let v3:u64=v0&131071u64;
+let v4:u64=v2&131071u64;
+let v5:u64=(v3.wrapping_sub(v4))&131071u64;
+let v6:u64=v5&65535u64;
+let v7:u64=(v5>>16)&1;
+let v8:u64=(v0^v2)&65535u64;
+let v9:u64=(v0^v6)&65535u64;
+let v10:u64=(v8&v9)&65535u64;
+let v11:u64=(v10>>15)&1;
+let v12:u64=(v8^v6)&65535u64;
+let v13:u64=(v12>>4)&1;
+let v14:u64=(v6>>15)&1;
+let v15:u64=u64::from(v6==0);
+let v16:u64=u64::from((v6 as u8).count_ones()%2==0);
+let v17:u64=(!v15)&1u64;
+if v15!=0{pending_dst=Some(v1);}
+if v17!=0{pending_src=Some(v2);}
+pending_undefined&=!1u32;pending_flags=(pending_flags&!1u32)|((v7 as u32)<<0);
+pending_undefined&=!4u32;pending_flags=(pending_flags&!4u32)|((v16 as u32)<<2);
+pending_undefined&=!16u32;pending_flags=(pending_flags&!16u32)|((v13 as u32)<<4);
+pending_undefined&=!64u32;pending_flags=(pending_flags&!64u32)|((v15 as u32)<<6);
+pending_undefined&=!128u32;pending_flags=(pending_flags&!128u32)|((v14 as u32)<<7);
+pending_undefined&=!2048u32;pending_flags=(pending_flags&!2048u32)|((v11 as u32)<<11);
+if let(Some(a),Some(b))=(pending_dst,pending_src){let overlap=(65535u64<<dst.1)&(65535u64<<src.1);if dst.0==src.0&&((a<<dst.1)^(b<<src.1))&overlap!=0{return Err(ExecError::InvalidBinding);}}
+if let Some(value)=pending_dst{let m=65535u64<<dst.1;regs[dst.0]=(((regs[dst.0] as u64)&!m)|((value<<dst.1)&m)) as u32;}
+if let Some(value)=pending_src{let m=65535u64<<src.1;regs[src.0]=(((regs[src.0] as u64)&!m)|((value<<src.1)&m)) as u32;}
+*flags=pending_flags;*undefined=pending_undefined;
+*eip=context.next_eip;
+machine.retired();Ok(())
+}
+#[inline(never)] fn f33(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
+ram.set_paging(machine.ram_paging());
+if dst.0>=8||src.0>=8||dst.1 as u16+16u16>32||src.1 as u16+16u16>32{return Err(ExecError::InvalidBinding);}
+context.validate(16,false)?;
+let mut pending_flags=*flags;let mut pending_undefined=*undefined;
+let mut pending_dst:Option<u64>=None;
+let mut pending_src:Option<u64>=None;
+let v0:u64=((regs[src.0] as u64)>>src.1)&65535u64;
+let v1:u64=(regs[6] as u64)&65535u64;
+let v2:u64=((regs[dst.0] as u64)>>dst.1)&65535u64;
+let v3:u64=v0&131071u64;
+let v4:u64=v2&131071u64;
+let v5:u64=(v3.wrapping_sub(v4))&131071u64;
+let v6:u64=v5&65535u64;
+let v7:u64=(v5>>16)&1;
+let v8:u64=(v0^v2)&65535u64;
+let v9:u64=(v0^v6)&65535u64;
+let v10:u64=(v8&v9)&65535u64;
+let v11:u64=(v10>>15)&1;
+let v12:u64=(v8^v6)&65535u64;
+let v13:u64=(v12>>4)&1;
+let v14:u64=(v6>>15)&1;
+let v15:u64=u64::from(v6==0);
+let v16:u64=u64::from((v6 as u8).count_ones()%2==0);
+let v17:u64=(!v15)&1u64;
+if v15!=0{pending_dst=Some(v1);}
+if v17!=0{pending_src=Some(v2);}
+pending_undefined&=!1u32;pending_flags=(pending_flags&!1u32)|((v7 as u32)<<0);
+pending_undefined&=!4u32;pending_flags=(pending_flags&!4u32)|((v16 as u32)<<2);
+pending_undefined&=!16u32;pending_flags=(pending_flags&!16u32)|((v13 as u32)<<4);
+pending_undefined&=!64u32;pending_flags=(pending_flags&!64u32)|((v15 as u32)<<6);
+pending_undefined&=!128u32;pending_flags=(pending_flags&!128u32)|((v14 as u32)<<7);
+pending_undefined&=!2048u32;pending_flags=(pending_flags&!2048u32)|((v11 as u32)<<11);
+if let(Some(a),Some(b))=(pending_dst,pending_src){let overlap=(65535u64<<dst.1)&(65535u64<<src.1);if dst.0==src.0&&((a<<dst.1)^(b<<src.1))&overlap!=0{return Err(ExecError::InvalidBinding);}}
+if let Some(value)=pending_dst{let m=65535u64<<dst.1;regs[dst.0]=(((regs[dst.0] as u64)&!m)|((value<<dst.1)&m)) as u32;}
+if let Some(value)=pending_src{let m=65535u64<<src.1;regs[src.0]=(((regs[src.0] as u64)&!m)|((value<<src.1)&m)) as u32;}
+*flags=pending_flags;*undefined=pending_undefined;
+*eip=context.next_eip;
+machine.retired();Ok(())
+}
+#[inline(never)] fn f34(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
+ram.set_paging(machine.ram_paging());
+if dst.0>=8||src.0>=8||dst.1 as u16+16u16>32||src.1 as u16+16u16>32{return Err(ExecError::InvalidBinding);}
+context.validate(16,false)?;
+let mut pending_flags=*flags;let mut pending_undefined=*undefined;
+let mut pending_dst:Option<u64>=None;
+let mut pending_src:Option<u64>=None;
+let v0:u64=((regs[src.0] as u64)>>src.1)&65535u64;
+let v1:u64=(regs[7] as u64)&65535u64;
+let v2:u64=((regs[dst.0] as u64)>>dst.1)&65535u64;
+let v3:u64=v0&131071u64;
+let v4:u64=v2&131071u64;
+let v5:u64=(v3.wrapping_sub(v4))&131071u64;
+let v6:u64=v5&65535u64;
+let v7:u64=(v5>>16)&1;
+let v8:u64=(v0^v2)&65535u64;
+let v9:u64=(v0^v6)&65535u64;
+let v10:u64=(v8&v9)&65535u64;
+let v11:u64=(v10>>15)&1;
+let v12:u64=(v8^v6)&65535u64;
+let v13:u64=(v12>>4)&1;
+let v14:u64=(v6>>15)&1;
+let v15:u64=u64::from(v6==0);
+let v16:u64=u64::from((v6 as u8).count_ones()%2==0);
+let v17:u64=(!v15)&1u64;
+if v15!=0{pending_dst=Some(v1);}
+if v17!=0{pending_src=Some(v2);}
+pending_undefined&=!1u32;pending_flags=(pending_flags&!1u32)|((v7 as u32)<<0);
+pending_undefined&=!4u32;pending_flags=(pending_flags&!4u32)|((v16 as u32)<<2);
+pending_undefined&=!16u32;pending_flags=(pending_flags&!16u32)|((v13 as u32)<<4);
+pending_undefined&=!64u32;pending_flags=(pending_flags&!64u32)|((v15 as u32)<<6);
+pending_undefined&=!128u32;pending_flags=(pending_flags&!128u32)|((v14 as u32)<<7);
+pending_undefined&=!2048u32;pending_flags=(pending_flags&!2048u32)|((v11 as u32)<<11);
+if let(Some(a),Some(b))=(pending_dst,pending_src){let overlap=(65535u64<<dst.1)&(65535u64<<src.1);if dst.0==src.0&&((a<<dst.1)^(b<<src.1))&overlap!=0{return Err(ExecError::InvalidBinding);}}
+if let Some(value)=pending_dst{let m=65535u64<<dst.1;regs[dst.0]=(((regs[dst.0] as u64)&!m)|((value<<dst.1)&m)) as u32;}
+if let Some(value)=pending_src{let m=65535u64<<src.1;regs[src.0]=(((regs[src.0] as u64)&!m)|((value<<src.1)&m)) as u32;}
+*flags=pending_flags;*undefined=pending_undefined;
+*eip=context.next_eip;
+machine.retired();Ok(())
+}
+#[inline(never)] fn f35(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
+ram.set_paging(machine.ram_paging());
+if dst.0>=8||src.0>=8||dst.1 as u16+16u16>32||src.1 as u16+16u16>32{return Err(ExecError::InvalidBinding);}
+context.validate(16,false)?;
+let mut pending_flags=*flags;let mut pending_undefined=*undefined;
+let mut pending_dst:Option<u64>=None;
+let v0:u64=((regs[dst.0] as u64)>>dst.1)&65535u64;
+let v1:u64=k[0];
+let v2:u64=v0&131071u64;
+let v3:u64=v1&131071u64;
+let v4:u64=((*flags>>0)&1) as u64;
+let v5:u64=v4&131071u64;
+let v6:u64=v2.wrapping_sub(v3) & 131071u64;
+let (carry_p7,carry_a7)=(v2 as u16).overflowing_sub(v3 as u16);
+let (carry_r7,carry_b7)=carry_p7.overflowing_sub(v5 as u16);
+let v8:u64=carry_r7 as u64;
+let v9:u64=u64::from(carry_a7|carry_b7);
+let v7:u64=v8|(v9<<16);
+let v10:u64=(v0^v1)&65535u64;
+let v11:u64=(v0^v8)&65535u64;
+let v12:u64=(v10&v11)&65535u64;
+let v13:u64=(v12>>15)&1;
+let v14:u64=(v10^v8)&65535u64;
+let v15:u64=(v14>>4)&1;
+let v16:u64=(v8>>15)&1;
+let v17:u64=u64::from(v8==0);
+let v18:u64=u64::from((v8 as u8).count_ones()%2==0);
+pending_dst=Some(v8);
+pending_undefined&=!1u32;pending_flags=(pending_flags&!1u32)|((v9 as u32)<<0);
+pending_undefined&=!4u32;pending_flags=(pending_flags&!4u32)|((v18 as u32)<<2);
+pending_undefined&=!16u32;pending_flags=(pending_flags&!16u32)|((v15 as u32)<<4);
+pending_undefined&=!64u32;pending_flags=(pending_flags&!64u32)|((v17 as u32)<<6);
+pending_undefined&=!128u32;pending_flags=(pending_flags&!128u32)|((v16 as u32)<<7);
+pending_undefined&=!2048u32;pending_flags=(pending_flags&!2048u32)|((v13 as u32)<<11);
+if let Some(value)=pending_dst{let m=65535u64<<dst.1;regs[dst.0]=(((regs[dst.0] as u64)&!m)|((value<<dst.1)&m)) as u32;}
+*flags=pending_flags;*undefined=pending_undefined;
+*eip=context.next_eip;
+machine.retired();Ok(())
+}
+#[inline(never)] fn f36(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
+ram.set_paging(machine.ram_paging());
+if dst.0>=8||src.0>=8||dst.1 as u16+16u16>32||src.1 as u16+16u16>32{return Err(ExecError::InvalidBinding);}
+context.validate(16,false)?;
+let mut pending_flags=*flags;let mut pending_undefined=*undefined;
+let mut pending_dst:Option<u64>=None;
 let v0:u64=((regs[dst.0] as u64)>>dst.1)&65535u64;
 let v1:u64=((regs[src.0] as u64)>>src.1)&65535u64;
 let v2:u64=v0&131071u64;
@@ -1401,7 +1764,7 @@ if let Some(value)=pending_dst{let m=65535u64<<dst.1;regs[dst.0]=(((regs[dst.0] 
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f29(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f37(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+16u16>32||src.1 as u16+16u16>32{return Err(ExecError::InvalidBinding);}
@@ -1442,7 +1805,7 @@ if let Some(value)=pending_dst{let m=65535u64<<dst.1;regs[dst.0]=(((regs[dst.0] 
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f30(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f38(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+16u16>32||src.1 as u16+16u16>32{return Err(ExecError::InvalidBinding);}
@@ -1483,7 +1846,7 @@ if let Some(value)=pending_dst{let m=65535u64<<dst.1;regs[dst.0]=(((regs[dst.0] 
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f31(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f39(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+16u16>32||src.1 as u16+16u16>32{return Err(ExecError::InvalidBinding);}
@@ -1518,282 +1881,322 @@ if let Some(value)=pending_dst{let m=65535u64<<dst.1;regs[dst.0]=(((regs[dst.0] 
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f32(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
-if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
-ram.set_paging(machine.ram_paging());
-if dst.0>=8||src.0>=8||dst.1 as u16+16u16>32||src.1 as u16+16u16>32{return Err(ExecError::InvalidBinding);}
-context.validate(16,false)?;
-let mut pending_flags=*flags;let mut pending_undefined=*undefined;
-let v0:u64=((regs[dst.0] as u64)>>dst.1)&65535u64;
-let v1:u64=k[0];
-let v2:u64=v0&131071u64;
-let v3:u64=v1&131071u64;
-let v4:u64=(v2.wrapping_sub(v3))&131071u64;
-let v5:u64=v4&65535u64;
-let v6:u64=(v4>>16)&1;
-let v7:u64=(v0^v1)&65535u64;
-let v8:u64=(v0^v5)&65535u64;
-let v9:u64=(v7&v8)&65535u64;
-let v10:u64=(v9>>15)&1;
-let v11:u64=(v7^v5)&65535u64;
-let v12:u64=(v11>>4)&1;
-let v13:u64=(v5>>15)&1;
-let v14:u64=u64::from(v5==0);
-let v15:u64=u64::from((v5 as u8).count_ones()%2==0);
-pending_undefined&=!1u32;pending_flags=(pending_flags&!1u32)|((v6 as u32)<<0);
-pending_undefined&=!4u32;pending_flags=(pending_flags&!4u32)|((v15 as u32)<<2);
-pending_undefined&=!16u32;pending_flags=(pending_flags&!16u32)|((v12 as u32)<<4);
-pending_undefined&=!64u32;pending_flags=(pending_flags&!64u32)|((v14 as u32)<<6);
-pending_undefined&=!128u32;pending_flags=(pending_flags&!128u32)|((v13 as u32)<<7);
-pending_undefined&=!2048u32;pending_flags=(pending_flags&!2048u32)|((v10 as u32)<<11);
-*flags=pending_flags;*undefined=pending_undefined;
-*eip=context.next_eip;
-machine.retired();Ok(())
-}
-#[inline(never)] fn f33(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
-if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
-ram.set_paging(machine.ram_paging());
-if dst.0>=8||src.0>=8||dst.1 as u16+16u16>32||src.1 as u16+16u16>32{return Err(ExecError::InvalidBinding);}
-context.validate(16,false)?;
-let mut pending_flags=*flags;let mut pending_undefined=*undefined;
-let mut pending_dst:Option<u64>=None;
-let v0:u64=((regs[dst.0] as u64)>>dst.1)&65535u64;
-let v1:u64=k[0];
-let v2:u64=v0&131071u64;
-let v3:u64=v1&131071u64;
-let v4:u64=(v2.wrapping_sub(v3))&131071u64;
-let v5:u64=v4&65535u64;
-let v6:u64=(v4>>16)&1;
-let v7:u64=(v0^v1)&65535u64;
-let v8:u64=(v0^v5)&65535u64;
-let v9:u64=(v7&v8)&65535u64;
-let v10:u64=(v9>>15)&1;
-let v11:u64=(v7^v5)&65535u64;
-let v12:u64=(v11>>4)&1;
-let v13:u64=(v5>>15)&1;
-let v14:u64=u64::from(v5==0);
-let v15:u64=u64::from((v5 as u8).count_ones()%2==0);
-pending_dst=Some(v5);
-pending_undefined&=!1u32;pending_flags=(pending_flags&!1u32)|((v6 as u32)<<0);
-pending_undefined&=!4u32;pending_flags=(pending_flags&!4u32)|((v15 as u32)<<2);
-pending_undefined&=!16u32;pending_flags=(pending_flags&!16u32)|((v12 as u32)<<4);
-pending_undefined&=!64u32;pending_flags=(pending_flags&!64u32)|((v14 as u32)<<6);
-pending_undefined&=!128u32;pending_flags=(pending_flags&!128u32)|((v13 as u32)<<7);
-pending_undefined&=!2048u32;pending_flags=(pending_flags&!2048u32)|((v10 as u32)<<11);
-if let Some(value)=pending_dst{let m=65535u64<<dst.1;regs[dst.0]=(((regs[dst.0] as u64)&!m)|((value<<dst.1)&m)) as u32;}
-*flags=pending_flags;*undefined=pending_undefined;
-*eip=context.next_eip;
-machine.retired();Ok(())
-}
-#[inline(never)] fn f34(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
-if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
-ram.set_paging(machine.ram_paging());
-if dst.0>=8||src.0>=8||dst.1 as u16+16u16>32||src.1 as u16+16u16>32{return Err(ExecError::InvalidBinding);}
-context.validate(16,false)?;
-let mut pending_flags=*flags;let mut pending_undefined=*undefined;
-let mut pending_dst:Option<u64>=None;
-let v0:u64=((regs[dst.0] as u64)>>dst.1)&65535u64;
-let v1:u64=1u64;
-let v2:u64=v0&131071u64;
-let v3:u64=v1&131071u64;
-let v4:u64=(v2.wrapping_sub(v3))&131071u64;
-let v5:u64=v4&65535u64;
-let v6:u64=(v4>>16)&1;
-let v7:u64=(v0^v1)&65535u64;
-let v8:u64=(v0^v5)&65535u64;
-let v9:u64=(v7&v8)&65535u64;
-let v10:u64=(v9>>15)&1;
-let v11:u64=(v7^v5)&65535u64;
-let v12:u64=(v11>>4)&1;
-let v13:u64=(v5>>15)&1;
-let v14:u64=u64::from(v5==0);
-let v15:u64=u64::from((v5 as u8).count_ones()%2==0);
-pending_dst=Some(v5);
-pending_undefined&=!4u32;pending_flags=(pending_flags&!4u32)|((v15 as u32)<<2);
-pending_undefined&=!16u32;pending_flags=(pending_flags&!16u32)|((v12 as u32)<<4);
-pending_undefined&=!64u32;pending_flags=(pending_flags&!64u32)|((v14 as u32)<<6);
-pending_undefined&=!128u32;pending_flags=(pending_flags&!128u32)|((v13 as u32)<<7);
-pending_undefined&=!2048u32;pending_flags=(pending_flags&!2048u32)|((v10 as u32)<<11);
-if let Some(value)=pending_dst{let m=65535u64<<dst.1;regs[dst.0]=(((regs[dst.0] as u64)&!m)|((value<<dst.1)&m)) as u32;}
-*flags=pending_flags;*undefined=pending_undefined;
-*eip=context.next_eip;
-machine.retired();Ok(())
-}
-#[inline(never)] fn f35(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
-if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
-ram.set_paging(machine.ram_paging());
-if dst.0>=8||src.0>=8||dst.1 as u16+16u16>32||src.1 as u16+16u16>32{return Err(ExecError::InvalidBinding);}
-context.validate(16,false)?;
-let mut pending_flags=*flags;let mut pending_undefined=*undefined;
-let v0:u64=((regs[dst.0] as u64)>>dst.1)&65535u64;
-let v1:u64=((regs[src.0] as u64)>>src.1)&65535u64;
-let v2:u64=v0&131071u64;
-let v3:u64=v1&131071u64;
-let v4:u64=(v2.wrapping_sub(v3))&131071u64;
-let v5:u64=v4&65535u64;
-let v6:u64=(v4>>16)&1;
-let v7:u64=(v0^v1)&65535u64;
-let v8:u64=(v0^v5)&65535u64;
-let v9:u64=(v7&v8)&65535u64;
-let v10:u64=(v9>>15)&1;
-let v11:u64=(v7^v5)&65535u64;
-let v12:u64=(v11>>4)&1;
-let v13:u64=(v5>>15)&1;
-let v14:u64=u64::from(v5==0);
-let v15:u64=u64::from((v5 as u8).count_ones()%2==0);
-pending_undefined&=!1u32;pending_flags=(pending_flags&!1u32)|((v6 as u32)<<0);
-pending_undefined&=!4u32;pending_flags=(pending_flags&!4u32)|((v15 as u32)<<2);
-pending_undefined&=!16u32;pending_flags=(pending_flags&!16u32)|((v12 as u32)<<4);
-pending_undefined&=!64u32;pending_flags=(pending_flags&!64u32)|((v14 as u32)<<6);
-pending_undefined&=!128u32;pending_flags=(pending_flags&!128u32)|((v13 as u32)<<7);
-pending_undefined&=!2048u32;pending_flags=(pending_flags&!2048u32)|((v10 as u32)<<11);
-*flags=pending_flags;*undefined=pending_undefined;
-*eip=context.next_eip;
-machine.retired();Ok(())
-}
-#[inline(never)] fn f36(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
-if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
-ram.set_paging(machine.ram_paging());
-if dst.0>=8||src.0>=8||dst.1 as u16+16u16>32||src.1 as u16+16u16>32{return Err(ExecError::InvalidBinding);}
-context.validate(16,false)?;
-let mut pending_flags=*flags;let mut pending_undefined=*undefined;
-let mut pending_dst:Option<u64>=None;
-let v0:u64=((regs[dst.0] as u64)>>dst.1)&65535u64;
-let v1:u64=((regs[src.0] as u64)>>src.1)&65535u64;
-let v2:u64=v0&131071u64;
-let v3:u64=v1&131071u64;
-let v4:u64=(v2.wrapping_sub(v3))&131071u64;
-let v5:u64=v4&65535u64;
-let v6:u64=(v4>>16)&1;
-let v7:u64=(v0^v1)&65535u64;
-let v8:u64=(v0^v5)&65535u64;
-let v9:u64=(v7&v8)&65535u64;
-let v10:u64=(v9>>15)&1;
-let v11:u64=(v7^v5)&65535u64;
-let v12:u64=(v11>>4)&1;
-let v13:u64=(v5>>15)&1;
-let v14:u64=u64::from(v5==0);
-let v15:u64=u64::from((v5 as u8).count_ones()%2==0);
-pending_dst=Some(v5);
-pending_undefined&=!1u32;pending_flags=(pending_flags&!1u32)|((v6 as u32)<<0);
-pending_undefined&=!4u32;pending_flags=(pending_flags&!4u32)|((v15 as u32)<<2);
-pending_undefined&=!16u32;pending_flags=(pending_flags&!16u32)|((v12 as u32)<<4);
-pending_undefined&=!64u32;pending_flags=(pending_flags&!64u32)|((v14 as u32)<<6);
-pending_undefined&=!128u32;pending_flags=(pending_flags&!128u32)|((v13 as u32)<<7);
-pending_undefined&=!2048u32;pending_flags=(pending_flags&!2048u32)|((v10 as u32)<<11);
-if let Some(value)=pending_dst{let m=65535u64<<dst.1;regs[dst.0]=(((regs[dst.0] as u64)&!m)|((value<<dst.1)&m)) as u32;}
-*flags=pending_flags;*undefined=pending_undefined;
-*eip=context.next_eip;
-machine.retired();Ok(())
-}
-#[inline(never)] fn f37(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
-if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
-ram.set_paging(machine.ram_paging());
-if dst.0>=8||src.0>=8||dst.1 as u16+16u16>32||src.1 as u16+16u16>32{return Err(ExecError::InvalidBinding);}
-context.validate(16,false)?;
-let mut pending_flags=*flags;let mut pending_undefined=*undefined;
-let mut pending_dst:Option<u64>=None;
-let v0:u64=((regs[dst.0] as u64)>>dst.1)&65535u64;
-let v1:u64=k[0];
-let v2:u64=v0&131071u64;
-let v3:u64=v1&131071u64;
-let v4:u64=(v2.wrapping_add(v3))&131071u64;
-let v5:u64=v4&65535u64;
-let v6:u64=(v4>>16)&1;
-let v7:u64=(v0^v1)&65535u64;
-let v8:u64=(!v7)&65535u64;
-let v9:u64=(v0^v5)&65535u64;
-let v10:u64=(v8&v9)&65535u64;
-let v11:u64=(v10>>15)&1;
-let v12:u64=(v7^v5)&65535u64;
-let v13:u64=(v12>>4)&1;
-let v14:u64=(v5>>15)&1;
-let v15:u64=u64::from(v5==0);
-let v16:u64=u64::from((v5 as u8).count_ones()%2==0);
-pending_dst=Some(v5);
-pending_undefined&=!1u32;pending_flags=(pending_flags&!1u32)|((v6 as u32)<<0);
-pending_undefined&=!4u32;pending_flags=(pending_flags&!4u32)|((v16 as u32)<<2);
-pending_undefined&=!16u32;pending_flags=(pending_flags&!16u32)|((v13 as u32)<<4);
-pending_undefined&=!64u32;pending_flags=(pending_flags&!64u32)|((v15 as u32)<<6);
-pending_undefined&=!128u32;pending_flags=(pending_flags&!128u32)|((v14 as u32)<<7);
-pending_undefined&=!2048u32;pending_flags=(pending_flags&!2048u32)|((v11 as u32)<<11);
-if let Some(value)=pending_dst{let m=65535u64<<dst.1;regs[dst.0]=(((regs[dst.0] as u64)&!m)|((value<<dst.1)&m)) as u32;}
-*flags=pending_flags;*undefined=pending_undefined;
-*eip=context.next_eip;
-machine.retired();Ok(())
-}
-#[inline(never)] fn f38(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
-if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
-ram.set_paging(machine.ram_paging());
-if dst.0>=8||src.0>=8||dst.1 as u16+16u16>32||src.1 as u16+16u16>32{return Err(ExecError::InvalidBinding);}
-context.validate(16,false)?;
-let mut pending_flags=*flags;let mut pending_undefined=*undefined;
-let mut pending_dst:Option<u64>=None;
-let v0:u64=((regs[dst.0] as u64)>>dst.1)&65535u64;
-let v1:u64=1u64;
-let v2:u64=v0&131071u64;
-let v3:u64=v1&131071u64;
-let v4:u64=(v2.wrapping_add(v3))&131071u64;
-let v5:u64=v4&65535u64;
-let v6:u64=(v4>>16)&1;
-let v7:u64=(v0^v1)&65535u64;
-let v8:u64=(!v7)&65535u64;
-let v9:u64=(v0^v5)&65535u64;
-let v10:u64=(v8&v9)&65535u64;
-let v11:u64=(v10>>15)&1;
-let v12:u64=(v7^v5)&65535u64;
-let v13:u64=(v12>>4)&1;
-let v14:u64=(v5>>15)&1;
-let v15:u64=u64::from(v5==0);
-let v16:u64=u64::from((v5 as u8).count_ones()%2==0);
-pending_dst=Some(v5);
-pending_undefined&=!4u32;pending_flags=(pending_flags&!4u32)|((v16 as u32)<<2);
-pending_undefined&=!16u32;pending_flags=(pending_flags&!16u32)|((v13 as u32)<<4);
-pending_undefined&=!64u32;pending_flags=(pending_flags&!64u32)|((v15 as u32)<<6);
-pending_undefined&=!128u32;pending_flags=(pending_flags&!128u32)|((v14 as u32)<<7);
-pending_undefined&=!2048u32;pending_flags=(pending_flags&!2048u32)|((v11 as u32)<<11);
-if let Some(value)=pending_dst{let m=65535u64<<dst.1;regs[dst.0]=(((regs[dst.0] as u64)&!m)|((value<<dst.1)&m)) as u32;}
-*flags=pending_flags;*undefined=pending_undefined;
-*eip=context.next_eip;
-machine.retired();Ok(())
-}
-#[inline(never)] fn f39(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
-if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
-ram.set_paging(machine.ram_paging());
-if dst.0>=8||src.0>=8||dst.1 as u16+16u16>32||src.1 as u16+16u16>32{return Err(ExecError::InvalidBinding);}
-context.validate(16,false)?;
-let mut pending_flags=*flags;let mut pending_undefined=*undefined;
-let mut pending_dst:Option<u64>=None;
-let v0:u64=((regs[dst.0] as u64)>>dst.1)&65535u64;
-let v1:u64=((regs[src.0] as u64)>>src.1)&65535u64;
-let v2:u64=v0&131071u64;
-let v3:u64=v1&131071u64;
-let v4:u64=(v2.wrapping_add(v3))&131071u64;
-let v5:u64=v4&65535u64;
-let v6:u64=(v4>>16)&1;
-let v7:u64=(v0^v1)&65535u64;
-let v8:u64=(!v7)&65535u64;
-let v9:u64=(v0^v5)&65535u64;
-let v10:u64=(v8&v9)&65535u64;
-let v11:u64=(v10>>15)&1;
-let v12:u64=(v7^v5)&65535u64;
-let v13:u64=(v12>>4)&1;
-let v14:u64=(v5>>15)&1;
-let v15:u64=u64::from(v5==0);
-let v16:u64=u64::from((v5 as u8).count_ones()%2==0);
-pending_dst=Some(v5);
-pending_undefined&=!1u32;pending_flags=(pending_flags&!1u32)|((v6 as u32)<<0);
-pending_undefined&=!4u32;pending_flags=(pending_flags&!4u32)|((v16 as u32)<<2);
-pending_undefined&=!16u32;pending_flags=(pending_flags&!16u32)|((v13 as u32)<<4);
-pending_undefined&=!64u32;pending_flags=(pending_flags&!64u32)|((v15 as u32)<<6);
-pending_undefined&=!128u32;pending_flags=(pending_flags&!128u32)|((v14 as u32)<<7);
-pending_undefined&=!2048u32;pending_flags=(pending_flags&!2048u32)|((v11 as u32)<<11);
-if let Some(value)=pending_dst{let m=65535u64<<dst.1;regs[dst.0]=(((regs[dst.0] as u64)&!m)|((value<<dst.1)&m)) as u32;}
-*flags=pending_flags;*undefined=pending_undefined;
-*eip=context.next_eip;
-machine.retired();Ok(())
-}
 #[inline(never)] fn f40(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
+ram.set_paging(machine.ram_paging());
+if dst.0>=8||src.0>=8||dst.1 as u16+16u16>32||src.1 as u16+16u16>32{return Err(ExecError::InvalidBinding);}
+context.validate(16,false)?;
+let mut pending_flags=*flags;let mut pending_undefined=*undefined;
+let v0:u64=((regs[dst.0] as u64)>>dst.1)&65535u64;
+let v1:u64=k[0];
+let v2:u64=v0&131071u64;
+let v3:u64=v1&131071u64;
+let v4:u64=(v2.wrapping_sub(v3))&131071u64;
+let v5:u64=v4&65535u64;
+let v6:u64=(v4>>16)&1;
+let v7:u64=(v0^v1)&65535u64;
+let v8:u64=(v0^v5)&65535u64;
+let v9:u64=(v7&v8)&65535u64;
+let v10:u64=(v9>>15)&1;
+let v11:u64=(v7^v5)&65535u64;
+let v12:u64=(v11>>4)&1;
+let v13:u64=(v5>>15)&1;
+let v14:u64=u64::from(v5==0);
+let v15:u64=u64::from((v5 as u8).count_ones()%2==0);
+pending_undefined&=!1u32;pending_flags=(pending_flags&!1u32)|((v6 as u32)<<0);
+pending_undefined&=!4u32;pending_flags=(pending_flags&!4u32)|((v15 as u32)<<2);
+pending_undefined&=!16u32;pending_flags=(pending_flags&!16u32)|((v12 as u32)<<4);
+pending_undefined&=!64u32;pending_flags=(pending_flags&!64u32)|((v14 as u32)<<6);
+pending_undefined&=!128u32;pending_flags=(pending_flags&!128u32)|((v13 as u32)<<7);
+pending_undefined&=!2048u32;pending_flags=(pending_flags&!2048u32)|((v10 as u32)<<11);
+*flags=pending_flags;*undefined=pending_undefined;
+*eip=context.next_eip;
+machine.retired();Ok(())
+}
+#[inline(never)] fn f41(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
+ram.set_paging(machine.ram_paging());
+if dst.0>=8||src.0>=8||dst.1 as u16+16u16>32||src.1 as u16+16u16>32{return Err(ExecError::InvalidBinding);}
+context.validate(16,false)?;
+let mut pending_flags=*flags;let mut pending_undefined=*undefined;
+let mut pending_dst:Option<u64>=None;
+let v0:u64=((regs[dst.0] as u64)>>dst.1)&65535u64;
+let v1:u64=k[0];
+let v2:u64=v0&131071u64;
+let v3:u64=v1&131071u64;
+let v4:u64=(v2.wrapping_sub(v3))&131071u64;
+let v5:u64=v4&65535u64;
+let v6:u64=(v4>>16)&1;
+let v7:u64=(v0^v1)&65535u64;
+let v8:u64=(v0^v5)&65535u64;
+let v9:u64=(v7&v8)&65535u64;
+let v10:u64=(v9>>15)&1;
+let v11:u64=(v7^v5)&65535u64;
+let v12:u64=(v11>>4)&1;
+let v13:u64=(v5>>15)&1;
+let v14:u64=u64::from(v5==0);
+let v15:u64=u64::from((v5 as u8).count_ones()%2==0);
+pending_dst=Some(v5);
+pending_undefined&=!1u32;pending_flags=(pending_flags&!1u32)|((v6 as u32)<<0);
+pending_undefined&=!4u32;pending_flags=(pending_flags&!4u32)|((v15 as u32)<<2);
+pending_undefined&=!16u32;pending_flags=(pending_flags&!16u32)|((v12 as u32)<<4);
+pending_undefined&=!64u32;pending_flags=(pending_flags&!64u32)|((v14 as u32)<<6);
+pending_undefined&=!128u32;pending_flags=(pending_flags&!128u32)|((v13 as u32)<<7);
+pending_undefined&=!2048u32;pending_flags=(pending_flags&!2048u32)|((v10 as u32)<<11);
+if let Some(value)=pending_dst{let m=65535u64<<dst.1;regs[dst.0]=(((regs[dst.0] as u64)&!m)|((value<<dst.1)&m)) as u32;}
+*flags=pending_flags;*undefined=pending_undefined;
+*eip=context.next_eip;
+machine.retired();Ok(())
+}
+#[inline(never)] fn f42(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
+ram.set_paging(machine.ram_paging());
+if dst.0>=8||src.0>=8||dst.1 as u16+16u16>32||src.1 as u16+16u16>32{return Err(ExecError::InvalidBinding);}
+context.validate(16,false)?;
+let mut pending_flags=*flags;let mut pending_undefined=*undefined;
+let mut pending_dst:Option<u64>=None;
+let v0:u64=((regs[dst.0] as u64)>>dst.1)&65535u64;
+let v1:u64=1u64;
+let v2:u64=v0&131071u64;
+let v3:u64=v1&131071u64;
+let v4:u64=(v2.wrapping_sub(v3))&131071u64;
+let v5:u64=v4&65535u64;
+let v6:u64=(v4>>16)&1;
+let v7:u64=(v0^v1)&65535u64;
+let v8:u64=(v0^v5)&65535u64;
+let v9:u64=(v7&v8)&65535u64;
+let v10:u64=(v9>>15)&1;
+let v11:u64=(v7^v5)&65535u64;
+let v12:u64=(v11>>4)&1;
+let v13:u64=(v5>>15)&1;
+let v14:u64=u64::from(v5==0);
+let v15:u64=u64::from((v5 as u8).count_ones()%2==0);
+pending_dst=Some(v5);
+pending_undefined&=!4u32;pending_flags=(pending_flags&!4u32)|((v15 as u32)<<2);
+pending_undefined&=!16u32;pending_flags=(pending_flags&!16u32)|((v12 as u32)<<4);
+pending_undefined&=!64u32;pending_flags=(pending_flags&!64u32)|((v14 as u32)<<6);
+pending_undefined&=!128u32;pending_flags=(pending_flags&!128u32)|((v13 as u32)<<7);
+pending_undefined&=!2048u32;pending_flags=(pending_flags&!2048u32)|((v10 as u32)<<11);
+if let Some(value)=pending_dst{let m=65535u64<<dst.1;regs[dst.0]=(((regs[dst.0] as u64)&!m)|((value<<dst.1)&m)) as u32;}
+*flags=pending_flags;*undefined=pending_undefined;
+*eip=context.next_eip;
+machine.retired();Ok(())
+}
+#[inline(never)] fn f43(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
+ram.set_paging(machine.ram_paging());
+if dst.0>=8||src.0>=8||dst.1 as u16+16u16>32||src.1 as u16+16u16>32{return Err(ExecError::InvalidBinding);}
+context.validate(16,false)?;
+let mut pending_flags=*flags;let mut pending_undefined=*undefined;
+let v0:u64=((regs[dst.0] as u64)>>dst.1)&65535u64;
+let v1:u64=((regs[src.0] as u64)>>src.1)&65535u64;
+let v2:u64=v0&131071u64;
+let v3:u64=v1&131071u64;
+let v4:u64=(v2.wrapping_sub(v3))&131071u64;
+let v5:u64=v4&65535u64;
+let v6:u64=(v4>>16)&1;
+let v7:u64=(v0^v1)&65535u64;
+let v8:u64=(v0^v5)&65535u64;
+let v9:u64=(v7&v8)&65535u64;
+let v10:u64=(v9>>15)&1;
+let v11:u64=(v7^v5)&65535u64;
+let v12:u64=(v11>>4)&1;
+let v13:u64=(v5>>15)&1;
+let v14:u64=u64::from(v5==0);
+let v15:u64=u64::from((v5 as u8).count_ones()%2==0);
+pending_undefined&=!1u32;pending_flags=(pending_flags&!1u32)|((v6 as u32)<<0);
+pending_undefined&=!4u32;pending_flags=(pending_flags&!4u32)|((v15 as u32)<<2);
+pending_undefined&=!16u32;pending_flags=(pending_flags&!16u32)|((v12 as u32)<<4);
+pending_undefined&=!64u32;pending_flags=(pending_flags&!64u32)|((v14 as u32)<<6);
+pending_undefined&=!128u32;pending_flags=(pending_flags&!128u32)|((v13 as u32)<<7);
+pending_undefined&=!2048u32;pending_flags=(pending_flags&!2048u32)|((v10 as u32)<<11);
+*flags=pending_flags;*undefined=pending_undefined;
+*eip=context.next_eip;
+machine.retired();Ok(())
+}
+#[inline(never)] fn f44(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
+ram.set_paging(machine.ram_paging());
+if dst.0>=8||src.0>=8||dst.1 as u16+16u16>32||src.1 as u16+16u16>32{return Err(ExecError::InvalidBinding);}
+context.validate(16,false)?;
+let mut pending_flags=*flags;let mut pending_undefined=*undefined;
+let mut pending_dst:Option<u64>=None;
+let v0:u64=((regs[dst.0] as u64)>>dst.1)&65535u64;
+let v1:u64=((regs[src.0] as u64)>>src.1)&65535u64;
+let v2:u64=v0&131071u64;
+let v3:u64=v1&131071u64;
+let v4:u64=(v2.wrapping_sub(v3))&131071u64;
+let v5:u64=v4&65535u64;
+let v6:u64=(v4>>16)&1;
+let v7:u64=(v0^v1)&65535u64;
+let v8:u64=(v0^v5)&65535u64;
+let v9:u64=(v7&v8)&65535u64;
+let v10:u64=(v9>>15)&1;
+let v11:u64=(v7^v5)&65535u64;
+let v12:u64=(v11>>4)&1;
+let v13:u64=(v5>>15)&1;
+let v14:u64=u64::from(v5==0);
+let v15:u64=u64::from((v5 as u8).count_ones()%2==0);
+pending_dst=Some(v5);
+pending_undefined&=!1u32;pending_flags=(pending_flags&!1u32)|((v6 as u32)<<0);
+pending_undefined&=!4u32;pending_flags=(pending_flags&!4u32)|((v15 as u32)<<2);
+pending_undefined&=!16u32;pending_flags=(pending_flags&!16u32)|((v12 as u32)<<4);
+pending_undefined&=!64u32;pending_flags=(pending_flags&!64u32)|((v14 as u32)<<6);
+pending_undefined&=!128u32;pending_flags=(pending_flags&!128u32)|((v13 as u32)<<7);
+pending_undefined&=!2048u32;pending_flags=(pending_flags&!2048u32)|((v10 as u32)<<11);
+if let Some(value)=pending_dst{let m=65535u64<<dst.1;regs[dst.0]=(((regs[dst.0] as u64)&!m)|((value<<dst.1)&m)) as u32;}
+*flags=pending_flags;*undefined=pending_undefined;
+*eip=context.next_eip;
+machine.retired();Ok(())
+}
+#[inline(never)] fn f45(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
+ram.set_paging(machine.ram_paging());
+if dst.0>=8||src.0>=8||dst.1 as u16+16u16>32||src.1 as u16+16u16>32{return Err(ExecError::InvalidBinding);}
+context.validate(16,false)?;
+let mut pending_flags=*flags;let mut pending_undefined=*undefined;
+let mut pending_dst:Option<u64>=None;
+let v0:u64=((regs[dst.0] as u64)>>dst.1)&65535u64;
+let v1:u64=k[0];
+let v2:u64=v0&131071u64;
+let v3:u64=v1&131071u64;
+let v4:u64=(v2.wrapping_add(v3))&131071u64;
+let v5:u64=v4&65535u64;
+let v6:u64=(v4>>16)&1;
+let v7:u64=(v0^v1)&65535u64;
+let v8:u64=(!v7)&65535u64;
+let v9:u64=(v0^v5)&65535u64;
+let v10:u64=(v8&v9)&65535u64;
+let v11:u64=(v10>>15)&1;
+let v12:u64=(v7^v5)&65535u64;
+let v13:u64=(v12>>4)&1;
+let v14:u64=(v5>>15)&1;
+let v15:u64=u64::from(v5==0);
+let v16:u64=u64::from((v5 as u8).count_ones()%2==0);
+pending_dst=Some(v5);
+pending_undefined&=!1u32;pending_flags=(pending_flags&!1u32)|((v6 as u32)<<0);
+pending_undefined&=!4u32;pending_flags=(pending_flags&!4u32)|((v16 as u32)<<2);
+pending_undefined&=!16u32;pending_flags=(pending_flags&!16u32)|((v13 as u32)<<4);
+pending_undefined&=!64u32;pending_flags=(pending_flags&!64u32)|((v15 as u32)<<6);
+pending_undefined&=!128u32;pending_flags=(pending_flags&!128u32)|((v14 as u32)<<7);
+pending_undefined&=!2048u32;pending_flags=(pending_flags&!2048u32)|((v11 as u32)<<11);
+if let Some(value)=pending_dst{let m=65535u64<<dst.1;regs[dst.0]=(((regs[dst.0] as u64)&!m)|((value<<dst.1)&m)) as u32;}
+*flags=pending_flags;*undefined=pending_undefined;
+*eip=context.next_eip;
+machine.retired();Ok(())
+}
+#[inline(never)] fn f46(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
+ram.set_paging(machine.ram_paging());
+if dst.0>=8||src.0>=8||dst.1 as u16+16u16>32||src.1 as u16+16u16>32{return Err(ExecError::InvalidBinding);}
+context.validate(16,false)?;
+let mut pending_flags=*flags;let mut pending_undefined=*undefined;
+let mut pending_dst:Option<u64>=None;
+let v0:u64=((regs[dst.0] as u64)>>dst.1)&65535u64;
+let v1:u64=1u64;
+let v2:u64=v0&131071u64;
+let v3:u64=v1&131071u64;
+let v4:u64=(v2.wrapping_add(v3))&131071u64;
+let v5:u64=v4&65535u64;
+let v6:u64=(v4>>16)&1;
+let v7:u64=(v0^v1)&65535u64;
+let v8:u64=(!v7)&65535u64;
+let v9:u64=(v0^v5)&65535u64;
+let v10:u64=(v8&v9)&65535u64;
+let v11:u64=(v10>>15)&1;
+let v12:u64=(v7^v5)&65535u64;
+let v13:u64=(v12>>4)&1;
+let v14:u64=(v5>>15)&1;
+let v15:u64=u64::from(v5==0);
+let v16:u64=u64::from((v5 as u8).count_ones()%2==0);
+pending_dst=Some(v5);
+pending_undefined&=!4u32;pending_flags=(pending_flags&!4u32)|((v16 as u32)<<2);
+pending_undefined&=!16u32;pending_flags=(pending_flags&!16u32)|((v13 as u32)<<4);
+pending_undefined&=!64u32;pending_flags=(pending_flags&!64u32)|((v15 as u32)<<6);
+pending_undefined&=!128u32;pending_flags=(pending_flags&!128u32)|((v14 as u32)<<7);
+pending_undefined&=!2048u32;pending_flags=(pending_flags&!2048u32)|((v11 as u32)<<11);
+if let Some(value)=pending_dst{let m=65535u64<<dst.1;regs[dst.0]=(((regs[dst.0] as u64)&!m)|((value<<dst.1)&m)) as u32;}
+*flags=pending_flags;*undefined=pending_undefined;
+*eip=context.next_eip;
+machine.retired();Ok(())
+}
+#[inline(never)] fn f47(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
+ram.set_paging(machine.ram_paging());
+if dst.0>=8||src.0>=8||dst.1 as u16+16u16>32||src.1 as u16+16u16>32{return Err(ExecError::InvalidBinding);}
+context.validate(16,false)?;
+let mut pending_flags=*flags;let mut pending_undefined=*undefined;
+let mut pending_dst:Option<u64>=None;
+let v0:u64=((regs[dst.0] as u64)>>dst.1)&65535u64;
+let v1:u64=((regs[src.0] as u64)>>src.1)&65535u64;
+let v2:u64=v0&131071u64;
+let v3:u64=v1&131071u64;
+let v4:u64=(v2.wrapping_add(v3))&131071u64;
+let v5:u64=v4&65535u64;
+let v6:u64=(v4>>16)&1;
+let v7:u64=(v0^v1)&65535u64;
+let v8:u64=(!v7)&65535u64;
+let v9:u64=(v0^v5)&65535u64;
+let v10:u64=(v8&v9)&65535u64;
+let v11:u64=(v10>>15)&1;
+let v12:u64=(v7^v5)&65535u64;
+let v13:u64=(v12>>4)&1;
+let v14:u64=(v5>>15)&1;
+let v15:u64=u64::from(v5==0);
+let v16:u64=u64::from((v5 as u8).count_ones()%2==0);
+pending_dst=Some(v5);
+pending_undefined&=!1u32;pending_flags=(pending_flags&!1u32)|((v6 as u32)<<0);
+pending_undefined&=!4u32;pending_flags=(pending_flags&!4u32)|((v16 as u32)<<2);
+pending_undefined&=!16u32;pending_flags=(pending_flags&!16u32)|((v13 as u32)<<4);
+pending_undefined&=!64u32;pending_flags=(pending_flags&!64u32)|((v15 as u32)<<6);
+pending_undefined&=!128u32;pending_flags=(pending_flags&!128u32)|((v14 as u32)<<7);
+pending_undefined&=!2048u32;pending_flags=(pending_flags&!2048u32)|((v11 as u32)<<11);
+if let Some(value)=pending_dst{let m=65535u64<<dst.1;regs[dst.0]=(((regs[dst.0] as u64)&!m)|((value<<dst.1)&m)) as u32;}
+*flags=pending_flags;*undefined=pending_undefined;
+*eip=context.next_eip;
+machine.retired();Ok(())
+}
+#[inline(never)] fn f48(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
+ram.set_paging(machine.ram_paging());
+if dst.0>=8||src.0>=8||dst.1 as u16+16u16>32||src.1 as u16+16u16>32{return Err(ExecError::InvalidBinding);}
+context.validate(16,false)?;
+let mut pending_flags=*flags;let mut pending_undefined=*undefined;
+let mut pending_dst:Option<u64>=None;
+let mut pending_src:Option<u64>=None;
+let v0:u64=((regs[dst.0] as u64)>>dst.1)&65535u64;
+let v1:u64=((regs[src.0] as u64)>>src.1)&65535u64;
+let v2:u64=v0&131071u64;
+let v3:u64=v1&131071u64;
+let v4:u64=(v2.wrapping_add(v3))&131071u64;
+let v5:u64=v4&65535u64;
+let v6:u64=(v4>>16)&1;
+let v7:u64=(v0^v1)&65535u64;
+let v8:u64=(!v7)&65535u64;
+let v9:u64=(v0^v5)&65535u64;
+let v10:u64=(v8&v9)&65535u64;
+let v11:u64=(v10>>15)&1;
+let v12:u64=(v7^v5)&65535u64;
+let v13:u64=(v12>>4)&1;
+let v14:u64=(v5>>15)&1;
+let v15:u64=u64::from(v5==0);
+let v16:u64=u64::from((v5 as u8).count_ones()%2==0);
+pending_dst=Some(v5);
+pending_src=Some(v0);
+pending_undefined&=!1u32;pending_flags=(pending_flags&!1u32)|((v6 as u32)<<0);
+pending_undefined&=!4u32;pending_flags=(pending_flags&!4u32)|((v16 as u32)<<2);
+pending_undefined&=!16u32;pending_flags=(pending_flags&!16u32)|((v13 as u32)<<4);
+pending_undefined&=!64u32;pending_flags=(pending_flags&!64u32)|((v15 as u32)<<6);
+pending_undefined&=!128u32;pending_flags=(pending_flags&!128u32)|((v14 as u32)<<7);
+pending_undefined&=!2048u32;pending_flags=(pending_flags&!2048u32)|((v11 as u32)<<11);
+if let(Some(a),Some(b))=(pending_dst,pending_src){let overlap=(65535u64<<dst.1)&(65535u64<<src.1);if dst.0==src.0&&((a<<dst.1)^(b<<src.1))&overlap!=0{return Err(ExecError::InvalidBinding);}}
+if let Some(value)=pending_dst{let m=65535u64<<dst.1;regs[dst.0]=(((regs[dst.0] as u64)&!m)|((value<<dst.1)&m)) as u32;}
+if let Some(value)=pending_src{let m=65535u64<<src.1;regs[src.0]=(((regs[src.0] as u64)&!m)|((value<<src.1)&m)) as u32;}
+*flags=pending_flags;*undefined=pending_undefined;
+*eip=context.next_eip;
+machine.retired();Ok(())
+}
+#[inline(never)] fn f49(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+16u16>32||src.1 as u16+16u16>32{return Err(ExecError::InvalidBinding);}
@@ -1822,7 +2225,7 @@ if let Some(value)=pending_dst{let m=65535u64<<dst.1;regs[dst.0]=(((regs[dst.0] 
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f41(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f50(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+16u16>32||src.1 as u16+16u16>32{return Err(ExecError::InvalidBinding);}
@@ -1851,7 +2254,7 @@ if let Some(value)=pending_dst{let m=65535u64<<dst.1;regs[dst.0]=(((regs[dst.0] 
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f42(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f51(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+16u16>32||src.1 as u16+16u16>32{return Err(ExecError::InvalidBinding);}
@@ -1864,7 +2267,7 @@ if let Some(value)=pending_dst{let m=65535u64<<dst.1;regs[dst.0]=(((regs[dst.0] 
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f43(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f52(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+16u16>32||src.1 as u16+16u16>32{return Err(ExecError::InvalidBinding);}
@@ -1877,7 +2280,7 @@ if let Some(value)=pending_dst{let m=65535u64<<dst.1;regs[dst.0]=(((regs[dst.0] 
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f44(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f53(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+16u16>32||src.1 as u16+16u16>32{return Err(ExecError::InvalidBinding);}
@@ -1890,7 +2293,7 @@ if let Some(value)=pending_dst{let m=65535u64<<dst.1;regs[dst.0]=(((regs[dst.0] 
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f45(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f54(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+16u16>32||src.1 as u16+16u16>32{return Err(ExecError::InvalidBinding);}
@@ -1907,7 +2310,7 @@ if let Some(value)=pending_src{let m=65535u64<<src.1;regs[src.0]=(((regs[src.0] 
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f46(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f55(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+16u16>32||src.1 as u16+16u16>32{return Err(ExecError::InvalidBinding);}
@@ -1919,7 +2322,7 @@ if let Some(value)=pending_dst{let m=65535u64<<dst.1;regs[dst.0]=(((regs[dst.0] 
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f47(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f56(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+16u16>32||src.1 as u16+16u16>32{return Err(ExecError::InvalidBinding);}
@@ -1931,7 +2334,7 @@ if let Some(value)=pending_dst{let m=65535u64<<dst.1;regs[dst.0]=(((regs[dst.0] 
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f48(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f57(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+16u16>32||src.1 as u16+16u16>32{return Err(ExecError::InvalidBinding);}
@@ -1943,7 +2346,7 @@ pending_undefined&=!1u32;pending_flags=(pending_flags&!1u32)|((v0 as u32)<<0);
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f49(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f58(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+16u16>32||src.1 as u16+16u16>32{return Err(ExecError::InvalidBinding);}
@@ -1955,7 +2358,7 @@ pending_undefined&=!1024u32;pending_flags=(pending_flags&!1024u32)|((v0 as u32)<
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f50(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f59(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+16u16>32||src.1 as u16+16u16>32{return Err(ExecError::InvalidBinding);}
@@ -1963,7 +2366,7 @@ context.validate(16,false)?;
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f51(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f60(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+16u16>32||src.1 as u16+16u16>32{return Err(ExecError::InvalidBinding);}
@@ -1995,7 +2398,7 @@ regs[0]=((regs[0] as u64 & !65535u64)|(pending_register_13&65535u64)) as u32;reg
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f52(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f61(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+16u16>32||src.1 as u16+16u16>32{return Err(ExecError::InvalidBinding);}
@@ -2027,7 +2430,7 @@ regs[0]=((regs[0] as u64 & !65535u64)|(pending_register_13&65535u64)) as u32;reg
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f53(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f62(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+16u16>32||src.1 as u16+16u16>32{return Err(ExecError::InvalidBinding);}
@@ -2078,7 +2481,7 @@ regs[0]=((regs[0] as u64 & !65535u64)|(pending_register_32&65535u64)) as u32;reg
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f54(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f63(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+16u16>32||src.1 as u16+16u16>32{return Err(ExecError::InvalidBinding);}
@@ -2117,7 +2520,7 @@ regs[0]=((regs[0] as u64 & !65535u64)|(pending_register_20&65535u64)) as u32;reg
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f55(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f64(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+16u16>32||src.1 as u16+16u16>32{return Err(ExecError::InvalidBinding);}
@@ -2139,7 +2542,7 @@ regs[7]=((regs[7] as u64 & !65535u64)|(pending_register_10&65535u64)) as u32;
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f56(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f65(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+16u16>32||src.1 as u16+16u16>32{return Err(ExecError::InvalidBinding);}
@@ -2181,7 +2584,7 @@ regs[7]=((regs[7] as u64 & !65535u64)|(pending_register_10&65535u64)) as u32;
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f57(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f66(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+16u16>32||src.1 as u16+16u16>32{return Err(ExecError::InvalidBinding);}
@@ -2203,7 +2606,7 @@ regs[7]=((regs[7] as u64 & !4294967295u64)|(pending_register_10&4294967295u64)) 
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f58(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f67(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+16u16>32||src.1 as u16+16u16>32{return Err(ExecError::InvalidBinding);}
@@ -2245,7 +2648,7 @@ regs[7]=((regs[7] as u64 & !4294967295u64)|(pending_register_10&4294967295u64)) 
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f59(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f68(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 let (address,memory_context)=if let Some(a)=address.as_mut(){a.segments=machine.segments;let(o,c)=a.resolve(regs)?;(o,Some(c))}else{(0,None)};
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+16u16>32||src.1 as u16+16u16>32{return Err(ExecError::InvalidBinding);}
@@ -2263,7 +2666,7 @@ regs[4]=((regs[4] as u64 & !65535u64)|(pending_register_7&65535u64)) as u32;
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f60(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f69(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 let (address,memory_context)=if let Some(a)=address.as_mut(){a.segments=machine.segments;let(o,c)=a.resolve(regs)?;(o,Some(c))}else{(0,None)};
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+16u16>32||src.1 as u16+16u16>32{return Err(ExecError::InvalidBinding);}
@@ -2281,7 +2684,7 @@ regs[4]=((regs[4] as u64 & !65535u64)|(pending_register_7&65535u64)) as u32;
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f61(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f70(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 let effective=address.as_ref().map(|a|a.effective);
 let (address,memory_context)=if let Some(a)=address.as_mut(){a.segments=machine.segments;let(o,c)=a.resolve(regs)?;(o,Some(c))}else{(0,None)};
 ram.set_paging(machine.ram_paging());
@@ -2306,7 +2709,7 @@ regs[4]=((regs[4] as u64 & !65535u64)|(pending_register_13&65535u64)) as u32;
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f62(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f71(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 let (address,memory_context)=if let Some(a)=address.as_mut(){a.segments=machine.segments;let(o,c)=a.resolve(regs)?;(o,Some(c))}else{(0,None)};
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+16u16>32||src.1 as u16+16u16>32{return Err(ExecError::InvalidBinding);}
@@ -2324,7 +2727,7 @@ regs[4]=((regs[4] as u64 & !4294967295u64)|(pending_register_7&4294967295u64)) a
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f63(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f72(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 let (address,memory_context)=if let Some(a)=address.as_mut(){a.segments=machine.segments;let(o,c)=a.resolve(regs)?;(o,Some(c))}else{(0,None)};
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+16u16>32||src.1 as u16+16u16>32{return Err(ExecError::InvalidBinding);}
@@ -2342,7 +2745,7 @@ regs[4]=((regs[4] as u64 & !4294967295u64)|(pending_register_7&4294967295u64)) a
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f64(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f73(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 let effective=address.as_ref().map(|a|a.effective);
 let (address,memory_context)=if let Some(a)=address.as_mut(){a.segments=machine.segments;let(o,c)=a.resolve(regs)?;(o,Some(c))}else{(0,None)};
 ram.set_paging(machine.ram_paging());
@@ -2367,7 +2770,7 @@ regs[4]=((regs[4] as u64 & !4294967295u64)|(pending_register_13&4294967295u64)) 
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f65(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f74(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+16u16>32||src.1 as u16+16u16>32{return Err(ExecError::InvalidBinding);}
@@ -2393,7 +2796,7 @@ regs[6]=((regs[6] as u64 & !65535u64)|(pending_register_13&65535u64)) as u32;reg
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f66(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f75(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+16u16>32||src.1 as u16+16u16>32{return Err(ExecError::InvalidBinding);}
@@ -2413,7 +2816,7 @@ regs[6]=((regs[6] as u64 & !65535u64)|(pending_register_9&65535u64)) as u32;regs
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f67(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f76(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+16u16>32||src.1 as u16+16u16>32{return Err(ExecError::InvalidBinding);}
@@ -2459,7 +2862,7 @@ regs[7]=((regs[7] as u64 & !65535u64)|(pending_register_12&65535u64)) as u32;reg
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f68(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f77(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+16u16>32||src.1 as u16+16u16>32{return Err(ExecError::InvalidBinding);}
@@ -2479,7 +2882,7 @@ regs[6]=((regs[6] as u64 & !4294967295u64)|(pending_register_9&4294967295u64)) a
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f69(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f78(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+16u16>32||src.1 as u16+16u16>32{return Err(ExecError::InvalidBinding);}
@@ -2525,7 +2928,7 @@ regs[7]=((regs[7] as u64 & !4294967295u64)|(pending_register_12&4294967295u64)) 
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f70(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f79(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+16u16>32||src.1 as u16+16u16>32{return Err(ExecError::InvalidBinding);}
@@ -2551,7 +2954,7 @@ regs[6]=((regs[6] as u64 & !4294967295u64)|(pending_register_13&4294967295u64)) 
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f71(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f80(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 let (address,memory_context)=if let Some(a)=address.as_mut(){a.segments=machine.segments;let(o,c)=a.resolve(regs)?;(o,Some(c))}else{(0,None)};
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+16u16>32||src.1 as u16+16u16>32{return Err(ExecError::InvalidBinding);}
@@ -2567,7 +2970,7 @@ regs[4]=((regs[4] as u64 & !65535u64)|(pending_register_6&65535u64)) as u32;regs
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f72(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f81(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 let (address,memory_context)=if let Some(a)=address.as_mut(){a.segments=machine.segments;let(o,c)=a.resolve(regs)?;(o,Some(c))}else{(0,None)};
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+16u16>32||src.1 as u16+16u16>32{return Err(ExecError::InvalidBinding);}
@@ -2583,7 +2986,7 @@ regs[4]=((regs[4] as u64 & !65535u64)|(pending_register_6&65535u64)) as u32;regs
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f73(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f82(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 let (address,memory_context)=if let Some(a)=address.as_mut(){a.segments=machine.segments;let(o,c)=a.resolve(regs)?;(o,Some(c))}else{(0,None)};
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+16u16>32||src.1 as u16+16u16>32{return Err(ExecError::InvalidBinding);}
@@ -2599,7 +3002,7 @@ regs[4]=((regs[4] as u64 & !65535u64)|(pending_register_6&65535u64)) as u32;regs
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f74(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f83(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 let (address,memory_context)=if let Some(a)=address.as_mut(){a.segments=machine.segments;let(o,c)=a.resolve(regs)?;(o,Some(c))}else{(0,None)};
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+16u16>32||src.1 as u16+16u16>32{return Err(ExecError::InvalidBinding);}
@@ -2615,7 +3018,7 @@ regs[4]=((regs[4] as u64 & !65535u64)|(pending_register_6&65535u64)) as u32;regs
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f75(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f84(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 let (address,memory_context)=if let Some(a)=address.as_mut(){a.segments=machine.segments;let(o,c)=a.resolve(regs)?;(o,Some(c))}else{(0,None)};
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+16u16>32||src.1 as u16+16u16>32{return Err(ExecError::InvalidBinding);}
@@ -2631,7 +3034,7 @@ regs[4]=((regs[4] as u64 & !65535u64)|(pending_register_6&65535u64)) as u32;regs
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f76(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f85(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 let (address,memory_context)=if let Some(a)=address.as_mut(){a.segments=machine.segments;let(o,c)=a.resolve(regs)?;(o,Some(c))}else{(0,None)};
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+16u16>32||src.1 as u16+16u16>32{return Err(ExecError::InvalidBinding);}
@@ -2647,7 +3050,7 @@ regs[4]=((regs[4] as u64 & !65535u64)|(pending_register_6&65535u64)) as u32;regs
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f77(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f86(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 let (address,memory_context)=if let Some(a)=address.as_mut(){a.segments=machine.segments;let(o,c)=a.resolve(regs)?;(o,Some(c))}else{(0,None)};
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+16u16>32||src.1 as u16+16u16>32{return Err(ExecError::InvalidBinding);}
@@ -2663,7 +3066,7 @@ regs[4]=((regs[4] as u64 & !65535u64)|(pending_register_6&65535u64)) as u32;regs
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f78(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f87(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 let (address,memory_context)=if let Some(a)=address.as_mut(){a.segments=machine.segments;let(o,c)=a.resolve(regs)?;(o,Some(c))}else{(0,None)};
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+16u16>32||src.1 as u16+16u16>32{return Err(ExecError::InvalidBinding);}
@@ -2679,7 +3082,7 @@ regs[4]=((regs[4] as u64 & !65535u64)|(pending_register_6&65535u64)) as u32;regs
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f79(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f88(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+16u16>32||src.1 as u16+16u16>32{return Err(ExecError::InvalidBinding);}
@@ -2695,7 +3098,7 @@ regs[4]=((regs[4] as u64 & !65535u64)|(pending_register_6&65535u64)) as u32;regs
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f80(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f89(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 let (address,memory_context)=if let Some(a)=address.as_mut(){a.segments=machine.segments;let(o,c)=a.resolve(regs)?;(o,Some(c))}else{(0,None)};
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+16u16>32||src.1 as u16+16u16>32{return Err(ExecError::InvalidBinding);}
@@ -2711,7 +3114,7 @@ regs[4]=((regs[4] as u64 & !4294967295u64)|(pending_register_6&4294967295u64)) a
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f81(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f90(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 let (address,memory_context)=if let Some(a)=address.as_mut(){a.segments=machine.segments;let(o,c)=a.resolve(regs)?;(o,Some(c))}else{(0,None)};
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+16u16>32||src.1 as u16+16u16>32{return Err(ExecError::InvalidBinding);}
@@ -2727,7 +3130,7 @@ regs[4]=((regs[4] as u64 & !4294967295u64)|(pending_register_6&4294967295u64)) a
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f82(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f91(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 let (address,memory_context)=if let Some(a)=address.as_mut(){a.segments=machine.segments;let(o,c)=a.resolve(regs)?;(o,Some(c))}else{(0,None)};
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+16u16>32||src.1 as u16+16u16>32{return Err(ExecError::InvalidBinding);}
@@ -2743,7 +3146,7 @@ regs[4]=((regs[4] as u64 & !4294967295u64)|(pending_register_6&4294967295u64)) a
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f83(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f92(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 let (address,memory_context)=if let Some(a)=address.as_mut(){a.segments=machine.segments;let(o,c)=a.resolve(regs)?;(o,Some(c))}else{(0,None)};
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+16u16>32||src.1 as u16+16u16>32{return Err(ExecError::InvalidBinding);}
@@ -2759,7 +3162,7 @@ regs[4]=((regs[4] as u64 & !4294967295u64)|(pending_register_6&4294967295u64)) a
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f84(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f93(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 let (address,memory_context)=if let Some(a)=address.as_mut(){a.segments=machine.segments;let(o,c)=a.resolve(regs)?;(o,Some(c))}else{(0,None)};
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+16u16>32||src.1 as u16+16u16>32{return Err(ExecError::InvalidBinding);}
@@ -2775,7 +3178,7 @@ regs[4]=((regs[4] as u64 & !4294967295u64)|(pending_register_6&4294967295u64)) a
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f85(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f94(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 let (address,memory_context)=if let Some(a)=address.as_mut(){a.segments=machine.segments;let(o,c)=a.resolve(regs)?;(o,Some(c))}else{(0,None)};
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+16u16>32||src.1 as u16+16u16>32{return Err(ExecError::InvalidBinding);}
@@ -2791,7 +3194,7 @@ regs[4]=((regs[4] as u64 & !4294967295u64)|(pending_register_6&4294967295u64)) a
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f86(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f95(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 let (address,memory_context)=if let Some(a)=address.as_mut(){a.segments=machine.segments;let(o,c)=a.resolve(regs)?;(o,Some(c))}else{(0,None)};
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+16u16>32||src.1 as u16+16u16>32{return Err(ExecError::InvalidBinding);}
@@ -2807,7 +3210,7 @@ regs[4]=((regs[4] as u64 & !4294967295u64)|(pending_register_6&4294967295u64)) a
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f87(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f96(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 let (address,memory_context)=if let Some(a)=address.as_mut(){a.segments=machine.segments;let(o,c)=a.resolve(regs)?;(o,Some(c))}else{(0,None)};
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+16u16>32||src.1 as u16+16u16>32{return Err(ExecError::InvalidBinding);}
@@ -2823,7 +3226,7 @@ regs[4]=((regs[4] as u64 & !4294967295u64)|(pending_register_6&4294967295u64)) a
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f88(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f97(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+16u16>32||src.1 as u16+16u16>32{return Err(ExecError::InvalidBinding);}
@@ -2839,7 +3242,49 @@ regs[4]=((regs[4] as u64 & !4294967295u64)|(pending_register_6&4294967295u64)) a
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f89(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f98(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+let (address,memory_context)=if let Some(a)=address.as_mut(){a.segments=machine.segments;let(o,c)=a.resolve(regs)?;(o,Some(c))}else{(0,None)};
+ram.set_paging(machine.ram_paging());
+if dst.0>=8||src.0>=8||dst.1 as u16+16u16>32||src.1 as u16+16u16>32{return Err(ExecError::InvalidBinding);}
+context.validate(16,false)?;
+let mut pending_stores:[Option<(u32,MemWidth,u32)>;1]=[None;1];let mut store_index=0;
+let mut pending_flags=*flags;let mut pending_undefined=*undefined;
+let mut pending_dst:Option<u64>=None;
+let v0:u64=((regs[dst.0] as u64)>>dst.1)&65535u64;
+let v1:u64=((regs[src.0] as u64)>>src.1)&65535u64;
+let v2:u64=address as u64;
+let addr3=match memory_context{Some(c)=>c.translate(v2 as u32,MemWidth::Word,false,*eip)?,None=>v2 as u32};machine.check_align(*flags,addr3,2,*eip)?;let v3:u64=ram.load(addr3,MemWidth::Word).map_err(|f|f.error(*eip))? as u64;
+let v4:u64=v0&131071u64;
+let v5:u64=v3&131071u64;
+let v6:u64=(v4.wrapping_sub(v5))&131071u64;
+let v7:u64=v6&65535u64;
+let v8:u64=(v6>>16)&1;
+let v9:u64=(v0^v3)&65535u64;
+let v10:u64=(v0^v7)&65535u64;
+let v11:u64=(v9&v10)&65535u64;
+let v12:u64=(v11>>15)&1;
+let v13:u64=(v9^v7)&65535u64;
+let v14:u64=(v13>>4)&1;
+let v15:u64=(v7>>15)&1;
+let v16:u64=u64::from(v7==0);
+let v17:u64=u64::from((v7 as u8).count_ones()%2==0);
+let v18:u64=(!v16)&1u64;
+let v19:u64=if v16!=0{v1}else{v3};
+let store_addr=match memory_context{Some(c)=>c.translate(v2 as u32,MemWidth::Word,true,*eip)?,None=>v2 as u32};machine.check_align(*flags,store_addr,2,*eip)?;ram.check_write(store_addr,MemWidth::Word).map_err(|f|f.error(*eip))?;pending_stores[store_index]=Some((store_addr,MemWidth::Word,v19 as u32));store_index+=1;
+if v18!=0{pending_dst=Some(v3);}
+pending_undefined&=!1u32;pending_flags=(pending_flags&!1u32)|((v8 as u32)<<0);
+pending_undefined&=!4u32;pending_flags=(pending_flags&!4u32)|((v17 as u32)<<2);
+pending_undefined&=!16u32;pending_flags=(pending_flags&!16u32)|((v14 as u32)<<4);
+pending_undefined&=!64u32;pending_flags=(pending_flags&!64u32)|((v16 as u32)<<6);
+pending_undefined&=!128u32;pending_flags=(pending_flags&!128u32)|((v15 as u32)<<7);
+pending_undefined&=!2048u32;pending_flags=(pending_flags&!2048u32)|((v12 as u32)<<11);
+for (addr,w,v) in pending_stores.into_iter().flatten(){ram.store(addr,w,v).map_err(|f|f.error(*eip))?;}
+if let Some(value)=pending_dst{let m=65535u64<<dst.1;regs[dst.0]=(((regs[dst.0] as u64)&!m)|((value<<dst.1)&m)) as u32;}
+*flags=pending_flags;*undefined=pending_undefined;
+*eip=context.next_eip;
+machine.retired();Ok(())
+}
+#[inline(never)] fn f99(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 let (address,memory_context)=if let Some(a)=address.as_mut(){a.segments=machine.segments;let(o,c)=a.resolve(regs)?;(o,Some(c))}else{(0,None)};
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+16u16>32||src.1 as u16+16u16>32{return Err(ExecError::InvalidBinding);}
@@ -2866,7 +3311,7 @@ if let Some(value)=pending_dst{let m=65535u64<<dst.1;regs[dst.0]=(((regs[dst.0] 
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f90(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f100(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 let (address,memory_context)=if let Some(a)=address.as_mut(){a.segments=machine.segments;let(o,c)=a.resolve(regs)?;(o,Some(c))}else{(0,None)};
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+16u16>32||src.1 as u16+16u16>32{return Err(ExecError::InvalidBinding);}
@@ -2893,7 +3338,7 @@ if let Some(value)=pending_dst{let m=65535u64<<dst.1;regs[dst.0]=(((regs[dst.0] 
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f91(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f101(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 let (address,memory_context)=if let Some(a)=address.as_mut(){a.segments=machine.segments;let(o,c)=a.resolve(regs)?;(o,Some(c))}else{(0,None)};
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+16u16>32||src.1 as u16+16u16>32{return Err(ExecError::InvalidBinding);}
@@ -2920,7 +3365,7 @@ if let Some(value)=pending_dst{let m=65535u64<<dst.1;regs[dst.0]=(((regs[dst.0] 
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f92(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f102(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 let (address,memory_context)=if let Some(a)=address.as_mut(){a.segments=machine.segments;let(o,c)=a.resolve(regs)?;(o,Some(c))}else{(0,None)};
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+16u16>32||src.1 as u16+16u16>32{return Err(ExecError::InvalidBinding);}
@@ -2961,7 +3406,7 @@ if let Some(value)=pending_dst{let m=65535u64<<dst.1;regs[dst.0]=(((regs[dst.0] 
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f93(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f103(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 let (address,memory_context)=if let Some(a)=address.as_mut(){a.segments=machine.segments;let(o,c)=a.resolve(regs)?;(o,Some(c))}else{(0,None)};
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+16u16>32||src.1 as u16+16u16>32{return Err(ExecError::InvalidBinding);}
@@ -3003,7 +3448,7 @@ if let Some(value)=pending_dst{let m=65535u64<<dst.1;regs[dst.0]=(((regs[dst.0] 
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f94(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f104(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 let (address,memory_context)=if let Some(a)=address.as_mut(){a.segments=machine.segments;let(o,c)=a.resolve(regs)?;(o,Some(c))}else{(0,None)};
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+16u16>32||src.1 as u16+16u16>32{return Err(ExecError::InvalidBinding);}
@@ -3039,7 +3484,7 @@ for (addr,w,v) in pending_stores.into_iter().flatten(){ram.store(addr,w,v).map_e
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f95(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f105(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 let (address,memory_context)=if let Some(a)=address.as_mut(){a.segments=machine.segments;let(o,c)=a.resolve(regs)?;(o,Some(c))}else{(0,None)};
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+16u16>32||src.1 as u16+16u16>32{return Err(ExecError::InvalidBinding);}
@@ -3072,7 +3517,7 @@ pending_undefined&=!2048u32;pending_flags=(pending_flags&!2048u32)|((v11 as u32)
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f96(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f106(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 let (address,memory_context)=if let Some(a)=address.as_mut(){a.segments=machine.segments;let(o,c)=a.resolve(regs)?;(o,Some(c))}else{(0,None)};
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+16u16>32||src.1 as u16+16u16>32{return Err(ExecError::InvalidBinding);}
@@ -3108,7 +3553,7 @@ if let Some(value)=pending_dst{let m=65535u64<<dst.1;regs[dst.0]=(((regs[dst.0] 
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f97(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f107(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 let (address,memory_context)=if let Some(a)=address.as_mut(){a.segments=machine.segments;let(o,c)=a.resolve(regs)?;(o,Some(c))}else{(0,None)};
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+16u16>32||src.1 as u16+16u16>32{return Err(ExecError::InvalidBinding);}
@@ -3145,7 +3590,7 @@ if let Some(value)=pending_dst{let m=65535u64<<dst.1;regs[dst.0]=(((regs[dst.0] 
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f98(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f108(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 let (address,memory_context)=if let Some(a)=address.as_mut(){a.segments=machine.segments;let(o,c)=a.resolve(regs)?;(o,Some(c))}else{(0,None)};
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+16u16>32||src.1 as u16+16u16>32{return Err(ExecError::InvalidBinding);}
@@ -3175,338 +3620,26 @@ if let Some(value)=pending_dst{let m=65535u64<<dst.1;regs[dst.0]=(((regs[dst.0] 
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f99(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
-let (address,memory_context)=if let Some(a)=address.as_mut(){a.segments=machine.segments;let(o,c)=a.resolve(regs)?;(o,Some(c))}else{(0,None)};
-ram.set_paging(machine.ram_paging());
-if dst.0>=8||src.0>=8||dst.1 as u16+16u16>32||src.1 as u16+16u16>32{return Err(ExecError::InvalidBinding);}
-context.validate(16,false)?;
-let mut pending_flags=*flags;let mut pending_undefined=*undefined;
-let v0:u64=address as u64;
-let addr1=match memory_context{Some(c)=>c.translate(v0 as u32,MemWidth::Word,false,*eip)?,None=>v0 as u32};machine.check_align(*flags,addr1,2,*eip)?;let v1:u64=ram.load(addr1,MemWidth::Word).map_err(|f|f.error(*eip))? as u64;
-let v2:u64=k[0];
-let v3:u64=(v1&v2)&65535u64;
-let v4:u64=0u64;
-let v5:u64=(v3>>15)&1;
-let v6:u64=u64::from(v3==0);
-let v7:u64=u64::from((v3 as u8).count_ones()%2==0);
-pending_undefined&=!1u32;pending_flags=(pending_flags&!1u32)|((v4 as u32)<<0);
-pending_undefined&=!2048u32;pending_flags=(pending_flags&!2048u32)|((v4 as u32)<<11);
-pending_flags&=!16u32;pending_undefined|=16u32;
-pending_undefined&=!128u32;pending_flags=(pending_flags&!128u32)|((v5 as u32)<<7);
-pending_undefined&=!64u32;pending_flags=(pending_flags&!64u32)|((v6 as u32)<<6);
-pending_undefined&=!4u32;pending_flags=(pending_flags&!4u32)|((v7 as u32)<<2);
-*flags=pending_flags;*undefined=pending_undefined;
-*eip=context.next_eip;
-machine.retired();Ok(())
-}
-#[inline(never)] fn f100(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
-let (address,memory_context)=if let Some(a)=address.as_mut(){a.segments=machine.segments;let(o,c)=a.resolve(regs)?;(o,Some(c))}else{(0,None)};
-ram.set_paging(machine.ram_paging());
-if dst.0>=8||src.0>=8||dst.1 as u16+16u16>32||src.1 as u16+16u16>32{return Err(ExecError::InvalidBinding);}
-context.validate(16,false)?;
-let mut pending_stores:[Option<(u32,MemWidth,u32)>;1]=[None;1];let mut store_index=0;
-let mut pending_flags=*flags;let mut pending_undefined=*undefined;
-let v0:u64=address as u64;
-let addr1=match memory_context{Some(c)=>c.translate(v0 as u32,MemWidth::Word,false,*eip)?,None=>v0 as u32};machine.check_align(*flags,addr1,2,*eip)?;let v1:u64=ram.load(addr1,MemWidth::Word).map_err(|f|f.error(*eip))? as u64;
-let v2:u64=k[0];
-let v3:u64=(v1&v2)&65535u64;
-let v4:u64=0u64;
-let v5:u64=(v3>>15)&1;
-let v6:u64=u64::from(v3==0);
-let v7:u64=u64::from((v3 as u8).count_ones()%2==0);
-let store_addr=match memory_context{Some(c)=>c.translate(v0 as u32,MemWidth::Word,true,*eip)?,None=>v0 as u32};machine.check_align(*flags,store_addr,2,*eip)?;ram.check_write(store_addr,MemWidth::Word).map_err(|f|f.error(*eip))?;pending_stores[store_index]=Some((store_addr,MemWidth::Word,v3 as u32));store_index+=1;
-pending_undefined&=!1u32;pending_flags=(pending_flags&!1u32)|((v4 as u32)<<0);
-pending_undefined&=!2048u32;pending_flags=(pending_flags&!2048u32)|((v4 as u32)<<11);
-pending_flags&=!16u32;pending_undefined|=16u32;
-pending_undefined&=!128u32;pending_flags=(pending_flags&!128u32)|((v5 as u32)<<7);
-pending_undefined&=!64u32;pending_flags=(pending_flags&!64u32)|((v6 as u32)<<6);
-pending_undefined&=!4u32;pending_flags=(pending_flags&!4u32)|((v7 as u32)<<2);
-for (addr,w,v) in pending_stores.into_iter().flatten(){ram.store(addr,w,v).map_err(|f|f.error(*eip))?;}
-*flags=pending_flags;*undefined=pending_undefined;
-*eip=context.next_eip;
-machine.retired();Ok(())
-}
-#[inline(never)] fn f101(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
-let (address,memory_context)=if let Some(a)=address.as_mut(){a.segments=machine.segments;let(o,c)=a.resolve(regs)?;(o,Some(c))}else{(0,None)};
-ram.set_paging(machine.ram_paging());
-if dst.0>=8||src.0>=8||dst.1 as u16+16u16>32||src.1 as u16+16u16>32{return Err(ExecError::InvalidBinding);}
-context.validate(16,false)?;
-let mut pending_stores:[Option<(u32,MemWidth,u32)>;1]=[None;1];let mut store_index=0;
-let mut pending_flags=*flags;let mut pending_undefined=*undefined;
-let v0:u64=address as u64;
-let addr1=match memory_context{Some(c)=>c.translate(v0 as u32,MemWidth::Word,false,*eip)?,None=>v0 as u32};machine.check_align(*flags,addr1,2,*eip)?;let v1:u64=ram.load(addr1,MemWidth::Word).map_err(|f|f.error(*eip))? as u64;
-let v2:u64=k[0];
-let v3:u64=(v1|v2)&65535u64;
-let v4:u64=0u64;
-let v5:u64=(v3>>15)&1;
-let v6:u64=u64::from(v3==0);
-let v7:u64=u64::from((v3 as u8).count_ones()%2==0);
-let store_addr=match memory_context{Some(c)=>c.translate(v0 as u32,MemWidth::Word,true,*eip)?,None=>v0 as u32};machine.check_align(*flags,store_addr,2,*eip)?;ram.check_write(store_addr,MemWidth::Word).map_err(|f|f.error(*eip))?;pending_stores[store_index]=Some((store_addr,MemWidth::Word,v3 as u32));store_index+=1;
-pending_undefined&=!1u32;pending_flags=(pending_flags&!1u32)|((v4 as u32)<<0);
-pending_undefined&=!2048u32;pending_flags=(pending_flags&!2048u32)|((v4 as u32)<<11);
-pending_flags&=!16u32;pending_undefined|=16u32;
-pending_undefined&=!128u32;pending_flags=(pending_flags&!128u32)|((v5 as u32)<<7);
-pending_undefined&=!64u32;pending_flags=(pending_flags&!64u32)|((v6 as u32)<<6);
-pending_undefined&=!4u32;pending_flags=(pending_flags&!4u32)|((v7 as u32)<<2);
-for (addr,w,v) in pending_stores.into_iter().flatten(){ram.store(addr,w,v).map_err(|f|f.error(*eip))?;}
-*flags=pending_flags;*undefined=pending_undefined;
-*eip=context.next_eip;
-machine.retired();Ok(())
-}
-#[inline(never)] fn f102(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
-let (address,memory_context)=if let Some(a)=address.as_mut(){a.segments=machine.segments;let(o,c)=a.resolve(regs)?;(o,Some(c))}else{(0,None)};
-ram.set_paging(machine.ram_paging());
-if dst.0>=8||src.0>=8||dst.1 as u16+16u16>32||src.1 as u16+16u16>32{return Err(ExecError::InvalidBinding);}
-context.validate(16,false)?;
-let mut pending_stores:[Option<(u32,MemWidth,u32)>;1]=[None;1];let mut store_index=0;
-let mut pending_flags=*flags;let mut pending_undefined=*undefined;
-let v0:u64=address as u64;
-let addr1=match memory_context{Some(c)=>c.translate(v0 as u32,MemWidth::Word,false,*eip)?,None=>v0 as u32};machine.check_align(*flags,addr1,2,*eip)?;let v1:u64=ram.load(addr1,MemWidth::Word).map_err(|f|f.error(*eip))? as u64;
-let v2:u64=k[0];
-let v3:u64=(v1^v2)&65535u64;
-let v4:u64=0u64;
-let v5:u64=(v3>>15)&1;
-let v6:u64=u64::from(v3==0);
-let v7:u64=u64::from((v3 as u8).count_ones()%2==0);
-let store_addr=match memory_context{Some(c)=>c.translate(v0 as u32,MemWidth::Word,true,*eip)?,None=>v0 as u32};machine.check_align(*flags,store_addr,2,*eip)?;ram.check_write(store_addr,MemWidth::Word).map_err(|f|f.error(*eip))?;pending_stores[store_index]=Some((store_addr,MemWidth::Word,v3 as u32));store_index+=1;
-pending_undefined&=!1u32;pending_flags=(pending_flags&!1u32)|((v4 as u32)<<0);
-pending_undefined&=!2048u32;pending_flags=(pending_flags&!2048u32)|((v4 as u32)<<11);
-pending_flags&=!16u32;pending_undefined|=16u32;
-pending_undefined&=!128u32;pending_flags=(pending_flags&!128u32)|((v5 as u32)<<7);
-pending_undefined&=!64u32;pending_flags=(pending_flags&!64u32)|((v6 as u32)<<6);
-pending_undefined&=!4u32;pending_flags=(pending_flags&!4u32)|((v7 as u32)<<2);
-for (addr,w,v) in pending_stores.into_iter().flatten(){ram.store(addr,w,v).map_err(|f|f.error(*eip))?;}
-*flags=pending_flags;*undefined=pending_undefined;
-*eip=context.next_eip;
-machine.retired();Ok(())
-}
-#[inline(never)] fn f103(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
-let (address,memory_context)=if let Some(a)=address.as_mut(){a.segments=machine.segments;let(o,c)=a.resolve(regs)?;(o,Some(c))}else{(0,None)};
-ram.set_paging(machine.ram_paging());
-if dst.0>=8||src.0>=8||dst.1 as u16+16u16>32||src.1 as u16+16u16>32{return Err(ExecError::InvalidBinding);}
-context.validate(16,false)?;
-let mut pending_flags=*flags;let mut pending_undefined=*undefined;
-let v0:u64=address as u64;
-let addr1=match memory_context{Some(c)=>c.translate(v0 as u32,MemWidth::Word,false,*eip)?,None=>v0 as u32};machine.check_align(*flags,addr1,2,*eip)?;let v1:u64=ram.load(addr1,MemWidth::Word).map_err(|f|f.error(*eip))? as u64;
-let v2:u64=((regs[src.0] as u64)>>src.1)&65535u64;
-let v3:u64=(v1&v2)&65535u64;
-let v4:u64=0u64;
-let v5:u64=(v3>>15)&1;
-let v6:u64=u64::from(v3==0);
-let v7:u64=u64::from((v3 as u8).count_ones()%2==0);
-pending_undefined&=!1u32;pending_flags=(pending_flags&!1u32)|((v4 as u32)<<0);
-pending_undefined&=!2048u32;pending_flags=(pending_flags&!2048u32)|((v4 as u32)<<11);
-pending_flags&=!16u32;pending_undefined|=16u32;
-pending_undefined&=!128u32;pending_flags=(pending_flags&!128u32)|((v5 as u32)<<7);
-pending_undefined&=!64u32;pending_flags=(pending_flags&!64u32)|((v6 as u32)<<6);
-pending_undefined&=!4u32;pending_flags=(pending_flags&!4u32)|((v7 as u32)<<2);
-*flags=pending_flags;*undefined=pending_undefined;
-*eip=context.next_eip;
-machine.retired();Ok(())
-}
-#[inline(never)] fn f104(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
-let (address,memory_context)=if let Some(a)=address.as_mut(){a.segments=machine.segments;let(o,c)=a.resolve(regs)?;(o,Some(c))}else{(0,None)};
-ram.set_paging(machine.ram_paging());
-if dst.0>=8||src.0>=8||dst.1 as u16+16u16>32||src.1 as u16+16u16>32{return Err(ExecError::InvalidBinding);}
-context.validate(16,false)?;
-let mut pending_stores:[Option<(u32,MemWidth,u32)>;1]=[None;1];let mut store_index=0;
-let mut pending_flags=*flags;let mut pending_undefined=*undefined;
-let v0:u64=address as u64;
-let addr1=match memory_context{Some(c)=>c.translate(v0 as u32,MemWidth::Word,false,*eip)?,None=>v0 as u32};machine.check_align(*flags,addr1,2,*eip)?;let v1:u64=ram.load(addr1,MemWidth::Word).map_err(|f|f.error(*eip))? as u64;
-let v2:u64=((regs[src.0] as u64)>>src.1)&65535u64;
-let v3:u64=(v1&v2)&65535u64;
-let v4:u64=0u64;
-let v5:u64=(v3>>15)&1;
-let v6:u64=u64::from(v3==0);
-let v7:u64=u64::from((v3 as u8).count_ones()%2==0);
-let store_addr=match memory_context{Some(c)=>c.translate(v0 as u32,MemWidth::Word,true,*eip)?,None=>v0 as u32};machine.check_align(*flags,store_addr,2,*eip)?;ram.check_write(store_addr,MemWidth::Word).map_err(|f|f.error(*eip))?;pending_stores[store_index]=Some((store_addr,MemWidth::Word,v3 as u32));store_index+=1;
-pending_undefined&=!1u32;pending_flags=(pending_flags&!1u32)|((v4 as u32)<<0);
-pending_undefined&=!2048u32;pending_flags=(pending_flags&!2048u32)|((v4 as u32)<<11);
-pending_flags&=!16u32;pending_undefined|=16u32;
-pending_undefined&=!128u32;pending_flags=(pending_flags&!128u32)|((v5 as u32)<<7);
-pending_undefined&=!64u32;pending_flags=(pending_flags&!64u32)|((v6 as u32)<<6);
-pending_undefined&=!4u32;pending_flags=(pending_flags&!4u32)|((v7 as u32)<<2);
-for (addr,w,v) in pending_stores.into_iter().flatten(){ram.store(addr,w,v).map_err(|f|f.error(*eip))?;}
-*flags=pending_flags;*undefined=pending_undefined;
-*eip=context.next_eip;
-machine.retired();Ok(())
-}
-#[inline(never)] fn f105(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
-let (address,memory_context)=if let Some(a)=address.as_mut(){a.segments=machine.segments;let(o,c)=a.resolve(regs)?;(o,Some(c))}else{(0,None)};
-ram.set_paging(machine.ram_paging());
-if dst.0>=8||src.0>=8||dst.1 as u16+16u16>32||src.1 as u16+16u16>32{return Err(ExecError::InvalidBinding);}
-context.validate(16,false)?;
-let mut pending_stores:[Option<(u32,MemWidth,u32)>;1]=[None;1];let mut store_index=0;
-let mut pending_flags=*flags;let mut pending_undefined=*undefined;
-let v0:u64=address as u64;
-let addr1=match memory_context{Some(c)=>c.translate(v0 as u32,MemWidth::Word,false,*eip)?,None=>v0 as u32};machine.check_align(*flags,addr1,2,*eip)?;let v1:u64=ram.load(addr1,MemWidth::Word).map_err(|f|f.error(*eip))? as u64;
-let v2:u64=((regs[src.0] as u64)>>src.1)&65535u64;
-let v3:u64=(v1|v2)&65535u64;
-let v4:u64=0u64;
-let v5:u64=(v3>>15)&1;
-let v6:u64=u64::from(v3==0);
-let v7:u64=u64::from((v3 as u8).count_ones()%2==0);
-let store_addr=match memory_context{Some(c)=>c.translate(v0 as u32,MemWidth::Word,true,*eip)?,None=>v0 as u32};machine.check_align(*flags,store_addr,2,*eip)?;ram.check_write(store_addr,MemWidth::Word).map_err(|f|f.error(*eip))?;pending_stores[store_index]=Some((store_addr,MemWidth::Word,v3 as u32));store_index+=1;
-pending_undefined&=!1u32;pending_flags=(pending_flags&!1u32)|((v4 as u32)<<0);
-pending_undefined&=!2048u32;pending_flags=(pending_flags&!2048u32)|((v4 as u32)<<11);
-pending_flags&=!16u32;pending_undefined|=16u32;
-pending_undefined&=!128u32;pending_flags=(pending_flags&!128u32)|((v5 as u32)<<7);
-pending_undefined&=!64u32;pending_flags=(pending_flags&!64u32)|((v6 as u32)<<6);
-pending_undefined&=!4u32;pending_flags=(pending_flags&!4u32)|((v7 as u32)<<2);
-for (addr,w,v) in pending_stores.into_iter().flatten(){ram.store(addr,w,v).map_err(|f|f.error(*eip))?;}
-*flags=pending_flags;*undefined=pending_undefined;
-*eip=context.next_eip;
-machine.retired();Ok(())
-}
-#[inline(never)] fn f106(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
-let (address,memory_context)=if let Some(a)=address.as_mut(){a.segments=machine.segments;let(o,c)=a.resolve(regs)?;(o,Some(c))}else{(0,None)};
-ram.set_paging(machine.ram_paging());
-if dst.0>=8||src.0>=8||dst.1 as u16+16u16>32||src.1 as u16+16u16>32{return Err(ExecError::InvalidBinding);}
-context.validate(16,false)?;
-let mut pending_stores:[Option<(u32,MemWidth,u32)>;1]=[None;1];let mut store_index=0;
-let mut pending_flags=*flags;let mut pending_undefined=*undefined;
-let v0:u64=address as u64;
-let addr1=match memory_context{Some(c)=>c.translate(v0 as u32,MemWidth::Word,false,*eip)?,None=>v0 as u32};machine.check_align(*flags,addr1,2,*eip)?;let v1:u64=ram.load(addr1,MemWidth::Word).map_err(|f|f.error(*eip))? as u64;
-let v2:u64=((regs[src.0] as u64)>>src.1)&65535u64;
-let v3:u64=(v1^v2)&65535u64;
-let v4:u64=0u64;
-let v5:u64=(v3>>15)&1;
-let v6:u64=u64::from(v3==0);
-let v7:u64=u64::from((v3 as u8).count_ones()%2==0);
-let store_addr=match memory_context{Some(c)=>c.translate(v0 as u32,MemWidth::Word,true,*eip)?,None=>v0 as u32};machine.check_align(*flags,store_addr,2,*eip)?;ram.check_write(store_addr,MemWidth::Word).map_err(|f|f.error(*eip))?;pending_stores[store_index]=Some((store_addr,MemWidth::Word,v3 as u32));store_index+=1;
-pending_undefined&=!1u32;pending_flags=(pending_flags&!1u32)|((v4 as u32)<<0);
-pending_undefined&=!2048u32;pending_flags=(pending_flags&!2048u32)|((v4 as u32)<<11);
-pending_flags&=!16u32;pending_undefined|=16u32;
-pending_undefined&=!128u32;pending_flags=(pending_flags&!128u32)|((v5 as u32)<<7);
-pending_undefined&=!64u32;pending_flags=(pending_flags&!64u32)|((v6 as u32)<<6);
-pending_undefined&=!4u32;pending_flags=(pending_flags&!4u32)|((v7 as u32)<<2);
-for (addr,w,v) in pending_stores.into_iter().flatten(){ram.store(addr,w,v).map_err(|f|f.error(*eip))?;}
-*flags=pending_flags;*undefined=pending_undefined;
-*eip=context.next_eip;
-machine.retired();Ok(())
-}
-#[inline(never)] fn f107(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
-let (address,memory_context)=if let Some(a)=address.as_mut(){a.segments=machine.segments;let(o,c)=a.resolve(regs)?;(o,Some(c))}else{(0,None)};
-ram.set_paging(machine.ram_paging());
-if dst.0>=8||src.0>=8||dst.1 as u16+16u16>32||src.1 as u16+16u16>32{return Err(ExecError::InvalidBinding);}
-context.validate(16,false)?;
-let mut pending_stores:[Option<(u32,MemWidth,u32)>;1]=[None;1];let mut store_index=0;
-let mut pending_flags=*flags;let mut pending_undefined=*undefined;
-let v0:u64=address as u64;
-let addr1=match memory_context{Some(c)=>c.translate(v0 as u32,MemWidth::Word,false,*eip)?,None=>v0 as u32};machine.check_align(*flags,addr1,2,*eip)?;let v1:u64=ram.load(addr1,MemWidth::Word).map_err(|f|f.error(*eip))? as u64;
-let v2:u64=k[0];
-let v3:u64=31u64;
-let v4:u64=(v2&v3)&65535u64;
-let v5:u64=1u64;
-let v6:u64=16u64;
-let v7:u64=1u64;
-let v8:u64=0u64;
-let v9:u64=u64::from(v4==0);
-let v10:u64=(!v9)&1u64;
-let v11:u64=(v4^v5)&65535u64;
-let v12:u64=u64::from(v11==0);
-let v13:u64=(v4.wrapping_sub(v5))&65535u64;
-let v14:u64=(if v4>=16u64{0}else{v1<<v4})&65535u64;
-let v15:u64=(if v13>=16u64{0}else{v1<<v13})&65535u64;
-let v16:u64=(v15>>15)&1;
-let v17:u64=u64::from(v6<v4);
-let v18:u64=(!v17)&1u64;
-let v19:u64=(v14>>15)&1;
-let v20:u64=u64::from(v14==0);
-let v21:u64=u64::from((v14 as u8).count_ones()%2==0);
-let v22:u64=(v19^v16)&1u64;
-let store_addr=match memory_context{Some(c)=>c.translate(v0 as u32,MemWidth::Word,true,*eip)?,None=>v0 as u32};machine.check_align(*flags,store_addr,2,*eip)?;ram.check_write(store_addr,MemWidth::Word).map_err(|f|f.error(*eip))?;pending_stores[store_index]=Some((store_addr,MemWidth::Word,v14 as u32));store_index+=1;
-if v10!=0{pending_flags&=!1u32;if v18!=0{pending_flags|=(v16 as u32)<<0;pending_undefined&=!1u32;}else{pending_undefined|=1u32;}}
-if v10!=0{pending_flags&=!2048u32;if v12!=0{pending_flags|=(v22 as u32)<<11;pending_undefined&=!2048u32;}else{pending_undefined|=2048u32;}}
-if v10!=0{pending_flags&=!16u32;if v8!=0{pending_flags|=(v8 as u32)<<4;pending_undefined&=!16u32;}else{pending_undefined|=16u32;}}
-if v10!=0{pending_flags&=!128u32;if v7!=0{pending_flags|=(v19 as u32)<<7;pending_undefined&=!128u32;}else{pending_undefined|=128u32;}}
-if v10!=0{pending_flags&=!64u32;if v7!=0{pending_flags|=(v20 as u32)<<6;pending_undefined&=!64u32;}else{pending_undefined|=64u32;}}
-if v10!=0{pending_flags&=!4u32;if v7!=0{pending_flags|=(v21 as u32)<<2;pending_undefined&=!4u32;}else{pending_undefined|=4u32;}}
-for (addr,w,v) in pending_stores.into_iter().flatten(){ram.store(addr,w,v).map_err(|f|f.error(*eip))?;}
-*flags=pending_flags;*undefined=pending_undefined;
-*eip=context.next_eip;
-machine.retired();Ok(())
-}
-#[inline(never)] fn f108(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
-let (address,memory_context)=if let Some(a)=address.as_mut(){a.segments=machine.segments;let(o,c)=a.resolve(regs)?;(o,Some(c))}else{(0,None)};
-ram.set_paging(machine.ram_paging());
-if dst.0>=8||src.0>=8||dst.1 as u16+16u16>32||src.1 as u16+16u16>32{return Err(ExecError::InvalidBinding);}
-context.validate(16,false)?;
-let mut pending_stores:[Option<(u32,MemWidth,u32)>;1]=[None;1];let mut store_index=0;
-let mut pending_flags=*flags;let mut pending_undefined=*undefined;
-let v0:u64=address as u64;
-let addr1=match memory_context{Some(c)=>c.translate(v0 as u32,MemWidth::Word,false,*eip)?,None=>v0 as u32};machine.check_align(*flags,addr1,2,*eip)?;let v1:u64=ram.load(addr1,MemWidth::Word).map_err(|f|f.error(*eip))? as u64;
-let v2:u64=k[0];
-let v3:u64=31u64;
-let v4:u64=(v2&v3)&65535u64;
-let v5:u64=1u64;
-let v6:u64=16u64;
-let v7:u64=1u64;
-let v8:u64=0u64;
-let v9:u64=u64::from(v4==0);
-let v10:u64=(!v9)&1u64;
-let v11:u64=(v4^v5)&65535u64;
-let v12:u64=u64::from(v11==0);
-let v13:u64=(v4.wrapping_sub(v5))&65535u64;
-let v14:u64=(if v4>=16u64{0}else{v1>>v4})&65535u64;
-let v15:u64=(if v13>=16u64{0}else{v1>>v13})&65535u64;
-let v16:u64=(v15>>0)&1;
-let v17:u64=u64::from(v6<v4);
-let v18:u64=(!v17)&1u64;
-let v19:u64=(v14>>15)&1;
-let v20:u64=u64::from(v14==0);
-let v21:u64=u64::from((v14 as u8).count_ones()%2==0);
-let v22:u64=(v1>>15)&1;
-let store_addr=match memory_context{Some(c)=>c.translate(v0 as u32,MemWidth::Word,true,*eip)?,None=>v0 as u32};machine.check_align(*flags,store_addr,2,*eip)?;ram.check_write(store_addr,MemWidth::Word).map_err(|f|f.error(*eip))?;pending_stores[store_index]=Some((store_addr,MemWidth::Word,v14 as u32));store_index+=1;
-if v10!=0{pending_flags&=!1u32;if v18!=0{pending_flags|=(v16 as u32)<<0;pending_undefined&=!1u32;}else{pending_undefined|=1u32;}}
-if v10!=0{pending_flags&=!2048u32;if v12!=0{pending_flags|=(v22 as u32)<<11;pending_undefined&=!2048u32;}else{pending_undefined|=2048u32;}}
-if v10!=0{pending_flags&=!16u32;if v8!=0{pending_flags|=(v8 as u32)<<4;pending_undefined&=!16u32;}else{pending_undefined|=16u32;}}
-if v10!=0{pending_flags&=!128u32;if v7!=0{pending_flags|=(v19 as u32)<<7;pending_undefined&=!128u32;}else{pending_undefined|=128u32;}}
-if v10!=0{pending_flags&=!64u32;if v7!=0{pending_flags|=(v20 as u32)<<6;pending_undefined&=!64u32;}else{pending_undefined|=64u32;}}
-if v10!=0{pending_flags&=!4u32;if v7!=0{pending_flags|=(v21 as u32)<<2;pending_undefined&=!4u32;}else{pending_undefined|=4u32;}}
-for (addr,w,v) in pending_stores.into_iter().flatten(){ram.store(addr,w,v).map_err(|f|f.error(*eip))?;}
-*flags=pending_flags;*undefined=pending_undefined;
-*eip=context.next_eip;
-machine.retired();Ok(())
-}
 #[inline(never)] fn f109(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 let (address,memory_context)=if let Some(a)=address.as_mut(){a.segments=machine.segments;let(o,c)=a.resolve(regs)?;(o,Some(c))}else{(0,None)};
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+16u16>32||src.1 as u16+16u16>32{return Err(ExecError::InvalidBinding);}
 context.validate(16,false)?;
-let mut pending_stores:[Option<(u32,MemWidth,u32)>;1]=[None;1];let mut store_index=0;
 let mut pending_flags=*flags;let mut pending_undefined=*undefined;
 let v0:u64=address as u64;
 let addr1=match memory_context{Some(c)=>c.translate(v0 as u32,MemWidth::Word,false,*eip)?,None=>v0 as u32};machine.check_align(*flags,addr1,2,*eip)?;let v1:u64=ram.load(addr1,MemWidth::Word).map_err(|f|f.error(*eip))? as u64;
-let v2:u64=((regs[src.0] as u64)>>src.1)&65535u64;
-let v3:u64=31u64;
-let v4:u64=(v2&v3)&65535u64;
-let v5:u64=1u64;
-let v6:u64=16u64;
-let v7:u64=1u64;
-let v8:u64=0u64;
-let v9:u64=u64::from(v4==0);
-let v10:u64=(!v9)&1u64;
-let v11:u64=(v4^v5)&65535u64;
-let v12:u64=u64::from(v11==0);
-let v13:u64=(v4.wrapping_sub(v5))&65535u64;
-let v14:u64=(if v4>=16u64{0}else{v1<<v4})&65535u64;
-let v15:u64=(if v13>=16u64{0}else{v1<<v13})&65535u64;
-let v16:u64=(v15>>15)&1;
-let v17:u64=u64::from(v6<v4);
-let v18:u64=(!v17)&1u64;
-let v19:u64=(v14>>15)&1;
-let v20:u64=u64::from(v14==0);
-let v21:u64=u64::from((v14 as u8).count_ones()%2==0);
-let v22:u64=(v19^v16)&1u64;
-let store_addr=match memory_context{Some(c)=>c.translate(v0 as u32,MemWidth::Word,true,*eip)?,None=>v0 as u32};machine.check_align(*flags,store_addr,2,*eip)?;ram.check_write(store_addr,MemWidth::Word).map_err(|f|f.error(*eip))?;pending_stores[store_index]=Some((store_addr,MemWidth::Word,v14 as u32));store_index+=1;
-if v10!=0{pending_flags&=!1u32;if v18!=0{pending_flags|=(v16 as u32)<<0;pending_undefined&=!1u32;}else{pending_undefined|=1u32;}}
-if v10!=0{pending_flags&=!2048u32;if v12!=0{pending_flags|=(v22 as u32)<<11;pending_undefined&=!2048u32;}else{pending_undefined|=2048u32;}}
-if v10!=0{pending_flags&=!16u32;if v8!=0{pending_flags|=(v8 as u32)<<4;pending_undefined&=!16u32;}else{pending_undefined|=16u32;}}
-if v10!=0{pending_flags&=!128u32;if v7!=0{pending_flags|=(v19 as u32)<<7;pending_undefined&=!128u32;}else{pending_undefined|=128u32;}}
-if v10!=0{pending_flags&=!64u32;if v7!=0{pending_flags|=(v20 as u32)<<6;pending_undefined&=!64u32;}else{pending_undefined|=64u32;}}
-if v10!=0{pending_flags&=!4u32;if v7!=0{pending_flags|=(v21 as u32)<<2;pending_undefined&=!4u32;}else{pending_undefined|=4u32;}}
-for (addr,w,v) in pending_stores.into_iter().flatten(){ram.store(addr,w,v).map_err(|f|f.error(*eip))?;}
+let v2:u64=k[0];
+let v3:u64=(v1&v2)&65535u64;
+let v4:u64=0u64;
+let v5:u64=(v3>>15)&1;
+let v6:u64=u64::from(v3==0);
+let v7:u64=u64::from((v3 as u8).count_ones()%2==0);
+pending_undefined&=!1u32;pending_flags=(pending_flags&!1u32)|((v4 as u32)<<0);
+pending_undefined&=!2048u32;pending_flags=(pending_flags&!2048u32)|((v4 as u32)<<11);
+pending_flags&=!16u32;pending_undefined|=16u32;
+pending_undefined&=!128u32;pending_flags=(pending_flags&!128u32)|((v5 as u32)<<7);
+pending_undefined&=!64u32;pending_flags=(pending_flags&!64u32)|((v6 as u32)<<6);
+pending_undefined&=!4u32;pending_flags=(pending_flags&!4u32)|((v7 as u32)<<2);
 *flags=pending_flags;*undefined=pending_undefined;
 *eip=context.next_eip;
 machine.retired();Ok(())
@@ -3520,34 +3653,19 @@ let mut pending_stores:[Option<(u32,MemWidth,u32)>;1]=[None;1];let mut store_ind
 let mut pending_flags=*flags;let mut pending_undefined=*undefined;
 let v0:u64=address as u64;
 let addr1=match memory_context{Some(c)=>c.translate(v0 as u32,MemWidth::Word,false,*eip)?,None=>v0 as u32};machine.check_align(*flags,addr1,2,*eip)?;let v1:u64=ram.load(addr1,MemWidth::Word).map_err(|f|f.error(*eip))? as u64;
-let v2:u64=((regs[src.0] as u64)>>src.1)&65535u64;
-let v3:u64=31u64;
-let v4:u64=(v2&v3)&65535u64;
-let v5:u64=1u64;
-let v6:u64=16u64;
-let v7:u64=1u64;
-let v8:u64=0u64;
-let v9:u64=u64::from(v4==0);
-let v10:u64=(!v9)&1u64;
-let v11:u64=(v4^v5)&65535u64;
-let v12:u64=u64::from(v11==0);
-let v13:u64=(v4.wrapping_sub(v5))&65535u64;
-let v14:u64=(if v4>=16u64{0}else{v1>>v4})&65535u64;
-let v15:u64=(if v13>=16u64{0}else{v1>>v13})&65535u64;
-let v16:u64=(v15>>0)&1;
-let v17:u64=u64::from(v6<v4);
-let v18:u64=(!v17)&1u64;
-let v19:u64=(v14>>15)&1;
-let v20:u64=u64::from(v14==0);
-let v21:u64=u64::from((v14 as u8).count_ones()%2==0);
-let v22:u64=(v1>>15)&1;
-let store_addr=match memory_context{Some(c)=>c.translate(v0 as u32,MemWidth::Word,true,*eip)?,None=>v0 as u32};machine.check_align(*flags,store_addr,2,*eip)?;ram.check_write(store_addr,MemWidth::Word).map_err(|f|f.error(*eip))?;pending_stores[store_index]=Some((store_addr,MemWidth::Word,v14 as u32));store_index+=1;
-if v10!=0{pending_flags&=!1u32;if v18!=0{pending_flags|=(v16 as u32)<<0;pending_undefined&=!1u32;}else{pending_undefined|=1u32;}}
-if v10!=0{pending_flags&=!2048u32;if v12!=0{pending_flags|=(v22 as u32)<<11;pending_undefined&=!2048u32;}else{pending_undefined|=2048u32;}}
-if v10!=0{pending_flags&=!16u32;if v8!=0{pending_flags|=(v8 as u32)<<4;pending_undefined&=!16u32;}else{pending_undefined|=16u32;}}
-if v10!=0{pending_flags&=!128u32;if v7!=0{pending_flags|=(v19 as u32)<<7;pending_undefined&=!128u32;}else{pending_undefined|=128u32;}}
-if v10!=0{pending_flags&=!64u32;if v7!=0{pending_flags|=(v20 as u32)<<6;pending_undefined&=!64u32;}else{pending_undefined|=64u32;}}
-if v10!=0{pending_flags&=!4u32;if v7!=0{pending_flags|=(v21 as u32)<<2;pending_undefined&=!4u32;}else{pending_undefined|=4u32;}}
+let v2:u64=k[0];
+let v3:u64=(v1&v2)&65535u64;
+let v4:u64=0u64;
+let v5:u64=(v3>>15)&1;
+let v6:u64=u64::from(v3==0);
+let v7:u64=u64::from((v3 as u8).count_ones()%2==0);
+let store_addr=match memory_context{Some(c)=>c.translate(v0 as u32,MemWidth::Word,true,*eip)?,None=>v0 as u32};machine.check_align(*flags,store_addr,2,*eip)?;ram.check_write(store_addr,MemWidth::Word).map_err(|f|f.error(*eip))?;pending_stores[store_index]=Some((store_addr,MemWidth::Word,v3 as u32));store_index+=1;
+pending_undefined&=!1u32;pending_flags=(pending_flags&!1u32)|((v4 as u32)<<0);
+pending_undefined&=!2048u32;pending_flags=(pending_flags&!2048u32)|((v4 as u32)<<11);
+pending_flags&=!16u32;pending_undefined|=16u32;
+pending_undefined&=!128u32;pending_flags=(pending_flags&!128u32)|((v5 as u32)<<7);
+pending_undefined&=!64u32;pending_flags=(pending_flags&!64u32)|((v6 as u32)<<6);
+pending_undefined&=!4u32;pending_flags=(pending_flags&!4u32)|((v7 as u32)<<2);
 for (addr,w,v) in pending_stores.into_iter().flatten(){ram.store(addr,w,v).map_err(|f|f.error(*eip))?;}
 *flags=pending_flags;*undefined=pending_undefined;
 *eip=context.next_eip;
@@ -3563,32 +3681,18 @@ let mut pending_flags=*flags;let mut pending_undefined=*undefined;
 let v0:u64=address as u64;
 let addr1=match memory_context{Some(c)=>c.translate(v0 as u32,MemWidth::Word,false,*eip)?,None=>v0 as u32};machine.check_align(*flags,addr1,2,*eip)?;let v1:u64=ram.load(addr1,MemWidth::Word).map_err(|f|f.error(*eip))? as u64;
 let v2:u64=k[0];
-let v3:u64=31u64;
-let v4:u64=(v2&v3)&65535u64;
-let v5:u64=1u64;
-let v6:u64=16u64;
-let v7:u64=1u64;
-let v8:u64=0u64;
-let v9:u64=u64::from(v4==0);
-let v10:u64=(!v9)&1u64;
-let v11:u64=(v4^v5)&65535u64;
-let v12:u64=u64::from(v11==0);
-let v13:u64=(v4.wrapping_sub(v5))&65535u64;
-let v14:u64=(((((v1<<48) as i64)>>48)>>v4.min(15u64)) as u64)&65535u64;
-let v15:u64=(((((v1<<48) as i64)>>48)>>v13.min(15u64)) as u64)&65535u64;
-let v16:u64=(v15>>0)&1;
-let v17:u64=1u64;
-let v18:u64=(v14>>15)&1;
-let v19:u64=u64::from(v14==0);
-let v20:u64=u64::from((v14 as u8).count_ones()%2==0);
-let v21:u64=0u64;
-let store_addr=match memory_context{Some(c)=>c.translate(v0 as u32,MemWidth::Word,true,*eip)?,None=>v0 as u32};machine.check_align(*flags,store_addr,2,*eip)?;ram.check_write(store_addr,MemWidth::Word).map_err(|f|f.error(*eip))?;pending_stores[store_index]=Some((store_addr,MemWidth::Word,v14 as u32));store_index+=1;
-if v10!=0{pending_flags&=!1u32;if v17!=0{pending_flags|=(v16 as u32)<<0;pending_undefined&=!1u32;}else{pending_undefined|=1u32;}}
-if v10!=0{pending_flags&=!2048u32;if v12!=0{pending_flags|=(v21 as u32)<<11;pending_undefined&=!2048u32;}else{pending_undefined|=2048u32;}}
-if v10!=0{pending_flags&=!16u32;if v8!=0{pending_flags|=(v8 as u32)<<4;pending_undefined&=!16u32;}else{pending_undefined|=16u32;}}
-if v10!=0{pending_flags&=!128u32;if v7!=0{pending_flags|=(v18 as u32)<<7;pending_undefined&=!128u32;}else{pending_undefined|=128u32;}}
-if v10!=0{pending_flags&=!64u32;if v7!=0{pending_flags|=(v19 as u32)<<6;pending_undefined&=!64u32;}else{pending_undefined|=64u32;}}
-if v10!=0{pending_flags&=!4u32;if v7!=0{pending_flags|=(v20 as u32)<<2;pending_undefined&=!4u32;}else{pending_undefined|=4u32;}}
+let v3:u64=(v1|v2)&65535u64;
+let v4:u64=0u64;
+let v5:u64=(v3>>15)&1;
+let v6:u64=u64::from(v3==0);
+let v7:u64=u64::from((v3 as u8).count_ones()%2==0);
+let store_addr=match memory_context{Some(c)=>c.translate(v0 as u32,MemWidth::Word,true,*eip)?,None=>v0 as u32};machine.check_align(*flags,store_addr,2,*eip)?;ram.check_write(store_addr,MemWidth::Word).map_err(|f|f.error(*eip))?;pending_stores[store_index]=Some((store_addr,MemWidth::Word,v3 as u32));store_index+=1;
+pending_undefined&=!1u32;pending_flags=(pending_flags&!1u32)|((v4 as u32)<<0);
+pending_undefined&=!2048u32;pending_flags=(pending_flags&!2048u32)|((v4 as u32)<<11);
+pending_flags&=!16u32;pending_undefined|=16u32;
+pending_undefined&=!128u32;pending_flags=(pending_flags&!128u32)|((v5 as u32)<<7);
+pending_undefined&=!64u32;pending_flags=(pending_flags&!64u32)|((v6 as u32)<<6);
+pending_undefined&=!4u32;pending_flags=(pending_flags&!4u32)|((v7 as u32)<<2);
 for (addr,w,v) in pending_stores.into_iter().flatten(){ram.store(addr,w,v).map_err(|f|f.error(*eip))?;}
 *flags=pending_flags;*undefined=pending_undefined;
 *eip=context.next_eip;
@@ -3603,33 +3707,19 @@ let mut pending_stores:[Option<(u32,MemWidth,u32)>;1]=[None;1];let mut store_ind
 let mut pending_flags=*flags;let mut pending_undefined=*undefined;
 let v0:u64=address as u64;
 let addr1=match memory_context{Some(c)=>c.translate(v0 as u32,MemWidth::Word,false,*eip)?,None=>v0 as u32};machine.check_align(*flags,addr1,2,*eip)?;let v1:u64=ram.load(addr1,MemWidth::Word).map_err(|f|f.error(*eip))? as u64;
-let v2:u64=((regs[src.0] as u64)>>src.1)&65535u64;
-let v3:u64=31u64;
-let v4:u64=(v2&v3)&65535u64;
-let v5:u64=1u64;
-let v6:u64=16u64;
-let v7:u64=1u64;
-let v8:u64=0u64;
-let v9:u64=u64::from(v4==0);
-let v10:u64=(!v9)&1u64;
-let v11:u64=(v4^v5)&65535u64;
-let v12:u64=u64::from(v11==0);
-let v13:u64=(v4.wrapping_sub(v5))&65535u64;
-let v14:u64=(((((v1<<48) as i64)>>48)>>v4.min(15u64)) as u64)&65535u64;
-let v15:u64=(((((v1<<48) as i64)>>48)>>v13.min(15u64)) as u64)&65535u64;
-let v16:u64=(v15>>0)&1;
-let v17:u64=1u64;
-let v18:u64=(v14>>15)&1;
-let v19:u64=u64::from(v14==0);
-let v20:u64=u64::from((v14 as u8).count_ones()%2==0);
-let v21:u64=0u64;
-let store_addr=match memory_context{Some(c)=>c.translate(v0 as u32,MemWidth::Word,true,*eip)?,None=>v0 as u32};machine.check_align(*flags,store_addr,2,*eip)?;ram.check_write(store_addr,MemWidth::Word).map_err(|f|f.error(*eip))?;pending_stores[store_index]=Some((store_addr,MemWidth::Word,v14 as u32));store_index+=1;
-if v10!=0{pending_flags&=!1u32;if v17!=0{pending_flags|=(v16 as u32)<<0;pending_undefined&=!1u32;}else{pending_undefined|=1u32;}}
-if v10!=0{pending_flags&=!2048u32;if v12!=0{pending_flags|=(v21 as u32)<<11;pending_undefined&=!2048u32;}else{pending_undefined|=2048u32;}}
-if v10!=0{pending_flags&=!16u32;if v8!=0{pending_flags|=(v8 as u32)<<4;pending_undefined&=!16u32;}else{pending_undefined|=16u32;}}
-if v10!=0{pending_flags&=!128u32;if v7!=0{pending_flags|=(v18 as u32)<<7;pending_undefined&=!128u32;}else{pending_undefined|=128u32;}}
-if v10!=0{pending_flags&=!64u32;if v7!=0{pending_flags|=(v19 as u32)<<6;pending_undefined&=!64u32;}else{pending_undefined|=64u32;}}
-if v10!=0{pending_flags&=!4u32;if v7!=0{pending_flags|=(v20 as u32)<<2;pending_undefined&=!4u32;}else{pending_undefined|=4u32;}}
+let v2:u64=k[0];
+let v3:u64=(v1^v2)&65535u64;
+let v4:u64=0u64;
+let v5:u64=(v3>>15)&1;
+let v6:u64=u64::from(v3==0);
+let v7:u64=u64::from((v3 as u8).count_ones()%2==0);
+let store_addr=match memory_context{Some(c)=>c.translate(v0 as u32,MemWidth::Word,true,*eip)?,None=>v0 as u32};machine.check_align(*flags,store_addr,2,*eip)?;ram.check_write(store_addr,MemWidth::Word).map_err(|f|f.error(*eip))?;pending_stores[store_index]=Some((store_addr,MemWidth::Word,v3 as u32));store_index+=1;
+pending_undefined&=!1u32;pending_flags=(pending_flags&!1u32)|((v4 as u32)<<0);
+pending_undefined&=!2048u32;pending_flags=(pending_flags&!2048u32)|((v4 as u32)<<11);
+pending_flags&=!16u32;pending_undefined|=16u32;
+pending_undefined&=!128u32;pending_flags=(pending_flags&!128u32)|((v5 as u32)<<7);
+pending_undefined&=!64u32;pending_flags=(pending_flags&!64u32)|((v6 as u32)<<6);
+pending_undefined&=!4u32;pending_flags=(pending_flags&!4u32)|((v7 as u32)<<2);
 for (addr,w,v) in pending_stores.into_iter().flatten(){ram.store(addr,w,v).map_err(|f|f.error(*eip))?;}
 *flags=pending_flags;*undefined=pending_undefined;
 *eip=context.next_eip;
@@ -3640,30 +3730,21 @@ let (address,memory_context)=if let Some(a)=address.as_mut(){a.segments=machine.
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+16u16>32||src.1 as u16+16u16>32{return Err(ExecError::InvalidBinding);}
 context.validate(16,false)?;
-let mut pending_stores:[Option<(u32,MemWidth,u32)>;1]=[None;1];let mut store_index=0;
 let mut pending_flags=*flags;let mut pending_undefined=*undefined;
 let v0:u64=address as u64;
 let addr1=match memory_context{Some(c)=>c.translate(v0 as u32,MemWidth::Word,false,*eip)?,None=>v0 as u32};machine.check_align(*flags,addr1,2,*eip)?;let v1:u64=ram.load(addr1,MemWidth::Word).map_err(|f|f.error(*eip))? as u64;
-let v2:u64=k[0];
-let v3:u64=31u64;
-let v4:u64=(v2&v3)&65535u64;
-let v5:u64=15u64;
-let v6:u64=(v4&v5)&65535u64;
-let v7:u64=16u64;
-let v8:u64=(v7.wrapping_sub(v6))&65535u64;
-let v9:u64=1u64;
-let v10:u64=u64::from(v4==0);
-let v11:u64=(!v10)&1u64;
-let v12:u64=(if v6>=16u64{0}else{v1<<v6})&65535u64;
-let v13:u64=(if v8>=16u64{0}else{v1>>v8})&65535u64;
-let v14:u64=(v12|v13)&65535u64;
-let v15:u64=(v14>>0)&1;
-let v16:u64=(v14>>15)&1;
-let v17:u64=(v16^v15)&1u64;
-let store_addr=match memory_context{Some(c)=>c.translate(v0 as u32,MemWidth::Word,true,*eip)?,None=>v0 as u32};machine.check_align(*flags,store_addr,2,*eip)?;ram.check_write(store_addr,MemWidth::Word).map_err(|f|f.error(*eip))?;pending_stores[store_index]=Some((store_addr,MemWidth::Word,v14 as u32));store_index+=1;
-if v11!=0{pending_flags&=!1u32;if v9!=0{pending_flags|=(v15 as u32)<<0;pending_undefined&=!1u32;}else{pending_undefined|=1u32;}}
-if v11!=0{pending_flags&=!2048u32;if v9!=0{pending_flags|=(v17 as u32)<<11;pending_undefined&=!2048u32;}else{pending_undefined|=2048u32;}}
-for (addr,w,v) in pending_stores.into_iter().flatten(){ram.store(addr,w,v).map_err(|f|f.error(*eip))?;}
+let v2:u64=((regs[src.0] as u64)>>src.1)&65535u64;
+let v3:u64=(v1&v2)&65535u64;
+let v4:u64=0u64;
+let v5:u64=(v3>>15)&1;
+let v6:u64=u64::from(v3==0);
+let v7:u64=u64::from((v3 as u8).count_ones()%2==0);
+pending_undefined&=!1u32;pending_flags=(pending_flags&!1u32)|((v4 as u32)<<0);
+pending_undefined&=!2048u32;pending_flags=(pending_flags&!2048u32)|((v4 as u32)<<11);
+pending_flags&=!16u32;pending_undefined|=16u32;
+pending_undefined&=!128u32;pending_flags=(pending_flags&!128u32)|((v5 as u32)<<7);
+pending_undefined&=!64u32;pending_flags=(pending_flags&!64u32)|((v6 as u32)<<6);
+pending_undefined&=!4u32;pending_flags=(pending_flags&!4u32)|((v7 as u32)<<2);
 *flags=pending_flags;*undefined=pending_undefined;
 *eip=context.next_eip;
 machine.retired();Ok(())
@@ -3678,24 +3759,18 @@ let mut pending_flags=*flags;let mut pending_undefined=*undefined;
 let v0:u64=address as u64;
 let addr1=match memory_context{Some(c)=>c.translate(v0 as u32,MemWidth::Word,false,*eip)?,None=>v0 as u32};machine.check_align(*flags,addr1,2,*eip)?;let v1:u64=ram.load(addr1,MemWidth::Word).map_err(|f|f.error(*eip))? as u64;
 let v2:u64=((regs[src.0] as u64)>>src.1)&65535u64;
-let v3:u64=31u64;
-let v4:u64=(v2&v3)&65535u64;
-let v5:u64=15u64;
-let v6:u64=(v4&v5)&65535u64;
-let v7:u64=16u64;
-let v8:u64=(v7.wrapping_sub(v6))&65535u64;
-let v9:u64=1u64;
-let v10:u64=u64::from(v4==0);
-let v11:u64=(!v10)&1u64;
-let v12:u64=(if v6>=16u64{0}else{v1<<v6})&65535u64;
-let v13:u64=(if v8>=16u64{0}else{v1>>v8})&65535u64;
-let v14:u64=(v12|v13)&65535u64;
-let v15:u64=(v14>>0)&1;
-let v16:u64=(v14>>15)&1;
-let v17:u64=(v16^v15)&1u64;
-let store_addr=match memory_context{Some(c)=>c.translate(v0 as u32,MemWidth::Word,true,*eip)?,None=>v0 as u32};machine.check_align(*flags,store_addr,2,*eip)?;ram.check_write(store_addr,MemWidth::Word).map_err(|f|f.error(*eip))?;pending_stores[store_index]=Some((store_addr,MemWidth::Word,v14 as u32));store_index+=1;
-if v11!=0{pending_flags&=!1u32;if v9!=0{pending_flags|=(v15 as u32)<<0;pending_undefined&=!1u32;}else{pending_undefined|=1u32;}}
-if v11!=0{pending_flags&=!2048u32;if v9!=0{pending_flags|=(v17 as u32)<<11;pending_undefined&=!2048u32;}else{pending_undefined|=2048u32;}}
+let v3:u64=(v1&v2)&65535u64;
+let v4:u64=0u64;
+let v5:u64=(v3>>15)&1;
+let v6:u64=u64::from(v3==0);
+let v7:u64=u64::from((v3 as u8).count_ones()%2==0);
+let store_addr=match memory_context{Some(c)=>c.translate(v0 as u32,MemWidth::Word,true,*eip)?,None=>v0 as u32};machine.check_align(*flags,store_addr,2,*eip)?;ram.check_write(store_addr,MemWidth::Word).map_err(|f|f.error(*eip))?;pending_stores[store_index]=Some((store_addr,MemWidth::Word,v3 as u32));store_index+=1;
+pending_undefined&=!1u32;pending_flags=(pending_flags&!1u32)|((v4 as u32)<<0);
+pending_undefined&=!2048u32;pending_flags=(pending_flags&!2048u32)|((v4 as u32)<<11);
+pending_flags&=!16u32;pending_undefined|=16u32;
+pending_undefined&=!128u32;pending_flags=(pending_flags&!128u32)|((v5 as u32)<<7);
+pending_undefined&=!64u32;pending_flags=(pending_flags&!64u32)|((v6 as u32)<<6);
+pending_undefined&=!4u32;pending_flags=(pending_flags&!4u32)|((v7 as u32)<<2);
 for (addr,w,v) in pending_stores.into_iter().flatten(){ram.store(addr,w,v).map_err(|f|f.error(*eip))?;}
 *flags=pending_flags;*undefined=pending_undefined;
 *eip=context.next_eip;
@@ -3710,27 +3785,19 @@ let mut pending_stores:[Option<(u32,MemWidth,u32)>;1]=[None;1];let mut store_ind
 let mut pending_flags=*flags;let mut pending_undefined=*undefined;
 let v0:u64=address as u64;
 let addr1=match memory_context{Some(c)=>c.translate(v0 as u32,MemWidth::Word,false,*eip)?,None=>v0 as u32};machine.check_align(*flags,addr1,2,*eip)?;let v1:u64=ram.load(addr1,MemWidth::Word).map_err(|f|f.error(*eip))? as u64;
-let v2:u64=k[0];
-let v3:u64=31u64;
-let v4:u64=(v2&v3)&65535u64;
-let v5:u64=15u64;
-let v6:u64=(v4&v5)&65535u64;
-let v7:u64=16u64;
-let v8:u64=(v7.wrapping_sub(v6))&65535u64;
-let v9:u64=1u64;
-let v10:u64=1u64;
-let v11:u64=u64::from(v4==0);
-let v12:u64=(!v11)&1u64;
-let v13:u64=(if v6>=16u64{0}else{v1>>v6})&65535u64;
-let v14:u64=(if v8>=16u64{0}else{v1<<v8})&65535u64;
-let v15:u64=(v14|v13)&65535u64;
-let v16:u64=(v15>>15)&1;
-let v17:u64=(if v9>=16u64{0}else{v15<<v9})&65535u64;
-let v18:u64=(v17>>15)&1;
-let v19:u64=(v16^v18)&1u64;
-let store_addr=match memory_context{Some(c)=>c.translate(v0 as u32,MemWidth::Word,true,*eip)?,None=>v0 as u32};machine.check_align(*flags,store_addr,2,*eip)?;ram.check_write(store_addr,MemWidth::Word).map_err(|f|f.error(*eip))?;pending_stores[store_index]=Some((store_addr,MemWidth::Word,v15 as u32));store_index+=1;
-if v12!=0{pending_flags&=!1u32;if v10!=0{pending_flags|=(v16 as u32)<<0;pending_undefined&=!1u32;}else{pending_undefined|=1u32;}}
-if v12!=0{pending_flags&=!2048u32;if v10!=0{pending_flags|=(v19 as u32)<<11;pending_undefined&=!2048u32;}else{pending_undefined|=2048u32;}}
+let v2:u64=((regs[src.0] as u64)>>src.1)&65535u64;
+let v3:u64=(v1|v2)&65535u64;
+let v4:u64=0u64;
+let v5:u64=(v3>>15)&1;
+let v6:u64=u64::from(v3==0);
+let v7:u64=u64::from((v3 as u8).count_ones()%2==0);
+let store_addr=match memory_context{Some(c)=>c.translate(v0 as u32,MemWidth::Word,true,*eip)?,None=>v0 as u32};machine.check_align(*flags,store_addr,2,*eip)?;ram.check_write(store_addr,MemWidth::Word).map_err(|f|f.error(*eip))?;pending_stores[store_index]=Some((store_addr,MemWidth::Word,v3 as u32));store_index+=1;
+pending_undefined&=!1u32;pending_flags=(pending_flags&!1u32)|((v4 as u32)<<0);
+pending_undefined&=!2048u32;pending_flags=(pending_flags&!2048u32)|((v4 as u32)<<11);
+pending_flags&=!16u32;pending_undefined|=16u32;
+pending_undefined&=!128u32;pending_flags=(pending_flags&!128u32)|((v5 as u32)<<7);
+pending_undefined&=!64u32;pending_flags=(pending_flags&!64u32)|((v6 as u32)<<6);
+pending_undefined&=!4u32;pending_flags=(pending_flags&!4u32)|((v7 as u32)<<2);
 for (addr,w,v) in pending_stores.into_iter().flatten(){ram.store(addr,w,v).map_err(|f|f.error(*eip))?;}
 *flags=pending_flags;*undefined=pending_undefined;
 *eip=context.next_eip;
@@ -3746,6 +3813,349 @@ let mut pending_flags=*flags;let mut pending_undefined=*undefined;
 let v0:u64=address as u64;
 let addr1=match memory_context{Some(c)=>c.translate(v0 as u32,MemWidth::Word,false,*eip)?,None=>v0 as u32};machine.check_align(*flags,addr1,2,*eip)?;let v1:u64=ram.load(addr1,MemWidth::Word).map_err(|f|f.error(*eip))? as u64;
 let v2:u64=((regs[src.0] as u64)>>src.1)&65535u64;
+let v3:u64=(v1^v2)&65535u64;
+let v4:u64=0u64;
+let v5:u64=(v3>>15)&1;
+let v6:u64=u64::from(v3==0);
+let v7:u64=u64::from((v3 as u8).count_ones()%2==0);
+let store_addr=match memory_context{Some(c)=>c.translate(v0 as u32,MemWidth::Word,true,*eip)?,None=>v0 as u32};machine.check_align(*flags,store_addr,2,*eip)?;ram.check_write(store_addr,MemWidth::Word).map_err(|f|f.error(*eip))?;pending_stores[store_index]=Some((store_addr,MemWidth::Word,v3 as u32));store_index+=1;
+pending_undefined&=!1u32;pending_flags=(pending_flags&!1u32)|((v4 as u32)<<0);
+pending_undefined&=!2048u32;pending_flags=(pending_flags&!2048u32)|((v4 as u32)<<11);
+pending_flags&=!16u32;pending_undefined|=16u32;
+pending_undefined&=!128u32;pending_flags=(pending_flags&!128u32)|((v5 as u32)<<7);
+pending_undefined&=!64u32;pending_flags=(pending_flags&!64u32)|((v6 as u32)<<6);
+pending_undefined&=!4u32;pending_flags=(pending_flags&!4u32)|((v7 as u32)<<2);
+for (addr,w,v) in pending_stores.into_iter().flatten(){ram.store(addr,w,v).map_err(|f|f.error(*eip))?;}
+*flags=pending_flags;*undefined=pending_undefined;
+*eip=context.next_eip;
+machine.retired();Ok(())
+}
+#[inline(never)] fn f117(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+let (address,memory_context)=if let Some(a)=address.as_mut(){a.segments=machine.segments;let(o,c)=a.resolve(regs)?;(o,Some(c))}else{(0,None)};
+ram.set_paging(machine.ram_paging());
+if dst.0>=8||src.0>=8||dst.1 as u16+16u16>32||src.1 as u16+16u16>32{return Err(ExecError::InvalidBinding);}
+context.validate(16,false)?;
+let mut pending_stores:[Option<(u32,MemWidth,u32)>;1]=[None;1];let mut store_index=0;
+let mut pending_flags=*flags;let mut pending_undefined=*undefined;
+let v0:u64=address as u64;
+let addr1=match memory_context{Some(c)=>c.translate(v0 as u32,MemWidth::Word,false,*eip)?,None=>v0 as u32};machine.check_align(*flags,addr1,2,*eip)?;let v1:u64=ram.load(addr1,MemWidth::Word).map_err(|f|f.error(*eip))? as u64;
+let v2:u64=k[0];
+let v3:u64=31u64;
+let v4:u64=(v2&v3)&65535u64;
+let v5:u64=1u64;
+let v6:u64=16u64;
+let v7:u64=1u64;
+let v8:u64=0u64;
+let v9:u64=u64::from(v4==0);
+let v10:u64=(!v9)&1u64;
+let v11:u64=(v4^v5)&65535u64;
+let v12:u64=u64::from(v11==0);
+let v13:u64=(v4.wrapping_sub(v5))&65535u64;
+let v14:u64=(if v4>=16u64{0}else{v1<<v4})&65535u64;
+let v15:u64=(if v13>=16u64{0}else{v1<<v13})&65535u64;
+let v16:u64=(v15>>15)&1;
+let v17:u64=u64::from(v6<v4);
+let v18:u64=(!v17)&1u64;
+let v19:u64=(v14>>15)&1;
+let v20:u64=u64::from(v14==0);
+let v21:u64=u64::from((v14 as u8).count_ones()%2==0);
+let v22:u64=(v19^v16)&1u64;
+let store_addr=match memory_context{Some(c)=>c.translate(v0 as u32,MemWidth::Word,true,*eip)?,None=>v0 as u32};machine.check_align(*flags,store_addr,2,*eip)?;ram.check_write(store_addr,MemWidth::Word).map_err(|f|f.error(*eip))?;pending_stores[store_index]=Some((store_addr,MemWidth::Word,v14 as u32));store_index+=1;
+if v10!=0{pending_flags&=!1u32;if v18!=0{pending_flags|=(v16 as u32)<<0;pending_undefined&=!1u32;}else{pending_undefined|=1u32;}}
+if v10!=0{pending_flags&=!2048u32;if v12!=0{pending_flags|=(v22 as u32)<<11;pending_undefined&=!2048u32;}else{pending_undefined|=2048u32;}}
+if v10!=0{pending_flags&=!16u32;if v8!=0{pending_flags|=(v8 as u32)<<4;pending_undefined&=!16u32;}else{pending_undefined|=16u32;}}
+if v10!=0{pending_flags&=!128u32;if v7!=0{pending_flags|=(v19 as u32)<<7;pending_undefined&=!128u32;}else{pending_undefined|=128u32;}}
+if v10!=0{pending_flags&=!64u32;if v7!=0{pending_flags|=(v20 as u32)<<6;pending_undefined&=!64u32;}else{pending_undefined|=64u32;}}
+if v10!=0{pending_flags&=!4u32;if v7!=0{pending_flags|=(v21 as u32)<<2;pending_undefined&=!4u32;}else{pending_undefined|=4u32;}}
+for (addr,w,v) in pending_stores.into_iter().flatten(){ram.store(addr,w,v).map_err(|f|f.error(*eip))?;}
+*flags=pending_flags;*undefined=pending_undefined;
+*eip=context.next_eip;
+machine.retired();Ok(())
+}
+#[inline(never)] fn f118(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+let (address,memory_context)=if let Some(a)=address.as_mut(){a.segments=machine.segments;let(o,c)=a.resolve(regs)?;(o,Some(c))}else{(0,None)};
+ram.set_paging(machine.ram_paging());
+if dst.0>=8||src.0>=8||dst.1 as u16+16u16>32||src.1 as u16+16u16>32{return Err(ExecError::InvalidBinding);}
+context.validate(16,false)?;
+let mut pending_stores:[Option<(u32,MemWidth,u32)>;1]=[None;1];let mut store_index=0;
+let mut pending_flags=*flags;let mut pending_undefined=*undefined;
+let v0:u64=address as u64;
+let addr1=match memory_context{Some(c)=>c.translate(v0 as u32,MemWidth::Word,false,*eip)?,None=>v0 as u32};machine.check_align(*flags,addr1,2,*eip)?;let v1:u64=ram.load(addr1,MemWidth::Word).map_err(|f|f.error(*eip))? as u64;
+let v2:u64=k[0];
+let v3:u64=31u64;
+let v4:u64=(v2&v3)&65535u64;
+let v5:u64=1u64;
+let v6:u64=16u64;
+let v7:u64=1u64;
+let v8:u64=0u64;
+let v9:u64=u64::from(v4==0);
+let v10:u64=(!v9)&1u64;
+let v11:u64=(v4^v5)&65535u64;
+let v12:u64=u64::from(v11==0);
+let v13:u64=(v4.wrapping_sub(v5))&65535u64;
+let v14:u64=(if v4>=16u64{0}else{v1>>v4})&65535u64;
+let v15:u64=(if v13>=16u64{0}else{v1>>v13})&65535u64;
+let v16:u64=(v15>>0)&1;
+let v17:u64=u64::from(v6<v4);
+let v18:u64=(!v17)&1u64;
+let v19:u64=(v14>>15)&1;
+let v20:u64=u64::from(v14==0);
+let v21:u64=u64::from((v14 as u8).count_ones()%2==0);
+let v22:u64=(v1>>15)&1;
+let store_addr=match memory_context{Some(c)=>c.translate(v0 as u32,MemWidth::Word,true,*eip)?,None=>v0 as u32};machine.check_align(*flags,store_addr,2,*eip)?;ram.check_write(store_addr,MemWidth::Word).map_err(|f|f.error(*eip))?;pending_stores[store_index]=Some((store_addr,MemWidth::Word,v14 as u32));store_index+=1;
+if v10!=0{pending_flags&=!1u32;if v18!=0{pending_flags|=(v16 as u32)<<0;pending_undefined&=!1u32;}else{pending_undefined|=1u32;}}
+if v10!=0{pending_flags&=!2048u32;if v12!=0{pending_flags|=(v22 as u32)<<11;pending_undefined&=!2048u32;}else{pending_undefined|=2048u32;}}
+if v10!=0{pending_flags&=!16u32;if v8!=0{pending_flags|=(v8 as u32)<<4;pending_undefined&=!16u32;}else{pending_undefined|=16u32;}}
+if v10!=0{pending_flags&=!128u32;if v7!=0{pending_flags|=(v19 as u32)<<7;pending_undefined&=!128u32;}else{pending_undefined|=128u32;}}
+if v10!=0{pending_flags&=!64u32;if v7!=0{pending_flags|=(v20 as u32)<<6;pending_undefined&=!64u32;}else{pending_undefined|=64u32;}}
+if v10!=0{pending_flags&=!4u32;if v7!=0{pending_flags|=(v21 as u32)<<2;pending_undefined&=!4u32;}else{pending_undefined|=4u32;}}
+for (addr,w,v) in pending_stores.into_iter().flatten(){ram.store(addr,w,v).map_err(|f|f.error(*eip))?;}
+*flags=pending_flags;*undefined=pending_undefined;
+*eip=context.next_eip;
+machine.retired();Ok(())
+}
+#[inline(never)] fn f119(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+let (address,memory_context)=if let Some(a)=address.as_mut(){a.segments=machine.segments;let(o,c)=a.resolve(regs)?;(o,Some(c))}else{(0,None)};
+ram.set_paging(machine.ram_paging());
+if dst.0>=8||src.0>=8||dst.1 as u16+16u16>32||src.1 as u16+16u16>32{return Err(ExecError::InvalidBinding);}
+context.validate(16,false)?;
+let mut pending_stores:[Option<(u32,MemWidth,u32)>;1]=[None;1];let mut store_index=0;
+let mut pending_flags=*flags;let mut pending_undefined=*undefined;
+let v0:u64=address as u64;
+let addr1=match memory_context{Some(c)=>c.translate(v0 as u32,MemWidth::Word,false,*eip)?,None=>v0 as u32};machine.check_align(*flags,addr1,2,*eip)?;let v1:u64=ram.load(addr1,MemWidth::Word).map_err(|f|f.error(*eip))? as u64;
+let v2:u64=((regs[src.0] as u64)>>src.1)&65535u64;
+let v3:u64=31u64;
+let v4:u64=(v2&v3)&65535u64;
+let v5:u64=1u64;
+let v6:u64=16u64;
+let v7:u64=1u64;
+let v8:u64=0u64;
+let v9:u64=u64::from(v4==0);
+let v10:u64=(!v9)&1u64;
+let v11:u64=(v4^v5)&65535u64;
+let v12:u64=u64::from(v11==0);
+let v13:u64=(v4.wrapping_sub(v5))&65535u64;
+let v14:u64=(if v4>=16u64{0}else{v1<<v4})&65535u64;
+let v15:u64=(if v13>=16u64{0}else{v1<<v13})&65535u64;
+let v16:u64=(v15>>15)&1;
+let v17:u64=u64::from(v6<v4);
+let v18:u64=(!v17)&1u64;
+let v19:u64=(v14>>15)&1;
+let v20:u64=u64::from(v14==0);
+let v21:u64=u64::from((v14 as u8).count_ones()%2==0);
+let v22:u64=(v19^v16)&1u64;
+let store_addr=match memory_context{Some(c)=>c.translate(v0 as u32,MemWidth::Word,true,*eip)?,None=>v0 as u32};machine.check_align(*flags,store_addr,2,*eip)?;ram.check_write(store_addr,MemWidth::Word).map_err(|f|f.error(*eip))?;pending_stores[store_index]=Some((store_addr,MemWidth::Word,v14 as u32));store_index+=1;
+if v10!=0{pending_flags&=!1u32;if v18!=0{pending_flags|=(v16 as u32)<<0;pending_undefined&=!1u32;}else{pending_undefined|=1u32;}}
+if v10!=0{pending_flags&=!2048u32;if v12!=0{pending_flags|=(v22 as u32)<<11;pending_undefined&=!2048u32;}else{pending_undefined|=2048u32;}}
+if v10!=0{pending_flags&=!16u32;if v8!=0{pending_flags|=(v8 as u32)<<4;pending_undefined&=!16u32;}else{pending_undefined|=16u32;}}
+if v10!=0{pending_flags&=!128u32;if v7!=0{pending_flags|=(v19 as u32)<<7;pending_undefined&=!128u32;}else{pending_undefined|=128u32;}}
+if v10!=0{pending_flags&=!64u32;if v7!=0{pending_flags|=(v20 as u32)<<6;pending_undefined&=!64u32;}else{pending_undefined|=64u32;}}
+if v10!=0{pending_flags&=!4u32;if v7!=0{pending_flags|=(v21 as u32)<<2;pending_undefined&=!4u32;}else{pending_undefined|=4u32;}}
+for (addr,w,v) in pending_stores.into_iter().flatten(){ram.store(addr,w,v).map_err(|f|f.error(*eip))?;}
+*flags=pending_flags;*undefined=pending_undefined;
+*eip=context.next_eip;
+machine.retired();Ok(())
+}
+#[inline(never)] fn f120(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+let (address,memory_context)=if let Some(a)=address.as_mut(){a.segments=machine.segments;let(o,c)=a.resolve(regs)?;(o,Some(c))}else{(0,None)};
+ram.set_paging(machine.ram_paging());
+if dst.0>=8||src.0>=8||dst.1 as u16+16u16>32||src.1 as u16+16u16>32{return Err(ExecError::InvalidBinding);}
+context.validate(16,false)?;
+let mut pending_stores:[Option<(u32,MemWidth,u32)>;1]=[None;1];let mut store_index=0;
+let mut pending_flags=*flags;let mut pending_undefined=*undefined;
+let v0:u64=address as u64;
+let addr1=match memory_context{Some(c)=>c.translate(v0 as u32,MemWidth::Word,false,*eip)?,None=>v0 as u32};machine.check_align(*flags,addr1,2,*eip)?;let v1:u64=ram.load(addr1,MemWidth::Word).map_err(|f|f.error(*eip))? as u64;
+let v2:u64=((regs[src.0] as u64)>>src.1)&65535u64;
+let v3:u64=31u64;
+let v4:u64=(v2&v3)&65535u64;
+let v5:u64=1u64;
+let v6:u64=16u64;
+let v7:u64=1u64;
+let v8:u64=0u64;
+let v9:u64=u64::from(v4==0);
+let v10:u64=(!v9)&1u64;
+let v11:u64=(v4^v5)&65535u64;
+let v12:u64=u64::from(v11==0);
+let v13:u64=(v4.wrapping_sub(v5))&65535u64;
+let v14:u64=(if v4>=16u64{0}else{v1>>v4})&65535u64;
+let v15:u64=(if v13>=16u64{0}else{v1>>v13})&65535u64;
+let v16:u64=(v15>>0)&1;
+let v17:u64=u64::from(v6<v4);
+let v18:u64=(!v17)&1u64;
+let v19:u64=(v14>>15)&1;
+let v20:u64=u64::from(v14==0);
+let v21:u64=u64::from((v14 as u8).count_ones()%2==0);
+let v22:u64=(v1>>15)&1;
+let store_addr=match memory_context{Some(c)=>c.translate(v0 as u32,MemWidth::Word,true,*eip)?,None=>v0 as u32};machine.check_align(*flags,store_addr,2,*eip)?;ram.check_write(store_addr,MemWidth::Word).map_err(|f|f.error(*eip))?;pending_stores[store_index]=Some((store_addr,MemWidth::Word,v14 as u32));store_index+=1;
+if v10!=0{pending_flags&=!1u32;if v18!=0{pending_flags|=(v16 as u32)<<0;pending_undefined&=!1u32;}else{pending_undefined|=1u32;}}
+if v10!=0{pending_flags&=!2048u32;if v12!=0{pending_flags|=(v22 as u32)<<11;pending_undefined&=!2048u32;}else{pending_undefined|=2048u32;}}
+if v10!=0{pending_flags&=!16u32;if v8!=0{pending_flags|=(v8 as u32)<<4;pending_undefined&=!16u32;}else{pending_undefined|=16u32;}}
+if v10!=0{pending_flags&=!128u32;if v7!=0{pending_flags|=(v19 as u32)<<7;pending_undefined&=!128u32;}else{pending_undefined|=128u32;}}
+if v10!=0{pending_flags&=!64u32;if v7!=0{pending_flags|=(v20 as u32)<<6;pending_undefined&=!64u32;}else{pending_undefined|=64u32;}}
+if v10!=0{pending_flags&=!4u32;if v7!=0{pending_flags|=(v21 as u32)<<2;pending_undefined&=!4u32;}else{pending_undefined|=4u32;}}
+for (addr,w,v) in pending_stores.into_iter().flatten(){ram.store(addr,w,v).map_err(|f|f.error(*eip))?;}
+*flags=pending_flags;*undefined=pending_undefined;
+*eip=context.next_eip;
+machine.retired();Ok(())
+}
+#[inline(never)] fn f121(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+let (address,memory_context)=if let Some(a)=address.as_mut(){a.segments=machine.segments;let(o,c)=a.resolve(regs)?;(o,Some(c))}else{(0,None)};
+ram.set_paging(machine.ram_paging());
+if dst.0>=8||src.0>=8||dst.1 as u16+16u16>32||src.1 as u16+16u16>32{return Err(ExecError::InvalidBinding);}
+context.validate(16,false)?;
+let mut pending_stores:[Option<(u32,MemWidth,u32)>;1]=[None;1];let mut store_index=0;
+let mut pending_flags=*flags;let mut pending_undefined=*undefined;
+let v0:u64=address as u64;
+let addr1=match memory_context{Some(c)=>c.translate(v0 as u32,MemWidth::Word,false,*eip)?,None=>v0 as u32};machine.check_align(*flags,addr1,2,*eip)?;let v1:u64=ram.load(addr1,MemWidth::Word).map_err(|f|f.error(*eip))? as u64;
+let v2:u64=k[0];
+let v3:u64=31u64;
+let v4:u64=(v2&v3)&65535u64;
+let v5:u64=1u64;
+let v6:u64=16u64;
+let v7:u64=1u64;
+let v8:u64=0u64;
+let v9:u64=u64::from(v4==0);
+let v10:u64=(!v9)&1u64;
+let v11:u64=(v4^v5)&65535u64;
+let v12:u64=u64::from(v11==0);
+let v13:u64=(v4.wrapping_sub(v5))&65535u64;
+let v14:u64=(((((v1<<48) as i64)>>48)>>v4.min(15u64)) as u64)&65535u64;
+let v15:u64=(((((v1<<48) as i64)>>48)>>v13.min(15u64)) as u64)&65535u64;
+let v16:u64=(v15>>0)&1;
+let v17:u64=1u64;
+let v18:u64=(v14>>15)&1;
+let v19:u64=u64::from(v14==0);
+let v20:u64=u64::from((v14 as u8).count_ones()%2==0);
+let v21:u64=0u64;
+let store_addr=match memory_context{Some(c)=>c.translate(v0 as u32,MemWidth::Word,true,*eip)?,None=>v0 as u32};machine.check_align(*flags,store_addr,2,*eip)?;ram.check_write(store_addr,MemWidth::Word).map_err(|f|f.error(*eip))?;pending_stores[store_index]=Some((store_addr,MemWidth::Word,v14 as u32));store_index+=1;
+if v10!=0{pending_flags&=!1u32;if v17!=0{pending_flags|=(v16 as u32)<<0;pending_undefined&=!1u32;}else{pending_undefined|=1u32;}}
+if v10!=0{pending_flags&=!2048u32;if v12!=0{pending_flags|=(v21 as u32)<<11;pending_undefined&=!2048u32;}else{pending_undefined|=2048u32;}}
+if v10!=0{pending_flags&=!16u32;if v8!=0{pending_flags|=(v8 as u32)<<4;pending_undefined&=!16u32;}else{pending_undefined|=16u32;}}
+if v10!=0{pending_flags&=!128u32;if v7!=0{pending_flags|=(v18 as u32)<<7;pending_undefined&=!128u32;}else{pending_undefined|=128u32;}}
+if v10!=0{pending_flags&=!64u32;if v7!=0{pending_flags|=(v19 as u32)<<6;pending_undefined&=!64u32;}else{pending_undefined|=64u32;}}
+if v10!=0{pending_flags&=!4u32;if v7!=0{pending_flags|=(v20 as u32)<<2;pending_undefined&=!4u32;}else{pending_undefined|=4u32;}}
+for (addr,w,v) in pending_stores.into_iter().flatten(){ram.store(addr,w,v).map_err(|f|f.error(*eip))?;}
+*flags=pending_flags;*undefined=pending_undefined;
+*eip=context.next_eip;
+machine.retired();Ok(())
+}
+#[inline(never)] fn f122(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+let (address,memory_context)=if let Some(a)=address.as_mut(){a.segments=machine.segments;let(o,c)=a.resolve(regs)?;(o,Some(c))}else{(0,None)};
+ram.set_paging(machine.ram_paging());
+if dst.0>=8||src.0>=8||dst.1 as u16+16u16>32||src.1 as u16+16u16>32{return Err(ExecError::InvalidBinding);}
+context.validate(16,false)?;
+let mut pending_stores:[Option<(u32,MemWidth,u32)>;1]=[None;1];let mut store_index=0;
+let mut pending_flags=*flags;let mut pending_undefined=*undefined;
+let v0:u64=address as u64;
+let addr1=match memory_context{Some(c)=>c.translate(v0 as u32,MemWidth::Word,false,*eip)?,None=>v0 as u32};machine.check_align(*flags,addr1,2,*eip)?;let v1:u64=ram.load(addr1,MemWidth::Word).map_err(|f|f.error(*eip))? as u64;
+let v2:u64=((regs[src.0] as u64)>>src.1)&65535u64;
+let v3:u64=31u64;
+let v4:u64=(v2&v3)&65535u64;
+let v5:u64=1u64;
+let v6:u64=16u64;
+let v7:u64=1u64;
+let v8:u64=0u64;
+let v9:u64=u64::from(v4==0);
+let v10:u64=(!v9)&1u64;
+let v11:u64=(v4^v5)&65535u64;
+let v12:u64=u64::from(v11==0);
+let v13:u64=(v4.wrapping_sub(v5))&65535u64;
+let v14:u64=(((((v1<<48) as i64)>>48)>>v4.min(15u64)) as u64)&65535u64;
+let v15:u64=(((((v1<<48) as i64)>>48)>>v13.min(15u64)) as u64)&65535u64;
+let v16:u64=(v15>>0)&1;
+let v17:u64=1u64;
+let v18:u64=(v14>>15)&1;
+let v19:u64=u64::from(v14==0);
+let v20:u64=u64::from((v14 as u8).count_ones()%2==0);
+let v21:u64=0u64;
+let store_addr=match memory_context{Some(c)=>c.translate(v0 as u32,MemWidth::Word,true,*eip)?,None=>v0 as u32};machine.check_align(*flags,store_addr,2,*eip)?;ram.check_write(store_addr,MemWidth::Word).map_err(|f|f.error(*eip))?;pending_stores[store_index]=Some((store_addr,MemWidth::Word,v14 as u32));store_index+=1;
+if v10!=0{pending_flags&=!1u32;if v17!=0{pending_flags|=(v16 as u32)<<0;pending_undefined&=!1u32;}else{pending_undefined|=1u32;}}
+if v10!=0{pending_flags&=!2048u32;if v12!=0{pending_flags|=(v21 as u32)<<11;pending_undefined&=!2048u32;}else{pending_undefined|=2048u32;}}
+if v10!=0{pending_flags&=!16u32;if v8!=0{pending_flags|=(v8 as u32)<<4;pending_undefined&=!16u32;}else{pending_undefined|=16u32;}}
+if v10!=0{pending_flags&=!128u32;if v7!=0{pending_flags|=(v18 as u32)<<7;pending_undefined&=!128u32;}else{pending_undefined|=128u32;}}
+if v10!=0{pending_flags&=!64u32;if v7!=0{pending_flags|=(v19 as u32)<<6;pending_undefined&=!64u32;}else{pending_undefined|=64u32;}}
+if v10!=0{pending_flags&=!4u32;if v7!=0{pending_flags|=(v20 as u32)<<2;pending_undefined&=!4u32;}else{pending_undefined|=4u32;}}
+for (addr,w,v) in pending_stores.into_iter().flatten(){ram.store(addr,w,v).map_err(|f|f.error(*eip))?;}
+*flags=pending_flags;*undefined=pending_undefined;
+*eip=context.next_eip;
+machine.retired();Ok(())
+}
+#[inline(never)] fn f123(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+let (address,memory_context)=if let Some(a)=address.as_mut(){a.segments=machine.segments;let(o,c)=a.resolve(regs)?;(o,Some(c))}else{(0,None)};
+ram.set_paging(machine.ram_paging());
+if dst.0>=8||src.0>=8||dst.1 as u16+16u16>32||src.1 as u16+16u16>32{return Err(ExecError::InvalidBinding);}
+context.validate(16,false)?;
+let mut pending_stores:[Option<(u32,MemWidth,u32)>;1]=[None;1];let mut store_index=0;
+let mut pending_flags=*flags;let mut pending_undefined=*undefined;
+let v0:u64=address as u64;
+let addr1=match memory_context{Some(c)=>c.translate(v0 as u32,MemWidth::Word,false,*eip)?,None=>v0 as u32};machine.check_align(*flags,addr1,2,*eip)?;let v1:u64=ram.load(addr1,MemWidth::Word).map_err(|f|f.error(*eip))? as u64;
+let v2:u64=k[0];
+let v3:u64=31u64;
+let v4:u64=(v2&v3)&65535u64;
+let v5:u64=15u64;
+let v6:u64=(v4&v5)&65535u64;
+let v7:u64=16u64;
+let v8:u64=(v7.wrapping_sub(v6))&65535u64;
+let v9:u64=1u64;
+let v10:u64=u64::from(v4==0);
+let v11:u64=(!v10)&1u64;
+let v12:u64=(if v6>=16u64{0}else{v1<<v6})&65535u64;
+let v13:u64=(if v8>=16u64{0}else{v1>>v8})&65535u64;
+let v14:u64=(v12|v13)&65535u64;
+let v15:u64=(v14>>0)&1;
+let v16:u64=(v14>>15)&1;
+let v17:u64=(v16^v15)&1u64;
+let store_addr=match memory_context{Some(c)=>c.translate(v0 as u32,MemWidth::Word,true,*eip)?,None=>v0 as u32};machine.check_align(*flags,store_addr,2,*eip)?;ram.check_write(store_addr,MemWidth::Word).map_err(|f|f.error(*eip))?;pending_stores[store_index]=Some((store_addr,MemWidth::Word,v14 as u32));store_index+=1;
+if v11!=0{pending_flags&=!1u32;if v9!=0{pending_flags|=(v15 as u32)<<0;pending_undefined&=!1u32;}else{pending_undefined|=1u32;}}
+if v11!=0{pending_flags&=!2048u32;if v9!=0{pending_flags|=(v17 as u32)<<11;pending_undefined&=!2048u32;}else{pending_undefined|=2048u32;}}
+for (addr,w,v) in pending_stores.into_iter().flatten(){ram.store(addr,w,v).map_err(|f|f.error(*eip))?;}
+*flags=pending_flags;*undefined=pending_undefined;
+*eip=context.next_eip;
+machine.retired();Ok(())
+}
+#[inline(never)] fn f124(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+let (address,memory_context)=if let Some(a)=address.as_mut(){a.segments=machine.segments;let(o,c)=a.resolve(regs)?;(o,Some(c))}else{(0,None)};
+ram.set_paging(machine.ram_paging());
+if dst.0>=8||src.0>=8||dst.1 as u16+16u16>32||src.1 as u16+16u16>32{return Err(ExecError::InvalidBinding);}
+context.validate(16,false)?;
+let mut pending_stores:[Option<(u32,MemWidth,u32)>;1]=[None;1];let mut store_index=0;
+let mut pending_flags=*flags;let mut pending_undefined=*undefined;
+let v0:u64=address as u64;
+let addr1=match memory_context{Some(c)=>c.translate(v0 as u32,MemWidth::Word,false,*eip)?,None=>v0 as u32};machine.check_align(*flags,addr1,2,*eip)?;let v1:u64=ram.load(addr1,MemWidth::Word).map_err(|f|f.error(*eip))? as u64;
+let v2:u64=((regs[src.0] as u64)>>src.1)&65535u64;
+let v3:u64=31u64;
+let v4:u64=(v2&v3)&65535u64;
+let v5:u64=15u64;
+let v6:u64=(v4&v5)&65535u64;
+let v7:u64=16u64;
+let v8:u64=(v7.wrapping_sub(v6))&65535u64;
+let v9:u64=1u64;
+let v10:u64=u64::from(v4==0);
+let v11:u64=(!v10)&1u64;
+let v12:u64=(if v6>=16u64{0}else{v1<<v6})&65535u64;
+let v13:u64=(if v8>=16u64{0}else{v1>>v8})&65535u64;
+let v14:u64=(v12|v13)&65535u64;
+let v15:u64=(v14>>0)&1;
+let v16:u64=(v14>>15)&1;
+let v17:u64=(v16^v15)&1u64;
+let store_addr=match memory_context{Some(c)=>c.translate(v0 as u32,MemWidth::Word,true,*eip)?,None=>v0 as u32};machine.check_align(*flags,store_addr,2,*eip)?;ram.check_write(store_addr,MemWidth::Word).map_err(|f|f.error(*eip))?;pending_stores[store_index]=Some((store_addr,MemWidth::Word,v14 as u32));store_index+=1;
+if v11!=0{pending_flags&=!1u32;if v9!=0{pending_flags|=(v15 as u32)<<0;pending_undefined&=!1u32;}else{pending_undefined|=1u32;}}
+if v11!=0{pending_flags&=!2048u32;if v9!=0{pending_flags|=(v17 as u32)<<11;pending_undefined&=!2048u32;}else{pending_undefined|=2048u32;}}
+for (addr,w,v) in pending_stores.into_iter().flatten(){ram.store(addr,w,v).map_err(|f|f.error(*eip))?;}
+*flags=pending_flags;*undefined=pending_undefined;
+*eip=context.next_eip;
+machine.retired();Ok(())
+}
+#[inline(never)] fn f125(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+let (address,memory_context)=if let Some(a)=address.as_mut(){a.segments=machine.segments;let(o,c)=a.resolve(regs)?;(o,Some(c))}else{(0,None)};
+ram.set_paging(machine.ram_paging());
+if dst.0>=8||src.0>=8||dst.1 as u16+16u16>32||src.1 as u16+16u16>32{return Err(ExecError::InvalidBinding);}
+context.validate(16,false)?;
+let mut pending_stores:[Option<(u32,MemWidth,u32)>;1]=[None;1];let mut store_index=0;
+let mut pending_flags=*flags;let mut pending_undefined=*undefined;
+let v0:u64=address as u64;
+let addr1=match memory_context{Some(c)=>c.translate(v0 as u32,MemWidth::Word,false,*eip)?,None=>v0 as u32};machine.check_align(*flags,addr1,2,*eip)?;let v1:u64=ram.load(addr1,MemWidth::Word).map_err(|f|f.error(*eip))? as u64;
+let v2:u64=k[0];
 let v3:u64=31u64;
 let v4:u64=(v2&v3)&65535u64;
 let v5:u64=15u64;
@@ -3771,345 +4181,6 @@ for (addr,w,v) in pending_stores.into_iter().flatten(){ram.store(addr,w,v).map_e
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f117(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
-let (address,memory_context)=if let Some(a)=address.as_mut(){a.segments=machine.segments;let(o,c)=a.resolve(regs)?;(o,Some(c))}else{(0,None)};
-ram.set_paging(machine.ram_paging());
-if dst.0>=8||src.0>=8||dst.1 as u16+16u16>32||src.1 as u16+16u16>32{return Err(ExecError::InvalidBinding);}
-context.validate(16,false)?;
-let mut pending_stores:[Option<(u32,MemWidth,u32)>;1]=[None;1];let mut store_index=0;
-let mut pending_flags=*flags;let mut pending_undefined=*undefined;
-let v0:u64=address as u64;
-let addr1=match memory_context{Some(c)=>c.translate(v0 as u32,MemWidth::Word,false,*eip)?,None=>v0 as u32};machine.check_align(*flags,addr1,2,*eip)?;let v1:u64=ram.load(addr1,MemWidth::Word).map_err(|f|f.error(*eip))? as u64;
-let v2:u64=k[0];
-let v3:u64=v1&131071u64;
-let v4:u64=v2&131071u64;
-let v5:u64=((*flags>>0)&1) as u64;
-let v6:u64=v5&131071u64;
-let v7:u64=v3.wrapping_sub(v4) & 131071u64;
-let (carry_p8,carry_a8)=(v3 as u16).overflowing_sub(v4 as u16);
-let (carry_r8,carry_b8)=carry_p8.overflowing_sub(v6 as u16);
-let v9:u64=carry_r8 as u64;
-let v10:u64=u64::from(carry_a8|carry_b8);
-let v8:u64=v9|(v10<<16);
-let v11:u64=(v1^v2)&65535u64;
-let v12:u64=(v1^v9)&65535u64;
-let v13:u64=(v11&v12)&65535u64;
-let v14:u64=(v13>>15)&1;
-let v15:u64=(v11^v9)&65535u64;
-let v16:u64=(v15>>4)&1;
-let v17:u64=(v9>>15)&1;
-let v18:u64=u64::from(v9==0);
-let v19:u64=u64::from((v9 as u8).count_ones()%2==0);
-let store_addr=match memory_context{Some(c)=>c.translate(v0 as u32,MemWidth::Word,true,*eip)?,None=>v0 as u32};machine.check_align(*flags,store_addr,2,*eip)?;ram.check_write(store_addr,MemWidth::Word).map_err(|f|f.error(*eip))?;pending_stores[store_index]=Some((store_addr,MemWidth::Word,v9 as u32));store_index+=1;
-pending_undefined&=!1u32;pending_flags=(pending_flags&!1u32)|((v10 as u32)<<0);
-pending_undefined&=!4u32;pending_flags=(pending_flags&!4u32)|((v19 as u32)<<2);
-pending_undefined&=!16u32;pending_flags=(pending_flags&!16u32)|((v16 as u32)<<4);
-pending_undefined&=!64u32;pending_flags=(pending_flags&!64u32)|((v18 as u32)<<6);
-pending_undefined&=!128u32;pending_flags=(pending_flags&!128u32)|((v17 as u32)<<7);
-pending_undefined&=!2048u32;pending_flags=(pending_flags&!2048u32)|((v14 as u32)<<11);
-for (addr,w,v) in pending_stores.into_iter().flatten(){ram.store(addr,w,v).map_err(|f|f.error(*eip))?;}
-*flags=pending_flags;*undefined=pending_undefined;
-*eip=context.next_eip;
-machine.retired();Ok(())
-}
-#[inline(never)] fn f118(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
-let (address,memory_context)=if let Some(a)=address.as_mut(){a.segments=machine.segments;let(o,c)=a.resolve(regs)?;(o,Some(c))}else{(0,None)};
-ram.set_paging(machine.ram_paging());
-if dst.0>=8||src.0>=8||dst.1 as u16+16u16>32||src.1 as u16+16u16>32{return Err(ExecError::InvalidBinding);}
-context.validate(16,false)?;
-let mut pending_stores:[Option<(u32,MemWidth,u32)>;1]=[None;1];let mut store_index=0;
-let mut pending_flags=*flags;let mut pending_undefined=*undefined;
-let v0:u64=address as u64;
-let addr1=match memory_context{Some(c)=>c.translate(v0 as u32,MemWidth::Word,false,*eip)?,None=>v0 as u32};machine.check_align(*flags,addr1,2,*eip)?;let v1:u64=ram.load(addr1,MemWidth::Word).map_err(|f|f.error(*eip))? as u64;
-let v2:u64=((regs[src.0] as u64)>>src.1)&65535u64;
-let v3:u64=v1&131071u64;
-let v4:u64=v2&131071u64;
-let v5:u64=((*flags>>0)&1) as u64;
-let v6:u64=v5&131071u64;
-let v7:u64=v3.wrapping_sub(v4) & 131071u64;
-let (carry_p8,carry_a8)=(v3 as u16).overflowing_sub(v4 as u16);
-let (carry_r8,carry_b8)=carry_p8.overflowing_sub(v6 as u16);
-let v9:u64=carry_r8 as u64;
-let v10:u64=u64::from(carry_a8|carry_b8);
-let v8:u64=v9|(v10<<16);
-let v11:u64=(v1^v2)&65535u64;
-let v12:u64=(v1^v9)&65535u64;
-let v13:u64=(v11&v12)&65535u64;
-let v14:u64=(v13>>15)&1;
-let v15:u64=(v11^v9)&65535u64;
-let v16:u64=(v15>>4)&1;
-let v17:u64=(v9>>15)&1;
-let v18:u64=u64::from(v9==0);
-let v19:u64=u64::from((v9 as u8).count_ones()%2==0);
-let store_addr=match memory_context{Some(c)=>c.translate(v0 as u32,MemWidth::Word,true,*eip)?,None=>v0 as u32};machine.check_align(*flags,store_addr,2,*eip)?;ram.check_write(store_addr,MemWidth::Word).map_err(|f|f.error(*eip))?;pending_stores[store_index]=Some((store_addr,MemWidth::Word,v9 as u32));store_index+=1;
-pending_undefined&=!1u32;pending_flags=(pending_flags&!1u32)|((v10 as u32)<<0);
-pending_undefined&=!4u32;pending_flags=(pending_flags&!4u32)|((v19 as u32)<<2);
-pending_undefined&=!16u32;pending_flags=(pending_flags&!16u32)|((v16 as u32)<<4);
-pending_undefined&=!64u32;pending_flags=(pending_flags&!64u32)|((v18 as u32)<<6);
-pending_undefined&=!128u32;pending_flags=(pending_flags&!128u32)|((v17 as u32)<<7);
-pending_undefined&=!2048u32;pending_flags=(pending_flags&!2048u32)|((v14 as u32)<<11);
-for (addr,w,v) in pending_stores.into_iter().flatten(){ram.store(addr,w,v).map_err(|f|f.error(*eip))?;}
-*flags=pending_flags;*undefined=pending_undefined;
-*eip=context.next_eip;
-machine.retired();Ok(())
-}
-#[inline(never)] fn f119(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
-let (address,memory_context)=if let Some(a)=address.as_mut(){a.segments=machine.segments;let(o,c)=a.resolve(regs)?;(o,Some(c))}else{(0,None)};
-ram.set_paging(machine.ram_paging());
-if dst.0>=8||src.0>=8||dst.1 as u16+16u16>32||src.1 as u16+16u16>32{return Err(ExecError::InvalidBinding);}
-context.validate(16,false)?;
-let mut pending_stores:[Option<(u32,MemWidth,u32)>;1]=[None;1];let mut store_index=0;
-let mut pending_flags=*flags;let mut pending_undefined=*undefined;
-let v0:u64=address as u64;
-let addr1=match memory_context{Some(c)=>c.translate(v0 as u32,MemWidth::Word,false,*eip)?,None=>v0 as u32};machine.check_align(*flags,addr1,2,*eip)?;let v1:u64=ram.load(addr1,MemWidth::Word).map_err(|f|f.error(*eip))? as u64;
-let v2:u64=k[0];
-let v3:u64=v1&131071u64;
-let v4:u64=v2&131071u64;
-let v5:u64=((*flags>>0)&1) as u64;
-let v6:u64=v5&131071u64;
-let v7:u64=v3.wrapping_add(v4) & 131071u64;
-let (carry_p8,carry_a8)=(v3 as u16).overflowing_add(v4 as u16);
-let (carry_r8,carry_b8)=carry_p8.overflowing_add(v6 as u16);
-let v9:u64=carry_r8 as u64;
-let v10:u64=u64::from(carry_a8|carry_b8);
-let v8:u64=v9|(v10<<16);
-let v11:u64=(v1^v2)&65535u64;
-let v12:u64=(!v11)&65535u64;
-let v13:u64=(v1^v9)&65535u64;
-let v14:u64=(v12&v13)&65535u64;
-let v15:u64=(v14>>15)&1;
-let v16:u64=(v11^v9)&65535u64;
-let v17:u64=(v16>>4)&1;
-let v18:u64=(v9>>15)&1;
-let v19:u64=u64::from(v9==0);
-let v20:u64=u64::from((v9 as u8).count_ones()%2==0);
-let store_addr=match memory_context{Some(c)=>c.translate(v0 as u32,MemWidth::Word,true,*eip)?,None=>v0 as u32};machine.check_align(*flags,store_addr,2,*eip)?;ram.check_write(store_addr,MemWidth::Word).map_err(|f|f.error(*eip))?;pending_stores[store_index]=Some((store_addr,MemWidth::Word,v9 as u32));store_index+=1;
-pending_undefined&=!1u32;pending_flags=(pending_flags&!1u32)|((v10 as u32)<<0);
-pending_undefined&=!4u32;pending_flags=(pending_flags&!4u32)|((v20 as u32)<<2);
-pending_undefined&=!16u32;pending_flags=(pending_flags&!16u32)|((v17 as u32)<<4);
-pending_undefined&=!64u32;pending_flags=(pending_flags&!64u32)|((v19 as u32)<<6);
-pending_undefined&=!128u32;pending_flags=(pending_flags&!128u32)|((v18 as u32)<<7);
-pending_undefined&=!2048u32;pending_flags=(pending_flags&!2048u32)|((v15 as u32)<<11);
-for (addr,w,v) in pending_stores.into_iter().flatten(){ram.store(addr,w,v).map_err(|f|f.error(*eip))?;}
-*flags=pending_flags;*undefined=pending_undefined;
-*eip=context.next_eip;
-machine.retired();Ok(())
-}
-#[inline(never)] fn f120(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
-let (address,memory_context)=if let Some(a)=address.as_mut(){a.segments=machine.segments;let(o,c)=a.resolve(regs)?;(o,Some(c))}else{(0,None)};
-ram.set_paging(machine.ram_paging());
-if dst.0>=8||src.0>=8||dst.1 as u16+16u16>32||src.1 as u16+16u16>32{return Err(ExecError::InvalidBinding);}
-context.validate(16,false)?;
-let mut pending_stores:[Option<(u32,MemWidth,u32)>;1]=[None;1];let mut store_index=0;
-let mut pending_flags=*flags;let mut pending_undefined=*undefined;
-let v0:u64=address as u64;
-let addr1=match memory_context{Some(c)=>c.translate(v0 as u32,MemWidth::Word,false,*eip)?,None=>v0 as u32};machine.check_align(*flags,addr1,2,*eip)?;let v1:u64=ram.load(addr1,MemWidth::Word).map_err(|f|f.error(*eip))? as u64;
-let v2:u64=((regs[src.0] as u64)>>src.1)&65535u64;
-let v3:u64=v1&131071u64;
-let v4:u64=v2&131071u64;
-let v5:u64=((*flags>>0)&1) as u64;
-let v6:u64=v5&131071u64;
-let v7:u64=v3.wrapping_add(v4) & 131071u64;
-let (carry_p8,carry_a8)=(v3 as u16).overflowing_add(v4 as u16);
-let (carry_r8,carry_b8)=carry_p8.overflowing_add(v6 as u16);
-let v9:u64=carry_r8 as u64;
-let v10:u64=u64::from(carry_a8|carry_b8);
-let v8:u64=v9|(v10<<16);
-let v11:u64=(v1^v2)&65535u64;
-let v12:u64=(!v11)&65535u64;
-let v13:u64=(v1^v9)&65535u64;
-let v14:u64=(v12&v13)&65535u64;
-let v15:u64=(v14>>15)&1;
-let v16:u64=(v11^v9)&65535u64;
-let v17:u64=(v16>>4)&1;
-let v18:u64=(v9>>15)&1;
-let v19:u64=u64::from(v9==0);
-let v20:u64=u64::from((v9 as u8).count_ones()%2==0);
-let store_addr=match memory_context{Some(c)=>c.translate(v0 as u32,MemWidth::Word,true,*eip)?,None=>v0 as u32};machine.check_align(*flags,store_addr,2,*eip)?;ram.check_write(store_addr,MemWidth::Word).map_err(|f|f.error(*eip))?;pending_stores[store_index]=Some((store_addr,MemWidth::Word,v9 as u32));store_index+=1;
-pending_undefined&=!1u32;pending_flags=(pending_flags&!1u32)|((v10 as u32)<<0);
-pending_undefined&=!4u32;pending_flags=(pending_flags&!4u32)|((v20 as u32)<<2);
-pending_undefined&=!16u32;pending_flags=(pending_flags&!16u32)|((v17 as u32)<<4);
-pending_undefined&=!64u32;pending_flags=(pending_flags&!64u32)|((v19 as u32)<<6);
-pending_undefined&=!128u32;pending_flags=(pending_flags&!128u32)|((v18 as u32)<<7);
-pending_undefined&=!2048u32;pending_flags=(pending_flags&!2048u32)|((v15 as u32)<<11);
-for (addr,w,v) in pending_stores.into_iter().flatten(){ram.store(addr,w,v).map_err(|f|f.error(*eip))?;}
-*flags=pending_flags;*undefined=pending_undefined;
-*eip=context.next_eip;
-machine.retired();Ok(())
-}
-#[inline(never)] fn f121(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
-let (address,memory_context)=if let Some(a)=address.as_mut(){a.segments=machine.segments;let(o,c)=a.resolve(regs)?;(o,Some(c))}else{(0,None)};
-ram.set_paging(machine.ram_paging());
-if dst.0>=8||src.0>=8||dst.1 as u16+16u16>32||src.1 as u16+16u16>32{return Err(ExecError::InvalidBinding);}
-context.validate(16,false)?;
-let mut pending_flags=*flags;let mut pending_undefined=*undefined;
-let v0:u64=address as u64;
-let addr1=match memory_context{Some(c)=>c.translate(v0 as u32,MemWidth::Word,false,*eip)?,None=>v0 as u32};machine.check_align(*flags,addr1,2,*eip)?;let v1:u64=ram.load(addr1,MemWidth::Word).map_err(|f|f.error(*eip))? as u64;
-let v2:u64=k[0];
-let v3:u64=v1&131071u64;
-let v4:u64=v2&131071u64;
-let v5:u64=(v3.wrapping_sub(v4))&131071u64;
-let v6:u64=v5&65535u64;
-let v7:u64=(v5>>16)&1;
-let v8:u64=(v1^v2)&65535u64;
-let v9:u64=(v1^v6)&65535u64;
-let v10:u64=(v8&v9)&65535u64;
-let v11:u64=(v10>>15)&1;
-let v12:u64=(v8^v6)&65535u64;
-let v13:u64=(v12>>4)&1;
-let v14:u64=(v6>>15)&1;
-let v15:u64=u64::from(v6==0);
-let v16:u64=u64::from((v6 as u8).count_ones()%2==0);
-pending_undefined&=!1u32;pending_flags=(pending_flags&!1u32)|((v7 as u32)<<0);
-pending_undefined&=!4u32;pending_flags=(pending_flags&!4u32)|((v16 as u32)<<2);
-pending_undefined&=!16u32;pending_flags=(pending_flags&!16u32)|((v13 as u32)<<4);
-pending_undefined&=!64u32;pending_flags=(pending_flags&!64u32)|((v15 as u32)<<6);
-pending_undefined&=!128u32;pending_flags=(pending_flags&!128u32)|((v14 as u32)<<7);
-pending_undefined&=!2048u32;pending_flags=(pending_flags&!2048u32)|((v11 as u32)<<11);
-*flags=pending_flags;*undefined=pending_undefined;
-*eip=context.next_eip;
-machine.retired();Ok(())
-}
-#[inline(never)] fn f122(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
-let (address,memory_context)=if let Some(a)=address.as_mut(){a.segments=machine.segments;let(o,c)=a.resolve(regs)?;(o,Some(c))}else{(0,None)};
-ram.set_paging(machine.ram_paging());
-if dst.0>=8||src.0>=8||dst.1 as u16+16u16>32||src.1 as u16+16u16>32{return Err(ExecError::InvalidBinding);}
-context.validate(16,false)?;
-let mut pending_stores:[Option<(u32,MemWidth,u32)>;1]=[None;1];let mut store_index=0;
-let mut pending_flags=*flags;let mut pending_undefined=*undefined;
-let v0:u64=address as u64;
-let addr1=match memory_context{Some(c)=>c.translate(v0 as u32,MemWidth::Word,false,*eip)?,None=>v0 as u32};machine.check_align(*flags,addr1,2,*eip)?;let v1:u64=ram.load(addr1,MemWidth::Word).map_err(|f|f.error(*eip))? as u64;
-let v2:u64=k[0];
-let v3:u64=v1&131071u64;
-let v4:u64=v2&131071u64;
-let v5:u64=(v3.wrapping_sub(v4))&131071u64;
-let v6:u64=v5&65535u64;
-let v7:u64=(v5>>16)&1;
-let v8:u64=(v1^v2)&65535u64;
-let v9:u64=(v1^v6)&65535u64;
-let v10:u64=(v8&v9)&65535u64;
-let v11:u64=(v10>>15)&1;
-let v12:u64=(v8^v6)&65535u64;
-let v13:u64=(v12>>4)&1;
-let v14:u64=(v6>>15)&1;
-let v15:u64=u64::from(v6==0);
-let v16:u64=u64::from((v6 as u8).count_ones()%2==0);
-let store_addr=match memory_context{Some(c)=>c.translate(v0 as u32,MemWidth::Word,true,*eip)?,None=>v0 as u32};machine.check_align(*flags,store_addr,2,*eip)?;ram.check_write(store_addr,MemWidth::Word).map_err(|f|f.error(*eip))?;pending_stores[store_index]=Some((store_addr,MemWidth::Word,v6 as u32));store_index+=1;
-pending_undefined&=!1u32;pending_flags=(pending_flags&!1u32)|((v7 as u32)<<0);
-pending_undefined&=!4u32;pending_flags=(pending_flags&!4u32)|((v16 as u32)<<2);
-pending_undefined&=!16u32;pending_flags=(pending_flags&!16u32)|((v13 as u32)<<4);
-pending_undefined&=!64u32;pending_flags=(pending_flags&!64u32)|((v15 as u32)<<6);
-pending_undefined&=!128u32;pending_flags=(pending_flags&!128u32)|((v14 as u32)<<7);
-pending_undefined&=!2048u32;pending_flags=(pending_flags&!2048u32)|((v11 as u32)<<11);
-for (addr,w,v) in pending_stores.into_iter().flatten(){ram.store(addr,w,v).map_err(|f|f.error(*eip))?;}
-*flags=pending_flags;*undefined=pending_undefined;
-*eip=context.next_eip;
-machine.retired();Ok(())
-}
-#[inline(never)] fn f123(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
-let (address,memory_context)=if let Some(a)=address.as_mut(){a.segments=machine.segments;let(o,c)=a.resolve(regs)?;(o,Some(c))}else{(0,None)};
-ram.set_paging(machine.ram_paging());
-if dst.0>=8||src.0>=8||dst.1 as u16+16u16>32||src.1 as u16+16u16>32{return Err(ExecError::InvalidBinding);}
-context.validate(16,false)?;
-let mut pending_stores:[Option<(u32,MemWidth,u32)>;1]=[None;1];let mut store_index=0;
-let mut pending_flags=*flags;let mut pending_undefined=*undefined;
-let v0:u64=address as u64;
-let addr1=match memory_context{Some(c)=>c.translate(v0 as u32,MemWidth::Word,false,*eip)?,None=>v0 as u32};machine.check_align(*flags,addr1,2,*eip)?;let v1:u64=ram.load(addr1,MemWidth::Word).map_err(|f|f.error(*eip))? as u64;
-let v2:u64=1u64;
-let v3:u64=v1&131071u64;
-let v4:u64=v2&131071u64;
-let v5:u64=(v3.wrapping_sub(v4))&131071u64;
-let v6:u64=v5&65535u64;
-let v7:u64=(v5>>16)&1;
-let v8:u64=(v1^v2)&65535u64;
-let v9:u64=(v1^v6)&65535u64;
-let v10:u64=(v8&v9)&65535u64;
-let v11:u64=(v10>>15)&1;
-let v12:u64=(v8^v6)&65535u64;
-let v13:u64=(v12>>4)&1;
-let v14:u64=(v6>>15)&1;
-let v15:u64=u64::from(v6==0);
-let v16:u64=u64::from((v6 as u8).count_ones()%2==0);
-let store_addr=match memory_context{Some(c)=>c.translate(v0 as u32,MemWidth::Word,true,*eip)?,None=>v0 as u32};machine.check_align(*flags,store_addr,2,*eip)?;ram.check_write(store_addr,MemWidth::Word).map_err(|f|f.error(*eip))?;pending_stores[store_index]=Some((store_addr,MemWidth::Word,v6 as u32));store_index+=1;
-pending_undefined&=!4u32;pending_flags=(pending_flags&!4u32)|((v16 as u32)<<2);
-pending_undefined&=!16u32;pending_flags=(pending_flags&!16u32)|((v13 as u32)<<4);
-pending_undefined&=!64u32;pending_flags=(pending_flags&!64u32)|((v15 as u32)<<6);
-pending_undefined&=!128u32;pending_flags=(pending_flags&!128u32)|((v14 as u32)<<7);
-pending_undefined&=!2048u32;pending_flags=(pending_flags&!2048u32)|((v11 as u32)<<11);
-for (addr,w,v) in pending_stores.into_iter().flatten(){ram.store(addr,w,v).map_err(|f|f.error(*eip))?;}
-*flags=pending_flags;*undefined=pending_undefined;
-*eip=context.next_eip;
-machine.retired();Ok(())
-}
-#[inline(never)] fn f124(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
-let (address,memory_context)=if let Some(a)=address.as_mut(){a.segments=machine.segments;let(o,c)=a.resolve(regs)?;(o,Some(c))}else{(0,None)};
-ram.set_paging(machine.ram_paging());
-if dst.0>=8||src.0>=8||dst.1 as u16+16u16>32||src.1 as u16+16u16>32{return Err(ExecError::InvalidBinding);}
-context.validate(16,false)?;
-let mut pending_flags=*flags;let mut pending_undefined=*undefined;
-let v0:u64=address as u64;
-let addr1=match memory_context{Some(c)=>c.translate(v0 as u32,MemWidth::Word,false,*eip)?,None=>v0 as u32};machine.check_align(*flags,addr1,2,*eip)?;let v1:u64=ram.load(addr1,MemWidth::Word).map_err(|f|f.error(*eip))? as u64;
-let v2:u64=((regs[src.0] as u64)>>src.1)&65535u64;
-let v3:u64=v1&131071u64;
-let v4:u64=v2&131071u64;
-let v5:u64=(v3.wrapping_sub(v4))&131071u64;
-let v6:u64=v5&65535u64;
-let v7:u64=(v5>>16)&1;
-let v8:u64=(v1^v2)&65535u64;
-let v9:u64=(v1^v6)&65535u64;
-let v10:u64=(v8&v9)&65535u64;
-let v11:u64=(v10>>15)&1;
-let v12:u64=(v8^v6)&65535u64;
-let v13:u64=(v12>>4)&1;
-let v14:u64=(v6>>15)&1;
-let v15:u64=u64::from(v6==0);
-let v16:u64=u64::from((v6 as u8).count_ones()%2==0);
-pending_undefined&=!1u32;pending_flags=(pending_flags&!1u32)|((v7 as u32)<<0);
-pending_undefined&=!4u32;pending_flags=(pending_flags&!4u32)|((v16 as u32)<<2);
-pending_undefined&=!16u32;pending_flags=(pending_flags&!16u32)|((v13 as u32)<<4);
-pending_undefined&=!64u32;pending_flags=(pending_flags&!64u32)|((v15 as u32)<<6);
-pending_undefined&=!128u32;pending_flags=(pending_flags&!128u32)|((v14 as u32)<<7);
-pending_undefined&=!2048u32;pending_flags=(pending_flags&!2048u32)|((v11 as u32)<<11);
-*flags=pending_flags;*undefined=pending_undefined;
-*eip=context.next_eip;
-machine.retired();Ok(())
-}
-#[inline(never)] fn f125(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
-let (address,memory_context)=if let Some(a)=address.as_mut(){a.segments=machine.segments;let(o,c)=a.resolve(regs)?;(o,Some(c))}else{(0,None)};
-ram.set_paging(machine.ram_paging());
-if dst.0>=8||src.0>=8||dst.1 as u16+16u16>32||src.1 as u16+16u16>32{return Err(ExecError::InvalidBinding);}
-context.validate(16,false)?;
-let mut pending_stores:[Option<(u32,MemWidth,u32)>;1]=[None;1];let mut store_index=0;
-let mut pending_flags=*flags;let mut pending_undefined=*undefined;
-let v0:u64=address as u64;
-let addr1=match memory_context{Some(c)=>c.translate(v0 as u32,MemWidth::Word,false,*eip)?,None=>v0 as u32};machine.check_align(*flags,addr1,2,*eip)?;let v1:u64=ram.load(addr1,MemWidth::Word).map_err(|f|f.error(*eip))? as u64;
-let v2:u64=((regs[src.0] as u64)>>src.1)&65535u64;
-let v3:u64=v1&131071u64;
-let v4:u64=v2&131071u64;
-let v5:u64=(v3.wrapping_sub(v4))&131071u64;
-let v6:u64=v5&65535u64;
-let v7:u64=(v5>>16)&1;
-let v8:u64=(v1^v2)&65535u64;
-let v9:u64=(v1^v6)&65535u64;
-let v10:u64=(v8&v9)&65535u64;
-let v11:u64=(v10>>15)&1;
-let v12:u64=(v8^v6)&65535u64;
-let v13:u64=(v12>>4)&1;
-let v14:u64=(v6>>15)&1;
-let v15:u64=u64::from(v6==0);
-let v16:u64=u64::from((v6 as u8).count_ones()%2==0);
-let store_addr=match memory_context{Some(c)=>c.translate(v0 as u32,MemWidth::Word,true,*eip)?,None=>v0 as u32};machine.check_align(*flags,store_addr,2,*eip)?;ram.check_write(store_addr,MemWidth::Word).map_err(|f|f.error(*eip))?;pending_stores[store_index]=Some((store_addr,MemWidth::Word,v6 as u32));store_index+=1;
-pending_undefined&=!1u32;pending_flags=(pending_flags&!1u32)|((v7 as u32)<<0);
-pending_undefined&=!4u32;pending_flags=(pending_flags&!4u32)|((v16 as u32)<<2);
-pending_undefined&=!16u32;pending_flags=(pending_flags&!16u32)|((v13 as u32)<<4);
-pending_undefined&=!64u32;pending_flags=(pending_flags&!64u32)|((v15 as u32)<<6);
-pending_undefined&=!128u32;pending_flags=(pending_flags&!128u32)|((v14 as u32)<<7);
-pending_undefined&=!2048u32;pending_flags=(pending_flags&!2048u32)|((v11 as u32)<<11);
-for (addr,w,v) in pending_stores.into_iter().flatten(){ram.store(addr,w,v).map_err(|f|f.error(*eip))?;}
-*flags=pending_flags;*undefined=pending_undefined;
-*eip=context.next_eip;
-machine.retired();Ok(())
-}
 #[inline(never)] fn f126(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 let (address,memory_context)=if let Some(a)=address.as_mut(){a.segments=machine.segments;let(o,c)=a.resolve(regs)?;(o,Some(c))}else{(0,None)};
 ram.set_paging(machine.ram_paging());
@@ -4119,29 +4190,27 @@ let mut pending_stores:[Option<(u32,MemWidth,u32)>;1]=[None;1];let mut store_ind
 let mut pending_flags=*flags;let mut pending_undefined=*undefined;
 let v0:u64=address as u64;
 let addr1=match memory_context{Some(c)=>c.translate(v0 as u32,MemWidth::Word,false,*eip)?,None=>v0 as u32};machine.check_align(*flags,addr1,2,*eip)?;let v1:u64=ram.load(addr1,MemWidth::Word).map_err(|f|f.error(*eip))? as u64;
-let v2:u64=k[0];
-let v3:u64=v1&131071u64;
-let v4:u64=v2&131071u64;
-let v5:u64=(v3.wrapping_add(v4))&131071u64;
-let v6:u64=v5&65535u64;
-let v7:u64=(v5>>16)&1;
-let v8:u64=(v1^v2)&65535u64;
-let v9:u64=(!v8)&65535u64;
-let v10:u64=(v1^v6)&65535u64;
-let v11:u64=(v9&v10)&65535u64;
-let v12:u64=(v11>>15)&1;
-let v13:u64=(v8^v6)&65535u64;
-let v14:u64=(v13>>4)&1;
-let v15:u64=(v6>>15)&1;
-let v16:u64=u64::from(v6==0);
-let v17:u64=u64::from((v6 as u8).count_ones()%2==0);
-let store_addr=match memory_context{Some(c)=>c.translate(v0 as u32,MemWidth::Word,true,*eip)?,None=>v0 as u32};machine.check_align(*flags,store_addr,2,*eip)?;ram.check_write(store_addr,MemWidth::Word).map_err(|f|f.error(*eip))?;pending_stores[store_index]=Some((store_addr,MemWidth::Word,v6 as u32));store_index+=1;
-pending_undefined&=!1u32;pending_flags=(pending_flags&!1u32)|((v7 as u32)<<0);
-pending_undefined&=!4u32;pending_flags=(pending_flags&!4u32)|((v17 as u32)<<2);
-pending_undefined&=!16u32;pending_flags=(pending_flags&!16u32)|((v14 as u32)<<4);
-pending_undefined&=!64u32;pending_flags=(pending_flags&!64u32)|((v16 as u32)<<6);
-pending_undefined&=!128u32;pending_flags=(pending_flags&!128u32)|((v15 as u32)<<7);
-pending_undefined&=!2048u32;pending_flags=(pending_flags&!2048u32)|((v12 as u32)<<11);
+let v2:u64=((regs[src.0] as u64)>>src.1)&65535u64;
+let v3:u64=31u64;
+let v4:u64=(v2&v3)&65535u64;
+let v5:u64=15u64;
+let v6:u64=(v4&v5)&65535u64;
+let v7:u64=16u64;
+let v8:u64=(v7.wrapping_sub(v6))&65535u64;
+let v9:u64=1u64;
+let v10:u64=1u64;
+let v11:u64=u64::from(v4==0);
+let v12:u64=(!v11)&1u64;
+let v13:u64=(if v6>=16u64{0}else{v1>>v6})&65535u64;
+let v14:u64=(if v8>=16u64{0}else{v1<<v8})&65535u64;
+let v15:u64=(v14|v13)&65535u64;
+let v16:u64=(v15>>15)&1;
+let v17:u64=(if v9>=16u64{0}else{v15<<v9})&65535u64;
+let v18:u64=(v17>>15)&1;
+let v19:u64=(v16^v18)&1u64;
+let store_addr=match memory_context{Some(c)=>c.translate(v0 as u32,MemWidth::Word,true,*eip)?,None=>v0 as u32};machine.check_align(*flags,store_addr,2,*eip)?;ram.check_write(store_addr,MemWidth::Word).map_err(|f|f.error(*eip))?;pending_stores[store_index]=Some((store_addr,MemWidth::Word,v15 as u32));store_index+=1;
+if v12!=0{pending_flags&=!1u32;if v10!=0{pending_flags|=(v16 as u32)<<0;pending_undefined&=!1u32;}else{pending_undefined|=1u32;}}
+if v12!=0{pending_flags&=!2048u32;if v10!=0{pending_flags|=(v19 as u32)<<11;pending_undefined&=!2048u32;}else{pending_undefined|=2048u32;}}
 for (addr,w,v) in pending_stores.into_iter().flatten(){ram.store(addr,w,v).map_err(|f|f.error(*eip))?;}
 *flags=pending_flags;*undefined=pending_undefined;
 *eip=context.next_eip;
@@ -4156,28 +4225,33 @@ let mut pending_stores:[Option<(u32,MemWidth,u32)>;1]=[None;1];let mut store_ind
 let mut pending_flags=*flags;let mut pending_undefined=*undefined;
 let v0:u64=address as u64;
 let addr1=match memory_context{Some(c)=>c.translate(v0 as u32,MemWidth::Word,false,*eip)?,None=>v0 as u32};machine.check_align(*flags,addr1,2,*eip)?;let v1:u64=ram.load(addr1,MemWidth::Word).map_err(|f|f.error(*eip))? as u64;
-let v2:u64=1u64;
+let v2:u64=k[0];
 let v3:u64=v1&131071u64;
 let v4:u64=v2&131071u64;
-let v5:u64=(v3.wrapping_add(v4))&131071u64;
-let v6:u64=v5&65535u64;
-let v7:u64=(v5>>16)&1;
-let v8:u64=(v1^v2)&65535u64;
-let v9:u64=(!v8)&65535u64;
-let v10:u64=(v1^v6)&65535u64;
-let v11:u64=(v9&v10)&65535u64;
-let v12:u64=(v11>>15)&1;
-let v13:u64=(v8^v6)&65535u64;
-let v14:u64=(v13>>4)&1;
-let v15:u64=(v6>>15)&1;
-let v16:u64=u64::from(v6==0);
-let v17:u64=u64::from((v6 as u8).count_ones()%2==0);
-let store_addr=match memory_context{Some(c)=>c.translate(v0 as u32,MemWidth::Word,true,*eip)?,None=>v0 as u32};machine.check_align(*flags,store_addr,2,*eip)?;ram.check_write(store_addr,MemWidth::Word).map_err(|f|f.error(*eip))?;pending_stores[store_index]=Some((store_addr,MemWidth::Word,v6 as u32));store_index+=1;
-pending_undefined&=!4u32;pending_flags=(pending_flags&!4u32)|((v17 as u32)<<2);
-pending_undefined&=!16u32;pending_flags=(pending_flags&!16u32)|((v14 as u32)<<4);
-pending_undefined&=!64u32;pending_flags=(pending_flags&!64u32)|((v16 as u32)<<6);
-pending_undefined&=!128u32;pending_flags=(pending_flags&!128u32)|((v15 as u32)<<7);
-pending_undefined&=!2048u32;pending_flags=(pending_flags&!2048u32)|((v12 as u32)<<11);
+let v5:u64=((*flags>>0)&1) as u64;
+let v6:u64=v5&131071u64;
+let v7:u64=v3.wrapping_sub(v4) & 131071u64;
+let (carry_p8,carry_a8)=(v3 as u16).overflowing_sub(v4 as u16);
+let (carry_r8,carry_b8)=carry_p8.overflowing_sub(v6 as u16);
+let v9:u64=carry_r8 as u64;
+let v10:u64=u64::from(carry_a8|carry_b8);
+let v8:u64=v9|(v10<<16);
+let v11:u64=(v1^v2)&65535u64;
+let v12:u64=(v1^v9)&65535u64;
+let v13:u64=(v11&v12)&65535u64;
+let v14:u64=(v13>>15)&1;
+let v15:u64=(v11^v9)&65535u64;
+let v16:u64=(v15>>4)&1;
+let v17:u64=(v9>>15)&1;
+let v18:u64=u64::from(v9==0);
+let v19:u64=u64::from((v9 as u8).count_ones()%2==0);
+let store_addr=match memory_context{Some(c)=>c.translate(v0 as u32,MemWidth::Word,true,*eip)?,None=>v0 as u32};machine.check_align(*flags,store_addr,2,*eip)?;ram.check_write(store_addr,MemWidth::Word).map_err(|f|f.error(*eip))?;pending_stores[store_index]=Some((store_addr,MemWidth::Word,v9 as u32));store_index+=1;
+pending_undefined&=!1u32;pending_flags=(pending_flags&!1u32)|((v10 as u32)<<0);
+pending_undefined&=!4u32;pending_flags=(pending_flags&!4u32)|((v19 as u32)<<2);
+pending_undefined&=!16u32;pending_flags=(pending_flags&!16u32)|((v16 as u32)<<4);
+pending_undefined&=!64u32;pending_flags=(pending_flags&!64u32)|((v18 as u32)<<6);
+pending_undefined&=!128u32;pending_flags=(pending_flags&!128u32)|((v17 as u32)<<7);
+pending_undefined&=!2048u32;pending_flags=(pending_flags&!2048u32)|((v14 as u32)<<11);
 for (addr,w,v) in pending_stores.into_iter().flatten(){ram.store(addr,w,v).map_err(|f|f.error(*eip))?;}
 *flags=pending_flags;*undefined=pending_undefined;
 *eip=context.next_eip;
@@ -4195,6 +4269,304 @@ let addr1=match memory_context{Some(c)=>c.translate(v0 as u32,MemWidth::Word,fal
 let v2:u64=((regs[src.0] as u64)>>src.1)&65535u64;
 let v3:u64=v1&131071u64;
 let v4:u64=v2&131071u64;
+let v5:u64=((*flags>>0)&1) as u64;
+let v6:u64=v5&131071u64;
+let v7:u64=v3.wrapping_sub(v4) & 131071u64;
+let (carry_p8,carry_a8)=(v3 as u16).overflowing_sub(v4 as u16);
+let (carry_r8,carry_b8)=carry_p8.overflowing_sub(v6 as u16);
+let v9:u64=carry_r8 as u64;
+let v10:u64=u64::from(carry_a8|carry_b8);
+let v8:u64=v9|(v10<<16);
+let v11:u64=(v1^v2)&65535u64;
+let v12:u64=(v1^v9)&65535u64;
+let v13:u64=(v11&v12)&65535u64;
+let v14:u64=(v13>>15)&1;
+let v15:u64=(v11^v9)&65535u64;
+let v16:u64=(v15>>4)&1;
+let v17:u64=(v9>>15)&1;
+let v18:u64=u64::from(v9==0);
+let v19:u64=u64::from((v9 as u8).count_ones()%2==0);
+let store_addr=match memory_context{Some(c)=>c.translate(v0 as u32,MemWidth::Word,true,*eip)?,None=>v0 as u32};machine.check_align(*flags,store_addr,2,*eip)?;ram.check_write(store_addr,MemWidth::Word).map_err(|f|f.error(*eip))?;pending_stores[store_index]=Some((store_addr,MemWidth::Word,v9 as u32));store_index+=1;
+pending_undefined&=!1u32;pending_flags=(pending_flags&!1u32)|((v10 as u32)<<0);
+pending_undefined&=!4u32;pending_flags=(pending_flags&!4u32)|((v19 as u32)<<2);
+pending_undefined&=!16u32;pending_flags=(pending_flags&!16u32)|((v16 as u32)<<4);
+pending_undefined&=!64u32;pending_flags=(pending_flags&!64u32)|((v18 as u32)<<6);
+pending_undefined&=!128u32;pending_flags=(pending_flags&!128u32)|((v17 as u32)<<7);
+pending_undefined&=!2048u32;pending_flags=(pending_flags&!2048u32)|((v14 as u32)<<11);
+for (addr,w,v) in pending_stores.into_iter().flatten(){ram.store(addr,w,v).map_err(|f|f.error(*eip))?;}
+*flags=pending_flags;*undefined=pending_undefined;
+*eip=context.next_eip;
+machine.retired();Ok(())
+}
+#[inline(never)] fn f129(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+let (address,memory_context)=if let Some(a)=address.as_mut(){a.segments=machine.segments;let(o,c)=a.resolve(regs)?;(o,Some(c))}else{(0,None)};
+ram.set_paging(machine.ram_paging());
+if dst.0>=8||src.0>=8||dst.1 as u16+16u16>32||src.1 as u16+16u16>32{return Err(ExecError::InvalidBinding);}
+context.validate(16,false)?;
+let mut pending_stores:[Option<(u32,MemWidth,u32)>;1]=[None;1];let mut store_index=0;
+let mut pending_flags=*flags;let mut pending_undefined=*undefined;
+let v0:u64=address as u64;
+let addr1=match memory_context{Some(c)=>c.translate(v0 as u32,MemWidth::Word,false,*eip)?,None=>v0 as u32};machine.check_align(*flags,addr1,2,*eip)?;let v1:u64=ram.load(addr1,MemWidth::Word).map_err(|f|f.error(*eip))? as u64;
+let v2:u64=k[0];
+let v3:u64=v1&131071u64;
+let v4:u64=v2&131071u64;
+let v5:u64=((*flags>>0)&1) as u64;
+let v6:u64=v5&131071u64;
+let v7:u64=v3.wrapping_add(v4) & 131071u64;
+let (carry_p8,carry_a8)=(v3 as u16).overflowing_add(v4 as u16);
+let (carry_r8,carry_b8)=carry_p8.overflowing_add(v6 as u16);
+let v9:u64=carry_r8 as u64;
+let v10:u64=u64::from(carry_a8|carry_b8);
+let v8:u64=v9|(v10<<16);
+let v11:u64=(v1^v2)&65535u64;
+let v12:u64=(!v11)&65535u64;
+let v13:u64=(v1^v9)&65535u64;
+let v14:u64=(v12&v13)&65535u64;
+let v15:u64=(v14>>15)&1;
+let v16:u64=(v11^v9)&65535u64;
+let v17:u64=(v16>>4)&1;
+let v18:u64=(v9>>15)&1;
+let v19:u64=u64::from(v9==0);
+let v20:u64=u64::from((v9 as u8).count_ones()%2==0);
+let store_addr=match memory_context{Some(c)=>c.translate(v0 as u32,MemWidth::Word,true,*eip)?,None=>v0 as u32};machine.check_align(*flags,store_addr,2,*eip)?;ram.check_write(store_addr,MemWidth::Word).map_err(|f|f.error(*eip))?;pending_stores[store_index]=Some((store_addr,MemWidth::Word,v9 as u32));store_index+=1;
+pending_undefined&=!1u32;pending_flags=(pending_flags&!1u32)|((v10 as u32)<<0);
+pending_undefined&=!4u32;pending_flags=(pending_flags&!4u32)|((v20 as u32)<<2);
+pending_undefined&=!16u32;pending_flags=(pending_flags&!16u32)|((v17 as u32)<<4);
+pending_undefined&=!64u32;pending_flags=(pending_flags&!64u32)|((v19 as u32)<<6);
+pending_undefined&=!128u32;pending_flags=(pending_flags&!128u32)|((v18 as u32)<<7);
+pending_undefined&=!2048u32;pending_flags=(pending_flags&!2048u32)|((v15 as u32)<<11);
+for (addr,w,v) in pending_stores.into_iter().flatten(){ram.store(addr,w,v).map_err(|f|f.error(*eip))?;}
+*flags=pending_flags;*undefined=pending_undefined;
+*eip=context.next_eip;
+machine.retired();Ok(())
+}
+#[inline(never)] fn f130(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+let (address,memory_context)=if let Some(a)=address.as_mut(){a.segments=machine.segments;let(o,c)=a.resolve(regs)?;(o,Some(c))}else{(0,None)};
+ram.set_paging(machine.ram_paging());
+if dst.0>=8||src.0>=8||dst.1 as u16+16u16>32||src.1 as u16+16u16>32{return Err(ExecError::InvalidBinding);}
+context.validate(16,false)?;
+let mut pending_stores:[Option<(u32,MemWidth,u32)>;1]=[None;1];let mut store_index=0;
+let mut pending_flags=*flags;let mut pending_undefined=*undefined;
+let v0:u64=address as u64;
+let addr1=match memory_context{Some(c)=>c.translate(v0 as u32,MemWidth::Word,false,*eip)?,None=>v0 as u32};machine.check_align(*flags,addr1,2,*eip)?;let v1:u64=ram.load(addr1,MemWidth::Word).map_err(|f|f.error(*eip))? as u64;
+let v2:u64=((regs[src.0] as u64)>>src.1)&65535u64;
+let v3:u64=v1&131071u64;
+let v4:u64=v2&131071u64;
+let v5:u64=((*flags>>0)&1) as u64;
+let v6:u64=v5&131071u64;
+let v7:u64=v3.wrapping_add(v4) & 131071u64;
+let (carry_p8,carry_a8)=(v3 as u16).overflowing_add(v4 as u16);
+let (carry_r8,carry_b8)=carry_p8.overflowing_add(v6 as u16);
+let v9:u64=carry_r8 as u64;
+let v10:u64=u64::from(carry_a8|carry_b8);
+let v8:u64=v9|(v10<<16);
+let v11:u64=(v1^v2)&65535u64;
+let v12:u64=(!v11)&65535u64;
+let v13:u64=(v1^v9)&65535u64;
+let v14:u64=(v12&v13)&65535u64;
+let v15:u64=(v14>>15)&1;
+let v16:u64=(v11^v9)&65535u64;
+let v17:u64=(v16>>4)&1;
+let v18:u64=(v9>>15)&1;
+let v19:u64=u64::from(v9==0);
+let v20:u64=u64::from((v9 as u8).count_ones()%2==0);
+let store_addr=match memory_context{Some(c)=>c.translate(v0 as u32,MemWidth::Word,true,*eip)?,None=>v0 as u32};machine.check_align(*flags,store_addr,2,*eip)?;ram.check_write(store_addr,MemWidth::Word).map_err(|f|f.error(*eip))?;pending_stores[store_index]=Some((store_addr,MemWidth::Word,v9 as u32));store_index+=1;
+pending_undefined&=!1u32;pending_flags=(pending_flags&!1u32)|((v10 as u32)<<0);
+pending_undefined&=!4u32;pending_flags=(pending_flags&!4u32)|((v20 as u32)<<2);
+pending_undefined&=!16u32;pending_flags=(pending_flags&!16u32)|((v17 as u32)<<4);
+pending_undefined&=!64u32;pending_flags=(pending_flags&!64u32)|((v19 as u32)<<6);
+pending_undefined&=!128u32;pending_flags=(pending_flags&!128u32)|((v18 as u32)<<7);
+pending_undefined&=!2048u32;pending_flags=(pending_flags&!2048u32)|((v15 as u32)<<11);
+for (addr,w,v) in pending_stores.into_iter().flatten(){ram.store(addr,w,v).map_err(|f|f.error(*eip))?;}
+*flags=pending_flags;*undefined=pending_undefined;
+*eip=context.next_eip;
+machine.retired();Ok(())
+}
+#[inline(never)] fn f131(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+let (address,memory_context)=if let Some(a)=address.as_mut(){a.segments=machine.segments;let(o,c)=a.resolve(regs)?;(o,Some(c))}else{(0,None)};
+ram.set_paging(machine.ram_paging());
+if dst.0>=8||src.0>=8||dst.1 as u16+16u16>32||src.1 as u16+16u16>32{return Err(ExecError::InvalidBinding);}
+context.validate(16,false)?;
+let mut pending_flags=*flags;let mut pending_undefined=*undefined;
+let v0:u64=address as u64;
+let addr1=match memory_context{Some(c)=>c.translate(v0 as u32,MemWidth::Word,false,*eip)?,None=>v0 as u32};machine.check_align(*flags,addr1,2,*eip)?;let v1:u64=ram.load(addr1,MemWidth::Word).map_err(|f|f.error(*eip))? as u64;
+let v2:u64=k[0];
+let v3:u64=v1&131071u64;
+let v4:u64=v2&131071u64;
+let v5:u64=(v3.wrapping_sub(v4))&131071u64;
+let v6:u64=v5&65535u64;
+let v7:u64=(v5>>16)&1;
+let v8:u64=(v1^v2)&65535u64;
+let v9:u64=(v1^v6)&65535u64;
+let v10:u64=(v8&v9)&65535u64;
+let v11:u64=(v10>>15)&1;
+let v12:u64=(v8^v6)&65535u64;
+let v13:u64=(v12>>4)&1;
+let v14:u64=(v6>>15)&1;
+let v15:u64=u64::from(v6==0);
+let v16:u64=u64::from((v6 as u8).count_ones()%2==0);
+pending_undefined&=!1u32;pending_flags=(pending_flags&!1u32)|((v7 as u32)<<0);
+pending_undefined&=!4u32;pending_flags=(pending_flags&!4u32)|((v16 as u32)<<2);
+pending_undefined&=!16u32;pending_flags=(pending_flags&!16u32)|((v13 as u32)<<4);
+pending_undefined&=!64u32;pending_flags=(pending_flags&!64u32)|((v15 as u32)<<6);
+pending_undefined&=!128u32;pending_flags=(pending_flags&!128u32)|((v14 as u32)<<7);
+pending_undefined&=!2048u32;pending_flags=(pending_flags&!2048u32)|((v11 as u32)<<11);
+*flags=pending_flags;*undefined=pending_undefined;
+*eip=context.next_eip;
+machine.retired();Ok(())
+}
+#[inline(never)] fn f132(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+let (address,memory_context)=if let Some(a)=address.as_mut(){a.segments=machine.segments;let(o,c)=a.resolve(regs)?;(o,Some(c))}else{(0,None)};
+ram.set_paging(machine.ram_paging());
+if dst.0>=8||src.0>=8||dst.1 as u16+16u16>32||src.1 as u16+16u16>32{return Err(ExecError::InvalidBinding);}
+context.validate(16,false)?;
+let mut pending_stores:[Option<(u32,MemWidth,u32)>;1]=[None;1];let mut store_index=0;
+let mut pending_flags=*flags;let mut pending_undefined=*undefined;
+let v0:u64=address as u64;
+let addr1=match memory_context{Some(c)=>c.translate(v0 as u32,MemWidth::Word,false,*eip)?,None=>v0 as u32};machine.check_align(*flags,addr1,2,*eip)?;let v1:u64=ram.load(addr1,MemWidth::Word).map_err(|f|f.error(*eip))? as u64;
+let v2:u64=k[0];
+let v3:u64=v1&131071u64;
+let v4:u64=v2&131071u64;
+let v5:u64=(v3.wrapping_sub(v4))&131071u64;
+let v6:u64=v5&65535u64;
+let v7:u64=(v5>>16)&1;
+let v8:u64=(v1^v2)&65535u64;
+let v9:u64=(v1^v6)&65535u64;
+let v10:u64=(v8&v9)&65535u64;
+let v11:u64=(v10>>15)&1;
+let v12:u64=(v8^v6)&65535u64;
+let v13:u64=(v12>>4)&1;
+let v14:u64=(v6>>15)&1;
+let v15:u64=u64::from(v6==0);
+let v16:u64=u64::from((v6 as u8).count_ones()%2==0);
+let store_addr=match memory_context{Some(c)=>c.translate(v0 as u32,MemWidth::Word,true,*eip)?,None=>v0 as u32};machine.check_align(*flags,store_addr,2,*eip)?;ram.check_write(store_addr,MemWidth::Word).map_err(|f|f.error(*eip))?;pending_stores[store_index]=Some((store_addr,MemWidth::Word,v6 as u32));store_index+=1;
+pending_undefined&=!1u32;pending_flags=(pending_flags&!1u32)|((v7 as u32)<<0);
+pending_undefined&=!4u32;pending_flags=(pending_flags&!4u32)|((v16 as u32)<<2);
+pending_undefined&=!16u32;pending_flags=(pending_flags&!16u32)|((v13 as u32)<<4);
+pending_undefined&=!64u32;pending_flags=(pending_flags&!64u32)|((v15 as u32)<<6);
+pending_undefined&=!128u32;pending_flags=(pending_flags&!128u32)|((v14 as u32)<<7);
+pending_undefined&=!2048u32;pending_flags=(pending_flags&!2048u32)|((v11 as u32)<<11);
+for (addr,w,v) in pending_stores.into_iter().flatten(){ram.store(addr,w,v).map_err(|f|f.error(*eip))?;}
+*flags=pending_flags;*undefined=pending_undefined;
+*eip=context.next_eip;
+machine.retired();Ok(())
+}
+#[inline(never)] fn f133(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+let (address,memory_context)=if let Some(a)=address.as_mut(){a.segments=machine.segments;let(o,c)=a.resolve(regs)?;(o,Some(c))}else{(0,None)};
+ram.set_paging(machine.ram_paging());
+if dst.0>=8||src.0>=8||dst.1 as u16+16u16>32||src.1 as u16+16u16>32{return Err(ExecError::InvalidBinding);}
+context.validate(16,false)?;
+let mut pending_stores:[Option<(u32,MemWidth,u32)>;1]=[None;1];let mut store_index=0;
+let mut pending_flags=*flags;let mut pending_undefined=*undefined;
+let v0:u64=address as u64;
+let addr1=match memory_context{Some(c)=>c.translate(v0 as u32,MemWidth::Word,false,*eip)?,None=>v0 as u32};machine.check_align(*flags,addr1,2,*eip)?;let v1:u64=ram.load(addr1,MemWidth::Word).map_err(|f|f.error(*eip))? as u64;
+let v2:u64=1u64;
+let v3:u64=v1&131071u64;
+let v4:u64=v2&131071u64;
+let v5:u64=(v3.wrapping_sub(v4))&131071u64;
+let v6:u64=v5&65535u64;
+let v7:u64=(v5>>16)&1;
+let v8:u64=(v1^v2)&65535u64;
+let v9:u64=(v1^v6)&65535u64;
+let v10:u64=(v8&v9)&65535u64;
+let v11:u64=(v10>>15)&1;
+let v12:u64=(v8^v6)&65535u64;
+let v13:u64=(v12>>4)&1;
+let v14:u64=(v6>>15)&1;
+let v15:u64=u64::from(v6==0);
+let v16:u64=u64::from((v6 as u8).count_ones()%2==0);
+let store_addr=match memory_context{Some(c)=>c.translate(v0 as u32,MemWidth::Word,true,*eip)?,None=>v0 as u32};machine.check_align(*flags,store_addr,2,*eip)?;ram.check_write(store_addr,MemWidth::Word).map_err(|f|f.error(*eip))?;pending_stores[store_index]=Some((store_addr,MemWidth::Word,v6 as u32));store_index+=1;
+pending_undefined&=!4u32;pending_flags=(pending_flags&!4u32)|((v16 as u32)<<2);
+pending_undefined&=!16u32;pending_flags=(pending_flags&!16u32)|((v13 as u32)<<4);
+pending_undefined&=!64u32;pending_flags=(pending_flags&!64u32)|((v15 as u32)<<6);
+pending_undefined&=!128u32;pending_flags=(pending_flags&!128u32)|((v14 as u32)<<7);
+pending_undefined&=!2048u32;pending_flags=(pending_flags&!2048u32)|((v11 as u32)<<11);
+for (addr,w,v) in pending_stores.into_iter().flatten(){ram.store(addr,w,v).map_err(|f|f.error(*eip))?;}
+*flags=pending_flags;*undefined=pending_undefined;
+*eip=context.next_eip;
+machine.retired();Ok(())
+}
+#[inline(never)] fn f134(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+let (address,memory_context)=if let Some(a)=address.as_mut(){a.segments=machine.segments;let(o,c)=a.resolve(regs)?;(o,Some(c))}else{(0,None)};
+ram.set_paging(machine.ram_paging());
+if dst.0>=8||src.0>=8||dst.1 as u16+16u16>32||src.1 as u16+16u16>32{return Err(ExecError::InvalidBinding);}
+context.validate(16,false)?;
+let mut pending_flags=*flags;let mut pending_undefined=*undefined;
+let v0:u64=address as u64;
+let addr1=match memory_context{Some(c)=>c.translate(v0 as u32,MemWidth::Word,false,*eip)?,None=>v0 as u32};machine.check_align(*flags,addr1,2,*eip)?;let v1:u64=ram.load(addr1,MemWidth::Word).map_err(|f|f.error(*eip))? as u64;
+let v2:u64=((regs[src.0] as u64)>>src.1)&65535u64;
+let v3:u64=v1&131071u64;
+let v4:u64=v2&131071u64;
+let v5:u64=(v3.wrapping_sub(v4))&131071u64;
+let v6:u64=v5&65535u64;
+let v7:u64=(v5>>16)&1;
+let v8:u64=(v1^v2)&65535u64;
+let v9:u64=(v1^v6)&65535u64;
+let v10:u64=(v8&v9)&65535u64;
+let v11:u64=(v10>>15)&1;
+let v12:u64=(v8^v6)&65535u64;
+let v13:u64=(v12>>4)&1;
+let v14:u64=(v6>>15)&1;
+let v15:u64=u64::from(v6==0);
+let v16:u64=u64::from((v6 as u8).count_ones()%2==0);
+pending_undefined&=!1u32;pending_flags=(pending_flags&!1u32)|((v7 as u32)<<0);
+pending_undefined&=!4u32;pending_flags=(pending_flags&!4u32)|((v16 as u32)<<2);
+pending_undefined&=!16u32;pending_flags=(pending_flags&!16u32)|((v13 as u32)<<4);
+pending_undefined&=!64u32;pending_flags=(pending_flags&!64u32)|((v15 as u32)<<6);
+pending_undefined&=!128u32;pending_flags=(pending_flags&!128u32)|((v14 as u32)<<7);
+pending_undefined&=!2048u32;pending_flags=(pending_flags&!2048u32)|((v11 as u32)<<11);
+*flags=pending_flags;*undefined=pending_undefined;
+*eip=context.next_eip;
+machine.retired();Ok(())
+}
+#[inline(never)] fn f135(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+let (address,memory_context)=if let Some(a)=address.as_mut(){a.segments=machine.segments;let(o,c)=a.resolve(regs)?;(o,Some(c))}else{(0,None)};
+ram.set_paging(machine.ram_paging());
+if dst.0>=8||src.0>=8||dst.1 as u16+16u16>32||src.1 as u16+16u16>32{return Err(ExecError::InvalidBinding);}
+context.validate(16,false)?;
+let mut pending_stores:[Option<(u32,MemWidth,u32)>;1]=[None;1];let mut store_index=0;
+let mut pending_flags=*flags;let mut pending_undefined=*undefined;
+let v0:u64=address as u64;
+let addr1=match memory_context{Some(c)=>c.translate(v0 as u32,MemWidth::Word,false,*eip)?,None=>v0 as u32};machine.check_align(*flags,addr1,2,*eip)?;let v1:u64=ram.load(addr1,MemWidth::Word).map_err(|f|f.error(*eip))? as u64;
+let v2:u64=((regs[src.0] as u64)>>src.1)&65535u64;
+let v3:u64=v1&131071u64;
+let v4:u64=v2&131071u64;
+let v5:u64=(v3.wrapping_sub(v4))&131071u64;
+let v6:u64=v5&65535u64;
+let v7:u64=(v5>>16)&1;
+let v8:u64=(v1^v2)&65535u64;
+let v9:u64=(v1^v6)&65535u64;
+let v10:u64=(v8&v9)&65535u64;
+let v11:u64=(v10>>15)&1;
+let v12:u64=(v8^v6)&65535u64;
+let v13:u64=(v12>>4)&1;
+let v14:u64=(v6>>15)&1;
+let v15:u64=u64::from(v6==0);
+let v16:u64=u64::from((v6 as u8).count_ones()%2==0);
+let store_addr=match memory_context{Some(c)=>c.translate(v0 as u32,MemWidth::Word,true,*eip)?,None=>v0 as u32};machine.check_align(*flags,store_addr,2,*eip)?;ram.check_write(store_addr,MemWidth::Word).map_err(|f|f.error(*eip))?;pending_stores[store_index]=Some((store_addr,MemWidth::Word,v6 as u32));store_index+=1;
+pending_undefined&=!1u32;pending_flags=(pending_flags&!1u32)|((v7 as u32)<<0);
+pending_undefined&=!4u32;pending_flags=(pending_flags&!4u32)|((v16 as u32)<<2);
+pending_undefined&=!16u32;pending_flags=(pending_flags&!16u32)|((v13 as u32)<<4);
+pending_undefined&=!64u32;pending_flags=(pending_flags&!64u32)|((v15 as u32)<<6);
+pending_undefined&=!128u32;pending_flags=(pending_flags&!128u32)|((v14 as u32)<<7);
+pending_undefined&=!2048u32;pending_flags=(pending_flags&!2048u32)|((v11 as u32)<<11);
+for (addr,w,v) in pending_stores.into_iter().flatten(){ram.store(addr,w,v).map_err(|f|f.error(*eip))?;}
+*flags=pending_flags;*undefined=pending_undefined;
+*eip=context.next_eip;
+machine.retired();Ok(())
+}
+#[inline(never)] fn f136(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+let (address,memory_context)=if let Some(a)=address.as_mut(){a.segments=machine.segments;let(o,c)=a.resolve(regs)?;(o,Some(c))}else{(0,None)};
+ram.set_paging(machine.ram_paging());
+if dst.0>=8||src.0>=8||dst.1 as u16+16u16>32||src.1 as u16+16u16>32{return Err(ExecError::InvalidBinding);}
+context.validate(16,false)?;
+let mut pending_stores:[Option<(u32,MemWidth,u32)>;1]=[None;1];let mut store_index=0;
+let mut pending_flags=*flags;let mut pending_undefined=*undefined;
+let v0:u64=address as u64;
+let addr1=match memory_context{Some(c)=>c.translate(v0 as u32,MemWidth::Word,false,*eip)?,None=>v0 as u32};machine.check_align(*flags,addr1,2,*eip)?;let v1:u64=ram.load(addr1,MemWidth::Word).map_err(|f|f.error(*eip))? as u64;
+let v2:u64=k[0];
+let v3:u64=v1&131071u64;
+let v4:u64=v2&131071u64;
 let v5:u64=(v3.wrapping_add(v4))&131071u64;
 let v6:u64=v5&65535u64;
 let v7:u64=(v5>>16)&1;
@@ -4220,7 +4592,120 @@ for (addr,w,v) in pending_stores.into_iter().flatten(){ram.store(addr,w,v).map_e
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f129(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f137(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+let (address,memory_context)=if let Some(a)=address.as_mut(){a.segments=machine.segments;let(o,c)=a.resolve(regs)?;(o,Some(c))}else{(0,None)};
+ram.set_paging(machine.ram_paging());
+if dst.0>=8||src.0>=8||dst.1 as u16+16u16>32||src.1 as u16+16u16>32{return Err(ExecError::InvalidBinding);}
+context.validate(16,false)?;
+let mut pending_stores:[Option<(u32,MemWidth,u32)>;1]=[None;1];let mut store_index=0;
+let mut pending_flags=*flags;let mut pending_undefined=*undefined;
+let v0:u64=address as u64;
+let addr1=match memory_context{Some(c)=>c.translate(v0 as u32,MemWidth::Word,false,*eip)?,None=>v0 as u32};machine.check_align(*flags,addr1,2,*eip)?;let v1:u64=ram.load(addr1,MemWidth::Word).map_err(|f|f.error(*eip))? as u64;
+let v2:u64=1u64;
+let v3:u64=v1&131071u64;
+let v4:u64=v2&131071u64;
+let v5:u64=(v3.wrapping_add(v4))&131071u64;
+let v6:u64=v5&65535u64;
+let v7:u64=(v5>>16)&1;
+let v8:u64=(v1^v2)&65535u64;
+let v9:u64=(!v8)&65535u64;
+let v10:u64=(v1^v6)&65535u64;
+let v11:u64=(v9&v10)&65535u64;
+let v12:u64=(v11>>15)&1;
+let v13:u64=(v8^v6)&65535u64;
+let v14:u64=(v13>>4)&1;
+let v15:u64=(v6>>15)&1;
+let v16:u64=u64::from(v6==0);
+let v17:u64=u64::from((v6 as u8).count_ones()%2==0);
+let store_addr=match memory_context{Some(c)=>c.translate(v0 as u32,MemWidth::Word,true,*eip)?,None=>v0 as u32};machine.check_align(*flags,store_addr,2,*eip)?;ram.check_write(store_addr,MemWidth::Word).map_err(|f|f.error(*eip))?;pending_stores[store_index]=Some((store_addr,MemWidth::Word,v6 as u32));store_index+=1;
+pending_undefined&=!4u32;pending_flags=(pending_flags&!4u32)|((v17 as u32)<<2);
+pending_undefined&=!16u32;pending_flags=(pending_flags&!16u32)|((v14 as u32)<<4);
+pending_undefined&=!64u32;pending_flags=(pending_flags&!64u32)|((v16 as u32)<<6);
+pending_undefined&=!128u32;pending_flags=(pending_flags&!128u32)|((v15 as u32)<<7);
+pending_undefined&=!2048u32;pending_flags=(pending_flags&!2048u32)|((v12 as u32)<<11);
+for (addr,w,v) in pending_stores.into_iter().flatten(){ram.store(addr,w,v).map_err(|f|f.error(*eip))?;}
+*flags=pending_flags;*undefined=pending_undefined;
+*eip=context.next_eip;
+machine.retired();Ok(())
+}
+#[inline(never)] fn f138(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+let (address,memory_context)=if let Some(a)=address.as_mut(){a.segments=machine.segments;let(o,c)=a.resolve(regs)?;(o,Some(c))}else{(0,None)};
+ram.set_paging(machine.ram_paging());
+if dst.0>=8||src.0>=8||dst.1 as u16+16u16>32||src.1 as u16+16u16>32{return Err(ExecError::InvalidBinding);}
+context.validate(16,false)?;
+let mut pending_stores:[Option<(u32,MemWidth,u32)>;1]=[None;1];let mut store_index=0;
+let mut pending_flags=*flags;let mut pending_undefined=*undefined;
+let v0:u64=address as u64;
+let addr1=match memory_context{Some(c)=>c.translate(v0 as u32,MemWidth::Word,false,*eip)?,None=>v0 as u32};machine.check_align(*flags,addr1,2,*eip)?;let v1:u64=ram.load(addr1,MemWidth::Word).map_err(|f|f.error(*eip))? as u64;
+let v2:u64=((regs[src.0] as u64)>>src.1)&65535u64;
+let v3:u64=v1&131071u64;
+let v4:u64=v2&131071u64;
+let v5:u64=(v3.wrapping_add(v4))&131071u64;
+let v6:u64=v5&65535u64;
+let v7:u64=(v5>>16)&1;
+let v8:u64=(v1^v2)&65535u64;
+let v9:u64=(!v8)&65535u64;
+let v10:u64=(v1^v6)&65535u64;
+let v11:u64=(v9&v10)&65535u64;
+let v12:u64=(v11>>15)&1;
+let v13:u64=(v8^v6)&65535u64;
+let v14:u64=(v13>>4)&1;
+let v15:u64=(v6>>15)&1;
+let v16:u64=u64::from(v6==0);
+let v17:u64=u64::from((v6 as u8).count_ones()%2==0);
+let store_addr=match memory_context{Some(c)=>c.translate(v0 as u32,MemWidth::Word,true,*eip)?,None=>v0 as u32};machine.check_align(*flags,store_addr,2,*eip)?;ram.check_write(store_addr,MemWidth::Word).map_err(|f|f.error(*eip))?;pending_stores[store_index]=Some((store_addr,MemWidth::Word,v6 as u32));store_index+=1;
+pending_undefined&=!1u32;pending_flags=(pending_flags&!1u32)|((v7 as u32)<<0);
+pending_undefined&=!4u32;pending_flags=(pending_flags&!4u32)|((v17 as u32)<<2);
+pending_undefined&=!16u32;pending_flags=(pending_flags&!16u32)|((v14 as u32)<<4);
+pending_undefined&=!64u32;pending_flags=(pending_flags&!64u32)|((v16 as u32)<<6);
+pending_undefined&=!128u32;pending_flags=(pending_flags&!128u32)|((v15 as u32)<<7);
+pending_undefined&=!2048u32;pending_flags=(pending_flags&!2048u32)|((v12 as u32)<<11);
+for (addr,w,v) in pending_stores.into_iter().flatten(){ram.store(addr,w,v).map_err(|f|f.error(*eip))?;}
+*flags=pending_flags;*undefined=pending_undefined;
+*eip=context.next_eip;
+machine.retired();Ok(())
+}
+#[inline(never)] fn f139(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+let (address,memory_context)=if let Some(a)=address.as_mut(){a.segments=machine.segments;let(o,c)=a.resolve(regs)?;(o,Some(c))}else{(0,None)};
+ram.set_paging(machine.ram_paging());
+if dst.0>=8||src.0>=8||dst.1 as u16+16u16>32||src.1 as u16+16u16>32{return Err(ExecError::InvalidBinding);}
+context.validate(16,false)?;
+let mut pending_stores:[Option<(u32,MemWidth,u32)>;1]=[None;1];let mut store_index=0;
+let mut pending_flags=*flags;let mut pending_undefined=*undefined;
+let mut pending_src:Option<u64>=None;
+let v0:u64=address as u64;
+let addr1=match memory_context{Some(c)=>c.translate(v0 as u32,MemWidth::Word,false,*eip)?,None=>v0 as u32};machine.check_align(*flags,addr1,2,*eip)?;let v1:u64=ram.load(addr1,MemWidth::Word).map_err(|f|f.error(*eip))? as u64;
+let v2:u64=((regs[src.0] as u64)>>src.1)&65535u64;
+let v3:u64=v1&131071u64;
+let v4:u64=v2&131071u64;
+let v5:u64=(v3.wrapping_add(v4))&131071u64;
+let v6:u64=v5&65535u64;
+let v7:u64=(v5>>16)&1;
+let v8:u64=(v1^v2)&65535u64;
+let v9:u64=(!v8)&65535u64;
+let v10:u64=(v1^v6)&65535u64;
+let v11:u64=(v9&v10)&65535u64;
+let v12:u64=(v11>>15)&1;
+let v13:u64=(v8^v6)&65535u64;
+let v14:u64=(v13>>4)&1;
+let v15:u64=(v6>>15)&1;
+let v16:u64=u64::from(v6==0);
+let v17:u64=u64::from((v6 as u8).count_ones()%2==0);
+let store_addr=match memory_context{Some(c)=>c.translate(v0 as u32,MemWidth::Word,true,*eip)?,None=>v0 as u32};machine.check_align(*flags,store_addr,2,*eip)?;ram.check_write(store_addr,MemWidth::Word).map_err(|f|f.error(*eip))?;pending_stores[store_index]=Some((store_addr,MemWidth::Word,v6 as u32));store_index+=1;
+pending_src=Some(v1);
+pending_undefined&=!1u32;pending_flags=(pending_flags&!1u32)|((v7 as u32)<<0);
+pending_undefined&=!4u32;pending_flags=(pending_flags&!4u32)|((v17 as u32)<<2);
+pending_undefined&=!16u32;pending_flags=(pending_flags&!16u32)|((v14 as u32)<<4);
+pending_undefined&=!64u32;pending_flags=(pending_flags&!64u32)|((v16 as u32)<<6);
+pending_undefined&=!128u32;pending_flags=(pending_flags&!128u32)|((v15 as u32)<<7);
+pending_undefined&=!2048u32;pending_flags=(pending_flags&!2048u32)|((v12 as u32)<<11);
+for (addr,w,v) in pending_stores.into_iter().flatten(){ram.store(addr,w,v).map_err(|f|f.error(*eip))?;}
+if let Some(value)=pending_src{let m=65535u64<<src.1;regs[src.0]=(((regs[src.0] as u64)&!m)|((value<<src.1)&m)) as u32;}
+*flags=pending_flags;*undefined=pending_undefined;
+*eip=context.next_eip;
+machine.retired();Ok(())
+}
+#[inline(never)] fn f140(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 let (address,memory_context)=if let Some(a)=address.as_mut(){a.segments=machine.segments;let(o,c)=a.resolve(regs)?;(o,Some(c))}else{(0,None)};
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+16u16>32||src.1 as u16+16u16>32{return Err(ExecError::InvalidBinding);}
@@ -4250,7 +4735,7 @@ if let Some(value)=pending_dst{let m=65535u64<<dst.1;regs[dst.0]=(((regs[dst.0] 
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f130(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f141(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 let (address,memory_context)=if let Some(a)=address.as_mut(){a.segments=machine.segments;let(o,c)=a.resolve(regs)?;(o,Some(c))}else{(0,None)};
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+16u16>32||src.1 as u16+16u16>32{return Err(ExecError::InvalidBinding);}
@@ -4264,7 +4749,7 @@ if let Some(value)=pending_dst{let m=65535u64<<dst.1;regs[dst.0]=(((regs[dst.0] 
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f131(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f142(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 let (address,memory_context)=if let Some(a)=address.as_mut(){a.segments=machine.segments;let(o,c)=a.resolve(regs)?;(o,Some(c))}else{(0,None)};
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+16u16>32||src.1 as u16+16u16>32{return Err(ExecError::InvalidBinding);}
@@ -4278,7 +4763,7 @@ if let Some(value)=pending_dst{let m=65535u64<<dst.1;regs[dst.0]=(((regs[dst.0] 
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f132(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f143(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 let (address,memory_context)=if let Some(a)=address.as_mut(){a.segments=machine.segments;let(o,c)=a.resolve(regs)?;(o,Some(c))}else{(0,None)};
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+16u16>32||src.1 as u16+16u16>32{return Err(ExecError::InvalidBinding);}
@@ -4292,7 +4777,7 @@ for (addr,w,v) in pending_stores.into_iter().flatten(){ram.store(addr,w,v).map_e
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f133(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f144(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 let (address,memory_context)=if let Some(a)=address.as_mut(){a.segments=machine.segments;let(o,c)=a.resolve(regs)?;(o,Some(c))}else{(0,None)};
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+16u16>32||src.1 as u16+16u16>32{return Err(ExecError::InvalidBinding);}
@@ -4305,7 +4790,7 @@ if let Some(value)=pending_dst{let m=65535u64<<dst.1;regs[dst.0]=(((regs[dst.0] 
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f134(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f145(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 let (address,memory_context)=if let Some(a)=address.as_mut(){a.segments=machine.segments;let(o,c)=a.resolve(regs)?;(o,Some(c))}else{(0,None)};
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+16u16>32||src.1 as u16+16u16>32{return Err(ExecError::InvalidBinding);}
@@ -4318,7 +4803,7 @@ for (addr,w,v) in pending_stores.into_iter().flatten(){ram.store(addr,w,v).map_e
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f135(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f146(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 let (address,memory_context)=if let Some(a)=address.as_mut(){a.segments=machine.segments;let(o,c)=a.resolve(regs)?;(o,Some(c))}else{(0,None)};
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+16u16>32||src.1 as u16+16u16>32{return Err(ExecError::InvalidBinding);}
@@ -4331,7 +4816,7 @@ if let Some(value)=pending_dst{let m=65535u64<<dst.1;regs[dst.0]=(((regs[dst.0] 
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f136(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f147(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 let (address,memory_context)=if let Some(a)=address.as_mut(){a.segments=machine.segments;let(o,c)=a.resolve(regs)?;(o,Some(c))}else{(0,None)};
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+16u16>32||src.1 as u16+16u16>32{return Err(ExecError::InvalidBinding);}
@@ -4344,7 +4829,7 @@ for (addr,w,v) in pending_stores.into_iter().flatten(){ram.store(addr,w,v).map_e
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f137(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f148(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 let (address,memory_context)=if let Some(a)=address.as_mut(){a.segments=machine.segments;let(o,c)=a.resolve(regs)?;(o,Some(c))}else{(0,None)};
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+16u16>32||src.1 as u16+16u16>32{return Err(ExecError::InvalidBinding);}
@@ -4358,7 +4843,7 @@ if let Some(value)=pending_dst{let m=65535u64<<dst.1;regs[dst.0]=(((regs[dst.0] 
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f138(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f149(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 let (address,memory_context)=if let Some(a)=address.as_mut(){a.segments=machine.segments;let(o,c)=a.resolve(regs)?;(o,Some(c))}else{(0,None)};
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+16u16>32||src.1 as u16+16u16>32{return Err(ExecError::InvalidBinding);}
@@ -4372,7 +4857,7 @@ if let Some(value)=pending_dst{let m=65535u64<<dst.1;regs[dst.0]=(((regs[dst.0] 
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f139(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f150(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 let (address,memory_context)=if let Some(a)=address.as_mut(){a.segments=machine.segments;let(o,c)=a.resolve(regs)?;(o,Some(c))}else{(0,None)};
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+16u16>32||src.1 as u16+16u16>32{return Err(ExecError::InvalidBinding);}
@@ -4391,7 +4876,7 @@ regs[4]=((regs[4] as u64 & !65535u64)|(pending_register_8&65535u64)) as u32;
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f140(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f151(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 let (address,memory_context)=if let Some(a)=address.as_mut(){a.segments=machine.segments;let(o,c)=a.resolve(regs)?;(o,Some(c))}else{(0,None)};
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+16u16>32||src.1 as u16+16u16>32{return Err(ExecError::InvalidBinding);}
@@ -4410,7 +4895,7 @@ regs[4]=((regs[4] as u64 & !4294967295u64)|(pending_register_8&4294967295u64)) a
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f141(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f152(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 let (address,memory_context)=if let Some(a)=address.as_mut(){a.segments=machine.segments;let(o,c)=a.resolve(regs)?;(o,Some(c))}else{(0,None)};
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+16u16>32||src.1 as u16+16u16>32{return Err(ExecError::InvalidBinding);}
@@ -4462,7 +4947,7 @@ regs[0]=((regs[0] as u64 & !65535u64)|(pending_register_33&65535u64)) as u32;reg
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f142(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f153(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 let (address,memory_context)=if let Some(a)=address.as_mut(){a.segments=machine.segments;let(o,c)=a.resolve(regs)?;(o,Some(c))}else{(0,None)};
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+16u16>32||src.1 as u16+16u16>32{return Err(ExecError::InvalidBinding);}
@@ -4502,7 +4987,7 @@ regs[0]=((regs[0] as u64 & !65535u64)|(pending_register_21&65535u64)) as u32;reg
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f143(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f154(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 let (address,memory_context)=if let Some(a)=address.as_mut(){a.segments=machine.segments;let(o,c)=a.resolve(regs)?;(o,Some(c))}else{(0,None)};
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+16u16>32||src.1 as u16+16u16>32{return Err(ExecError::InvalidBinding);}
@@ -4535,7 +5020,7 @@ regs[0]=((regs[0] as u64 & !65535u64)|(pending_register_14&65535u64)) as u32;reg
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f144(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f155(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 let (address,memory_context)=if let Some(a)=address.as_mut(){a.segments=machine.segments;let(o,c)=a.resolve(regs)?;(o,Some(c))}else{(0,None)};
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+16u16>32||src.1 as u16+16u16>32{return Err(ExecError::InvalidBinding);}
@@ -4568,7 +5053,7 @@ regs[0]=((regs[0] as u64 & !65535u64)|(pending_register_14&65535u64)) as u32;reg
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f145(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f156(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+16u16>32||src.1 as u16+16u16>32{return Err(ExecError::InvalidBinding);}
@@ -4581,7 +5066,7 @@ if v2!=0{if v1 as u32>context.code_limit{return Err(ExecError::GeneralProtection
 *eip=pending_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f146(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f157(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+16u16>32||src.1 as u16+16u16>32{return Err(ExecError::InvalidBinding);}
@@ -4602,7 +5087,7 @@ regs[4]=((regs[4] as u64 & !65535u64)|(pending_register_11&65535u64)) as u32;
 *eip=pending_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f147(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f158(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+16u16>32||src.1 as u16+16u16>32{return Err(ExecError::InvalidBinding);}
@@ -4626,7 +5111,7 @@ regs[4]=((regs[4] as u64 & !65535u64)|(pending_register_12&65535u64)) as u32;
 *eip=pending_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f148(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f159(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+16u16>32||src.1 as u16+16u16>32{return Err(ExecError::InvalidBinding);}
@@ -4650,7 +5135,7 @@ regs[4]=((regs[4] as u64 & !4294967295u64)|(pending_register_12&4294967295u64)) 
 *eip=pending_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f149(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f160(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+16u16>32||src.1 as u16+16u16>32{return Err(ExecError::InvalidBinding);}
@@ -4671,7 +5156,7 @@ regs[4]=((regs[4] as u64 & !4294967295u64)|(pending_register_11&4294967295u64)) 
 *eip=pending_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f150(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f161(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 let (address,memory_context)=if let Some(a)=address.as_mut(){a.segments=machine.segments;let(o,c)=a.resolve(regs)?;(o,Some(c))}else{(0,None)};
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+16u16>32||src.1 as u16+16u16>32{return Err(ExecError::InvalidBinding);}
@@ -4685,7 +5170,7 @@ if v3!=0{if v2 as u32>context.code_limit{return Err(ExecError::GeneralProtection
 *eip=pending_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f151(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f162(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 let (address,memory_context)=if let Some(a)=address.as_mut(){a.segments=machine.segments;let(o,c)=a.resolve(regs)?;(o,Some(c))}else{(0,None)};
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+16u16>32||src.1 as u16+16u16>32{return Err(ExecError::InvalidBinding);}
@@ -4710,7 +5195,7 @@ regs[4]=((regs[4] as u64 & !65535u64)|(pending_register_13&65535u64)) as u32;
 *eip=pending_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f152(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f163(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 let (address,memory_context)=if let Some(a)=address.as_mut(){a.segments=machine.segments;let(o,c)=a.resolve(regs)?;(o,Some(c))}else{(0,None)};
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+16u16>32||src.1 as u16+16u16>32{return Err(ExecError::InvalidBinding);}
@@ -4735,7 +5220,7 @@ regs[4]=((regs[4] as u64 & !4294967295u64)|(pending_register_13&4294967295u64)) 
 *eip=pending_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f153(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f164(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+16u16>32||src.1 as u16+16u16>32{return Err(ExecError::InvalidBinding);}
@@ -4768,7 +5253,7 @@ regs[7]=((regs[7] as u64 & !65535u64)|(pending_register_13&65535u64)) as u32;reg
 *eip=pending_eip;
 if !pending_resume{machine.retired();}Ok(())
 }
-#[inline(never)] fn f154(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f165(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+16u16>32||src.1 as u16+16u16>32{return Err(ExecError::InvalidBinding);}
@@ -4801,7 +5286,7 @@ regs[7]=((regs[7] as u64 & !4294967295u64)|(pending_register_13&4294967295u64)) 
 *eip=pending_eip;
 if !pending_resume{machine.retired();}Ok(())
 }
-#[inline(never)] fn f155(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f166(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+16u16>32||src.1 as u16+16u16>32{return Err(ExecError::InvalidBinding);}
@@ -4838,7 +5323,7 @@ regs[6]=((regs[6] as u64 & !65535u64)|(pending_register_16&65535u64)) as u32;reg
 *eip=pending_eip;
 if !pending_resume{machine.retired();}Ok(())
 }
-#[inline(never)] fn f156(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f167(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+16u16>32||src.1 as u16+16u16>32{return Err(ExecError::InvalidBinding);}
@@ -4869,7 +5354,7 @@ regs[6]=((regs[6] as u64 & !65535u64)|(pending_register_12&65535u64)) as u32;reg
 *eip=pending_eip;
 if !pending_resume{machine.retired();}Ok(())
 }
-#[inline(never)] fn f157(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f168(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+16u16>32||src.1 as u16+16u16>32{return Err(ExecError::InvalidBinding);}
@@ -4900,7 +5385,7 @@ regs[6]=((regs[6] as u64 & !4294967295u64)|(pending_register_12&4294967295u64)) 
 *eip=pending_eip;
 if !pending_resume{machine.retired();}Ok(())
 }
-#[inline(never)] fn f158(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f169(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+16u16>32||src.1 as u16+16u16>32{return Err(ExecError::InvalidBinding);}
@@ -4937,7 +5422,7 @@ regs[6]=((regs[6] as u64 & !4294967295u64)|(pending_register_16&4294967295u64)) 
 *eip=pending_eip;
 if !pending_resume{machine.retired();}Ok(())
 }
-#[inline(never)] fn f159(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f170(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 machine.checkpoint_flags(*eip,*flags,*undefined);
 ram.set_paging(machine.ram_paging());
@@ -4997,7 +5482,7 @@ if !pending_resume{machine.retired();}Ok(())
 if result.is_err(){machine.flag_checkpoint=None;}
 result
 }
-#[inline(never)] fn f160(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f171(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 machine.checkpoint_flags(*eip,*flags,*undefined);
 ram.set_paging(machine.ram_paging());
@@ -5056,7 +5541,7 @@ if !pending_resume{machine.retired();}Ok(())
 if result.is_err(){machine.flag_checkpoint=None;}
 result
 }
-#[inline(never)] fn f161(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f172(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 machine.checkpoint_flags(*eip,*flags,*undefined);
 ram.set_paging(machine.ram_paging());
@@ -5116,7 +5601,7 @@ if !pending_resume{machine.retired();}Ok(())
 if result.is_err(){machine.flag_checkpoint=None;}
 result
 }
-#[inline(never)] fn f162(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f173(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 machine.checkpoint_flags(*eip,*flags,*undefined);
 ram.set_paging(machine.ram_paging());
@@ -5175,7 +5660,7 @@ if !pending_resume{machine.retired();}Ok(())
 if result.is_err(){machine.flag_checkpoint=None;}
 result
 }
-#[inline(never)] fn f163(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f174(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 machine.checkpoint_flags(*eip,*flags,*undefined);
 ram.set_paging(machine.ram_paging());
@@ -5239,7 +5724,7 @@ if !pending_resume{machine.retired();}Ok(())
 if result.is_err(){machine.flag_checkpoint=None;}
 result
 }
-#[inline(never)] fn f164(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f175(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 machine.checkpoint_flags(*eip,*flags,*undefined);
 ram.set_paging(machine.ram_paging());
@@ -5302,7 +5787,7 @@ if !pending_resume{machine.retired();}Ok(())
 if result.is_err(){machine.flag_checkpoint=None;}
 result
 }
-#[inline(never)] fn f165(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f176(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 machine.checkpoint_flags(*eip,*flags,*undefined);
 ram.set_paging(machine.ram_paging());
@@ -5366,7 +5851,7 @@ if !pending_resume{machine.retired();}Ok(())
 if result.is_err(){machine.flag_checkpoint=None;}
 result
 }
-#[inline(never)] fn f166(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f177(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 machine.checkpoint_flags(*eip,*flags,*undefined);
 ram.set_paging(machine.ram_paging());
@@ -5429,7 +5914,7 @@ if !pending_resume{machine.retired();}Ok(())
 if result.is_err(){machine.flag_checkpoint=None;}
 result
 }
-#[inline(never)] fn f167(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f178(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+16u16>32||src.1 as u16+16u16>32{return Err(ExecError::InvalidBinding);}
@@ -5460,7 +5945,7 @@ if v0!=0{if v20 as u32>context.code_limit{return Err(ExecError::GeneralProtectio
 *eip=pending_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f168(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f179(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+16u16>32||src.1 as u16+16u16>32{return Err(ExecError::InvalidBinding);}
@@ -5491,7 +5976,7 @@ if v1!=0{if v20 as u32>context.code_limit{return Err(ExecError::GeneralProtectio
 *eip=pending_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f169(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f180(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+16u16>32||src.1 as u16+16u16>32{return Err(ExecError::InvalidBinding);}
@@ -5522,7 +6007,7 @@ if v10!=0{if v20 as u32>context.code_limit{return Err(ExecError::GeneralProtecti
 *eip=pending_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f170(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f181(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+16u16>32||src.1 as u16+16u16>32{return Err(ExecError::InvalidBinding);}
@@ -5553,7 +6038,7 @@ if v11!=0{if v20 as u32>context.code_limit{return Err(ExecError::GeneralProtecti
 *eip=pending_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f171(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f182(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+16u16>32||src.1 as u16+16u16>32{return Err(ExecError::InvalidBinding);}
@@ -5584,7 +6069,7 @@ if v12!=0{if v20 as u32>context.code_limit{return Err(ExecError::GeneralProtecti
 *eip=pending_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f172(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f183(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+16u16>32||src.1 as u16+16u16>32{return Err(ExecError::InvalidBinding);}
@@ -5615,7 +6100,7 @@ if v13!=0{if v20 as u32>context.code_limit{return Err(ExecError::GeneralProtecti
 *eip=pending_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f173(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f184(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+16u16>32||src.1 as u16+16u16>32{return Err(ExecError::InvalidBinding);}
@@ -5646,7 +6131,7 @@ if v14!=0{if v20 as u32>context.code_limit{return Err(ExecError::GeneralProtecti
 *eip=pending_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f174(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f185(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+16u16>32||src.1 as u16+16u16>32{return Err(ExecError::InvalidBinding);}
@@ -5677,7 +6162,7 @@ if v15!=0{if v20 as u32>context.code_limit{return Err(ExecError::GeneralProtecti
 *eip=pending_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f175(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f186(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+16u16>32||src.1 as u16+16u16>32{return Err(ExecError::InvalidBinding);}
@@ -5708,7 +6193,7 @@ if v2!=0{if v20 as u32>context.code_limit{return Err(ExecError::GeneralProtectio
 *eip=pending_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f176(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f187(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+16u16>32||src.1 as u16+16u16>32{return Err(ExecError::InvalidBinding);}
@@ -5739,7 +6224,7 @@ if v3!=0{if v20 as u32>context.code_limit{return Err(ExecError::GeneralProtectio
 *eip=pending_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f177(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f188(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+16u16>32||src.1 as u16+16u16>32{return Err(ExecError::InvalidBinding);}
@@ -5770,7 +6255,7 @@ if v4!=0{if v20 as u32>context.code_limit{return Err(ExecError::GeneralProtectio
 *eip=pending_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f178(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f189(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+16u16>32||src.1 as u16+16u16>32{return Err(ExecError::InvalidBinding);}
@@ -5801,7 +6286,7 @@ if v5!=0{if v20 as u32>context.code_limit{return Err(ExecError::GeneralProtectio
 *eip=pending_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f179(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f190(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+16u16>32||src.1 as u16+16u16>32{return Err(ExecError::InvalidBinding);}
@@ -5832,7 +6317,7 @@ if v6!=0{if v20 as u32>context.code_limit{return Err(ExecError::GeneralProtectio
 *eip=pending_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f180(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f191(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+16u16>32||src.1 as u16+16u16>32{return Err(ExecError::InvalidBinding);}
@@ -5863,7 +6348,7 @@ if v7!=0{if v20 as u32>context.code_limit{return Err(ExecError::GeneralProtectio
 *eip=pending_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f181(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f192(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+16u16>32||src.1 as u16+16u16>32{return Err(ExecError::InvalidBinding);}
@@ -5894,7 +6379,7 @@ if v8!=0{if v20 as u32>context.code_limit{return Err(ExecError::GeneralProtectio
 *eip=pending_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f182(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f193(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+16u16>32||src.1 as u16+16u16>32{return Err(ExecError::InvalidBinding);}
@@ -5925,7 +6410,7 @@ if v9!=0{if v20 as u32>context.code_limit{return Err(ExecError::GeneralProtectio
 *eip=pending_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f183(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f194(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+16u16>32||src.1 as u16+16u16>32{return Err(ExecError::InvalidBinding);}
@@ -5941,7 +6426,7 @@ if v5!=0{if v4 as u32>context.code_limit{return Err(ExecError::GeneralProtection
 *eip=pending_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f184(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f195(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+16u16>32||src.1 as u16+16u16>32{return Err(ExecError::InvalidBinding);}
@@ -5964,7 +6449,7 @@ regs[1]=((regs[1] as u64 & !65535u64)|(pending_register_4&65535u64)) as u32;
 *eip=pending_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f185(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f196(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+16u16>32||src.1 as u16+16u16>32{return Err(ExecError::InvalidBinding);}
@@ -5987,7 +6472,7 @@ regs[1]=((regs[1] as u64 & !4294967295u64)|(pending_register_4&4294967295u64)) a
 *eip=pending_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f186(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f197(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+16u16>32||src.1 as u16+16u16>32{return Err(ExecError::InvalidBinding);}
@@ -6012,7 +6497,7 @@ regs[4]=((regs[4] as u64 & !65535u64)|(pending_register_13&65535u64)) as u32;
 *eip=pending_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f187(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f198(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+16u16>32||src.1 as u16+16u16>32{return Err(ExecError::InvalidBinding);}
@@ -6037,7 +6522,7 @@ regs[4]=((regs[4] as u64 & !4294967295u64)|(pending_register_13&4294967295u64)) 
 *eip=pending_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f188(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f199(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+16u16>32||src.1 as u16+8u16>32{return Err(ExecError::InvalidBinding);}
@@ -6050,7 +6535,7 @@ if let Some(value)=pending_dst{let m=65535u64<<dst.1;regs[dst.0]=(((regs[dst.0] 
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f189(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f200(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+16u16>32||src.1 as u16+8u16>32{return Err(ExecError::InvalidBinding);}
@@ -6063,7 +6548,7 @@ if let Some(value)=pending_dst{let m=65535u64<<dst.1;regs[dst.0]=(((regs[dst.0] 
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f190(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f201(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+32u16>32||src.1 as u16+16u16>32{return Err(ExecError::InvalidBinding);}
@@ -6076,7 +6561,7 @@ if let Some(value)=pending_dst{let m=4294967295u64<<dst.1;regs[dst.0]=(((regs[ds
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f191(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f202(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+32u16>32||src.1 as u16+16u16>32{return Err(ExecError::InvalidBinding);}
@@ -6089,7 +6574,7 @@ if let Some(value)=pending_dst{let m=4294967295u64<<dst.1;regs[dst.0]=(((regs[ds
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f192(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f203(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+32u16>32||src.1 as u16+32u16>32{return Err(ExecError::InvalidBinding);}
@@ -6101,7 +6586,7 @@ pending_undefined&=!1u32;pending_flags=(pending_flags&!1u32)|((v0 as u32)<<0);
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f193(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f204(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+32u16>32||src.1 as u16+32u16>32{return Err(ExecError::InvalidBinding);}
@@ -6113,7 +6598,7 @@ pending_undefined&=!1024u32;pending_flags=(pending_flags&!1024u32)|((v0 as u32)<
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f194(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f205(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+32u16>32||src.1 as u16+32u16>32{return Err(ExecError::InvalidBinding);}
@@ -6127,318 +6612,25 @@ if let Some(value)=pending_dst{let m=4294967295u64<<dst.1;regs[dst.0]=(((regs[ds
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f195(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
-if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
-ram.set_paging(machine.ram_paging());
-if dst.0>=8||src.0>=8||dst.1 as u16+32u16>32||src.1 as u16+32u16>32{return Err(ExecError::InvalidBinding);}
-context.validate(32,false)?;
-let mut pending_flags=*flags;let mut pending_undefined=*undefined;
-let v0:u64=((regs[dst.0] as u64)>>dst.1)&4294967295u64;
-let v1:u64=k[0];
-let v2:u64=(v0&v1)&4294967295u64;
-let v3:u64=0u64;
-let v4:u64=(v2>>31)&1;
-let v5:u64=u64::from(v2==0);
-let v6:u64=u64::from((v2 as u8).count_ones()%2==0);
-pending_undefined&=!1u32;pending_flags=(pending_flags&!1u32)|((v3 as u32)<<0);
-pending_undefined&=!2048u32;pending_flags=(pending_flags&!2048u32)|((v3 as u32)<<11);
-pending_flags&=!16u32;pending_undefined|=16u32;
-pending_undefined&=!128u32;pending_flags=(pending_flags&!128u32)|((v4 as u32)<<7);
-pending_undefined&=!64u32;pending_flags=(pending_flags&!64u32)|((v5 as u32)<<6);
-pending_undefined&=!4u32;pending_flags=(pending_flags&!4u32)|((v6 as u32)<<2);
-*flags=pending_flags;*undefined=pending_undefined;
-*eip=context.next_eip;
-machine.retired();Ok(())
-}
-#[inline(never)] fn f196(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
-if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
-ram.set_paging(machine.ram_paging());
-if dst.0>=8||src.0>=8||dst.1 as u16+32u16>32||src.1 as u16+32u16>32{return Err(ExecError::InvalidBinding);}
-context.validate(32,false)?;
-let mut pending_flags=*flags;let mut pending_undefined=*undefined;
-let mut pending_dst:Option<u64>=None;
-let v0:u64=((regs[dst.0] as u64)>>dst.1)&4294967295u64;
-let v1:u64=k[0];
-let v2:u64=(v0&v1)&4294967295u64;
-let v3:u64=0u64;
-let v4:u64=(v2>>31)&1;
-let v5:u64=u64::from(v2==0);
-let v6:u64=u64::from((v2 as u8).count_ones()%2==0);
-pending_dst=Some(v2);
-pending_undefined&=!1u32;pending_flags=(pending_flags&!1u32)|((v3 as u32)<<0);
-pending_undefined&=!2048u32;pending_flags=(pending_flags&!2048u32)|((v3 as u32)<<11);
-pending_flags&=!16u32;pending_undefined|=16u32;
-pending_undefined&=!128u32;pending_flags=(pending_flags&!128u32)|((v4 as u32)<<7);
-pending_undefined&=!64u32;pending_flags=(pending_flags&!64u32)|((v5 as u32)<<6);
-pending_undefined&=!4u32;pending_flags=(pending_flags&!4u32)|((v6 as u32)<<2);
-if let Some(value)=pending_dst{let m=4294967295u64<<dst.1;regs[dst.0]=(((regs[dst.0] as u64)&!m)|((value<<dst.1)&m)) as u32;}
-*flags=pending_flags;*undefined=pending_undefined;
-*eip=context.next_eip;
-machine.retired();Ok(())
-}
-#[inline(never)] fn f197(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
-if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
-ram.set_paging(machine.ram_paging());
-if dst.0>=8||src.0>=8||dst.1 as u16+32u16>32||src.1 as u16+32u16>32{return Err(ExecError::InvalidBinding);}
-context.validate(32,false)?;
-let mut pending_flags=*flags;let mut pending_undefined=*undefined;
-let mut pending_dst:Option<u64>=None;
-let v0:u64=((regs[dst.0] as u64)>>dst.1)&4294967295u64;
-let v1:u64=k[0];
-let v2:u64=(v0|v1)&4294967295u64;
-let v3:u64=0u64;
-let v4:u64=(v2>>31)&1;
-let v5:u64=u64::from(v2==0);
-let v6:u64=u64::from((v2 as u8).count_ones()%2==0);
-pending_dst=Some(v2);
-pending_undefined&=!1u32;pending_flags=(pending_flags&!1u32)|((v3 as u32)<<0);
-pending_undefined&=!2048u32;pending_flags=(pending_flags&!2048u32)|((v3 as u32)<<11);
-pending_flags&=!16u32;pending_undefined|=16u32;
-pending_undefined&=!128u32;pending_flags=(pending_flags&!128u32)|((v4 as u32)<<7);
-pending_undefined&=!64u32;pending_flags=(pending_flags&!64u32)|((v5 as u32)<<6);
-pending_undefined&=!4u32;pending_flags=(pending_flags&!4u32)|((v6 as u32)<<2);
-if let Some(value)=pending_dst{let m=4294967295u64<<dst.1;regs[dst.0]=(((regs[dst.0] as u64)&!m)|((value<<dst.1)&m)) as u32;}
-*flags=pending_flags;*undefined=pending_undefined;
-*eip=context.next_eip;
-machine.retired();Ok(())
-}
-#[inline(never)] fn f198(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
-if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
-ram.set_paging(machine.ram_paging());
-if dst.0>=8||src.0>=8||dst.1 as u16+32u16>32||src.1 as u16+32u16>32{return Err(ExecError::InvalidBinding);}
-context.validate(32,false)?;
-let mut pending_flags=*flags;let mut pending_undefined=*undefined;
-let mut pending_dst:Option<u64>=None;
-let v0:u64=((regs[dst.0] as u64)>>dst.1)&4294967295u64;
-let v1:u64=k[0];
-let v2:u64=(v0^v1)&4294967295u64;
-let v3:u64=0u64;
-let v4:u64=(v2>>31)&1;
-let v5:u64=u64::from(v2==0);
-let v6:u64=u64::from((v2 as u8).count_ones()%2==0);
-pending_dst=Some(v2);
-pending_undefined&=!1u32;pending_flags=(pending_flags&!1u32)|((v3 as u32)<<0);
-pending_undefined&=!2048u32;pending_flags=(pending_flags&!2048u32)|((v3 as u32)<<11);
-pending_flags&=!16u32;pending_undefined|=16u32;
-pending_undefined&=!128u32;pending_flags=(pending_flags&!128u32)|((v4 as u32)<<7);
-pending_undefined&=!64u32;pending_flags=(pending_flags&!64u32)|((v5 as u32)<<6);
-pending_undefined&=!4u32;pending_flags=(pending_flags&!4u32)|((v6 as u32)<<2);
-if let Some(value)=pending_dst{let m=4294967295u64<<dst.1;regs[dst.0]=(((regs[dst.0] as u64)&!m)|((value<<dst.1)&m)) as u32;}
-*flags=pending_flags;*undefined=pending_undefined;
-*eip=context.next_eip;
-machine.retired();Ok(())
-}
-#[inline(never)] fn f199(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
-if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
-ram.set_paging(machine.ram_paging());
-if dst.0>=8||src.0>=8||dst.1 as u16+32u16>32||src.1 as u16+32u16>32{return Err(ExecError::InvalidBinding);}
-context.validate(32,false)?;
-let mut pending_flags=*flags;let mut pending_undefined=*undefined;
-let v0:u64=((regs[dst.0] as u64)>>dst.1)&4294967295u64;
-let v1:u64=((regs[src.0] as u64)>>src.1)&4294967295u64;
-let v2:u64=(v0&v1)&4294967295u64;
-let v3:u64=0u64;
-let v4:u64=(v2>>31)&1;
-let v5:u64=u64::from(v2==0);
-let v6:u64=u64::from((v2 as u8).count_ones()%2==0);
-pending_undefined&=!1u32;pending_flags=(pending_flags&!1u32)|((v3 as u32)<<0);
-pending_undefined&=!2048u32;pending_flags=(pending_flags&!2048u32)|((v3 as u32)<<11);
-pending_flags&=!16u32;pending_undefined|=16u32;
-pending_undefined&=!128u32;pending_flags=(pending_flags&!128u32)|((v4 as u32)<<7);
-pending_undefined&=!64u32;pending_flags=(pending_flags&!64u32)|((v5 as u32)<<6);
-pending_undefined&=!4u32;pending_flags=(pending_flags&!4u32)|((v6 as u32)<<2);
-*flags=pending_flags;*undefined=pending_undefined;
-*eip=context.next_eip;
-machine.retired();Ok(())
-}
-#[inline(never)] fn f200(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
-if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
-ram.set_paging(machine.ram_paging());
-if dst.0>=8||src.0>=8||dst.1 as u16+32u16>32||src.1 as u16+32u16>32{return Err(ExecError::InvalidBinding);}
-context.validate(32,false)?;
-let mut pending_flags=*flags;let mut pending_undefined=*undefined;
-let mut pending_dst:Option<u64>=None;
-let v0:u64=((regs[dst.0] as u64)>>dst.1)&4294967295u64;
-let v1:u64=((regs[src.0] as u64)>>src.1)&4294967295u64;
-let v2:u64=(v0&v1)&4294967295u64;
-let v3:u64=0u64;
-let v4:u64=(v2>>31)&1;
-let v5:u64=u64::from(v2==0);
-let v6:u64=u64::from((v2 as u8).count_ones()%2==0);
-pending_dst=Some(v2);
-pending_undefined&=!1u32;pending_flags=(pending_flags&!1u32)|((v3 as u32)<<0);
-pending_undefined&=!2048u32;pending_flags=(pending_flags&!2048u32)|((v3 as u32)<<11);
-pending_flags&=!16u32;pending_undefined|=16u32;
-pending_undefined&=!128u32;pending_flags=(pending_flags&!128u32)|((v4 as u32)<<7);
-pending_undefined&=!64u32;pending_flags=(pending_flags&!64u32)|((v5 as u32)<<6);
-pending_undefined&=!4u32;pending_flags=(pending_flags&!4u32)|((v6 as u32)<<2);
-if let Some(value)=pending_dst{let m=4294967295u64<<dst.1;regs[dst.0]=(((regs[dst.0] as u64)&!m)|((value<<dst.1)&m)) as u32;}
-*flags=pending_flags;*undefined=pending_undefined;
-*eip=context.next_eip;
-machine.retired();Ok(())
-}
-#[inline(never)] fn f201(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
-if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
-ram.set_paging(machine.ram_paging());
-if dst.0>=8||src.0>=8||dst.1 as u16+32u16>32||src.1 as u16+32u16>32{return Err(ExecError::InvalidBinding);}
-context.validate(32,false)?;
-let mut pending_flags=*flags;let mut pending_undefined=*undefined;
-let mut pending_dst:Option<u64>=None;
-let v0:u64=((regs[dst.0] as u64)>>dst.1)&4294967295u64;
-let v1:u64=((regs[src.0] as u64)>>src.1)&4294967295u64;
-let v2:u64=(v0|v1)&4294967295u64;
-let v3:u64=0u64;
-let v4:u64=(v2>>31)&1;
-let v5:u64=u64::from(v2==0);
-let v6:u64=u64::from((v2 as u8).count_ones()%2==0);
-pending_dst=Some(v2);
-pending_undefined&=!1u32;pending_flags=(pending_flags&!1u32)|((v3 as u32)<<0);
-pending_undefined&=!2048u32;pending_flags=(pending_flags&!2048u32)|((v3 as u32)<<11);
-pending_flags&=!16u32;pending_undefined|=16u32;
-pending_undefined&=!128u32;pending_flags=(pending_flags&!128u32)|((v4 as u32)<<7);
-pending_undefined&=!64u32;pending_flags=(pending_flags&!64u32)|((v5 as u32)<<6);
-pending_undefined&=!4u32;pending_flags=(pending_flags&!4u32)|((v6 as u32)<<2);
-if let Some(value)=pending_dst{let m=4294967295u64<<dst.1;regs[dst.0]=(((regs[dst.0] as u64)&!m)|((value<<dst.1)&m)) as u32;}
-*flags=pending_flags;*undefined=pending_undefined;
-*eip=context.next_eip;
-machine.retired();Ok(())
-}
-#[inline(never)] fn f202(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
-if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
-ram.set_paging(machine.ram_paging());
-if dst.0>=8||src.0>=8||dst.1 as u16+32u16>32||src.1 as u16+32u16>32{return Err(ExecError::InvalidBinding);}
-context.validate(32,false)?;
-let mut pending_flags=*flags;let mut pending_undefined=*undefined;
-let mut pending_dst:Option<u64>=None;
-let v0:u64=((regs[dst.0] as u64)>>dst.1)&4294967295u64;
-let v1:u64=((regs[src.0] as u64)>>src.1)&4294967295u64;
-let v2:u64=(v0^v1)&4294967295u64;
-let v3:u64=0u64;
-let v4:u64=(v2>>31)&1;
-let v5:u64=u64::from(v2==0);
-let v6:u64=u64::from((v2 as u8).count_ones()%2==0);
-pending_dst=Some(v2);
-pending_undefined&=!1u32;pending_flags=(pending_flags&!1u32)|((v3 as u32)<<0);
-pending_undefined&=!2048u32;pending_flags=(pending_flags&!2048u32)|((v3 as u32)<<11);
-pending_flags&=!16u32;pending_undefined|=16u32;
-pending_undefined&=!128u32;pending_flags=(pending_flags&!128u32)|((v4 as u32)<<7);
-pending_undefined&=!64u32;pending_flags=(pending_flags&!64u32)|((v5 as u32)<<6);
-pending_undefined&=!4u32;pending_flags=(pending_flags&!4u32)|((v6 as u32)<<2);
-if let Some(value)=pending_dst{let m=4294967295u64<<dst.1;regs[dst.0]=(((regs[dst.0] as u64)&!m)|((value<<dst.1)&m)) as u32;}
-*flags=pending_flags;*undefined=pending_undefined;
-*eip=context.next_eip;
-machine.retired();Ok(())
-}
-#[inline(never)] fn f203(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
-if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
-ram.set_paging(machine.ram_paging());
-if dst.0>=8||src.0>=8||dst.1 as u16+32u16>32||src.1 as u16+32u16>32{return Err(ExecError::InvalidBinding);}
-context.validate(32,false)?;
-let mut pending_flags=*flags;let mut pending_undefined=*undefined;
-let mut pending_dst:Option<u64>=None;
-let v0:u64=((regs[dst.0] as u64)>>dst.1)&4294967295u64;
-let v1:u64=k[0];
-let v2:u64=31u64;
-let v3:u64=(v1&v2)&4294967295u64;
-let v4:u64=(if v3>=32u64{0}else{v0>>v3})&4294967295u64;
-let v5:u64=(v4>>0)&1;
-let v6:u64=1u64;
-let v7:u64=(if v3>=32u64{0}else{v6<<v3})&4294967295u64;
-let v8:u64=(!v7)&4294967295u64;
-let v9:u64=(v0&v8)&4294967295u64;
-pending_dst=Some(v9);
-pending_undefined&=!1u32;pending_flags=(pending_flags&!1u32)|((v5 as u32)<<0);
-pending_flags&=!2048u32;pending_undefined|=2048u32;
-pending_flags&=!128u32;pending_undefined|=128u32;
-pending_flags&=!64u32;pending_undefined|=64u32;
-pending_flags&=!16u32;pending_undefined|=16u32;
-pending_flags&=!4u32;pending_undefined|=4u32;
-if let Some(value)=pending_dst{let m=4294967295u64<<dst.1;regs[dst.0]=(((regs[dst.0] as u64)&!m)|((value<<dst.1)&m)) as u32;}
-*flags=pending_flags;*undefined=pending_undefined;
-*eip=context.next_eip;
-machine.retired();Ok(())
-}
-#[inline(never)] fn f204(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
-if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
-ram.set_paging(machine.ram_paging());
-if dst.0>=8||src.0>=8||dst.1 as u16+32u16>32||src.1 as u16+32u16>32{return Err(ExecError::InvalidBinding);}
-context.validate(32,false)?;
-let mut pending_flags=*flags;let mut pending_undefined=*undefined;
-let mut pending_dst:Option<u64>=None;
-let v0:u64=((regs[dst.0] as u64)>>dst.1)&4294967295u64;
-let v1:u64=((regs[src.0] as u64)>>src.1)&4294967295u64;
-let v2:u64=31u64;
-let v3:u64=(v1&v2)&4294967295u64;
-let v4:u64=(if v3>=32u64{0}else{v0>>v3})&4294967295u64;
-let v5:u64=(v4>>0)&1;
-let v6:u64=1u64;
-let v7:u64=(if v3>=32u64{0}else{v6<<v3})&4294967295u64;
-let v8:u64=(!v7)&4294967295u64;
-let v9:u64=(v0&v8)&4294967295u64;
-pending_dst=Some(v9);
-pending_undefined&=!1u32;pending_flags=(pending_flags&!1u32)|((v5 as u32)<<0);
-pending_flags&=!2048u32;pending_undefined|=2048u32;
-pending_flags&=!128u32;pending_undefined|=128u32;
-pending_flags&=!64u32;pending_undefined|=64u32;
-pending_flags&=!16u32;pending_undefined|=16u32;
-pending_flags&=!4u32;pending_undefined|=4u32;
-if let Some(value)=pending_dst{let m=4294967295u64<<dst.1;regs[dst.0]=(((regs[dst.0] as u64)&!m)|((value<<dst.1)&m)) as u32;}
-*flags=pending_flags;*undefined=pending_undefined;
-*eip=context.next_eip;
-machine.retired();Ok(())
-}
-#[inline(never)] fn f205(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
-if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
-ram.set_paging(machine.ram_paging());
-if dst.0>=8||src.0>=8||dst.1 as u16+32u16>32||src.1 as u16+32u16>32{return Err(ExecError::InvalidBinding);}
-context.validate(32,false)?;
-let mut pending_flags=*flags;let mut pending_undefined=*undefined;
-let mut pending_dst:Option<u64>=None;
-let v0:u64=((regs[dst.0] as u64)>>dst.1)&4294967295u64;
-let v1:u64=k[0];
-let v2:u64=31u64;
-let v3:u64=(v1&v2)&4294967295u64;
-let v4:u64=(if v3>=32u64{0}else{v0>>v3})&4294967295u64;
-let v5:u64=(v4>>0)&1;
-let v6:u64=1u64;
-let v7:u64=(if v3>=32u64{0}else{v6<<v3})&4294967295u64;
-let v8:u64=(v0|v7)&4294967295u64;
-pending_dst=Some(v8);
-pending_undefined&=!1u32;pending_flags=(pending_flags&!1u32)|((v5 as u32)<<0);
-pending_flags&=!2048u32;pending_undefined|=2048u32;
-pending_flags&=!128u32;pending_undefined|=128u32;
-pending_flags&=!64u32;pending_undefined|=64u32;
-pending_flags&=!16u32;pending_undefined|=16u32;
-pending_flags&=!4u32;pending_undefined|=4u32;
-if let Some(value)=pending_dst{let m=4294967295u64<<dst.1;regs[dst.0]=(((regs[dst.0] as u64)&!m)|((value<<dst.1)&m)) as u32;}
-*flags=pending_flags;*undefined=pending_undefined;
-*eip=context.next_eip;
-machine.retired();Ok(())
-}
 #[inline(never)] fn f206(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+32u16>32||src.1 as u16+32u16>32{return Err(ExecError::InvalidBinding);}
 context.validate(32,false)?;
 let mut pending_flags=*flags;let mut pending_undefined=*undefined;
-let mut pending_dst:Option<u64>=None;
 let v0:u64=((regs[dst.0] as u64)>>dst.1)&4294967295u64;
 let v1:u64=k[0];
-let v2:u64=31u64;
-let v3:u64=(v1&v2)&4294967295u64;
-let v4:u64=(if v3>=32u64{0}else{v0>>v3})&4294967295u64;
-let v5:u64=(v4>>0)&1;
-let v6:u64=1u64;
-let v7:u64=(if v3>=32u64{0}else{v6<<v3})&4294967295u64;
-let v8:u64=(v0^v7)&4294967295u64;
-pending_dst=Some(v8);
-pending_undefined&=!1u32;pending_flags=(pending_flags&!1u32)|((v5 as u32)<<0);
-pending_flags&=!2048u32;pending_undefined|=2048u32;
-pending_flags&=!128u32;pending_undefined|=128u32;
-pending_flags&=!64u32;pending_undefined|=64u32;
+let v2:u64=(v0&v1)&4294967295u64;
+let v3:u64=0u64;
+let v4:u64=(v2>>31)&1;
+let v5:u64=u64::from(v2==0);
+let v6:u64=u64::from((v2 as u8).count_ones()%2==0);
+pending_undefined&=!1u32;pending_flags=(pending_flags&!1u32)|((v3 as u32)<<0);
+pending_undefined&=!2048u32;pending_flags=(pending_flags&!2048u32)|((v3 as u32)<<11);
 pending_flags&=!16u32;pending_undefined|=16u32;
-pending_flags&=!4u32;pending_undefined|=4u32;
-if let Some(value)=pending_dst{let m=4294967295u64<<dst.1;regs[dst.0]=(((regs[dst.0] as u64)&!m)|((value<<dst.1)&m)) as u32;}
+pending_undefined&=!128u32;pending_flags=(pending_flags&!128u32)|((v4 as u32)<<7);
+pending_undefined&=!64u32;pending_flags=(pending_flags&!64u32)|((v5 as u32)<<6);
+pending_undefined&=!4u32;pending_flags=(pending_flags&!4u32)|((v6 as u32)<<2);
 *flags=pending_flags;*undefined=pending_undefined;
 *eip=context.next_eip;
 machine.retired();Ok(())
@@ -6451,21 +6643,19 @@ context.validate(32,false)?;
 let mut pending_flags=*flags;let mut pending_undefined=*undefined;
 let mut pending_dst:Option<u64>=None;
 let v0:u64=((regs[dst.0] as u64)>>dst.1)&4294967295u64;
-let v1:u64=((regs[src.0] as u64)>>src.1)&4294967295u64;
-let v2:u64=31u64;
-let v3:u64=(v1&v2)&4294967295u64;
-let v4:u64=(if v3>=32u64{0}else{v0>>v3})&4294967295u64;
-let v5:u64=(v4>>0)&1;
-let v6:u64=1u64;
-let v7:u64=(if v3>=32u64{0}else{v6<<v3})&4294967295u64;
-let v8:u64=(v0|v7)&4294967295u64;
-pending_dst=Some(v8);
-pending_undefined&=!1u32;pending_flags=(pending_flags&!1u32)|((v5 as u32)<<0);
-pending_flags&=!2048u32;pending_undefined|=2048u32;
-pending_flags&=!128u32;pending_undefined|=128u32;
-pending_flags&=!64u32;pending_undefined|=64u32;
+let v1:u64=k[0];
+let v2:u64=(v0&v1)&4294967295u64;
+let v3:u64=0u64;
+let v4:u64=(v2>>31)&1;
+let v5:u64=u64::from(v2==0);
+let v6:u64=u64::from((v2 as u8).count_ones()%2==0);
+pending_dst=Some(v2);
+pending_undefined&=!1u32;pending_flags=(pending_flags&!1u32)|((v3 as u32)<<0);
+pending_undefined&=!2048u32;pending_flags=(pending_flags&!2048u32)|((v3 as u32)<<11);
 pending_flags&=!16u32;pending_undefined|=16u32;
-pending_flags&=!4u32;pending_undefined|=4u32;
+pending_undefined&=!128u32;pending_flags=(pending_flags&!128u32)|((v4 as u32)<<7);
+pending_undefined&=!64u32;pending_flags=(pending_flags&!64u32)|((v5 as u32)<<6);
+pending_undefined&=!4u32;pending_flags=(pending_flags&!4u32)|((v6 as u32)<<2);
 if let Some(value)=pending_dst{let m=4294967295u64<<dst.1;regs[dst.0]=(((regs[dst.0] as u64)&!m)|((value<<dst.1)&m)) as u32;}
 *flags=pending_flags;*undefined=pending_undefined;
 *eip=context.next_eip;
@@ -6479,21 +6669,19 @@ context.validate(32,false)?;
 let mut pending_flags=*flags;let mut pending_undefined=*undefined;
 let mut pending_dst:Option<u64>=None;
 let v0:u64=((regs[dst.0] as u64)>>dst.1)&4294967295u64;
-let v1:u64=((regs[src.0] as u64)>>src.1)&4294967295u64;
-let v2:u64=31u64;
-let v3:u64=(v1&v2)&4294967295u64;
-let v4:u64=(if v3>=32u64{0}else{v0>>v3})&4294967295u64;
-let v5:u64=(v4>>0)&1;
-let v6:u64=1u64;
-let v7:u64=(if v3>=32u64{0}else{v6<<v3})&4294967295u64;
-let v8:u64=(v0^v7)&4294967295u64;
-pending_dst=Some(v8);
-pending_undefined&=!1u32;pending_flags=(pending_flags&!1u32)|((v5 as u32)<<0);
-pending_flags&=!2048u32;pending_undefined|=2048u32;
-pending_flags&=!128u32;pending_undefined|=128u32;
-pending_flags&=!64u32;pending_undefined|=64u32;
+let v1:u64=k[0];
+let v2:u64=(v0|v1)&4294967295u64;
+let v3:u64=0u64;
+let v4:u64=(v2>>31)&1;
+let v5:u64=u64::from(v2==0);
+let v6:u64=u64::from((v2 as u8).count_ones()%2==0);
+pending_dst=Some(v2);
+pending_undefined&=!1u32;pending_flags=(pending_flags&!1u32)|((v3 as u32)<<0);
+pending_undefined&=!2048u32;pending_flags=(pending_flags&!2048u32)|((v3 as u32)<<11);
 pending_flags&=!16u32;pending_undefined|=16u32;
-pending_flags&=!4u32;pending_undefined|=4u32;
+pending_undefined&=!128u32;pending_flags=(pending_flags&!128u32)|((v4 as u32)<<7);
+pending_undefined&=!64u32;pending_flags=(pending_flags&!64u32)|((v5 as u32)<<6);
+pending_undefined&=!4u32;pending_flags=(pending_flags&!4u32)|((v6 as u32)<<2);
 if let Some(value)=pending_dst{let m=4294967295u64<<dst.1;regs[dst.0]=(((regs[dst.0] as u64)&!m)|((value<<dst.1)&m)) as u32;}
 *flags=pending_flags;*undefined=pending_undefined;
 *eip=context.next_eip;
@@ -6505,20 +6693,22 @@ ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+32u16>32||src.1 as u16+32u16>32{return Err(ExecError::InvalidBinding);}
 context.validate(32,false)?;
 let mut pending_flags=*flags;let mut pending_undefined=*undefined;
+let mut pending_dst:Option<u64>=None;
 let v0:u64=((regs[dst.0] as u64)>>dst.1)&4294967295u64;
 let v1:u64=k[0];
-let v2:u64=31u64;
-let v3:u64=(v1&v2)&4294967295u64;
-let v4:u64=(if v3>=32u64{0}else{v0>>v3})&4294967295u64;
-let v5:u64=(v4>>0)&1;
-let v6:u64=1u64;
-let v7:u64=(if v3>=32u64{0}else{v6<<v3})&4294967295u64;
-pending_undefined&=!1u32;pending_flags=(pending_flags&!1u32)|((v5 as u32)<<0);
-pending_flags&=!2048u32;pending_undefined|=2048u32;
-pending_flags&=!128u32;pending_undefined|=128u32;
-pending_flags&=!64u32;pending_undefined|=64u32;
+let v2:u64=(v0^v1)&4294967295u64;
+let v3:u64=0u64;
+let v4:u64=(v2>>31)&1;
+let v5:u64=u64::from(v2==0);
+let v6:u64=u64::from((v2 as u8).count_ones()%2==0);
+pending_dst=Some(v2);
+pending_undefined&=!1u32;pending_flags=(pending_flags&!1u32)|((v3 as u32)<<0);
+pending_undefined&=!2048u32;pending_flags=(pending_flags&!2048u32)|((v3 as u32)<<11);
 pending_flags&=!16u32;pending_undefined|=16u32;
-pending_flags&=!4u32;pending_undefined|=4u32;
+pending_undefined&=!128u32;pending_flags=(pending_flags&!128u32)|((v4 as u32)<<7);
+pending_undefined&=!64u32;pending_flags=(pending_flags&!64u32)|((v5 as u32)<<6);
+pending_undefined&=!4u32;pending_flags=(pending_flags&!4u32)|((v6 as u32)<<2);
+if let Some(value)=pending_dst{let m=4294967295u64<<dst.1;regs[dst.0]=(((regs[dst.0] as u64)&!m)|((value<<dst.1)&m)) as u32;}
 *flags=pending_flags;*undefined=pending_undefined;
 *eip=context.next_eip;
 machine.retired();Ok(())
@@ -6531,18 +6721,17 @@ context.validate(32,false)?;
 let mut pending_flags=*flags;let mut pending_undefined=*undefined;
 let v0:u64=((regs[dst.0] as u64)>>dst.1)&4294967295u64;
 let v1:u64=((regs[src.0] as u64)>>src.1)&4294967295u64;
-let v2:u64=31u64;
-let v3:u64=(v1&v2)&4294967295u64;
-let v4:u64=(if v3>=32u64{0}else{v0>>v3})&4294967295u64;
-let v5:u64=(v4>>0)&1;
-let v6:u64=1u64;
-let v7:u64=(if v3>=32u64{0}else{v6<<v3})&4294967295u64;
-pending_undefined&=!1u32;pending_flags=(pending_flags&!1u32)|((v5 as u32)<<0);
-pending_flags&=!2048u32;pending_undefined|=2048u32;
-pending_flags&=!128u32;pending_undefined|=128u32;
-pending_flags&=!64u32;pending_undefined|=64u32;
+let v2:u64=(v0&v1)&4294967295u64;
+let v3:u64=0u64;
+let v4:u64=(v2>>31)&1;
+let v5:u64=u64::from(v2==0);
+let v6:u64=u64::from((v2 as u8).count_ones()%2==0);
+pending_undefined&=!1u32;pending_flags=(pending_flags&!1u32)|((v3 as u32)<<0);
+pending_undefined&=!2048u32;pending_flags=(pending_flags&!2048u32)|((v3 as u32)<<11);
 pending_flags&=!16u32;pending_undefined|=16u32;
-pending_flags&=!4u32;pending_undefined|=4u32;
+pending_undefined&=!128u32;pending_flags=(pending_flags&!128u32)|((v4 as u32)<<7);
+pending_undefined&=!64u32;pending_flags=(pending_flags&!64u32)|((v5 as u32)<<6);
+pending_undefined&=!4u32;pending_flags=(pending_flags&!4u32)|((v6 as u32)<<2);
 *flags=pending_flags;*undefined=pending_undefined;
 *eip=context.next_eip;
 machine.retired();Ok(())
@@ -6555,34 +6744,19 @@ context.validate(32,false)?;
 let mut pending_flags=*flags;let mut pending_undefined=*undefined;
 let mut pending_dst:Option<u64>=None;
 let v0:u64=((regs[dst.0] as u64)>>dst.1)&4294967295u64;
-let v1:u64=k[0];
-let v2:u64=31u64;
-let v3:u64=(v1&v2)&4294967295u64;
-let v4:u64=1u64;
-let v5:u64=32u64;
-let v6:u64=1u64;
-let v7:u64=0u64;
-let v8:u64=u64::from(v3==0);
-let v9:u64=(!v8)&1u64;
-let v10:u64=(v3^v4)&4294967295u64;
-let v11:u64=u64::from(v10==0);
-let v12:u64=(v3.wrapping_sub(v4))&4294967295u64;
-let v13:u64=(if v3>=32u64{0}else{v0<<v3})&4294967295u64;
-let v14:u64=(if v12>=32u64{0}else{v0<<v12})&4294967295u64;
-let v15:u64=(v14>>31)&1;
-let v16:u64=u64::from(v5<v3);
-let v17:u64=(!v16)&1u64;
-let v18:u64=(v13>>31)&1;
-let v19:u64=u64::from(v13==0);
-let v20:u64=u64::from((v13 as u8).count_ones()%2==0);
-let v21:u64=(v18^v15)&1u64;
-pending_dst=Some(v13);
-if v9!=0{pending_flags&=!1u32;if v17!=0{pending_flags|=(v15 as u32)<<0;pending_undefined&=!1u32;}else{pending_undefined|=1u32;}}
-if v9!=0{pending_flags&=!2048u32;if v11!=0{pending_flags|=(v21 as u32)<<11;pending_undefined&=!2048u32;}else{pending_undefined|=2048u32;}}
-if v9!=0{pending_flags&=!16u32;if v7!=0{pending_flags|=(v7 as u32)<<4;pending_undefined&=!16u32;}else{pending_undefined|=16u32;}}
-if v9!=0{pending_flags&=!128u32;if v6!=0{pending_flags|=(v18 as u32)<<7;pending_undefined&=!128u32;}else{pending_undefined|=128u32;}}
-if v9!=0{pending_flags&=!64u32;if v6!=0{pending_flags|=(v19 as u32)<<6;pending_undefined&=!64u32;}else{pending_undefined|=64u32;}}
-if v9!=0{pending_flags&=!4u32;if v6!=0{pending_flags|=(v20 as u32)<<2;pending_undefined&=!4u32;}else{pending_undefined|=4u32;}}
+let v1:u64=((regs[src.0] as u64)>>src.1)&4294967295u64;
+let v2:u64=(v0&v1)&4294967295u64;
+let v3:u64=0u64;
+let v4:u64=(v2>>31)&1;
+let v5:u64=u64::from(v2==0);
+let v6:u64=u64::from((v2 as u8).count_ones()%2==0);
+pending_dst=Some(v2);
+pending_undefined&=!1u32;pending_flags=(pending_flags&!1u32)|((v3 as u32)<<0);
+pending_undefined&=!2048u32;pending_flags=(pending_flags&!2048u32)|((v3 as u32)<<11);
+pending_flags&=!16u32;pending_undefined|=16u32;
+pending_undefined&=!128u32;pending_flags=(pending_flags&!128u32)|((v4 as u32)<<7);
+pending_undefined&=!64u32;pending_flags=(pending_flags&!64u32)|((v5 as u32)<<6);
+pending_undefined&=!4u32;pending_flags=(pending_flags&!4u32)|((v6 as u32)<<2);
 if let Some(value)=pending_dst{let m=4294967295u64<<dst.1;regs[dst.0]=(((regs[dst.0] as u64)&!m)|((value<<dst.1)&m)) as u32;}
 *flags=pending_flags;*undefined=pending_undefined;
 *eip=context.next_eip;
@@ -6596,34 +6770,19 @@ context.validate(32,false)?;
 let mut pending_flags=*flags;let mut pending_undefined=*undefined;
 let mut pending_dst:Option<u64>=None;
 let v0:u64=((regs[dst.0] as u64)>>dst.1)&4294967295u64;
-let v1:u64=k[0];
-let v2:u64=31u64;
-let v3:u64=(v1&v2)&4294967295u64;
-let v4:u64=1u64;
-let v5:u64=32u64;
-let v6:u64=1u64;
-let v7:u64=0u64;
-let v8:u64=u64::from(v3==0);
-let v9:u64=(!v8)&1u64;
-let v10:u64=(v3^v4)&4294967295u64;
-let v11:u64=u64::from(v10==0);
-let v12:u64=(v3.wrapping_sub(v4))&4294967295u64;
-let v13:u64=(if v3>=32u64{0}else{v0>>v3})&4294967295u64;
-let v14:u64=(if v12>=32u64{0}else{v0>>v12})&4294967295u64;
-let v15:u64=(v14>>0)&1;
-let v16:u64=u64::from(v5<v3);
-let v17:u64=(!v16)&1u64;
-let v18:u64=(v13>>31)&1;
-let v19:u64=u64::from(v13==0);
-let v20:u64=u64::from((v13 as u8).count_ones()%2==0);
-let v21:u64=(v0>>31)&1;
-pending_dst=Some(v13);
-if v9!=0{pending_flags&=!1u32;if v17!=0{pending_flags|=(v15 as u32)<<0;pending_undefined&=!1u32;}else{pending_undefined|=1u32;}}
-if v9!=0{pending_flags&=!2048u32;if v11!=0{pending_flags|=(v21 as u32)<<11;pending_undefined&=!2048u32;}else{pending_undefined|=2048u32;}}
-if v9!=0{pending_flags&=!16u32;if v7!=0{pending_flags|=(v7 as u32)<<4;pending_undefined&=!16u32;}else{pending_undefined|=16u32;}}
-if v9!=0{pending_flags&=!128u32;if v6!=0{pending_flags|=(v18 as u32)<<7;pending_undefined&=!128u32;}else{pending_undefined|=128u32;}}
-if v9!=0{pending_flags&=!64u32;if v6!=0{pending_flags|=(v19 as u32)<<6;pending_undefined&=!64u32;}else{pending_undefined|=64u32;}}
-if v9!=0{pending_flags&=!4u32;if v6!=0{pending_flags|=(v20 as u32)<<2;pending_undefined&=!4u32;}else{pending_undefined|=4u32;}}
+let v1:u64=((regs[src.0] as u64)>>src.1)&4294967295u64;
+let v2:u64=(v0|v1)&4294967295u64;
+let v3:u64=0u64;
+let v4:u64=(v2>>31)&1;
+let v5:u64=u64::from(v2==0);
+let v6:u64=u64::from((v2 as u8).count_ones()%2==0);
+pending_dst=Some(v2);
+pending_undefined&=!1u32;pending_flags=(pending_flags&!1u32)|((v3 as u32)<<0);
+pending_undefined&=!2048u32;pending_flags=(pending_flags&!2048u32)|((v3 as u32)<<11);
+pending_flags&=!16u32;pending_undefined|=16u32;
+pending_undefined&=!128u32;pending_flags=(pending_flags&!128u32)|((v4 as u32)<<7);
+pending_undefined&=!64u32;pending_flags=(pending_flags&!64u32)|((v5 as u32)<<6);
+pending_undefined&=!4u32;pending_flags=(pending_flags&!4u32)|((v6 as u32)<<2);
 if let Some(value)=pending_dst{let m=4294967295u64<<dst.1;regs[dst.0]=(((regs[dst.0] as u64)&!m)|((value<<dst.1)&m)) as u32;}
 *flags=pending_flags;*undefined=pending_undefined;
 *eip=context.next_eip;
@@ -6638,33 +6797,18 @@ let mut pending_flags=*flags;let mut pending_undefined=*undefined;
 let mut pending_dst:Option<u64>=None;
 let v0:u64=((regs[dst.0] as u64)>>dst.1)&4294967295u64;
 let v1:u64=((regs[src.0] as u64)>>src.1)&4294967295u64;
-let v2:u64=31u64;
-let v3:u64=(v1&v2)&4294967295u64;
-let v4:u64=1u64;
-let v5:u64=32u64;
-let v6:u64=1u64;
-let v7:u64=0u64;
-let v8:u64=u64::from(v3==0);
-let v9:u64=(!v8)&1u64;
-let v10:u64=(v3^v4)&4294967295u64;
-let v11:u64=u64::from(v10==0);
-let v12:u64=(v3.wrapping_sub(v4))&4294967295u64;
-let v13:u64=(if v3>=32u64{0}else{v0<<v3})&4294967295u64;
-let v14:u64=(if v12>=32u64{0}else{v0<<v12})&4294967295u64;
-let v15:u64=(v14>>31)&1;
-let v16:u64=u64::from(v5<v3);
-let v17:u64=(!v16)&1u64;
-let v18:u64=(v13>>31)&1;
-let v19:u64=u64::from(v13==0);
-let v20:u64=u64::from((v13 as u8).count_ones()%2==0);
-let v21:u64=(v18^v15)&1u64;
-pending_dst=Some(v13);
-if v9!=0{pending_flags&=!1u32;if v17!=0{pending_flags|=(v15 as u32)<<0;pending_undefined&=!1u32;}else{pending_undefined|=1u32;}}
-if v9!=0{pending_flags&=!2048u32;if v11!=0{pending_flags|=(v21 as u32)<<11;pending_undefined&=!2048u32;}else{pending_undefined|=2048u32;}}
-if v9!=0{pending_flags&=!16u32;if v7!=0{pending_flags|=(v7 as u32)<<4;pending_undefined&=!16u32;}else{pending_undefined|=16u32;}}
-if v9!=0{pending_flags&=!128u32;if v6!=0{pending_flags|=(v18 as u32)<<7;pending_undefined&=!128u32;}else{pending_undefined|=128u32;}}
-if v9!=0{pending_flags&=!64u32;if v6!=0{pending_flags|=(v19 as u32)<<6;pending_undefined&=!64u32;}else{pending_undefined|=64u32;}}
-if v9!=0{pending_flags&=!4u32;if v6!=0{pending_flags|=(v20 as u32)<<2;pending_undefined&=!4u32;}else{pending_undefined|=4u32;}}
+let v2:u64=(v0^v1)&4294967295u64;
+let v3:u64=0u64;
+let v4:u64=(v2>>31)&1;
+let v5:u64=u64::from(v2==0);
+let v6:u64=u64::from((v2 as u8).count_ones()%2==0);
+pending_dst=Some(v2);
+pending_undefined&=!1u32;pending_flags=(pending_flags&!1u32)|((v3 as u32)<<0);
+pending_undefined&=!2048u32;pending_flags=(pending_flags&!2048u32)|((v3 as u32)<<11);
+pending_flags&=!16u32;pending_undefined|=16u32;
+pending_undefined&=!128u32;pending_flags=(pending_flags&!128u32)|((v4 as u32)<<7);
+pending_undefined&=!64u32;pending_flags=(pending_flags&!64u32)|((v5 as u32)<<6);
+pending_undefined&=!4u32;pending_flags=(pending_flags&!4u32)|((v6 as u32)<<2);
 if let Some(value)=pending_dst{let m=4294967295u64<<dst.1;regs[dst.0]=(((regs[dst.0] as u64)&!m)|((value<<dst.1)&m)) as u32;}
 *flags=pending_flags;*undefined=pending_undefined;
 *eip=context.next_eip;
@@ -6678,34 +6822,22 @@ context.validate(32,false)?;
 let mut pending_flags=*flags;let mut pending_undefined=*undefined;
 let mut pending_dst:Option<u64>=None;
 let v0:u64=((regs[dst.0] as u64)>>dst.1)&4294967295u64;
-let v1:u64=((regs[src.0] as u64)>>src.1)&4294967295u64;
+let v1:u64=k[0];
 let v2:u64=31u64;
 let v3:u64=(v1&v2)&4294967295u64;
-let v4:u64=1u64;
-let v5:u64=32u64;
+let v4:u64=(if v3>=32u64{0}else{v0>>v3})&4294967295u64;
+let v5:u64=(v4>>0)&1;
 let v6:u64=1u64;
-let v7:u64=0u64;
-let v8:u64=u64::from(v3==0);
-let v9:u64=(!v8)&1u64;
-let v10:u64=(v3^v4)&4294967295u64;
-let v11:u64=u64::from(v10==0);
-let v12:u64=(v3.wrapping_sub(v4))&4294967295u64;
-let v13:u64=(if v3>=32u64{0}else{v0>>v3})&4294967295u64;
-let v14:u64=(if v12>=32u64{0}else{v0>>v12})&4294967295u64;
-let v15:u64=(v14>>0)&1;
-let v16:u64=u64::from(v5<v3);
-let v17:u64=(!v16)&1u64;
-let v18:u64=(v13>>31)&1;
-let v19:u64=u64::from(v13==0);
-let v20:u64=u64::from((v13 as u8).count_ones()%2==0);
-let v21:u64=(v0>>31)&1;
-pending_dst=Some(v13);
-if v9!=0{pending_flags&=!1u32;if v17!=0{pending_flags|=(v15 as u32)<<0;pending_undefined&=!1u32;}else{pending_undefined|=1u32;}}
-if v9!=0{pending_flags&=!2048u32;if v11!=0{pending_flags|=(v21 as u32)<<11;pending_undefined&=!2048u32;}else{pending_undefined|=2048u32;}}
-if v9!=0{pending_flags&=!16u32;if v7!=0{pending_flags|=(v7 as u32)<<4;pending_undefined&=!16u32;}else{pending_undefined|=16u32;}}
-if v9!=0{pending_flags&=!128u32;if v6!=0{pending_flags|=(v18 as u32)<<7;pending_undefined&=!128u32;}else{pending_undefined|=128u32;}}
-if v9!=0{pending_flags&=!64u32;if v6!=0{pending_flags|=(v19 as u32)<<6;pending_undefined&=!64u32;}else{pending_undefined|=64u32;}}
-if v9!=0{pending_flags&=!4u32;if v6!=0{pending_flags|=(v20 as u32)<<2;pending_undefined&=!4u32;}else{pending_undefined|=4u32;}}
+let v7:u64=(if v3>=32u64{0}else{v6<<v3})&4294967295u64;
+let v8:u64=(!v7)&4294967295u64;
+let v9:u64=(v0&v8)&4294967295u64;
+pending_dst=Some(v9);
+pending_undefined&=!1u32;pending_flags=(pending_flags&!1u32)|((v5 as u32)<<0);
+pending_flags&=!2048u32;pending_undefined|=2048u32;
+pending_flags&=!128u32;pending_undefined|=128u32;
+pending_flags&=!64u32;pending_undefined|=64u32;
+pending_flags&=!16u32;pending_undefined|=16u32;
+pending_flags&=!4u32;pending_undefined|=4u32;
 if let Some(value)=pending_dst{let m=4294967295u64<<dst.1;regs[dst.0]=(((regs[dst.0] as u64)&!m)|((value<<dst.1)&m)) as u32;}
 *flags=pending_flags;*undefined=pending_undefined;
 *eip=context.next_eip;
@@ -6719,33 +6851,22 @@ context.validate(32,false)?;
 let mut pending_flags=*flags;let mut pending_undefined=*undefined;
 let mut pending_dst:Option<u64>=None;
 let v0:u64=((regs[dst.0] as u64)>>dst.1)&4294967295u64;
-let v1:u64=k[0];
+let v1:u64=((regs[src.0] as u64)>>src.1)&4294967295u64;
 let v2:u64=31u64;
 let v3:u64=(v1&v2)&4294967295u64;
-let v4:u64=1u64;
-let v5:u64=32u64;
+let v4:u64=(if v3>=32u64{0}else{v0>>v3})&4294967295u64;
+let v5:u64=(v4>>0)&1;
 let v6:u64=1u64;
-let v7:u64=0u64;
-let v8:u64=u64::from(v3==0);
-let v9:u64=(!v8)&1u64;
-let v10:u64=(v3^v4)&4294967295u64;
-let v11:u64=u64::from(v10==0);
-let v12:u64=(v3.wrapping_sub(v4))&4294967295u64;
-let v13:u64=(((((v0<<32) as i64)>>32)>>v3.min(31u64)) as u64)&4294967295u64;
-let v14:u64=(((((v0<<32) as i64)>>32)>>v12.min(31u64)) as u64)&4294967295u64;
-let v15:u64=(v14>>0)&1;
-let v16:u64=1u64;
-let v17:u64=(v13>>31)&1;
-let v18:u64=u64::from(v13==0);
-let v19:u64=u64::from((v13 as u8).count_ones()%2==0);
-let v20:u64=0u64;
-pending_dst=Some(v13);
-if v9!=0{pending_flags&=!1u32;if v16!=0{pending_flags|=(v15 as u32)<<0;pending_undefined&=!1u32;}else{pending_undefined|=1u32;}}
-if v9!=0{pending_flags&=!2048u32;if v11!=0{pending_flags|=(v20 as u32)<<11;pending_undefined&=!2048u32;}else{pending_undefined|=2048u32;}}
-if v9!=0{pending_flags&=!16u32;if v7!=0{pending_flags|=(v7 as u32)<<4;pending_undefined&=!16u32;}else{pending_undefined|=16u32;}}
-if v9!=0{pending_flags&=!128u32;if v6!=0{pending_flags|=(v17 as u32)<<7;pending_undefined&=!128u32;}else{pending_undefined|=128u32;}}
-if v9!=0{pending_flags&=!64u32;if v6!=0{pending_flags|=(v18 as u32)<<6;pending_undefined&=!64u32;}else{pending_undefined|=64u32;}}
-if v9!=0{pending_flags&=!4u32;if v6!=0{pending_flags|=(v19 as u32)<<2;pending_undefined&=!4u32;}else{pending_undefined|=4u32;}}
+let v7:u64=(if v3>=32u64{0}else{v6<<v3})&4294967295u64;
+let v8:u64=(!v7)&4294967295u64;
+let v9:u64=(v0&v8)&4294967295u64;
+pending_dst=Some(v9);
+pending_undefined&=!1u32;pending_flags=(pending_flags&!1u32)|((v5 as u32)<<0);
+pending_flags&=!2048u32;pending_undefined|=2048u32;
+pending_flags&=!128u32;pending_undefined|=128u32;
+pending_flags&=!64u32;pending_undefined|=64u32;
+pending_flags&=!16u32;pending_undefined|=16u32;
+pending_flags&=!4u32;pending_undefined|=4u32;
 if let Some(value)=pending_dst{let m=4294967295u64<<dst.1;regs[dst.0]=(((regs[dst.0] as u64)&!m)|((value<<dst.1)&m)) as u32;}
 *flags=pending_flags;*undefined=pending_undefined;
 *eip=context.next_eip;
@@ -6759,33 +6880,21 @@ context.validate(32,false)?;
 let mut pending_flags=*flags;let mut pending_undefined=*undefined;
 let mut pending_dst:Option<u64>=None;
 let v0:u64=((regs[dst.0] as u64)>>dst.1)&4294967295u64;
-let v1:u64=((regs[src.0] as u64)>>src.1)&4294967295u64;
+let v1:u64=k[0];
 let v2:u64=31u64;
 let v3:u64=(v1&v2)&4294967295u64;
-let v4:u64=1u64;
-let v5:u64=32u64;
+let v4:u64=(if v3>=32u64{0}else{v0>>v3})&4294967295u64;
+let v5:u64=(v4>>0)&1;
 let v6:u64=1u64;
-let v7:u64=0u64;
-let v8:u64=u64::from(v3==0);
-let v9:u64=(!v8)&1u64;
-let v10:u64=(v3^v4)&4294967295u64;
-let v11:u64=u64::from(v10==0);
-let v12:u64=(v3.wrapping_sub(v4))&4294967295u64;
-let v13:u64=(((((v0<<32) as i64)>>32)>>v3.min(31u64)) as u64)&4294967295u64;
-let v14:u64=(((((v0<<32) as i64)>>32)>>v12.min(31u64)) as u64)&4294967295u64;
-let v15:u64=(v14>>0)&1;
-let v16:u64=1u64;
-let v17:u64=(v13>>31)&1;
-let v18:u64=u64::from(v13==0);
-let v19:u64=u64::from((v13 as u8).count_ones()%2==0);
-let v20:u64=0u64;
-pending_dst=Some(v13);
-if v9!=0{pending_flags&=!1u32;if v16!=0{pending_flags|=(v15 as u32)<<0;pending_undefined&=!1u32;}else{pending_undefined|=1u32;}}
-if v9!=0{pending_flags&=!2048u32;if v11!=0{pending_flags|=(v20 as u32)<<11;pending_undefined&=!2048u32;}else{pending_undefined|=2048u32;}}
-if v9!=0{pending_flags&=!16u32;if v7!=0{pending_flags|=(v7 as u32)<<4;pending_undefined&=!16u32;}else{pending_undefined|=16u32;}}
-if v9!=0{pending_flags&=!128u32;if v6!=0{pending_flags|=(v17 as u32)<<7;pending_undefined&=!128u32;}else{pending_undefined|=128u32;}}
-if v9!=0{pending_flags&=!64u32;if v6!=0{pending_flags|=(v18 as u32)<<6;pending_undefined&=!64u32;}else{pending_undefined|=64u32;}}
-if v9!=0{pending_flags&=!4u32;if v6!=0{pending_flags|=(v19 as u32)<<2;pending_undefined&=!4u32;}else{pending_undefined|=4u32;}}
+let v7:u64=(if v3>=32u64{0}else{v6<<v3})&4294967295u64;
+let v8:u64=(v0|v7)&4294967295u64;
+pending_dst=Some(v8);
+pending_undefined&=!1u32;pending_flags=(pending_flags&!1u32)|((v5 as u32)<<0);
+pending_flags&=!2048u32;pending_undefined|=2048u32;
+pending_flags&=!128u32;pending_undefined|=128u32;
+pending_flags&=!64u32;pending_undefined|=64u32;
+pending_flags&=!16u32;pending_undefined|=16u32;
+pending_flags&=!4u32;pending_undefined|=4u32;
 if let Some(value)=pending_dst{let m=4294967295u64<<dst.1;regs[dst.0]=(((regs[dst.0] as u64)&!m)|((value<<dst.1)&m)) as u32;}
 *flags=pending_flags;*undefined=pending_undefined;
 *eip=context.next_eip;
@@ -6802,22 +6911,18 @@ let v0:u64=((regs[dst.0] as u64)>>dst.1)&4294967295u64;
 let v1:u64=k[0];
 let v2:u64=31u64;
 let v3:u64=(v1&v2)&4294967295u64;
-let v4:u64=31u64;
-let v5:u64=(v3&v4)&4294967295u64;
-let v6:u64=32u64;
-let v7:u64=(v6.wrapping_sub(v5))&4294967295u64;
-let v8:u64=1u64;
-let v9:u64=u64::from(v3==0);
-let v10:u64=(!v9)&1u64;
-let v11:u64=(if v5>=32u64{0}else{v0<<v5})&4294967295u64;
-let v12:u64=(if v7>=32u64{0}else{v0>>v7})&4294967295u64;
-let v13:u64=(v11|v12)&4294967295u64;
-let v14:u64=(v13>>0)&1;
-let v15:u64=(v13>>31)&1;
-let v16:u64=(v15^v14)&1u64;
-pending_dst=Some(v13);
-if v10!=0{pending_flags&=!1u32;if v8!=0{pending_flags|=(v14 as u32)<<0;pending_undefined&=!1u32;}else{pending_undefined|=1u32;}}
-if v10!=0{pending_flags&=!2048u32;if v8!=0{pending_flags|=(v16 as u32)<<11;pending_undefined&=!2048u32;}else{pending_undefined|=2048u32;}}
+let v4:u64=(if v3>=32u64{0}else{v0>>v3})&4294967295u64;
+let v5:u64=(v4>>0)&1;
+let v6:u64=1u64;
+let v7:u64=(if v3>=32u64{0}else{v6<<v3})&4294967295u64;
+let v8:u64=(v0^v7)&4294967295u64;
+pending_dst=Some(v8);
+pending_undefined&=!1u32;pending_flags=(pending_flags&!1u32)|((v5 as u32)<<0);
+pending_flags&=!2048u32;pending_undefined|=2048u32;
+pending_flags&=!128u32;pending_undefined|=128u32;
+pending_flags&=!64u32;pending_undefined|=64u32;
+pending_flags&=!16u32;pending_undefined|=16u32;
+pending_flags&=!4u32;pending_undefined|=4u32;
 if let Some(value)=pending_dst{let m=4294967295u64<<dst.1;regs[dst.0]=(((regs[dst.0] as u64)&!m)|((value<<dst.1)&m)) as u32;}
 *flags=pending_flags;*undefined=pending_undefined;
 *eip=context.next_eip;
@@ -6834,6 +6939,354 @@ let v0:u64=((regs[dst.0] as u64)>>dst.1)&4294967295u64;
 let v1:u64=((regs[src.0] as u64)>>src.1)&4294967295u64;
 let v2:u64=31u64;
 let v3:u64=(v1&v2)&4294967295u64;
+let v4:u64=(if v3>=32u64{0}else{v0>>v3})&4294967295u64;
+let v5:u64=(v4>>0)&1;
+let v6:u64=1u64;
+let v7:u64=(if v3>=32u64{0}else{v6<<v3})&4294967295u64;
+let v8:u64=(v0|v7)&4294967295u64;
+pending_dst=Some(v8);
+pending_undefined&=!1u32;pending_flags=(pending_flags&!1u32)|((v5 as u32)<<0);
+pending_flags&=!2048u32;pending_undefined|=2048u32;
+pending_flags&=!128u32;pending_undefined|=128u32;
+pending_flags&=!64u32;pending_undefined|=64u32;
+pending_flags&=!16u32;pending_undefined|=16u32;
+pending_flags&=!4u32;pending_undefined|=4u32;
+if let Some(value)=pending_dst{let m=4294967295u64<<dst.1;regs[dst.0]=(((regs[dst.0] as u64)&!m)|((value<<dst.1)&m)) as u32;}
+*flags=pending_flags;*undefined=pending_undefined;
+*eip=context.next_eip;
+machine.retired();Ok(())
+}
+#[inline(never)] fn f219(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
+ram.set_paging(machine.ram_paging());
+if dst.0>=8||src.0>=8||dst.1 as u16+32u16>32||src.1 as u16+32u16>32{return Err(ExecError::InvalidBinding);}
+context.validate(32,false)?;
+let mut pending_flags=*flags;let mut pending_undefined=*undefined;
+let mut pending_dst:Option<u64>=None;
+let v0:u64=((regs[dst.0] as u64)>>dst.1)&4294967295u64;
+let v1:u64=((regs[src.0] as u64)>>src.1)&4294967295u64;
+let v2:u64=31u64;
+let v3:u64=(v1&v2)&4294967295u64;
+let v4:u64=(if v3>=32u64{0}else{v0>>v3})&4294967295u64;
+let v5:u64=(v4>>0)&1;
+let v6:u64=1u64;
+let v7:u64=(if v3>=32u64{0}else{v6<<v3})&4294967295u64;
+let v8:u64=(v0^v7)&4294967295u64;
+pending_dst=Some(v8);
+pending_undefined&=!1u32;pending_flags=(pending_flags&!1u32)|((v5 as u32)<<0);
+pending_flags&=!2048u32;pending_undefined|=2048u32;
+pending_flags&=!128u32;pending_undefined|=128u32;
+pending_flags&=!64u32;pending_undefined|=64u32;
+pending_flags&=!16u32;pending_undefined|=16u32;
+pending_flags&=!4u32;pending_undefined|=4u32;
+if let Some(value)=pending_dst{let m=4294967295u64<<dst.1;regs[dst.0]=(((regs[dst.0] as u64)&!m)|((value<<dst.1)&m)) as u32;}
+*flags=pending_flags;*undefined=pending_undefined;
+*eip=context.next_eip;
+machine.retired();Ok(())
+}
+#[inline(never)] fn f220(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
+ram.set_paging(machine.ram_paging());
+if dst.0>=8||src.0>=8||dst.1 as u16+32u16>32||src.1 as u16+32u16>32{return Err(ExecError::InvalidBinding);}
+context.validate(32,false)?;
+let mut pending_flags=*flags;let mut pending_undefined=*undefined;
+let v0:u64=((regs[dst.0] as u64)>>dst.1)&4294967295u64;
+let v1:u64=k[0];
+let v2:u64=31u64;
+let v3:u64=(v1&v2)&4294967295u64;
+let v4:u64=(if v3>=32u64{0}else{v0>>v3})&4294967295u64;
+let v5:u64=(v4>>0)&1;
+let v6:u64=1u64;
+let v7:u64=(if v3>=32u64{0}else{v6<<v3})&4294967295u64;
+pending_undefined&=!1u32;pending_flags=(pending_flags&!1u32)|((v5 as u32)<<0);
+pending_flags&=!2048u32;pending_undefined|=2048u32;
+pending_flags&=!128u32;pending_undefined|=128u32;
+pending_flags&=!64u32;pending_undefined|=64u32;
+pending_flags&=!16u32;pending_undefined|=16u32;
+pending_flags&=!4u32;pending_undefined|=4u32;
+*flags=pending_flags;*undefined=pending_undefined;
+*eip=context.next_eip;
+machine.retired();Ok(())
+}
+#[inline(never)] fn f221(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
+ram.set_paging(machine.ram_paging());
+if dst.0>=8||src.0>=8||dst.1 as u16+32u16>32||src.1 as u16+32u16>32{return Err(ExecError::InvalidBinding);}
+context.validate(32,false)?;
+let mut pending_flags=*flags;let mut pending_undefined=*undefined;
+let v0:u64=((regs[dst.0] as u64)>>dst.1)&4294967295u64;
+let v1:u64=((regs[src.0] as u64)>>src.1)&4294967295u64;
+let v2:u64=31u64;
+let v3:u64=(v1&v2)&4294967295u64;
+let v4:u64=(if v3>=32u64{0}else{v0>>v3})&4294967295u64;
+let v5:u64=(v4>>0)&1;
+let v6:u64=1u64;
+let v7:u64=(if v3>=32u64{0}else{v6<<v3})&4294967295u64;
+pending_undefined&=!1u32;pending_flags=(pending_flags&!1u32)|((v5 as u32)<<0);
+pending_flags&=!2048u32;pending_undefined|=2048u32;
+pending_flags&=!128u32;pending_undefined|=128u32;
+pending_flags&=!64u32;pending_undefined|=64u32;
+pending_flags&=!16u32;pending_undefined|=16u32;
+pending_flags&=!4u32;pending_undefined|=4u32;
+*flags=pending_flags;*undefined=pending_undefined;
+*eip=context.next_eip;
+machine.retired();Ok(())
+}
+#[inline(never)] fn f222(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
+ram.set_paging(machine.ram_paging());
+if dst.0>=8||src.0>=8||dst.1 as u16+32u16>32||src.1 as u16+32u16>32{return Err(ExecError::InvalidBinding);}
+context.validate(32,false)?;
+let mut pending_flags=*flags;let mut pending_undefined=*undefined;
+let mut pending_dst:Option<u64>=None;
+let v0:u64=((regs[dst.0] as u64)>>dst.1)&4294967295u64;
+let v1:u64=k[0];
+let v2:u64=31u64;
+let v3:u64=(v1&v2)&4294967295u64;
+let v4:u64=1u64;
+let v5:u64=32u64;
+let v6:u64=1u64;
+let v7:u64=0u64;
+let v8:u64=u64::from(v3==0);
+let v9:u64=(!v8)&1u64;
+let v10:u64=(v3^v4)&4294967295u64;
+let v11:u64=u64::from(v10==0);
+let v12:u64=(v3.wrapping_sub(v4))&4294967295u64;
+let v13:u64=(if v3>=32u64{0}else{v0<<v3})&4294967295u64;
+let v14:u64=(if v12>=32u64{0}else{v0<<v12})&4294967295u64;
+let v15:u64=(v14>>31)&1;
+let v16:u64=u64::from(v5<v3);
+let v17:u64=(!v16)&1u64;
+let v18:u64=(v13>>31)&1;
+let v19:u64=u64::from(v13==0);
+let v20:u64=u64::from((v13 as u8).count_ones()%2==0);
+let v21:u64=(v18^v15)&1u64;
+pending_dst=Some(v13);
+if v9!=0{pending_flags&=!1u32;if v17!=0{pending_flags|=(v15 as u32)<<0;pending_undefined&=!1u32;}else{pending_undefined|=1u32;}}
+if v9!=0{pending_flags&=!2048u32;if v11!=0{pending_flags|=(v21 as u32)<<11;pending_undefined&=!2048u32;}else{pending_undefined|=2048u32;}}
+if v9!=0{pending_flags&=!16u32;if v7!=0{pending_flags|=(v7 as u32)<<4;pending_undefined&=!16u32;}else{pending_undefined|=16u32;}}
+if v9!=0{pending_flags&=!128u32;if v6!=0{pending_flags|=(v18 as u32)<<7;pending_undefined&=!128u32;}else{pending_undefined|=128u32;}}
+if v9!=0{pending_flags&=!64u32;if v6!=0{pending_flags|=(v19 as u32)<<6;pending_undefined&=!64u32;}else{pending_undefined|=64u32;}}
+if v9!=0{pending_flags&=!4u32;if v6!=0{pending_flags|=(v20 as u32)<<2;pending_undefined&=!4u32;}else{pending_undefined|=4u32;}}
+if let Some(value)=pending_dst{let m=4294967295u64<<dst.1;regs[dst.0]=(((regs[dst.0] as u64)&!m)|((value<<dst.1)&m)) as u32;}
+*flags=pending_flags;*undefined=pending_undefined;
+*eip=context.next_eip;
+machine.retired();Ok(())
+}
+#[inline(never)] fn f223(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
+ram.set_paging(machine.ram_paging());
+if dst.0>=8||src.0>=8||dst.1 as u16+32u16>32||src.1 as u16+32u16>32{return Err(ExecError::InvalidBinding);}
+context.validate(32,false)?;
+let mut pending_flags=*flags;let mut pending_undefined=*undefined;
+let mut pending_dst:Option<u64>=None;
+let v0:u64=((regs[dst.0] as u64)>>dst.1)&4294967295u64;
+let v1:u64=k[0];
+let v2:u64=31u64;
+let v3:u64=(v1&v2)&4294967295u64;
+let v4:u64=1u64;
+let v5:u64=32u64;
+let v6:u64=1u64;
+let v7:u64=0u64;
+let v8:u64=u64::from(v3==0);
+let v9:u64=(!v8)&1u64;
+let v10:u64=(v3^v4)&4294967295u64;
+let v11:u64=u64::from(v10==0);
+let v12:u64=(v3.wrapping_sub(v4))&4294967295u64;
+let v13:u64=(if v3>=32u64{0}else{v0>>v3})&4294967295u64;
+let v14:u64=(if v12>=32u64{0}else{v0>>v12})&4294967295u64;
+let v15:u64=(v14>>0)&1;
+let v16:u64=u64::from(v5<v3);
+let v17:u64=(!v16)&1u64;
+let v18:u64=(v13>>31)&1;
+let v19:u64=u64::from(v13==0);
+let v20:u64=u64::from((v13 as u8).count_ones()%2==0);
+let v21:u64=(v0>>31)&1;
+pending_dst=Some(v13);
+if v9!=0{pending_flags&=!1u32;if v17!=0{pending_flags|=(v15 as u32)<<0;pending_undefined&=!1u32;}else{pending_undefined|=1u32;}}
+if v9!=0{pending_flags&=!2048u32;if v11!=0{pending_flags|=(v21 as u32)<<11;pending_undefined&=!2048u32;}else{pending_undefined|=2048u32;}}
+if v9!=0{pending_flags&=!16u32;if v7!=0{pending_flags|=(v7 as u32)<<4;pending_undefined&=!16u32;}else{pending_undefined|=16u32;}}
+if v9!=0{pending_flags&=!128u32;if v6!=0{pending_flags|=(v18 as u32)<<7;pending_undefined&=!128u32;}else{pending_undefined|=128u32;}}
+if v9!=0{pending_flags&=!64u32;if v6!=0{pending_flags|=(v19 as u32)<<6;pending_undefined&=!64u32;}else{pending_undefined|=64u32;}}
+if v9!=0{pending_flags&=!4u32;if v6!=0{pending_flags|=(v20 as u32)<<2;pending_undefined&=!4u32;}else{pending_undefined|=4u32;}}
+if let Some(value)=pending_dst{let m=4294967295u64<<dst.1;regs[dst.0]=(((regs[dst.0] as u64)&!m)|((value<<dst.1)&m)) as u32;}
+*flags=pending_flags;*undefined=pending_undefined;
+*eip=context.next_eip;
+machine.retired();Ok(())
+}
+#[inline(never)] fn f224(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
+ram.set_paging(machine.ram_paging());
+if dst.0>=8||src.0>=8||dst.1 as u16+32u16>32||src.1 as u16+32u16>32{return Err(ExecError::InvalidBinding);}
+context.validate(32,false)?;
+let mut pending_flags=*flags;let mut pending_undefined=*undefined;
+let mut pending_dst:Option<u64>=None;
+let v0:u64=((regs[dst.0] as u64)>>dst.1)&4294967295u64;
+let v1:u64=((regs[src.0] as u64)>>src.1)&4294967295u64;
+let v2:u64=31u64;
+let v3:u64=(v1&v2)&4294967295u64;
+let v4:u64=1u64;
+let v5:u64=32u64;
+let v6:u64=1u64;
+let v7:u64=0u64;
+let v8:u64=u64::from(v3==0);
+let v9:u64=(!v8)&1u64;
+let v10:u64=(v3^v4)&4294967295u64;
+let v11:u64=u64::from(v10==0);
+let v12:u64=(v3.wrapping_sub(v4))&4294967295u64;
+let v13:u64=(if v3>=32u64{0}else{v0<<v3})&4294967295u64;
+let v14:u64=(if v12>=32u64{0}else{v0<<v12})&4294967295u64;
+let v15:u64=(v14>>31)&1;
+let v16:u64=u64::from(v5<v3);
+let v17:u64=(!v16)&1u64;
+let v18:u64=(v13>>31)&1;
+let v19:u64=u64::from(v13==0);
+let v20:u64=u64::from((v13 as u8).count_ones()%2==0);
+let v21:u64=(v18^v15)&1u64;
+pending_dst=Some(v13);
+if v9!=0{pending_flags&=!1u32;if v17!=0{pending_flags|=(v15 as u32)<<0;pending_undefined&=!1u32;}else{pending_undefined|=1u32;}}
+if v9!=0{pending_flags&=!2048u32;if v11!=0{pending_flags|=(v21 as u32)<<11;pending_undefined&=!2048u32;}else{pending_undefined|=2048u32;}}
+if v9!=0{pending_flags&=!16u32;if v7!=0{pending_flags|=(v7 as u32)<<4;pending_undefined&=!16u32;}else{pending_undefined|=16u32;}}
+if v9!=0{pending_flags&=!128u32;if v6!=0{pending_flags|=(v18 as u32)<<7;pending_undefined&=!128u32;}else{pending_undefined|=128u32;}}
+if v9!=0{pending_flags&=!64u32;if v6!=0{pending_flags|=(v19 as u32)<<6;pending_undefined&=!64u32;}else{pending_undefined|=64u32;}}
+if v9!=0{pending_flags&=!4u32;if v6!=0{pending_flags|=(v20 as u32)<<2;pending_undefined&=!4u32;}else{pending_undefined|=4u32;}}
+if let Some(value)=pending_dst{let m=4294967295u64<<dst.1;regs[dst.0]=(((regs[dst.0] as u64)&!m)|((value<<dst.1)&m)) as u32;}
+*flags=pending_flags;*undefined=pending_undefined;
+*eip=context.next_eip;
+machine.retired();Ok(())
+}
+#[inline(never)] fn f225(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
+ram.set_paging(machine.ram_paging());
+if dst.0>=8||src.0>=8||dst.1 as u16+32u16>32||src.1 as u16+32u16>32{return Err(ExecError::InvalidBinding);}
+context.validate(32,false)?;
+let mut pending_flags=*flags;let mut pending_undefined=*undefined;
+let mut pending_dst:Option<u64>=None;
+let v0:u64=((regs[dst.0] as u64)>>dst.1)&4294967295u64;
+let v1:u64=((regs[src.0] as u64)>>src.1)&4294967295u64;
+let v2:u64=31u64;
+let v3:u64=(v1&v2)&4294967295u64;
+let v4:u64=1u64;
+let v5:u64=32u64;
+let v6:u64=1u64;
+let v7:u64=0u64;
+let v8:u64=u64::from(v3==0);
+let v9:u64=(!v8)&1u64;
+let v10:u64=(v3^v4)&4294967295u64;
+let v11:u64=u64::from(v10==0);
+let v12:u64=(v3.wrapping_sub(v4))&4294967295u64;
+let v13:u64=(if v3>=32u64{0}else{v0>>v3})&4294967295u64;
+let v14:u64=(if v12>=32u64{0}else{v0>>v12})&4294967295u64;
+let v15:u64=(v14>>0)&1;
+let v16:u64=u64::from(v5<v3);
+let v17:u64=(!v16)&1u64;
+let v18:u64=(v13>>31)&1;
+let v19:u64=u64::from(v13==0);
+let v20:u64=u64::from((v13 as u8).count_ones()%2==0);
+let v21:u64=(v0>>31)&1;
+pending_dst=Some(v13);
+if v9!=0{pending_flags&=!1u32;if v17!=0{pending_flags|=(v15 as u32)<<0;pending_undefined&=!1u32;}else{pending_undefined|=1u32;}}
+if v9!=0{pending_flags&=!2048u32;if v11!=0{pending_flags|=(v21 as u32)<<11;pending_undefined&=!2048u32;}else{pending_undefined|=2048u32;}}
+if v9!=0{pending_flags&=!16u32;if v7!=0{pending_flags|=(v7 as u32)<<4;pending_undefined&=!16u32;}else{pending_undefined|=16u32;}}
+if v9!=0{pending_flags&=!128u32;if v6!=0{pending_flags|=(v18 as u32)<<7;pending_undefined&=!128u32;}else{pending_undefined|=128u32;}}
+if v9!=0{pending_flags&=!64u32;if v6!=0{pending_flags|=(v19 as u32)<<6;pending_undefined&=!64u32;}else{pending_undefined|=64u32;}}
+if v9!=0{pending_flags&=!4u32;if v6!=0{pending_flags|=(v20 as u32)<<2;pending_undefined&=!4u32;}else{pending_undefined|=4u32;}}
+if let Some(value)=pending_dst{let m=4294967295u64<<dst.1;regs[dst.0]=(((regs[dst.0] as u64)&!m)|((value<<dst.1)&m)) as u32;}
+*flags=pending_flags;*undefined=pending_undefined;
+*eip=context.next_eip;
+machine.retired();Ok(())
+}
+#[inline(never)] fn f226(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
+ram.set_paging(machine.ram_paging());
+if dst.0>=8||src.0>=8||dst.1 as u16+32u16>32||src.1 as u16+32u16>32{return Err(ExecError::InvalidBinding);}
+context.validate(32,false)?;
+let mut pending_flags=*flags;let mut pending_undefined=*undefined;
+let mut pending_dst:Option<u64>=None;
+let v0:u64=((regs[dst.0] as u64)>>dst.1)&4294967295u64;
+let v1:u64=k[0];
+let v2:u64=31u64;
+let v3:u64=(v1&v2)&4294967295u64;
+let v4:u64=1u64;
+let v5:u64=32u64;
+let v6:u64=1u64;
+let v7:u64=0u64;
+let v8:u64=u64::from(v3==0);
+let v9:u64=(!v8)&1u64;
+let v10:u64=(v3^v4)&4294967295u64;
+let v11:u64=u64::from(v10==0);
+let v12:u64=(v3.wrapping_sub(v4))&4294967295u64;
+let v13:u64=(((((v0<<32) as i64)>>32)>>v3.min(31u64)) as u64)&4294967295u64;
+let v14:u64=(((((v0<<32) as i64)>>32)>>v12.min(31u64)) as u64)&4294967295u64;
+let v15:u64=(v14>>0)&1;
+let v16:u64=1u64;
+let v17:u64=(v13>>31)&1;
+let v18:u64=u64::from(v13==0);
+let v19:u64=u64::from((v13 as u8).count_ones()%2==0);
+let v20:u64=0u64;
+pending_dst=Some(v13);
+if v9!=0{pending_flags&=!1u32;if v16!=0{pending_flags|=(v15 as u32)<<0;pending_undefined&=!1u32;}else{pending_undefined|=1u32;}}
+if v9!=0{pending_flags&=!2048u32;if v11!=0{pending_flags|=(v20 as u32)<<11;pending_undefined&=!2048u32;}else{pending_undefined|=2048u32;}}
+if v9!=0{pending_flags&=!16u32;if v7!=0{pending_flags|=(v7 as u32)<<4;pending_undefined&=!16u32;}else{pending_undefined|=16u32;}}
+if v9!=0{pending_flags&=!128u32;if v6!=0{pending_flags|=(v17 as u32)<<7;pending_undefined&=!128u32;}else{pending_undefined|=128u32;}}
+if v9!=0{pending_flags&=!64u32;if v6!=0{pending_flags|=(v18 as u32)<<6;pending_undefined&=!64u32;}else{pending_undefined|=64u32;}}
+if v9!=0{pending_flags&=!4u32;if v6!=0{pending_flags|=(v19 as u32)<<2;pending_undefined&=!4u32;}else{pending_undefined|=4u32;}}
+if let Some(value)=pending_dst{let m=4294967295u64<<dst.1;regs[dst.0]=(((regs[dst.0] as u64)&!m)|((value<<dst.1)&m)) as u32;}
+*flags=pending_flags;*undefined=pending_undefined;
+*eip=context.next_eip;
+machine.retired();Ok(())
+}
+#[inline(never)] fn f227(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
+ram.set_paging(machine.ram_paging());
+if dst.0>=8||src.0>=8||dst.1 as u16+32u16>32||src.1 as u16+32u16>32{return Err(ExecError::InvalidBinding);}
+context.validate(32,false)?;
+let mut pending_flags=*flags;let mut pending_undefined=*undefined;
+let mut pending_dst:Option<u64>=None;
+let v0:u64=((regs[dst.0] as u64)>>dst.1)&4294967295u64;
+let v1:u64=((regs[src.0] as u64)>>src.1)&4294967295u64;
+let v2:u64=31u64;
+let v3:u64=(v1&v2)&4294967295u64;
+let v4:u64=1u64;
+let v5:u64=32u64;
+let v6:u64=1u64;
+let v7:u64=0u64;
+let v8:u64=u64::from(v3==0);
+let v9:u64=(!v8)&1u64;
+let v10:u64=(v3^v4)&4294967295u64;
+let v11:u64=u64::from(v10==0);
+let v12:u64=(v3.wrapping_sub(v4))&4294967295u64;
+let v13:u64=(((((v0<<32) as i64)>>32)>>v3.min(31u64)) as u64)&4294967295u64;
+let v14:u64=(((((v0<<32) as i64)>>32)>>v12.min(31u64)) as u64)&4294967295u64;
+let v15:u64=(v14>>0)&1;
+let v16:u64=1u64;
+let v17:u64=(v13>>31)&1;
+let v18:u64=u64::from(v13==0);
+let v19:u64=u64::from((v13 as u8).count_ones()%2==0);
+let v20:u64=0u64;
+pending_dst=Some(v13);
+if v9!=0{pending_flags&=!1u32;if v16!=0{pending_flags|=(v15 as u32)<<0;pending_undefined&=!1u32;}else{pending_undefined|=1u32;}}
+if v9!=0{pending_flags&=!2048u32;if v11!=0{pending_flags|=(v20 as u32)<<11;pending_undefined&=!2048u32;}else{pending_undefined|=2048u32;}}
+if v9!=0{pending_flags&=!16u32;if v7!=0{pending_flags|=(v7 as u32)<<4;pending_undefined&=!16u32;}else{pending_undefined|=16u32;}}
+if v9!=0{pending_flags&=!128u32;if v6!=0{pending_flags|=(v17 as u32)<<7;pending_undefined&=!128u32;}else{pending_undefined|=128u32;}}
+if v9!=0{pending_flags&=!64u32;if v6!=0{pending_flags|=(v18 as u32)<<6;pending_undefined&=!64u32;}else{pending_undefined|=64u32;}}
+if v9!=0{pending_flags&=!4u32;if v6!=0{pending_flags|=(v19 as u32)<<2;pending_undefined&=!4u32;}else{pending_undefined|=4u32;}}
+if let Some(value)=pending_dst{let m=4294967295u64<<dst.1;regs[dst.0]=(((regs[dst.0] as u64)&!m)|((value<<dst.1)&m)) as u32;}
+*flags=pending_flags;*undefined=pending_undefined;
+*eip=context.next_eip;
+machine.retired();Ok(())
+}
+#[inline(never)] fn f228(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
+ram.set_paging(machine.ram_paging());
+if dst.0>=8||src.0>=8||dst.1 as u16+32u16>32||src.1 as u16+32u16>32{return Err(ExecError::InvalidBinding);}
+context.validate(32,false)?;
+let mut pending_flags=*flags;let mut pending_undefined=*undefined;
+let mut pending_dst:Option<u64>=None;
+let v0:u64=((regs[dst.0] as u64)>>dst.1)&4294967295u64;
+let v1:u64=k[0];
+let v2:u64=31u64;
+let v3:u64=(v1&v2)&4294967295u64;
 let v4:u64=31u64;
 let v5:u64=(v3&v4)&4294967295u64;
 let v6:u64=32u64;
@@ -6855,7 +7308,39 @@ if let Some(value)=pending_dst{let m=4294967295u64<<dst.1;regs[dst.0]=(((regs[ds
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f219(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f229(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
+ram.set_paging(machine.ram_paging());
+if dst.0>=8||src.0>=8||dst.1 as u16+32u16>32||src.1 as u16+32u16>32{return Err(ExecError::InvalidBinding);}
+context.validate(32,false)?;
+let mut pending_flags=*flags;let mut pending_undefined=*undefined;
+let mut pending_dst:Option<u64>=None;
+let v0:u64=((regs[dst.0] as u64)>>dst.1)&4294967295u64;
+let v1:u64=((regs[src.0] as u64)>>src.1)&4294967295u64;
+let v2:u64=31u64;
+let v3:u64=(v1&v2)&4294967295u64;
+let v4:u64=31u64;
+let v5:u64=(v3&v4)&4294967295u64;
+let v6:u64=32u64;
+let v7:u64=(v6.wrapping_sub(v5))&4294967295u64;
+let v8:u64=1u64;
+let v9:u64=u64::from(v3==0);
+let v10:u64=(!v9)&1u64;
+let v11:u64=(if v5>=32u64{0}else{v0<<v5})&4294967295u64;
+let v12:u64=(if v7>=32u64{0}else{v0>>v7})&4294967295u64;
+let v13:u64=(v11|v12)&4294967295u64;
+let v14:u64=(v13>>0)&1;
+let v15:u64=(v13>>31)&1;
+let v16:u64=(v15^v14)&1u64;
+pending_dst=Some(v13);
+if v10!=0{pending_flags&=!1u32;if v8!=0{pending_flags|=(v14 as u32)<<0;pending_undefined&=!1u32;}else{pending_undefined|=1u32;}}
+if v10!=0{pending_flags&=!2048u32;if v8!=0{pending_flags|=(v16 as u32)<<11;pending_undefined&=!2048u32;}else{pending_undefined|=2048u32;}}
+if let Some(value)=pending_dst{let m=4294967295u64<<dst.1;regs[dst.0]=(((regs[dst.0] as u64)&!m)|((value<<dst.1)&m)) as u32;}
+*flags=pending_flags;*undefined=pending_undefined;
+*eip=context.next_eip;
+machine.retired();Ok(())
+}
+#[inline(never)] fn f230(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+32u16>32||src.1 as u16+32u16>32{return Err(ExecError::InvalidBinding);}
@@ -6889,7 +7374,7 @@ if let Some(value)=pending_dst{let m=4294967295u64<<dst.1;regs[dst.0]=(((regs[ds
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f220(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f231(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+32u16>32||src.1 as u16+32u16>32{return Err(ExecError::InvalidBinding);}
@@ -6923,7 +7408,364 @@ if let Some(value)=pending_dst{let m=4294967295u64<<dst.1;regs[dst.0]=(((regs[ds
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f221(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f232(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
+ram.set_paging(machine.ram_paging());
+if dst.0>=8||src.0>=8||dst.1 as u16+32u16>32||src.1 as u16+32u16>32{return Err(ExecError::InvalidBinding);}
+context.validate(32,false)?;
+let mut pending_dst:Option<u64>=None;
+let v0:u64=((regs[dst.0] as u64)>>dst.1)&4294967295u64;
+let v1:u64=255u64;
+let v2:u64=65280u64;
+let v3:u64=16711680u64;
+let v4:u64=4278190080u64;
+let v5:u64=8u64;
+let v6:u64=24u64;
+let v7:u64=(v0&v1)&4294967295u64;
+let v8:u64=(v0&v2)&4294967295u64;
+let v9:u64=(v0&v3)&4294967295u64;
+let v10:u64=(v0&v4)&4294967295u64;
+let v11:u64=(if v6>=32u64{0}else{v7<<v6})&4294967295u64;
+let v12:u64=(if v5>=32u64{0}else{v8<<v5})&4294967295u64;
+let v13:u64=(if v5>=32u64{0}else{v9>>v5})&4294967295u64;
+let v14:u64=(if v6>=32u64{0}else{v10>>v6})&4294967295u64;
+let v15:u64=(v11|v12)&4294967295u64;
+let v16:u64=(v13|v14)&4294967295u64;
+let v17:u64=(v15|v16)&4294967295u64;
+pending_dst=Some(v17);
+if let Some(value)=pending_dst{let m=4294967295u64<<dst.1;regs[dst.0]=(((regs[dst.0] as u64)&!m)|((value<<dst.1)&m)) as u32;}
+*eip=context.next_eip;
+machine.retired();Ok(())
+}
+#[inline(never)] fn f233(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
+ram.set_paging(machine.ram_paging());
+if dst.0>=8||src.0>=8||dst.1 as u16+32u16>32||src.1 as u16+32u16>32{return Err(ExecError::InvalidBinding);}
+context.validate(32,false)?;
+let mut pending_flags=*flags;let mut pending_undefined=*undefined;
+let mut pending_dst:Option<u64>=None;
+let mut pending_src:Option<u64>=None;
+let v0:u64=((regs[src.0] as u64)>>src.1)&4294967295u64;
+let v1:u64=(regs[0] as u64)&4294967295u64;
+let v2:u64=((regs[dst.0] as u64)>>dst.1)&4294967295u64;
+let v3:u64=v0&8589934591u64;
+let v4:u64=v2&8589934591u64;
+let v5:u64=(v3.wrapping_sub(v4))&8589934591u64;
+let v6:u64=v5&4294967295u64;
+let v7:u64=(v5>>32)&1;
+let v8:u64=(v0^v2)&4294967295u64;
+let v9:u64=(v0^v6)&4294967295u64;
+let v10:u64=(v8&v9)&4294967295u64;
+let v11:u64=(v10>>31)&1;
+let v12:u64=(v8^v6)&4294967295u64;
+let v13:u64=(v12>>4)&1;
+let v14:u64=(v6>>31)&1;
+let v15:u64=u64::from(v6==0);
+let v16:u64=u64::from((v6 as u8).count_ones()%2==0);
+let v17:u64=(!v15)&1u64;
+if v15!=0{pending_dst=Some(v1);}
+if v17!=0{pending_src=Some(v2);}
+pending_undefined&=!1u32;pending_flags=(pending_flags&!1u32)|((v7 as u32)<<0);
+pending_undefined&=!4u32;pending_flags=(pending_flags&!4u32)|((v16 as u32)<<2);
+pending_undefined&=!16u32;pending_flags=(pending_flags&!16u32)|((v13 as u32)<<4);
+pending_undefined&=!64u32;pending_flags=(pending_flags&!64u32)|((v15 as u32)<<6);
+pending_undefined&=!128u32;pending_flags=(pending_flags&!128u32)|((v14 as u32)<<7);
+pending_undefined&=!2048u32;pending_flags=(pending_flags&!2048u32)|((v11 as u32)<<11);
+if let(Some(a),Some(b))=(pending_dst,pending_src){let overlap=(4294967295u64<<dst.1)&(4294967295u64<<src.1);if dst.0==src.0&&((a<<dst.1)^(b<<src.1))&overlap!=0{return Err(ExecError::InvalidBinding);}}
+if let Some(value)=pending_dst{let m=4294967295u64<<dst.1;regs[dst.0]=(((regs[dst.0] as u64)&!m)|((value<<dst.1)&m)) as u32;}
+if let Some(value)=pending_src{let m=4294967295u64<<src.1;regs[src.0]=(((regs[src.0] as u64)&!m)|((value<<src.1)&m)) as u32;}
+*flags=pending_flags;*undefined=pending_undefined;
+*eip=context.next_eip;
+machine.retired();Ok(())
+}
+#[inline(never)] fn f234(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
+ram.set_paging(machine.ram_paging());
+if dst.0>=8||src.0>=8||dst.1 as u16+32u16>32||src.1 as u16+32u16>32{return Err(ExecError::InvalidBinding);}
+context.validate(32,false)?;
+let mut pending_flags=*flags;let mut pending_undefined=*undefined;
+let mut pending_dst:Option<u64>=None;
+let mut pending_src:Option<u64>=None;
+let v0:u64=((regs[src.0] as u64)>>src.1)&4294967295u64;
+let v1:u64=(regs[1] as u64)&4294967295u64;
+let v2:u64=((regs[dst.0] as u64)>>dst.1)&4294967295u64;
+let v3:u64=v0&8589934591u64;
+let v4:u64=v2&8589934591u64;
+let v5:u64=(v3.wrapping_sub(v4))&8589934591u64;
+let v6:u64=v5&4294967295u64;
+let v7:u64=(v5>>32)&1;
+let v8:u64=(v0^v2)&4294967295u64;
+let v9:u64=(v0^v6)&4294967295u64;
+let v10:u64=(v8&v9)&4294967295u64;
+let v11:u64=(v10>>31)&1;
+let v12:u64=(v8^v6)&4294967295u64;
+let v13:u64=(v12>>4)&1;
+let v14:u64=(v6>>31)&1;
+let v15:u64=u64::from(v6==0);
+let v16:u64=u64::from((v6 as u8).count_ones()%2==0);
+let v17:u64=(!v15)&1u64;
+if v15!=0{pending_dst=Some(v1);}
+if v17!=0{pending_src=Some(v2);}
+pending_undefined&=!1u32;pending_flags=(pending_flags&!1u32)|((v7 as u32)<<0);
+pending_undefined&=!4u32;pending_flags=(pending_flags&!4u32)|((v16 as u32)<<2);
+pending_undefined&=!16u32;pending_flags=(pending_flags&!16u32)|((v13 as u32)<<4);
+pending_undefined&=!64u32;pending_flags=(pending_flags&!64u32)|((v15 as u32)<<6);
+pending_undefined&=!128u32;pending_flags=(pending_flags&!128u32)|((v14 as u32)<<7);
+pending_undefined&=!2048u32;pending_flags=(pending_flags&!2048u32)|((v11 as u32)<<11);
+if let(Some(a),Some(b))=(pending_dst,pending_src){let overlap=(4294967295u64<<dst.1)&(4294967295u64<<src.1);if dst.0==src.0&&((a<<dst.1)^(b<<src.1))&overlap!=0{return Err(ExecError::InvalidBinding);}}
+if let Some(value)=pending_dst{let m=4294967295u64<<dst.1;regs[dst.0]=(((regs[dst.0] as u64)&!m)|((value<<dst.1)&m)) as u32;}
+if let Some(value)=pending_src{let m=4294967295u64<<src.1;regs[src.0]=(((regs[src.0] as u64)&!m)|((value<<src.1)&m)) as u32;}
+*flags=pending_flags;*undefined=pending_undefined;
+*eip=context.next_eip;
+machine.retired();Ok(())
+}
+#[inline(never)] fn f235(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
+ram.set_paging(machine.ram_paging());
+if dst.0>=8||src.0>=8||dst.1 as u16+32u16>32||src.1 as u16+32u16>32{return Err(ExecError::InvalidBinding);}
+context.validate(32,false)?;
+let mut pending_flags=*flags;let mut pending_undefined=*undefined;
+let mut pending_dst:Option<u64>=None;
+let mut pending_src:Option<u64>=None;
+let v0:u64=((regs[src.0] as u64)>>src.1)&4294967295u64;
+let v1:u64=(regs[2] as u64)&4294967295u64;
+let v2:u64=((regs[dst.0] as u64)>>dst.1)&4294967295u64;
+let v3:u64=v0&8589934591u64;
+let v4:u64=v2&8589934591u64;
+let v5:u64=(v3.wrapping_sub(v4))&8589934591u64;
+let v6:u64=v5&4294967295u64;
+let v7:u64=(v5>>32)&1;
+let v8:u64=(v0^v2)&4294967295u64;
+let v9:u64=(v0^v6)&4294967295u64;
+let v10:u64=(v8&v9)&4294967295u64;
+let v11:u64=(v10>>31)&1;
+let v12:u64=(v8^v6)&4294967295u64;
+let v13:u64=(v12>>4)&1;
+let v14:u64=(v6>>31)&1;
+let v15:u64=u64::from(v6==0);
+let v16:u64=u64::from((v6 as u8).count_ones()%2==0);
+let v17:u64=(!v15)&1u64;
+if v15!=0{pending_dst=Some(v1);}
+if v17!=0{pending_src=Some(v2);}
+pending_undefined&=!1u32;pending_flags=(pending_flags&!1u32)|((v7 as u32)<<0);
+pending_undefined&=!4u32;pending_flags=(pending_flags&!4u32)|((v16 as u32)<<2);
+pending_undefined&=!16u32;pending_flags=(pending_flags&!16u32)|((v13 as u32)<<4);
+pending_undefined&=!64u32;pending_flags=(pending_flags&!64u32)|((v15 as u32)<<6);
+pending_undefined&=!128u32;pending_flags=(pending_flags&!128u32)|((v14 as u32)<<7);
+pending_undefined&=!2048u32;pending_flags=(pending_flags&!2048u32)|((v11 as u32)<<11);
+if let(Some(a),Some(b))=(pending_dst,pending_src){let overlap=(4294967295u64<<dst.1)&(4294967295u64<<src.1);if dst.0==src.0&&((a<<dst.1)^(b<<src.1))&overlap!=0{return Err(ExecError::InvalidBinding);}}
+if let Some(value)=pending_dst{let m=4294967295u64<<dst.1;regs[dst.0]=(((regs[dst.0] as u64)&!m)|((value<<dst.1)&m)) as u32;}
+if let Some(value)=pending_src{let m=4294967295u64<<src.1;regs[src.0]=(((regs[src.0] as u64)&!m)|((value<<src.1)&m)) as u32;}
+*flags=pending_flags;*undefined=pending_undefined;
+*eip=context.next_eip;
+machine.retired();Ok(())
+}
+#[inline(never)] fn f236(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
+ram.set_paging(machine.ram_paging());
+if dst.0>=8||src.0>=8||dst.1 as u16+32u16>32||src.1 as u16+32u16>32{return Err(ExecError::InvalidBinding);}
+context.validate(32,false)?;
+let mut pending_flags=*flags;let mut pending_undefined=*undefined;
+let mut pending_dst:Option<u64>=None;
+let mut pending_src:Option<u64>=None;
+let v0:u64=((regs[src.0] as u64)>>src.1)&4294967295u64;
+let v1:u64=(regs[3] as u64)&4294967295u64;
+let v2:u64=((regs[dst.0] as u64)>>dst.1)&4294967295u64;
+let v3:u64=v0&8589934591u64;
+let v4:u64=v2&8589934591u64;
+let v5:u64=(v3.wrapping_sub(v4))&8589934591u64;
+let v6:u64=v5&4294967295u64;
+let v7:u64=(v5>>32)&1;
+let v8:u64=(v0^v2)&4294967295u64;
+let v9:u64=(v0^v6)&4294967295u64;
+let v10:u64=(v8&v9)&4294967295u64;
+let v11:u64=(v10>>31)&1;
+let v12:u64=(v8^v6)&4294967295u64;
+let v13:u64=(v12>>4)&1;
+let v14:u64=(v6>>31)&1;
+let v15:u64=u64::from(v6==0);
+let v16:u64=u64::from((v6 as u8).count_ones()%2==0);
+let v17:u64=(!v15)&1u64;
+if v15!=0{pending_dst=Some(v1);}
+if v17!=0{pending_src=Some(v2);}
+pending_undefined&=!1u32;pending_flags=(pending_flags&!1u32)|((v7 as u32)<<0);
+pending_undefined&=!4u32;pending_flags=(pending_flags&!4u32)|((v16 as u32)<<2);
+pending_undefined&=!16u32;pending_flags=(pending_flags&!16u32)|((v13 as u32)<<4);
+pending_undefined&=!64u32;pending_flags=(pending_flags&!64u32)|((v15 as u32)<<6);
+pending_undefined&=!128u32;pending_flags=(pending_flags&!128u32)|((v14 as u32)<<7);
+pending_undefined&=!2048u32;pending_flags=(pending_flags&!2048u32)|((v11 as u32)<<11);
+if let(Some(a),Some(b))=(pending_dst,pending_src){let overlap=(4294967295u64<<dst.1)&(4294967295u64<<src.1);if dst.0==src.0&&((a<<dst.1)^(b<<src.1))&overlap!=0{return Err(ExecError::InvalidBinding);}}
+if let Some(value)=pending_dst{let m=4294967295u64<<dst.1;regs[dst.0]=(((regs[dst.0] as u64)&!m)|((value<<dst.1)&m)) as u32;}
+if let Some(value)=pending_src{let m=4294967295u64<<src.1;regs[src.0]=(((regs[src.0] as u64)&!m)|((value<<src.1)&m)) as u32;}
+*flags=pending_flags;*undefined=pending_undefined;
+*eip=context.next_eip;
+machine.retired();Ok(())
+}
+#[inline(never)] fn f237(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
+ram.set_paging(machine.ram_paging());
+if dst.0>=8||src.0>=8||dst.1 as u16+32u16>32||src.1 as u16+32u16>32{return Err(ExecError::InvalidBinding);}
+context.validate(32,false)?;
+let mut pending_flags=*flags;let mut pending_undefined=*undefined;
+let mut pending_dst:Option<u64>=None;
+let mut pending_src:Option<u64>=None;
+let v0:u64=((regs[src.0] as u64)>>src.1)&4294967295u64;
+let v1:u64=(regs[4] as u64)&4294967295u64;
+let v2:u64=((regs[dst.0] as u64)>>dst.1)&4294967295u64;
+let v3:u64=v0&8589934591u64;
+let v4:u64=v2&8589934591u64;
+let v5:u64=(v3.wrapping_sub(v4))&8589934591u64;
+let v6:u64=v5&4294967295u64;
+let v7:u64=(v5>>32)&1;
+let v8:u64=(v0^v2)&4294967295u64;
+let v9:u64=(v0^v6)&4294967295u64;
+let v10:u64=(v8&v9)&4294967295u64;
+let v11:u64=(v10>>31)&1;
+let v12:u64=(v8^v6)&4294967295u64;
+let v13:u64=(v12>>4)&1;
+let v14:u64=(v6>>31)&1;
+let v15:u64=u64::from(v6==0);
+let v16:u64=u64::from((v6 as u8).count_ones()%2==0);
+let v17:u64=(!v15)&1u64;
+if v15!=0{pending_dst=Some(v1);}
+if v17!=0{pending_src=Some(v2);}
+pending_undefined&=!1u32;pending_flags=(pending_flags&!1u32)|((v7 as u32)<<0);
+pending_undefined&=!4u32;pending_flags=(pending_flags&!4u32)|((v16 as u32)<<2);
+pending_undefined&=!16u32;pending_flags=(pending_flags&!16u32)|((v13 as u32)<<4);
+pending_undefined&=!64u32;pending_flags=(pending_flags&!64u32)|((v15 as u32)<<6);
+pending_undefined&=!128u32;pending_flags=(pending_flags&!128u32)|((v14 as u32)<<7);
+pending_undefined&=!2048u32;pending_flags=(pending_flags&!2048u32)|((v11 as u32)<<11);
+if let(Some(a),Some(b))=(pending_dst,pending_src){let overlap=(4294967295u64<<dst.1)&(4294967295u64<<src.1);if dst.0==src.0&&((a<<dst.1)^(b<<src.1))&overlap!=0{return Err(ExecError::InvalidBinding);}}
+if let Some(value)=pending_dst{let m=4294967295u64<<dst.1;regs[dst.0]=(((regs[dst.0] as u64)&!m)|((value<<dst.1)&m)) as u32;}
+if let Some(value)=pending_src{let m=4294967295u64<<src.1;regs[src.0]=(((regs[src.0] as u64)&!m)|((value<<src.1)&m)) as u32;}
+*flags=pending_flags;*undefined=pending_undefined;
+*eip=context.next_eip;
+machine.retired();Ok(())
+}
+#[inline(never)] fn f238(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
+ram.set_paging(machine.ram_paging());
+if dst.0>=8||src.0>=8||dst.1 as u16+32u16>32||src.1 as u16+32u16>32{return Err(ExecError::InvalidBinding);}
+context.validate(32,false)?;
+let mut pending_flags=*flags;let mut pending_undefined=*undefined;
+let mut pending_dst:Option<u64>=None;
+let mut pending_src:Option<u64>=None;
+let v0:u64=((regs[src.0] as u64)>>src.1)&4294967295u64;
+let v1:u64=(regs[5] as u64)&4294967295u64;
+let v2:u64=((regs[dst.0] as u64)>>dst.1)&4294967295u64;
+let v3:u64=v0&8589934591u64;
+let v4:u64=v2&8589934591u64;
+let v5:u64=(v3.wrapping_sub(v4))&8589934591u64;
+let v6:u64=v5&4294967295u64;
+let v7:u64=(v5>>32)&1;
+let v8:u64=(v0^v2)&4294967295u64;
+let v9:u64=(v0^v6)&4294967295u64;
+let v10:u64=(v8&v9)&4294967295u64;
+let v11:u64=(v10>>31)&1;
+let v12:u64=(v8^v6)&4294967295u64;
+let v13:u64=(v12>>4)&1;
+let v14:u64=(v6>>31)&1;
+let v15:u64=u64::from(v6==0);
+let v16:u64=u64::from((v6 as u8).count_ones()%2==0);
+let v17:u64=(!v15)&1u64;
+if v15!=0{pending_dst=Some(v1);}
+if v17!=0{pending_src=Some(v2);}
+pending_undefined&=!1u32;pending_flags=(pending_flags&!1u32)|((v7 as u32)<<0);
+pending_undefined&=!4u32;pending_flags=(pending_flags&!4u32)|((v16 as u32)<<2);
+pending_undefined&=!16u32;pending_flags=(pending_flags&!16u32)|((v13 as u32)<<4);
+pending_undefined&=!64u32;pending_flags=(pending_flags&!64u32)|((v15 as u32)<<6);
+pending_undefined&=!128u32;pending_flags=(pending_flags&!128u32)|((v14 as u32)<<7);
+pending_undefined&=!2048u32;pending_flags=(pending_flags&!2048u32)|((v11 as u32)<<11);
+if let(Some(a),Some(b))=(pending_dst,pending_src){let overlap=(4294967295u64<<dst.1)&(4294967295u64<<src.1);if dst.0==src.0&&((a<<dst.1)^(b<<src.1))&overlap!=0{return Err(ExecError::InvalidBinding);}}
+if let Some(value)=pending_dst{let m=4294967295u64<<dst.1;regs[dst.0]=(((regs[dst.0] as u64)&!m)|((value<<dst.1)&m)) as u32;}
+if let Some(value)=pending_src{let m=4294967295u64<<src.1;regs[src.0]=(((regs[src.0] as u64)&!m)|((value<<src.1)&m)) as u32;}
+*flags=pending_flags;*undefined=pending_undefined;
+*eip=context.next_eip;
+machine.retired();Ok(())
+}
+#[inline(never)] fn f239(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
+ram.set_paging(machine.ram_paging());
+if dst.0>=8||src.0>=8||dst.1 as u16+32u16>32||src.1 as u16+32u16>32{return Err(ExecError::InvalidBinding);}
+context.validate(32,false)?;
+let mut pending_flags=*flags;let mut pending_undefined=*undefined;
+let mut pending_dst:Option<u64>=None;
+let mut pending_src:Option<u64>=None;
+let v0:u64=((regs[src.0] as u64)>>src.1)&4294967295u64;
+let v1:u64=(regs[6] as u64)&4294967295u64;
+let v2:u64=((regs[dst.0] as u64)>>dst.1)&4294967295u64;
+let v3:u64=v0&8589934591u64;
+let v4:u64=v2&8589934591u64;
+let v5:u64=(v3.wrapping_sub(v4))&8589934591u64;
+let v6:u64=v5&4294967295u64;
+let v7:u64=(v5>>32)&1;
+let v8:u64=(v0^v2)&4294967295u64;
+let v9:u64=(v0^v6)&4294967295u64;
+let v10:u64=(v8&v9)&4294967295u64;
+let v11:u64=(v10>>31)&1;
+let v12:u64=(v8^v6)&4294967295u64;
+let v13:u64=(v12>>4)&1;
+let v14:u64=(v6>>31)&1;
+let v15:u64=u64::from(v6==0);
+let v16:u64=u64::from((v6 as u8).count_ones()%2==0);
+let v17:u64=(!v15)&1u64;
+if v15!=0{pending_dst=Some(v1);}
+if v17!=0{pending_src=Some(v2);}
+pending_undefined&=!1u32;pending_flags=(pending_flags&!1u32)|((v7 as u32)<<0);
+pending_undefined&=!4u32;pending_flags=(pending_flags&!4u32)|((v16 as u32)<<2);
+pending_undefined&=!16u32;pending_flags=(pending_flags&!16u32)|((v13 as u32)<<4);
+pending_undefined&=!64u32;pending_flags=(pending_flags&!64u32)|((v15 as u32)<<6);
+pending_undefined&=!128u32;pending_flags=(pending_flags&!128u32)|((v14 as u32)<<7);
+pending_undefined&=!2048u32;pending_flags=(pending_flags&!2048u32)|((v11 as u32)<<11);
+if let(Some(a),Some(b))=(pending_dst,pending_src){let overlap=(4294967295u64<<dst.1)&(4294967295u64<<src.1);if dst.0==src.0&&((a<<dst.1)^(b<<src.1))&overlap!=0{return Err(ExecError::InvalidBinding);}}
+if let Some(value)=pending_dst{let m=4294967295u64<<dst.1;regs[dst.0]=(((regs[dst.0] as u64)&!m)|((value<<dst.1)&m)) as u32;}
+if let Some(value)=pending_src{let m=4294967295u64<<src.1;regs[src.0]=(((regs[src.0] as u64)&!m)|((value<<src.1)&m)) as u32;}
+*flags=pending_flags;*undefined=pending_undefined;
+*eip=context.next_eip;
+machine.retired();Ok(())
+}
+#[inline(never)] fn f240(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
+ram.set_paging(machine.ram_paging());
+if dst.0>=8||src.0>=8||dst.1 as u16+32u16>32||src.1 as u16+32u16>32{return Err(ExecError::InvalidBinding);}
+context.validate(32,false)?;
+let mut pending_flags=*flags;let mut pending_undefined=*undefined;
+let mut pending_dst:Option<u64>=None;
+let mut pending_src:Option<u64>=None;
+let v0:u64=((regs[src.0] as u64)>>src.1)&4294967295u64;
+let v1:u64=(regs[7] as u64)&4294967295u64;
+let v2:u64=((regs[dst.0] as u64)>>dst.1)&4294967295u64;
+let v3:u64=v0&8589934591u64;
+let v4:u64=v2&8589934591u64;
+let v5:u64=(v3.wrapping_sub(v4))&8589934591u64;
+let v6:u64=v5&4294967295u64;
+let v7:u64=(v5>>32)&1;
+let v8:u64=(v0^v2)&4294967295u64;
+let v9:u64=(v0^v6)&4294967295u64;
+let v10:u64=(v8&v9)&4294967295u64;
+let v11:u64=(v10>>31)&1;
+let v12:u64=(v8^v6)&4294967295u64;
+let v13:u64=(v12>>4)&1;
+let v14:u64=(v6>>31)&1;
+let v15:u64=u64::from(v6==0);
+let v16:u64=u64::from((v6 as u8).count_ones()%2==0);
+let v17:u64=(!v15)&1u64;
+if v15!=0{pending_dst=Some(v1);}
+if v17!=0{pending_src=Some(v2);}
+pending_undefined&=!1u32;pending_flags=(pending_flags&!1u32)|((v7 as u32)<<0);
+pending_undefined&=!4u32;pending_flags=(pending_flags&!4u32)|((v16 as u32)<<2);
+pending_undefined&=!16u32;pending_flags=(pending_flags&!16u32)|((v13 as u32)<<4);
+pending_undefined&=!64u32;pending_flags=(pending_flags&!64u32)|((v15 as u32)<<6);
+pending_undefined&=!128u32;pending_flags=(pending_flags&!128u32)|((v14 as u32)<<7);
+pending_undefined&=!2048u32;pending_flags=(pending_flags&!2048u32)|((v11 as u32)<<11);
+if let(Some(a),Some(b))=(pending_dst,pending_src){let overlap=(4294967295u64<<dst.1)&(4294967295u64<<src.1);if dst.0==src.0&&((a<<dst.1)^(b<<src.1))&overlap!=0{return Err(ExecError::InvalidBinding);}}
+if let Some(value)=pending_dst{let m=4294967295u64<<dst.1;regs[dst.0]=(((regs[dst.0] as u64)&!m)|((value<<dst.1)&m)) as u32;}
+if let Some(value)=pending_src{let m=4294967295u64<<src.1;regs[src.0]=(((regs[src.0] as u64)&!m)|((value<<src.1)&m)) as u32;}
+*flags=pending_flags;*undefined=pending_undefined;
+*eip=context.next_eip;
+machine.retired();Ok(())
+}
+#[inline(never)] fn f241(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+32u16>32||src.1 as u16+32u16>32{return Err(ExecError::InvalidBinding);}
@@ -6963,7 +7805,7 @@ if let Some(value)=pending_dst{let m=4294967295u64<<dst.1;regs[dst.0]=(((regs[ds
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f222(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f242(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+32u16>32||src.1 as u16+32u16>32{return Err(ExecError::InvalidBinding);}
@@ -7003,7 +7845,7 @@ if let Some(value)=pending_dst{let m=4294967295u64<<dst.1;regs[dst.0]=(((regs[ds
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f223(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f243(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+32u16>32||src.1 as u16+32u16>32{return Err(ExecError::InvalidBinding);}
@@ -7044,7 +7886,7 @@ if let Some(value)=pending_dst{let m=4294967295u64<<dst.1;regs[dst.0]=(((regs[ds
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f224(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f244(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+32u16>32||src.1 as u16+32u16>32{return Err(ExecError::InvalidBinding);}
@@ -7085,7 +7927,7 @@ if let Some(value)=pending_dst{let m=4294967295u64<<dst.1;regs[dst.0]=(((regs[ds
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f225(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f245(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+32u16>32||src.1 as u16+32u16>32{return Err(ExecError::InvalidBinding);}
@@ -7120,7 +7962,7 @@ if let Some(value)=pending_dst{let m=4294967295u64<<dst.1;regs[dst.0]=(((regs[ds
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f226(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f246(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+32u16>32||src.1 as u16+32u16>32{return Err(ExecError::InvalidBinding);}
@@ -7152,7 +7994,7 @@ pending_undefined&=!2048u32;pending_flags=(pending_flags&!2048u32)|((v10 as u32)
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f227(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f247(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+32u16>32||src.1 as u16+32u16>32{return Err(ExecError::InvalidBinding);}
@@ -7187,7 +8029,7 @@ if let Some(value)=pending_dst{let m=4294967295u64<<dst.1;regs[dst.0]=(((regs[ds
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f228(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f248(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+32u16>32||src.1 as u16+32u16>32{return Err(ExecError::InvalidBinding);}
@@ -7221,7 +8063,7 @@ if let Some(value)=pending_dst{let m=4294967295u64<<dst.1;regs[dst.0]=(((regs[ds
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f229(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f249(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+32u16>32||src.1 as u16+32u16>32{return Err(ExecError::InvalidBinding);}
@@ -7253,7 +8095,7 @@ pending_undefined&=!2048u32;pending_flags=(pending_flags&!2048u32)|((v10 as u32)
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f230(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f250(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+32u16>32||src.1 as u16+32u16>32{return Err(ExecError::InvalidBinding);}
@@ -7288,7 +8130,7 @@ if let Some(value)=pending_dst{let m=4294967295u64<<dst.1;regs[dst.0]=(((regs[ds
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f231(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f251(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+32u16>32||src.1 as u16+32u16>32{return Err(ExecError::InvalidBinding);}
@@ -7324,7 +8166,7 @@ if let Some(value)=pending_dst{let m=4294967295u64<<dst.1;regs[dst.0]=(((regs[ds
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f232(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f252(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+32u16>32||src.1 as u16+32u16>32{return Err(ExecError::InvalidBinding);}
@@ -7359,7 +8201,7 @@ if let Some(value)=pending_dst{let m=4294967295u64<<dst.1;regs[dst.0]=(((regs[ds
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f233(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f253(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+32u16>32||src.1 as u16+32u16>32{return Err(ExecError::InvalidBinding);}
@@ -7395,7 +8237,47 @@ if let Some(value)=pending_dst{let m=4294967295u64<<dst.1;regs[dst.0]=(((regs[ds
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f234(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f254(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
+ram.set_paging(machine.ram_paging());
+if dst.0>=8||src.0>=8||dst.1 as u16+32u16>32||src.1 as u16+32u16>32{return Err(ExecError::InvalidBinding);}
+context.validate(32,false)?;
+let mut pending_flags=*flags;let mut pending_undefined=*undefined;
+let mut pending_dst:Option<u64>=None;
+let mut pending_src:Option<u64>=None;
+let v0:u64=((regs[dst.0] as u64)>>dst.1)&4294967295u64;
+let v1:u64=((regs[src.0] as u64)>>src.1)&4294967295u64;
+let v2:u64=v0&8589934591u64;
+let v3:u64=v1&8589934591u64;
+let v4:u64=(v2.wrapping_add(v3))&8589934591u64;
+let v5:u64=v4&4294967295u64;
+let v6:u64=(v4>>32)&1;
+let v7:u64=(v0^v1)&4294967295u64;
+let v8:u64=(!v7)&4294967295u64;
+let v9:u64=(v0^v5)&4294967295u64;
+let v10:u64=(v8&v9)&4294967295u64;
+let v11:u64=(v10>>31)&1;
+let v12:u64=(v7^v5)&4294967295u64;
+let v13:u64=(v12>>4)&1;
+let v14:u64=(v5>>31)&1;
+let v15:u64=u64::from(v5==0);
+let v16:u64=u64::from((v5 as u8).count_ones()%2==0);
+pending_dst=Some(v5);
+pending_src=Some(v0);
+pending_undefined&=!1u32;pending_flags=(pending_flags&!1u32)|((v6 as u32)<<0);
+pending_undefined&=!4u32;pending_flags=(pending_flags&!4u32)|((v16 as u32)<<2);
+pending_undefined&=!16u32;pending_flags=(pending_flags&!16u32)|((v13 as u32)<<4);
+pending_undefined&=!64u32;pending_flags=(pending_flags&!64u32)|((v15 as u32)<<6);
+pending_undefined&=!128u32;pending_flags=(pending_flags&!128u32)|((v14 as u32)<<7);
+pending_undefined&=!2048u32;pending_flags=(pending_flags&!2048u32)|((v11 as u32)<<11);
+if let(Some(a),Some(b))=(pending_dst,pending_src){let overlap=(4294967295u64<<dst.1)&(4294967295u64<<src.1);if dst.0==src.0&&((a<<dst.1)^(b<<src.1))&overlap!=0{return Err(ExecError::InvalidBinding);}}
+if let Some(value)=pending_dst{let m=4294967295u64<<dst.1;regs[dst.0]=(((regs[dst.0] as u64)&!m)|((value<<dst.1)&m)) as u32;}
+if let Some(value)=pending_src{let m=4294967295u64<<src.1;regs[src.0]=(((regs[src.0] as u64)&!m)|((value<<src.1)&m)) as u32;}
+*flags=pending_flags;*undefined=pending_undefined;
+*eip=context.next_eip;
+machine.retired();Ok(())
+}
+#[inline(never)] fn f255(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+32u16>32||src.1 as u16+32u16>32{return Err(ExecError::InvalidBinding);}
@@ -7424,7 +8306,7 @@ if let Some(value)=pending_dst{let m=4294967295u64<<dst.1;regs[dst.0]=(((regs[ds
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f235(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f256(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+32u16>32||src.1 as u16+32u16>32{return Err(ExecError::InvalidBinding);}
@@ -7453,7 +8335,7 @@ if let Some(value)=pending_dst{let m=4294967295u64<<dst.1;regs[dst.0]=(((regs[ds
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f236(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f257(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+32u16>32||src.1 as u16+32u16>32{return Err(ExecError::InvalidBinding);}
@@ -7466,7 +8348,7 @@ if let Some(value)=pending_dst{let m=4294967295u64<<dst.1;regs[dst.0]=(((regs[ds
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f237(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f258(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+32u16>32||src.1 as u16+32u16>32{return Err(ExecError::InvalidBinding);}
@@ -7483,7 +8365,7 @@ if let Some(value)=pending_src{let m=4294967295u64<<src.1;regs[src.0]=(((regs[sr
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f238(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f259(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+32u16>32||src.1 as u16+32u16>32{return Err(ExecError::InvalidBinding);}
@@ -7495,7 +8377,7 @@ if let Some(value)=pending_dst{let m=4294967295u64<<dst.1;regs[dst.0]=(((regs[ds
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f239(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f260(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+32u16>32||src.1 as u16+32u16>32{return Err(ExecError::InvalidBinding);}
@@ -7507,7 +8389,7 @@ if let Some(value)=pending_dst{let m=4294967295u64<<dst.1;regs[dst.0]=(((regs[ds
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f240(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f261(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+32u16>32||src.1 as u16+32u16>32{return Err(ExecError::InvalidBinding);}
@@ -7515,7 +8397,7 @@ context.validate(32,false)?;
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f241(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f262(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+32u16>32||src.1 as u16+32u16>32{return Err(ExecError::InvalidBinding);}
@@ -7547,7 +8429,7 @@ regs[0]=((regs[0] as u64 & !4294967295u64)|(pending_register_13&4294967295u64)) 
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f242(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f263(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+32u16>32||src.1 as u16+32u16>32{return Err(ExecError::InvalidBinding);}
@@ -7579,7 +8461,7 @@ regs[0]=((regs[0] as u64 & !4294967295u64)|(pending_register_13&4294967295u64)) 
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f243(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f264(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+32u16>32||src.1 as u16+32u16>32{return Err(ExecError::InvalidBinding);}
@@ -7630,7 +8512,7 @@ regs[0]=((regs[0] as u64 & !4294967295u64)|(pending_register_32&4294967295u64)) 
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f244(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f265(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+32u16>32||src.1 as u16+32u16>32{return Err(ExecError::InvalidBinding);}
@@ -7669,7 +8551,33 @@ regs[0]=((regs[0] as u64 & !4294967295u64)|(pending_register_20&4294967295u64)) 
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f245(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f266(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
+ram.set_paging(machine.ram_paging());
+if dst.0>=8||src.0>=8||dst.1 as u16+32u16>32||src.1 as u16+32u16>32{return Err(ExecError::InvalidBinding);}
+context.validate(32,false)?;
+let v0:u64=(regs[0] as u64)&4294967295u64;
+let v1:u64=u64::from(v0==0);
+let v2:u64=1u64;
+let v3:u64=1072u64;
+let v4:u64=1970169159u64;
+let v5:u64=1231384169u64;
+let v6:u64=1818588270u64;
+let v7:u64=0u64;
+let v8:u64=1u64;
+let v9:u64=if v1!=0{v2}else{v3};
+let v10:u64=if v1!=0{v4}else{v7};
+let v11:u64=if v1!=0{v6}else{v7};
+let v12:u64=if v1!=0{v5}else{v8};
+let pending_register_14=v9;
+let pending_register_15=v10;
+let pending_register_16=v11;
+let pending_register_17=v12;
+regs[0]=((regs[0] as u64 & !4294967295u64)|(pending_register_14&4294967295u64)) as u32;regs[3]=((regs[3] as u64 & !4294967295u64)|(pending_register_15&4294967295u64)) as u32;regs[1]=((regs[1] as u64 & !4294967295u64)|(pending_register_16&4294967295u64)) as u32;regs[2]=((regs[2] as u64 & !4294967295u64)|(pending_register_17&4294967295u64)) as u32;
+*eip=context.next_eip;
+machine.retired();Ok(())
+}
+#[inline(never)] fn f267(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+32u16>32||src.1 as u16+32u16>32{return Err(ExecError::InvalidBinding);}
@@ -7691,7 +8599,7 @@ regs[7]=((regs[7] as u64 & !65535u64)|(pending_register_10&65535u64)) as u32;
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f246(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f268(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+32u16>32||src.1 as u16+32u16>32{return Err(ExecError::InvalidBinding);}
@@ -7733,7 +8641,7 @@ regs[7]=((regs[7] as u64 & !65535u64)|(pending_register_10&65535u64)) as u32;
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f247(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f269(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+32u16>32||src.1 as u16+32u16>32{return Err(ExecError::InvalidBinding);}
@@ -7775,7 +8683,7 @@ regs[7]=((regs[7] as u64 & !4294967295u64)|(pending_register_10&4294967295u64)) 
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f248(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f270(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+32u16>32||src.1 as u16+32u16>32{return Err(ExecError::InvalidBinding);}
@@ -7797,7 +8705,7 @@ regs[7]=((regs[7] as u64 & !4294967295u64)|(pending_register_10&4294967295u64)) 
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f249(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f271(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 let effective=address.as_ref().map(|a|a.effective);
 let (address,memory_context)=if let Some(a)=address.as_mut(){a.segments=machine.segments;let(o,c)=a.resolve(regs)?;(o,Some(c))}else{(0,None)};
 ram.set_paging(machine.ram_paging());
@@ -7822,7 +8730,7 @@ regs[4]=((regs[4] as u64 & !65535u64)|(pending_register_13&65535u64)) as u32;
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f250(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f272(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 let (address,memory_context)=if let Some(a)=address.as_mut(){a.segments=machine.segments;let(o,c)=a.resolve(regs)?;(o,Some(c))}else{(0,None)};
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+32u16>32||src.1 as u16+32u16>32{return Err(ExecError::InvalidBinding);}
@@ -7840,7 +8748,7 @@ regs[4]=((regs[4] as u64 & !65535u64)|(pending_register_7&65535u64)) as u32;
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f251(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f273(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 let (address,memory_context)=if let Some(a)=address.as_mut(){a.segments=machine.segments;let(o,c)=a.resolve(regs)?;(o,Some(c))}else{(0,None)};
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+32u16>32||src.1 as u16+32u16>32{return Err(ExecError::InvalidBinding);}
@@ -7858,7 +8766,7 @@ regs[4]=((regs[4] as u64 & !65535u64)|(pending_register_7&65535u64)) as u32;
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f252(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f274(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 let effective=address.as_ref().map(|a|a.effective);
 let (address,memory_context)=if let Some(a)=address.as_mut(){a.segments=machine.segments;let(o,c)=a.resolve(regs)?;(o,Some(c))}else{(0,None)};
 ram.set_paging(machine.ram_paging());
@@ -7883,7 +8791,7 @@ regs[4]=((regs[4] as u64 & !4294967295u64)|(pending_register_13&4294967295u64)) 
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f253(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f275(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 let (address,memory_context)=if let Some(a)=address.as_mut(){a.segments=machine.segments;let(o,c)=a.resolve(regs)?;(o,Some(c))}else{(0,None)};
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+32u16>32||src.1 as u16+32u16>32{return Err(ExecError::InvalidBinding);}
@@ -7901,7 +8809,7 @@ regs[4]=((regs[4] as u64 & !4294967295u64)|(pending_register_7&4294967295u64)) a
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f254(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f276(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 let (address,memory_context)=if let Some(a)=address.as_mut(){a.segments=machine.segments;let(o,c)=a.resolve(regs)?;(o,Some(c))}else{(0,None)};
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+32u16>32||src.1 as u16+32u16>32{return Err(ExecError::InvalidBinding);}
@@ -7919,7 +8827,7 @@ regs[4]=((regs[4] as u64 & !4294967295u64)|(pending_register_7&4294967295u64)) a
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f255(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f277(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+32u16>32||src.1 as u16+32u16>32{return Err(ExecError::InvalidBinding);}
@@ -7945,7 +8853,7 @@ regs[6]=((regs[6] as u64 & !65535u64)|(pending_register_13&65535u64)) as u32;reg
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f256(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f278(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+32u16>32||src.1 as u16+32u16>32{return Err(ExecError::InvalidBinding);}
@@ -7991,7 +8899,7 @@ regs[7]=((regs[7] as u64 & !65535u64)|(pending_register_12&65535u64)) as u32;reg
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f257(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f279(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+32u16>32||src.1 as u16+32u16>32{return Err(ExecError::InvalidBinding);}
@@ -8011,7 +8919,7 @@ regs[6]=((regs[6] as u64 & !65535u64)|(pending_register_9&65535u64)) as u32;regs
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f258(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f280(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+32u16>32||src.1 as u16+32u16>32{return Err(ExecError::InvalidBinding);}
@@ -8057,7 +8965,7 @@ regs[7]=((regs[7] as u64 & !4294967295u64)|(pending_register_12&4294967295u64)) 
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f259(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f281(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+32u16>32||src.1 as u16+32u16>32{return Err(ExecError::InvalidBinding);}
@@ -8083,7 +8991,7 @@ regs[6]=((regs[6] as u64 & !4294967295u64)|(pending_register_13&4294967295u64)) 
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f260(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f282(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+32u16>32||src.1 as u16+32u16>32{return Err(ExecError::InvalidBinding);}
@@ -8103,7 +9011,7 @@ regs[6]=((regs[6] as u64 & !4294967295u64)|(pending_register_9&4294967295u64)) a
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f261(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f283(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 let (address,memory_context)=if let Some(a)=address.as_mut(){a.segments=machine.segments;let(o,c)=a.resolve(regs)?;(o,Some(c))}else{(0,None)};
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+32u16>32||src.1 as u16+32u16>32{return Err(ExecError::InvalidBinding);}
@@ -8119,7 +9027,7 @@ regs[4]=((regs[4] as u64 & !65535u64)|(pending_register_6&65535u64)) as u32;regs
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f262(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f284(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 let (address,memory_context)=if let Some(a)=address.as_mut(){a.segments=machine.segments;let(o,c)=a.resolve(regs)?;(o,Some(c))}else{(0,None)};
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+32u16>32||src.1 as u16+32u16>32{return Err(ExecError::InvalidBinding);}
@@ -8135,7 +9043,7 @@ regs[4]=((regs[4] as u64 & !65535u64)|(pending_register_6&65535u64)) as u32;regs
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f263(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f285(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 let (address,memory_context)=if let Some(a)=address.as_mut(){a.segments=machine.segments;let(o,c)=a.resolve(regs)?;(o,Some(c))}else{(0,None)};
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+32u16>32||src.1 as u16+32u16>32{return Err(ExecError::InvalidBinding);}
@@ -8151,7 +9059,7 @@ regs[4]=((regs[4] as u64 & !65535u64)|(pending_register_6&65535u64)) as u32;regs
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f264(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f286(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 let (address,memory_context)=if let Some(a)=address.as_mut(){a.segments=machine.segments;let(o,c)=a.resolve(regs)?;(o,Some(c))}else{(0,None)};
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+32u16>32||src.1 as u16+32u16>32{return Err(ExecError::InvalidBinding);}
@@ -8167,7 +9075,7 @@ regs[4]=((regs[4] as u64 & !65535u64)|(pending_register_6&65535u64)) as u32;regs
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f265(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f287(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 let (address,memory_context)=if let Some(a)=address.as_mut(){a.segments=machine.segments;let(o,c)=a.resolve(regs)?;(o,Some(c))}else{(0,None)};
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+32u16>32||src.1 as u16+32u16>32{return Err(ExecError::InvalidBinding);}
@@ -8183,7 +9091,7 @@ regs[4]=((regs[4] as u64 & !65535u64)|(pending_register_6&65535u64)) as u32;regs
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f266(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f288(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 let (address,memory_context)=if let Some(a)=address.as_mut(){a.segments=machine.segments;let(o,c)=a.resolve(regs)?;(o,Some(c))}else{(0,None)};
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+32u16>32||src.1 as u16+32u16>32{return Err(ExecError::InvalidBinding);}
@@ -8199,7 +9107,7 @@ regs[4]=((regs[4] as u64 & !65535u64)|(pending_register_6&65535u64)) as u32;regs
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f267(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f289(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 let (address,memory_context)=if let Some(a)=address.as_mut(){a.segments=machine.segments;let(o,c)=a.resolve(regs)?;(o,Some(c))}else{(0,None)};
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+32u16>32||src.1 as u16+32u16>32{return Err(ExecError::InvalidBinding);}
@@ -8215,7 +9123,7 @@ regs[4]=((regs[4] as u64 & !65535u64)|(pending_register_6&65535u64)) as u32;regs
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f268(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f290(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 let (address,memory_context)=if let Some(a)=address.as_mut(){a.segments=machine.segments;let(o,c)=a.resolve(regs)?;(o,Some(c))}else{(0,None)};
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+32u16>32||src.1 as u16+32u16>32{return Err(ExecError::InvalidBinding);}
@@ -8231,7 +9139,7 @@ regs[4]=((regs[4] as u64 & !65535u64)|(pending_register_6&65535u64)) as u32;regs
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f269(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f291(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+32u16>32||src.1 as u16+32u16>32{return Err(ExecError::InvalidBinding);}
@@ -8247,7 +9155,7 @@ regs[4]=((regs[4] as u64 & !65535u64)|(pending_register_6&65535u64)) as u32;regs
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f270(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f292(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 let (address,memory_context)=if let Some(a)=address.as_mut(){a.segments=machine.segments;let(o,c)=a.resolve(regs)?;(o,Some(c))}else{(0,None)};
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+32u16>32||src.1 as u16+32u16>32{return Err(ExecError::InvalidBinding);}
@@ -8263,7 +9171,7 @@ regs[4]=((regs[4] as u64 & !4294967295u64)|(pending_register_6&4294967295u64)) a
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f271(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f293(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 let (address,memory_context)=if let Some(a)=address.as_mut(){a.segments=machine.segments;let(o,c)=a.resolve(regs)?;(o,Some(c))}else{(0,None)};
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+32u16>32||src.1 as u16+32u16>32{return Err(ExecError::InvalidBinding);}
@@ -8279,7 +9187,7 @@ regs[4]=((regs[4] as u64 & !4294967295u64)|(pending_register_6&4294967295u64)) a
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f272(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f294(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 let (address,memory_context)=if let Some(a)=address.as_mut(){a.segments=machine.segments;let(o,c)=a.resolve(regs)?;(o,Some(c))}else{(0,None)};
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+32u16>32||src.1 as u16+32u16>32{return Err(ExecError::InvalidBinding);}
@@ -8295,7 +9203,7 @@ regs[4]=((regs[4] as u64 & !4294967295u64)|(pending_register_6&4294967295u64)) a
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f273(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f295(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 let (address,memory_context)=if let Some(a)=address.as_mut(){a.segments=machine.segments;let(o,c)=a.resolve(regs)?;(o,Some(c))}else{(0,None)};
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+32u16>32||src.1 as u16+32u16>32{return Err(ExecError::InvalidBinding);}
@@ -8311,7 +9219,7 @@ regs[4]=((regs[4] as u64 & !4294967295u64)|(pending_register_6&4294967295u64)) a
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f274(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f296(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 let (address,memory_context)=if let Some(a)=address.as_mut(){a.segments=machine.segments;let(o,c)=a.resolve(regs)?;(o,Some(c))}else{(0,None)};
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+32u16>32||src.1 as u16+32u16>32{return Err(ExecError::InvalidBinding);}
@@ -8327,7 +9235,7 @@ regs[4]=((regs[4] as u64 & !4294967295u64)|(pending_register_6&4294967295u64)) a
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f275(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f297(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 let (address,memory_context)=if let Some(a)=address.as_mut(){a.segments=machine.segments;let(o,c)=a.resolve(regs)?;(o,Some(c))}else{(0,None)};
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+32u16>32||src.1 as u16+32u16>32{return Err(ExecError::InvalidBinding);}
@@ -8343,7 +9251,7 @@ regs[4]=((regs[4] as u64 & !4294967295u64)|(pending_register_6&4294967295u64)) a
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f276(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f298(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 let (address,memory_context)=if let Some(a)=address.as_mut(){a.segments=machine.segments;let(o,c)=a.resolve(regs)?;(o,Some(c))}else{(0,None)};
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+32u16>32||src.1 as u16+32u16>32{return Err(ExecError::InvalidBinding);}
@@ -8359,7 +9267,7 @@ regs[4]=((regs[4] as u64 & !4294967295u64)|(pending_register_6&4294967295u64)) a
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f277(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f299(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 let (address,memory_context)=if let Some(a)=address.as_mut(){a.segments=machine.segments;let(o,c)=a.resolve(regs)?;(o,Some(c))}else{(0,None)};
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+32u16>32||src.1 as u16+32u16>32{return Err(ExecError::InvalidBinding);}
@@ -8375,7 +9283,7 @@ regs[4]=((regs[4] as u64 & !4294967295u64)|(pending_register_6&4294967295u64)) a
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f278(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f300(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+32u16>32||src.1 as u16+32u16>32{return Err(ExecError::InvalidBinding);}
@@ -8391,7 +9299,7 @@ regs[4]=((regs[4] as u64 & !4294967295u64)|(pending_register_6&4294967295u64)) a
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f279(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f301(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 let (address,memory_context)=if let Some(a)=address.as_mut(){a.segments=machine.segments;let(o,c)=a.resolve(regs)?;(o,Some(c))}else{(0,None)};
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+32u16>32||src.1 as u16+32u16>32{return Err(ExecError::InvalidBinding);}
@@ -8405,7 +9313,7 @@ if let Some(value)=pending_dst{let m=4294967295u64<<dst.1;regs[dst.0]=(((regs[ds
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f280(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f302(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 let (address,memory_context)=if let Some(a)=address.as_mut(){a.segments=machine.segments;let(o,c)=a.resolve(regs)?;(o,Some(c))}else{(0,None)};
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+32u16>32||src.1 as u16+32u16>32{return Err(ExecError::InvalidBinding);}
@@ -8419,7 +9327,7 @@ if let Some(value)=pending_dst{let m=4294967295u64<<dst.1;regs[dst.0]=(((regs[ds
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f281(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f303(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 let (address,memory_context)=if let Some(a)=address.as_mut(){a.segments=machine.segments;let(o,c)=a.resolve(regs)?;(o,Some(c))}else{(0,None)};
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+32u16>32||src.1 as u16+32u16>32{return Err(ExecError::InvalidBinding);}
@@ -8446,7 +9354,7 @@ if let Some(value)=pending_dst{let m=4294967295u64<<dst.1;regs[dst.0]=(((regs[ds
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f282(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f304(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 let (address,memory_context)=if let Some(a)=address.as_mut(){a.segments=machine.segments;let(o,c)=a.resolve(regs)?;(o,Some(c))}else{(0,None)};
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+32u16>32||src.1 as u16+32u16>32{return Err(ExecError::InvalidBinding);}
@@ -8473,7 +9381,7 @@ if let Some(value)=pending_dst{let m=4294967295u64<<dst.1;regs[dst.0]=(((regs[ds
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f283(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f305(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 let (address,memory_context)=if let Some(a)=address.as_mut(){a.segments=machine.segments;let(o,c)=a.resolve(regs)?;(o,Some(c))}else{(0,None)};
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+32u16>32||src.1 as u16+32u16>32{return Err(ExecError::InvalidBinding);}
@@ -8500,7 +9408,7 @@ if let Some(value)=pending_dst{let m=4294967295u64<<dst.1;regs[dst.0]=(((regs[ds
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f284(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f306(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 let (address,memory_context)=if let Some(a)=address.as_mut(){a.segments=machine.segments;let(o,c)=a.resolve(regs)?;(o,Some(c))}else{(0,None)};
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+32u16>32||src.1 as u16+32u16>32{return Err(ExecError::InvalidBinding);}
@@ -8524,7 +9432,7 @@ pending_undefined&=!4u32;pending_flags=(pending_flags&!4u32)|((v7 as u32)<<2);
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f285(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f307(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 let (address,memory_context)=if let Some(a)=address.as_mut(){a.segments=machine.segments;let(o,c)=a.resolve(regs)?;(o,Some(c))}else{(0,None)};
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+32u16>32||src.1 as u16+32u16>32{return Err(ExecError::InvalidBinding);}
@@ -8551,7 +9459,7 @@ for (addr,w,v) in pending_stores.into_iter().flatten(){ram.store(addr,w,v).map_e
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f286(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f308(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 let (address,memory_context)=if let Some(a)=address.as_mut(){a.segments=machine.segments;let(o,c)=a.resolve(regs)?;(o,Some(c))}else{(0,None)};
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+32u16>32||src.1 as u16+32u16>32{return Err(ExecError::InvalidBinding);}
@@ -8578,7 +9486,7 @@ for (addr,w,v) in pending_stores.into_iter().flatten(){ram.store(addr,w,v).map_e
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f287(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f309(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 let (address,memory_context)=if let Some(a)=address.as_mut(){a.segments=machine.segments;let(o,c)=a.resolve(regs)?;(o,Some(c))}else{(0,None)};
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+32u16>32||src.1 as u16+32u16>32{return Err(ExecError::InvalidBinding);}
@@ -8605,7 +9513,7 @@ for (addr,w,v) in pending_stores.into_iter().flatten(){ram.store(addr,w,v).map_e
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f288(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f310(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 let (address,memory_context)=if let Some(a)=address.as_mut(){a.segments=machine.segments;let(o,c)=a.resolve(regs)?;(o,Some(c))}else{(0,None)};
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+32u16>32||src.1 as u16+32u16>32{return Err(ExecError::InvalidBinding);}
@@ -8629,7 +9537,7 @@ pending_undefined&=!4u32;pending_flags=(pending_flags&!4u32)|((v7 as u32)<<2);
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f289(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f311(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 let (address,memory_context)=if let Some(a)=address.as_mut(){a.segments=machine.segments;let(o,c)=a.resolve(regs)?;(o,Some(c))}else{(0,None)};
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+32u16>32||src.1 as u16+32u16>32{return Err(ExecError::InvalidBinding);}
@@ -8656,7 +9564,7 @@ for (addr,w,v) in pending_stores.into_iter().flatten(){ram.store(addr,w,v).map_e
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f290(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f312(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 let (address,memory_context)=if let Some(a)=address.as_mut(){a.segments=machine.segments;let(o,c)=a.resolve(regs)?;(o,Some(c))}else{(0,None)};
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+32u16>32||src.1 as u16+32u16>32{return Err(ExecError::InvalidBinding);}
@@ -8683,7 +9591,7 @@ for (addr,w,v) in pending_stores.into_iter().flatten(){ram.store(addr,w,v).map_e
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f291(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f313(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 let (address,memory_context)=if let Some(a)=address.as_mut(){a.segments=machine.segments;let(o,c)=a.resolve(regs)?;(o,Some(c))}else{(0,None)};
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+32u16>32||src.1 as u16+32u16>32{return Err(ExecError::InvalidBinding);}
@@ -8710,7 +9618,7 @@ for (addr,w,v) in pending_stores.into_iter().flatten(){ram.store(addr,w,v).map_e
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f292(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f314(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 let (address,memory_context)=if let Some(a)=address.as_mut(){a.segments=machine.segments;let(o,c)=a.resolve(regs)?;(o,Some(c))}else{(0,None)};
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+32u16>32||src.1 as u16+32u16>32{return Err(ExecError::InvalidBinding);}
@@ -8752,7 +9660,7 @@ for (addr,w,v) in pending_stores.into_iter().flatten(){ram.store(addr,w,v).map_e
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f293(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f315(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 let (address,memory_context)=if let Some(a)=address.as_mut(){a.segments=machine.segments;let(o,c)=a.resolve(regs)?;(o,Some(c))}else{(0,None)};
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+32u16>32||src.1 as u16+32u16>32{return Err(ExecError::InvalidBinding);}
@@ -8794,7 +9702,7 @@ for (addr,w,v) in pending_stores.into_iter().flatten(){ram.store(addr,w,v).map_e
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f294(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f316(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 let (address,memory_context)=if let Some(a)=address.as_mut(){a.segments=machine.segments;let(o,c)=a.resolve(regs)?;(o,Some(c))}else{(0,None)};
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+32u16>32||src.1 as u16+32u16>32{return Err(ExecError::InvalidBinding);}
@@ -8836,7 +9744,7 @@ for (addr,w,v) in pending_stores.into_iter().flatten(){ram.store(addr,w,v).map_e
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f295(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f317(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 let (address,memory_context)=if let Some(a)=address.as_mut(){a.segments=machine.segments;let(o,c)=a.resolve(regs)?;(o,Some(c))}else{(0,None)};
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+32u16>32||src.1 as u16+32u16>32{return Err(ExecError::InvalidBinding);}
@@ -8878,7 +9786,7 @@ for (addr,w,v) in pending_stores.into_iter().flatten(){ram.store(addr,w,v).map_e
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f296(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f318(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 let (address,memory_context)=if let Some(a)=address.as_mut(){a.segments=machine.segments;let(o,c)=a.resolve(regs)?;(o,Some(c))}else{(0,None)};
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+32u16>32||src.1 as u16+32u16>32{return Err(ExecError::InvalidBinding);}
@@ -8919,7 +9827,7 @@ for (addr,w,v) in pending_stores.into_iter().flatten(){ram.store(addr,w,v).map_e
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f297(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f319(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 let (address,memory_context)=if let Some(a)=address.as_mut(){a.segments=machine.segments;let(o,c)=a.resolve(regs)?;(o,Some(c))}else{(0,None)};
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+32u16>32||src.1 as u16+32u16>32{return Err(ExecError::InvalidBinding);}
@@ -8960,7 +9868,7 @@ for (addr,w,v) in pending_stores.into_iter().flatten(){ram.store(addr,w,v).map_e
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f298(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f320(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 let (address,memory_context)=if let Some(a)=address.as_mut(){a.segments=machine.segments;let(o,c)=a.resolve(regs)?;(o,Some(c))}else{(0,None)};
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+32u16>32||src.1 as u16+32u16>32{return Err(ExecError::InvalidBinding);}
@@ -8993,7 +9901,7 @@ for (addr,w,v) in pending_stores.into_iter().flatten(){ram.store(addr,w,v).map_e
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f299(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f321(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 let (address,memory_context)=if let Some(a)=address.as_mut(){a.segments=machine.segments;let(o,c)=a.resolve(regs)?;(o,Some(c))}else{(0,None)};
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+32u16>32||src.1 as u16+32u16>32{return Err(ExecError::InvalidBinding);}
@@ -9026,7 +9934,7 @@ for (addr,w,v) in pending_stores.into_iter().flatten(){ram.store(addr,w,v).map_e
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f300(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f322(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 let (address,memory_context)=if let Some(a)=address.as_mut(){a.segments=machine.segments;let(o,c)=a.resolve(regs)?;(o,Some(c))}else{(0,None)};
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+32u16>32||src.1 as u16+32u16>32{return Err(ExecError::InvalidBinding);}
@@ -9061,7 +9969,7 @@ for (addr,w,v) in pending_stores.into_iter().flatten(){ram.store(addr,w,v).map_e
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f301(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f323(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 let (address,memory_context)=if let Some(a)=address.as_mut(){a.segments=machine.segments;let(o,c)=a.resolve(regs)?;(o,Some(c))}else{(0,None)};
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+32u16>32||src.1 as u16+32u16>32{return Err(ExecError::InvalidBinding);}
@@ -9096,7 +10004,49 @@ for (addr,w,v) in pending_stores.into_iter().flatten(){ram.store(addr,w,v).map_e
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f302(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f324(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+let (address,memory_context)=if let Some(a)=address.as_mut(){a.segments=machine.segments;let(o,c)=a.resolve(regs)?;(o,Some(c))}else{(0,None)};
+ram.set_paging(machine.ram_paging());
+if dst.0>=8||src.0>=8||dst.1 as u16+32u16>32||src.1 as u16+32u16>32{return Err(ExecError::InvalidBinding);}
+context.validate(32,false)?;
+let mut pending_stores:[Option<(u32,MemWidth,u32)>;1]=[None;1];let mut store_index=0;
+let mut pending_flags=*flags;let mut pending_undefined=*undefined;
+let mut pending_dst:Option<u64>=None;
+let v0:u64=((regs[dst.0] as u64)>>dst.1)&4294967295u64;
+let v1:u64=((regs[src.0] as u64)>>src.1)&4294967295u64;
+let v2:u64=address as u64;
+let addr3=match memory_context{Some(c)=>c.translate(v2 as u32,MemWidth::Dword,false,*eip)?,None=>v2 as u32};machine.check_align(*flags,addr3,4,*eip)?;let v3:u64=ram.load(addr3,MemWidth::Dword).map_err(|f|f.error(*eip))? as u64;
+let v4:u64=v0&8589934591u64;
+let v5:u64=v3&8589934591u64;
+let v6:u64=(v4.wrapping_sub(v5))&8589934591u64;
+let v7:u64=v6&4294967295u64;
+let v8:u64=(v6>>32)&1;
+let v9:u64=(v0^v3)&4294967295u64;
+let v10:u64=(v0^v7)&4294967295u64;
+let v11:u64=(v9&v10)&4294967295u64;
+let v12:u64=(v11>>31)&1;
+let v13:u64=(v9^v7)&4294967295u64;
+let v14:u64=(v13>>4)&1;
+let v15:u64=(v7>>31)&1;
+let v16:u64=u64::from(v7==0);
+let v17:u64=u64::from((v7 as u8).count_ones()%2==0);
+let v18:u64=(!v16)&1u64;
+let v19:u64=if v16!=0{v1}else{v3};
+let store_addr=match memory_context{Some(c)=>c.translate(v2 as u32,MemWidth::Dword,true,*eip)?,None=>v2 as u32};machine.check_align(*flags,store_addr,4,*eip)?;ram.check_write(store_addr,MemWidth::Dword).map_err(|f|f.error(*eip))?;pending_stores[store_index]=Some((store_addr,MemWidth::Dword,v19 as u32));store_index+=1;
+if v18!=0{pending_dst=Some(v3);}
+pending_undefined&=!1u32;pending_flags=(pending_flags&!1u32)|((v8 as u32)<<0);
+pending_undefined&=!4u32;pending_flags=(pending_flags&!4u32)|((v17 as u32)<<2);
+pending_undefined&=!16u32;pending_flags=(pending_flags&!16u32)|((v14 as u32)<<4);
+pending_undefined&=!64u32;pending_flags=(pending_flags&!64u32)|((v16 as u32)<<6);
+pending_undefined&=!128u32;pending_flags=(pending_flags&!128u32)|((v15 as u32)<<7);
+pending_undefined&=!2048u32;pending_flags=(pending_flags&!2048u32)|((v12 as u32)<<11);
+for (addr,w,v) in pending_stores.into_iter().flatten(){ram.store(addr,w,v).map_err(|f|f.error(*eip))?;}
+if let Some(value)=pending_dst{let m=4294967295u64<<dst.1;regs[dst.0]=(((regs[dst.0] as u64)&!m)|((value<<dst.1)&m)) as u32;}
+*flags=pending_flags;*undefined=pending_undefined;
+*eip=context.next_eip;
+machine.retired();Ok(())
+}
+#[inline(never)] fn f325(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 let (address,memory_context)=if let Some(a)=address.as_mut(){a.segments=machine.segments;let(o,c)=a.resolve(regs)?;(o,Some(c))}else{(0,None)};
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+32u16>32||src.1 as u16+32u16>32{return Err(ExecError::InvalidBinding);}
@@ -9137,7 +10087,7 @@ if let Some(value)=pending_dst{let m=4294967295u64<<dst.1;regs[dst.0]=(((regs[ds
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f303(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f326(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 let (address,memory_context)=if let Some(a)=address.as_mut(){a.segments=machine.segments;let(o,c)=a.resolve(regs)?;(o,Some(c))}else{(0,None)};
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+32u16>32||src.1 as u16+32u16>32{return Err(ExecError::InvalidBinding);}
@@ -9178,7 +10128,7 @@ for (addr,w,v) in pending_stores.into_iter().flatten(){ram.store(addr,w,v).map_e
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f304(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f327(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 let (address,memory_context)=if let Some(a)=address.as_mut(){a.segments=machine.segments;let(o,c)=a.resolve(regs)?;(o,Some(c))}else{(0,None)};
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+32u16>32||src.1 as u16+32u16>32{return Err(ExecError::InvalidBinding);}
@@ -9219,7 +10169,7 @@ for (addr,w,v) in pending_stores.into_iter().flatten(){ram.store(addr,w,v).map_e
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f305(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f328(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 let (address,memory_context)=if let Some(a)=address.as_mut(){a.segments=machine.segments;let(o,c)=a.resolve(regs)?;(o,Some(c))}else{(0,None)};
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+32u16>32||src.1 as u16+32u16>32{return Err(ExecError::InvalidBinding);}
@@ -9261,7 +10211,7 @@ if let Some(value)=pending_dst{let m=4294967295u64<<dst.1;regs[dst.0]=(((regs[ds
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f306(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f329(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 let (address,memory_context)=if let Some(a)=address.as_mut(){a.segments=machine.segments;let(o,c)=a.resolve(regs)?;(o,Some(c))}else{(0,None)};
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+32u16>32||src.1 as u16+32u16>32{return Err(ExecError::InvalidBinding);}
@@ -9303,7 +10253,7 @@ for (addr,w,v) in pending_stores.into_iter().flatten(){ram.store(addr,w,v).map_e
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f307(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f330(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 let (address,memory_context)=if let Some(a)=address.as_mut(){a.segments=machine.segments;let(o,c)=a.resolve(regs)?;(o,Some(c))}else{(0,None)};
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+32u16>32||src.1 as u16+32u16>32{return Err(ExecError::InvalidBinding);}
@@ -9345,7 +10295,7 @@ for (addr,w,v) in pending_stores.into_iter().flatten(){ram.store(addr,w,v).map_e
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f308(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f331(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 let (address,memory_context)=if let Some(a)=address.as_mut(){a.segments=machine.segments;let(o,c)=a.resolve(regs)?;(o,Some(c))}else{(0,None)};
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+32u16>32||src.1 as u16+32u16>32{return Err(ExecError::InvalidBinding);}
@@ -9381,7 +10331,7 @@ for (addr,w,v) in pending_stores.into_iter().flatten(){ram.store(addr,w,v).map_e
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f309(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f332(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 let (address,memory_context)=if let Some(a)=address.as_mut(){a.segments=machine.segments;let(o,c)=a.resolve(regs)?;(o,Some(c))}else{(0,None)};
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+32u16>32||src.1 as u16+32u16>32{return Err(ExecError::InvalidBinding);}
@@ -9414,7 +10364,7 @@ pending_undefined&=!2048u32;pending_flags=(pending_flags&!2048u32)|((v11 as u32)
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f310(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f333(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 let (address,memory_context)=if let Some(a)=address.as_mut(){a.segments=machine.segments;let(o,c)=a.resolve(regs)?;(o,Some(c))}else{(0,None)};
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+32u16>32||src.1 as u16+32u16>32{return Err(ExecError::InvalidBinding);}
@@ -9450,7 +10400,7 @@ if let Some(value)=pending_dst{let m=4294967295u64<<dst.1;regs[dst.0]=(((regs[ds
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f311(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f334(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 let (address,memory_context)=if let Some(a)=address.as_mut(){a.segments=machine.segments;let(o,c)=a.resolve(regs)?;(o,Some(c))}else{(0,None)};
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+32u16>32||src.1 as u16+32u16>32{return Err(ExecError::InvalidBinding);}
@@ -9483,7 +10433,7 @@ pending_undefined&=!2048u32;pending_flags=(pending_flags&!2048u32)|((v11 as u32)
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f312(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f335(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 let (address,memory_context)=if let Some(a)=address.as_mut(){a.segments=machine.segments;let(o,c)=a.resolve(regs)?;(o,Some(c))}else{(0,None)};
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+32u16>32||src.1 as u16+32u16>32{return Err(ExecError::InvalidBinding);}
@@ -9519,7 +10469,7 @@ for (addr,w,v) in pending_stores.into_iter().flatten(){ram.store(addr,w,v).map_e
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f313(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f336(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 let (address,memory_context)=if let Some(a)=address.as_mut(){a.segments=machine.segments;let(o,c)=a.resolve(regs)?;(o,Some(c))}else{(0,None)};
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+32u16>32||src.1 as u16+32u16>32{return Err(ExecError::InvalidBinding);}
@@ -9554,7 +10504,7 @@ for (addr,w,v) in pending_stores.into_iter().flatten(){ram.store(addr,w,v).map_e
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f314(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f337(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 let (address,memory_context)=if let Some(a)=address.as_mut(){a.segments=machine.segments;let(o,c)=a.resolve(regs)?;(o,Some(c))}else{(0,None)};
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+32u16>32||src.1 as u16+32u16>32{return Err(ExecError::InvalidBinding);}
@@ -9587,7 +10537,7 @@ pending_undefined&=!2048u32;pending_flags=(pending_flags&!2048u32)|((v11 as u32)
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f315(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f338(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 let (address,memory_context)=if let Some(a)=address.as_mut(){a.segments=machine.segments;let(o,c)=a.resolve(regs)?;(o,Some(c))}else{(0,None)};
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+32u16>32||src.1 as u16+32u16>32{return Err(ExecError::InvalidBinding);}
@@ -9623,7 +10573,7 @@ for (addr,w,v) in pending_stores.into_iter().flatten(){ram.store(addr,w,v).map_e
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f316(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f339(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 let (address,memory_context)=if let Some(a)=address.as_mut(){a.segments=machine.segments;let(o,c)=a.resolve(regs)?;(o,Some(c))}else{(0,None)};
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+32u16>32||src.1 as u16+32u16>32{return Err(ExecError::InvalidBinding);}
@@ -9660,7 +10610,7 @@ if let Some(value)=pending_dst{let m=4294967295u64<<dst.1;regs[dst.0]=(((regs[ds
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f317(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f340(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 let (address,memory_context)=if let Some(a)=address.as_mut(){a.segments=machine.segments;let(o,c)=a.resolve(regs)?;(o,Some(c))}else{(0,None)};
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+32u16>32||src.1 as u16+32u16>32{return Err(ExecError::InvalidBinding);}
@@ -9697,7 +10647,7 @@ for (addr,w,v) in pending_stores.into_iter().flatten(){ram.store(addr,w,v).map_e
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f318(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f341(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 let (address,memory_context)=if let Some(a)=address.as_mut(){a.segments=machine.segments;let(o,c)=a.resolve(regs)?;(o,Some(c))}else{(0,None)};
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+32u16>32||src.1 as u16+32u16>32{return Err(ExecError::InvalidBinding);}
@@ -9733,7 +10683,7 @@ for (addr,w,v) in pending_stores.into_iter().flatten(){ram.store(addr,w,v).map_e
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f319(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f342(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 let (address,memory_context)=if let Some(a)=address.as_mut(){a.segments=machine.segments;let(o,c)=a.resolve(regs)?;(o,Some(c))}else{(0,None)};
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+32u16>32||src.1 as u16+32u16>32{return Err(ExecError::InvalidBinding);}
@@ -9770,7 +10720,47 @@ for (addr,w,v) in pending_stores.into_iter().flatten(){ram.store(addr,w,v).map_e
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f320(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f343(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+let (address,memory_context)=if let Some(a)=address.as_mut(){a.segments=machine.segments;let(o,c)=a.resolve(regs)?;(o,Some(c))}else{(0,None)};
+ram.set_paging(machine.ram_paging());
+if dst.0>=8||src.0>=8||dst.1 as u16+32u16>32||src.1 as u16+32u16>32{return Err(ExecError::InvalidBinding);}
+context.validate(32,false)?;
+let mut pending_stores:[Option<(u32,MemWidth,u32)>;1]=[None;1];let mut store_index=0;
+let mut pending_flags=*flags;let mut pending_undefined=*undefined;
+let mut pending_src:Option<u64>=None;
+let v0:u64=address as u64;
+let addr1=match memory_context{Some(c)=>c.translate(v0 as u32,MemWidth::Dword,false,*eip)?,None=>v0 as u32};machine.check_align(*flags,addr1,4,*eip)?;let v1:u64=ram.load(addr1,MemWidth::Dword).map_err(|f|f.error(*eip))? as u64;
+let v2:u64=((regs[src.0] as u64)>>src.1)&4294967295u64;
+let v3:u64=v1&8589934591u64;
+let v4:u64=v2&8589934591u64;
+let v5:u64=(v3.wrapping_add(v4))&8589934591u64;
+let v6:u64=v5&4294967295u64;
+let v7:u64=(v5>>32)&1;
+let v8:u64=(v1^v2)&4294967295u64;
+let v9:u64=(!v8)&4294967295u64;
+let v10:u64=(v1^v6)&4294967295u64;
+let v11:u64=(v9&v10)&4294967295u64;
+let v12:u64=(v11>>31)&1;
+let v13:u64=(v8^v6)&4294967295u64;
+let v14:u64=(v13>>4)&1;
+let v15:u64=(v6>>31)&1;
+let v16:u64=u64::from(v6==0);
+let v17:u64=u64::from((v6 as u8).count_ones()%2==0);
+let store_addr=match memory_context{Some(c)=>c.translate(v0 as u32,MemWidth::Dword,true,*eip)?,None=>v0 as u32};machine.check_align(*flags,store_addr,4,*eip)?;ram.check_write(store_addr,MemWidth::Dword).map_err(|f|f.error(*eip))?;pending_stores[store_index]=Some((store_addr,MemWidth::Dword,v6 as u32));store_index+=1;
+pending_src=Some(v1);
+pending_undefined&=!1u32;pending_flags=(pending_flags&!1u32)|((v7 as u32)<<0);
+pending_undefined&=!4u32;pending_flags=(pending_flags&!4u32)|((v17 as u32)<<2);
+pending_undefined&=!16u32;pending_flags=(pending_flags&!16u32)|((v14 as u32)<<4);
+pending_undefined&=!64u32;pending_flags=(pending_flags&!64u32)|((v16 as u32)<<6);
+pending_undefined&=!128u32;pending_flags=(pending_flags&!128u32)|((v15 as u32)<<7);
+pending_undefined&=!2048u32;pending_flags=(pending_flags&!2048u32)|((v12 as u32)<<11);
+for (addr,w,v) in pending_stores.into_iter().flatten(){ram.store(addr,w,v).map_err(|f|f.error(*eip))?;}
+if let Some(value)=pending_src{let m=4294967295u64<<src.1;regs[src.0]=(((regs[src.0] as u64)&!m)|((value<<src.1)&m)) as u32;}
+*flags=pending_flags;*undefined=pending_undefined;
+*eip=context.next_eip;
+machine.retired();Ok(())
+}
+#[inline(never)] fn f344(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 let (address,memory_context)=if let Some(a)=address.as_mut(){a.segments=machine.segments;let(o,c)=a.resolve(regs)?;(o,Some(c))}else{(0,None)};
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+32u16>32||src.1 as u16+32u16>32{return Err(ExecError::InvalidBinding);}
@@ -9800,7 +10790,7 @@ if let Some(value)=pending_dst{let m=4294967295u64<<dst.1;regs[dst.0]=(((regs[ds
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f321(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f345(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 let (address,memory_context)=if let Some(a)=address.as_mut(){a.segments=machine.segments;let(o,c)=a.resolve(regs)?;(o,Some(c))}else{(0,None)};
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+32u16>32||src.1 as u16+32u16>32{return Err(ExecError::InvalidBinding);}
@@ -9830,7 +10820,7 @@ if let Some(value)=pending_dst{let m=4294967295u64<<dst.1;regs[dst.0]=(((regs[ds
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f322(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f346(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 let (address,memory_context)=if let Some(a)=address.as_mut(){a.segments=machine.segments;let(o,c)=a.resolve(regs)?;(o,Some(c))}else{(0,None)};
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+32u16>32||src.1 as u16+32u16>32{return Err(ExecError::InvalidBinding);}
@@ -9844,7 +10834,7 @@ for (addr,w,v) in pending_stores.into_iter().flatten(){ram.store(addr,w,v).map_e
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f323(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f347(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 let (address,memory_context)=if let Some(a)=address.as_mut(){a.segments=machine.segments;let(o,c)=a.resolve(regs)?;(o,Some(c))}else{(0,None)};
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+32u16>32||src.1 as u16+32u16>32{return Err(ExecError::InvalidBinding);}
@@ -9857,7 +10847,7 @@ if let Some(value)=pending_dst{let m=4294967295u64<<dst.1;regs[dst.0]=(((regs[ds
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f324(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f348(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 let (address,memory_context)=if let Some(a)=address.as_mut(){a.segments=machine.segments;let(o,c)=a.resolve(regs)?;(o,Some(c))}else{(0,None)};
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+32u16>32||src.1 as u16+32u16>32{return Err(ExecError::InvalidBinding);}
@@ -9870,7 +10860,7 @@ for (addr,w,v) in pending_stores.into_iter().flatten(){ram.store(addr,w,v).map_e
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f325(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f349(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 let (address,memory_context)=if let Some(a)=address.as_mut(){a.segments=machine.segments;let(o,c)=a.resolve(regs)?;(o,Some(c))}else{(0,None)};
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+32u16>32||src.1 as u16+32u16>32{return Err(ExecError::InvalidBinding);}
@@ -9883,7 +10873,7 @@ if let Some(value)=pending_dst{let m=4294967295u64<<dst.1;regs[dst.0]=(((regs[ds
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f326(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f350(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 let (address,memory_context)=if let Some(a)=address.as_mut(){a.segments=machine.segments;let(o,c)=a.resolve(regs)?;(o,Some(c))}else{(0,None)};
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+32u16>32||src.1 as u16+32u16>32{return Err(ExecError::InvalidBinding);}
@@ -9896,7 +10886,7 @@ for (addr,w,v) in pending_stores.into_iter().flatten(){ram.store(addr,w,v).map_e
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f327(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f351(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 let (address,memory_context)=if let Some(a)=address.as_mut(){a.segments=machine.segments;let(o,c)=a.resolve(regs)?;(o,Some(c))}else{(0,None)};
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+32u16>32||src.1 as u16+32u16>32{return Err(ExecError::InvalidBinding);}
@@ -9910,7 +10900,7 @@ if let Some(value)=pending_dst{let m=4294967295u64<<dst.1;regs[dst.0]=(((regs[ds
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f328(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f352(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 let (address,memory_context)=if let Some(a)=address.as_mut(){a.segments=machine.segments;let(o,c)=a.resolve(regs)?;(o,Some(c))}else{(0,None)};
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+32u16>32||src.1 as u16+32u16>32{return Err(ExecError::InvalidBinding);}
@@ -9924,7 +10914,7 @@ if let Some(value)=pending_dst{let m=4294967295u64<<dst.1;regs[dst.0]=(((regs[ds
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f329(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f353(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 let (address,memory_context)=if let Some(a)=address.as_mut(){a.segments=machine.segments;let(o,c)=a.resolve(regs)?;(o,Some(c))}else{(0,None)};
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+32u16>32||src.1 as u16+32u16>32{return Err(ExecError::InvalidBinding);}
@@ -9943,7 +10933,7 @@ regs[4]=((regs[4] as u64 & !65535u64)|(pending_register_8&65535u64)) as u32;
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f330(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f354(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 let (address,memory_context)=if let Some(a)=address.as_mut(){a.segments=machine.segments;let(o,c)=a.resolve(regs)?;(o,Some(c))}else{(0,None)};
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+32u16>32||src.1 as u16+32u16>32{return Err(ExecError::InvalidBinding);}
@@ -9962,7 +10952,7 @@ regs[4]=((regs[4] as u64 & !4294967295u64)|(pending_register_8&4294967295u64)) a
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f331(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f355(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 let (address,memory_context)=if let Some(a)=address.as_mut(){a.segments=machine.segments;let(o,c)=a.resolve(regs)?;(o,Some(c))}else{(0,None)};
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+32u16>32||src.1 as u16+32u16>32{return Err(ExecError::InvalidBinding);}
@@ -9995,7 +10985,7 @@ regs[0]=((regs[0] as u64 & !4294967295u64)|(pending_register_14&4294967295u64)) 
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f332(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f356(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 let (address,memory_context)=if let Some(a)=address.as_mut(){a.segments=machine.segments;let(o,c)=a.resolve(regs)?;(o,Some(c))}else{(0,None)};
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+32u16>32||src.1 as u16+32u16>32{return Err(ExecError::InvalidBinding);}
@@ -10028,7 +11018,7 @@ regs[0]=((regs[0] as u64 & !4294967295u64)|(pending_register_14&4294967295u64)) 
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f333(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f357(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 let (address,memory_context)=if let Some(a)=address.as_mut(){a.segments=machine.segments;let(o,c)=a.resolve(regs)?;(o,Some(c))}else{(0,None)};
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+32u16>32||src.1 as u16+32u16>32{return Err(ExecError::InvalidBinding);}
@@ -10080,7 +11070,7 @@ regs[0]=((regs[0] as u64 & !4294967295u64)|(pending_register_33&4294967295u64)) 
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f334(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f358(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 let (address,memory_context)=if let Some(a)=address.as_mut(){a.segments=machine.segments;let(o,c)=a.resolve(regs)?;(o,Some(c))}else{(0,None)};
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+32u16>32||src.1 as u16+32u16>32{return Err(ExecError::InvalidBinding);}
@@ -10120,7 +11110,7 @@ regs[0]=((regs[0] as u64 & !4294967295u64)|(pending_register_21&4294967295u64)) 
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f335(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f359(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+32u16>32||src.1 as u16+32u16>32{return Err(ExecError::InvalidBinding);}
@@ -10133,7 +11123,7 @@ if v2!=0{if v1 as u32>context.code_limit{return Err(ExecError::GeneralProtection
 *eip=pending_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f336(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f360(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+32u16>32||src.1 as u16+32u16>32{return Err(ExecError::InvalidBinding);}
@@ -10154,7 +11144,7 @@ regs[4]=((regs[4] as u64 & !65535u64)|(pending_register_11&65535u64)) as u32;
 *eip=pending_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f337(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f361(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+32u16>32||src.1 as u16+32u16>32{return Err(ExecError::InvalidBinding);}
@@ -10175,7 +11165,7 @@ regs[4]=((regs[4] as u64 & !4294967295u64)|(pending_register_11&4294967295u64)) 
 *eip=pending_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f338(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f362(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+32u16>32||src.1 as u16+32u16>32{return Err(ExecError::InvalidBinding);}
@@ -10199,7 +11189,7 @@ regs[4]=((regs[4] as u64 & !65535u64)|(pending_register_12&65535u64)) as u32;
 *eip=pending_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f339(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f363(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+32u16>32||src.1 as u16+32u16>32{return Err(ExecError::InvalidBinding);}
@@ -10223,7 +11213,7 @@ regs[4]=((regs[4] as u64 & !4294967295u64)|(pending_register_12&4294967295u64)) 
 *eip=pending_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f340(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f364(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 let (address,memory_context)=if let Some(a)=address.as_mut(){a.segments=machine.segments;let(o,c)=a.resolve(regs)?;(o,Some(c))}else{(0,None)};
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+32u16>32||src.1 as u16+32u16>32{return Err(ExecError::InvalidBinding);}
@@ -10237,7 +11227,7 @@ if v3!=0{if v2 as u32>context.code_limit{return Err(ExecError::GeneralProtection
 *eip=pending_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f341(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f365(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 let (address,memory_context)=if let Some(a)=address.as_mut(){a.segments=machine.segments;let(o,c)=a.resolve(regs)?;(o,Some(c))}else{(0,None)};
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+32u16>32||src.1 as u16+32u16>32{return Err(ExecError::InvalidBinding);}
@@ -10262,7 +11252,7 @@ regs[4]=((regs[4] as u64 & !65535u64)|(pending_register_13&65535u64)) as u32;
 *eip=pending_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f342(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f366(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 let (address,memory_context)=if let Some(a)=address.as_mut(){a.segments=machine.segments;let(o,c)=a.resolve(regs)?;(o,Some(c))}else{(0,None)};
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+32u16>32||src.1 as u16+32u16>32{return Err(ExecError::InvalidBinding);}
@@ -10287,7 +11277,7 @@ regs[4]=((regs[4] as u64 & !4294967295u64)|(pending_register_13&4294967295u64)) 
 *eip=pending_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f343(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f367(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+32u16>32||src.1 as u16+32u16>32{return Err(ExecError::InvalidBinding);}
@@ -10320,7 +11310,7 @@ regs[7]=((regs[7] as u64 & !65535u64)|(pending_register_13&65535u64)) as u32;reg
 *eip=pending_eip;
 if !pending_resume{machine.retired();}Ok(())
 }
-#[inline(never)] fn f344(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f368(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+32u16>32||src.1 as u16+32u16>32{return Err(ExecError::InvalidBinding);}
@@ -10353,7 +11343,7 @@ regs[7]=((regs[7] as u64 & !4294967295u64)|(pending_register_13&4294967295u64)) 
 *eip=pending_eip;
 if !pending_resume{machine.retired();}Ok(())
 }
-#[inline(never)] fn f345(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f369(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+32u16>32||src.1 as u16+32u16>32{return Err(ExecError::InvalidBinding);}
@@ -10390,7 +11380,7 @@ regs[6]=((regs[6] as u64 & !65535u64)|(pending_register_16&65535u64)) as u32;reg
 *eip=pending_eip;
 if !pending_resume{machine.retired();}Ok(())
 }
-#[inline(never)] fn f346(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f370(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+32u16>32||src.1 as u16+32u16>32{return Err(ExecError::InvalidBinding);}
@@ -10421,7 +11411,7 @@ regs[6]=((regs[6] as u64 & !65535u64)|(pending_register_12&65535u64)) as u32;reg
 *eip=pending_eip;
 if !pending_resume{machine.retired();}Ok(())
 }
-#[inline(never)] fn f347(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f371(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+32u16>32||src.1 as u16+32u16>32{return Err(ExecError::InvalidBinding);}
@@ -10452,7 +11442,7 @@ regs[6]=((regs[6] as u64 & !4294967295u64)|(pending_register_12&4294967295u64)) 
 *eip=pending_eip;
 if !pending_resume{machine.retired();}Ok(())
 }
-#[inline(never)] fn f348(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f372(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+32u16>32||src.1 as u16+32u16>32{return Err(ExecError::InvalidBinding);}
@@ -10489,7 +11479,7 @@ regs[6]=((regs[6] as u64 & !4294967295u64)|(pending_register_16&4294967295u64)) 
 *eip=pending_eip;
 if !pending_resume{machine.retired();}Ok(())
 }
-#[inline(never)] fn f349(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f373(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 machine.checkpoint_flags(*eip,*flags,*undefined);
 ram.set_paging(machine.ram_paging());
@@ -10549,7 +11539,7 @@ if !pending_resume{machine.retired();}Ok(())
 if result.is_err(){machine.flag_checkpoint=None;}
 result
 }
-#[inline(never)] fn f350(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f374(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 machine.checkpoint_flags(*eip,*flags,*undefined);
 ram.set_paging(machine.ram_paging());
@@ -10608,7 +11598,7 @@ if !pending_resume{machine.retired();}Ok(())
 if result.is_err(){machine.flag_checkpoint=None;}
 result
 }
-#[inline(never)] fn f351(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f375(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 machine.checkpoint_flags(*eip,*flags,*undefined);
 ram.set_paging(machine.ram_paging());
@@ -10668,7 +11658,7 @@ if !pending_resume{machine.retired();}Ok(())
 if result.is_err(){machine.flag_checkpoint=None;}
 result
 }
-#[inline(never)] fn f352(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f376(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 machine.checkpoint_flags(*eip,*flags,*undefined);
 ram.set_paging(machine.ram_paging());
@@ -10727,7 +11717,7 @@ if !pending_resume{machine.retired();}Ok(())
 if result.is_err(){machine.flag_checkpoint=None;}
 result
 }
-#[inline(never)] fn f353(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f377(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 machine.checkpoint_flags(*eip,*flags,*undefined);
 ram.set_paging(machine.ram_paging());
@@ -10791,7 +11781,7 @@ if !pending_resume{machine.retired();}Ok(())
 if result.is_err(){machine.flag_checkpoint=None;}
 result
 }
-#[inline(never)] fn f354(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f378(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 machine.checkpoint_flags(*eip,*flags,*undefined);
 ram.set_paging(machine.ram_paging());
@@ -10854,7 +11844,7 @@ if !pending_resume{machine.retired();}Ok(())
 if result.is_err(){machine.flag_checkpoint=None;}
 result
 }
-#[inline(never)] fn f355(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f379(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 machine.checkpoint_flags(*eip,*flags,*undefined);
 ram.set_paging(machine.ram_paging());
@@ -10918,7 +11908,7 @@ if !pending_resume{machine.retired();}Ok(())
 if result.is_err(){machine.flag_checkpoint=None;}
 result
 }
-#[inline(never)] fn f356(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f380(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 machine.checkpoint_flags(*eip,*flags,*undefined);
 ram.set_paging(machine.ram_paging());
@@ -10981,7 +11971,7 @@ if !pending_resume{machine.retired();}Ok(())
 if result.is_err(){machine.flag_checkpoint=None;}
 result
 }
-#[inline(never)] fn f357(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f381(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+32u16>32||src.1 as u16+32u16>32{return Err(ExecError::InvalidBinding);}
@@ -11012,7 +12002,7 @@ if v0!=0{if v20 as u32>context.code_limit{return Err(ExecError::GeneralProtectio
 *eip=pending_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f358(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f382(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+32u16>32||src.1 as u16+32u16>32{return Err(ExecError::InvalidBinding);}
@@ -11043,7 +12033,7 @@ if v1!=0{if v20 as u32>context.code_limit{return Err(ExecError::GeneralProtectio
 *eip=pending_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f359(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f383(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+32u16>32||src.1 as u16+32u16>32{return Err(ExecError::InvalidBinding);}
@@ -11074,7 +12064,7 @@ if v10!=0{if v20 as u32>context.code_limit{return Err(ExecError::GeneralProtecti
 *eip=pending_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f360(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f384(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+32u16>32||src.1 as u16+32u16>32{return Err(ExecError::InvalidBinding);}
@@ -11105,7 +12095,7 @@ if v11!=0{if v20 as u32>context.code_limit{return Err(ExecError::GeneralProtecti
 *eip=pending_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f361(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f385(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+32u16>32||src.1 as u16+32u16>32{return Err(ExecError::InvalidBinding);}
@@ -11136,7 +12126,7 @@ if v12!=0{if v20 as u32>context.code_limit{return Err(ExecError::GeneralProtecti
 *eip=pending_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f362(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f386(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+32u16>32||src.1 as u16+32u16>32{return Err(ExecError::InvalidBinding);}
@@ -11167,7 +12157,7 @@ if v13!=0{if v20 as u32>context.code_limit{return Err(ExecError::GeneralProtecti
 *eip=pending_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f363(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f387(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+32u16>32||src.1 as u16+32u16>32{return Err(ExecError::InvalidBinding);}
@@ -11198,7 +12188,7 @@ if v14!=0{if v20 as u32>context.code_limit{return Err(ExecError::GeneralProtecti
 *eip=pending_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f364(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f388(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+32u16>32||src.1 as u16+32u16>32{return Err(ExecError::InvalidBinding);}
@@ -11229,7 +12219,7 @@ if v15!=0{if v20 as u32>context.code_limit{return Err(ExecError::GeneralProtecti
 *eip=pending_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f365(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f389(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+32u16>32||src.1 as u16+32u16>32{return Err(ExecError::InvalidBinding);}
@@ -11260,7 +12250,7 @@ if v2!=0{if v20 as u32>context.code_limit{return Err(ExecError::GeneralProtectio
 *eip=pending_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f366(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f390(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+32u16>32||src.1 as u16+32u16>32{return Err(ExecError::InvalidBinding);}
@@ -11291,7 +12281,7 @@ if v3!=0{if v20 as u32>context.code_limit{return Err(ExecError::GeneralProtectio
 *eip=pending_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f367(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f391(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+32u16>32||src.1 as u16+32u16>32{return Err(ExecError::InvalidBinding);}
@@ -11322,7 +12312,7 @@ if v4!=0{if v20 as u32>context.code_limit{return Err(ExecError::GeneralProtectio
 *eip=pending_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f368(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f392(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+32u16>32||src.1 as u16+32u16>32{return Err(ExecError::InvalidBinding);}
@@ -11353,7 +12343,7 @@ if v5!=0{if v20 as u32>context.code_limit{return Err(ExecError::GeneralProtectio
 *eip=pending_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f369(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f393(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+32u16>32||src.1 as u16+32u16>32{return Err(ExecError::InvalidBinding);}
@@ -11384,7 +12374,7 @@ if v6!=0{if v20 as u32>context.code_limit{return Err(ExecError::GeneralProtectio
 *eip=pending_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f370(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f394(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+32u16>32||src.1 as u16+32u16>32{return Err(ExecError::InvalidBinding);}
@@ -11415,7 +12405,7 @@ if v7!=0{if v20 as u32>context.code_limit{return Err(ExecError::GeneralProtectio
 *eip=pending_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f371(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f395(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+32u16>32||src.1 as u16+32u16>32{return Err(ExecError::InvalidBinding);}
@@ -11446,7 +12436,7 @@ if v8!=0{if v20 as u32>context.code_limit{return Err(ExecError::GeneralProtectio
 *eip=pending_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f372(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f396(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+32u16>32||src.1 as u16+32u16>32{return Err(ExecError::InvalidBinding);}
@@ -11477,7 +12467,7 @@ if v9!=0{if v20 as u32>context.code_limit{return Err(ExecError::GeneralProtectio
 *eip=pending_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f373(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f397(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+32u16>32||src.1 as u16+32u16>32{return Err(ExecError::InvalidBinding);}
@@ -11493,7 +12483,7 @@ if v5!=0{if v4 as u32>context.code_limit{return Err(ExecError::GeneralProtection
 *eip=pending_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f374(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f398(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+32u16>32||src.1 as u16+32u16>32{return Err(ExecError::InvalidBinding);}
@@ -11516,7 +12506,7 @@ regs[1]=((regs[1] as u64 & !65535u64)|(pending_register_4&65535u64)) as u32;
 *eip=pending_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f375(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f399(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+32u16>32||src.1 as u16+32u16>32{return Err(ExecError::InvalidBinding);}
@@ -11539,7 +12529,7 @@ regs[1]=((regs[1] as u64 & !4294967295u64)|(pending_register_4&4294967295u64)) a
 *eip=pending_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f376(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f400(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+32u16>32||src.1 as u16+32u16>32{return Err(ExecError::InvalidBinding);}
@@ -11564,7 +12554,7 @@ regs[4]=((regs[4] as u64 & !65535u64)|(pending_register_13&65535u64)) as u32;
 *eip=pending_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f377(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f401(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+32u16>32||src.1 as u16+32u16>32{return Err(ExecError::InvalidBinding);}
@@ -11589,7 +12579,7 @@ regs[4]=((regs[4] as u64 & !4294967295u64)|(pending_register_13&4294967295u64)) 
 *eip=pending_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f378(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f402(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+32u16>32||src.1 as u16+8u16>32{return Err(ExecError::InvalidBinding);}
@@ -11602,7 +12592,7 @@ if let Some(value)=pending_dst{let m=4294967295u64<<dst.1;regs[dst.0]=(((regs[ds
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f379(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f403(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+32u16>32||src.1 as u16+8u16>32{return Err(ExecError::InvalidBinding);}
@@ -11615,7 +12605,7 @@ if let Some(value)=pending_dst{let m=4294967295u64<<dst.1;regs[dst.0]=(((regs[ds
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f380(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f404(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+8u16>32||src.1 as u16+8u16>32{return Err(ExecError::InvalidBinding);}
@@ -11645,7 +12635,7 @@ if let Some(value)=pending_dst{let m=255u64<<dst.1;regs[dst.0]=(((regs[dst.0] as
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f381(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f405(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+8u16>32||src.1 as u16+8u16>32{return Err(ExecError::InvalidBinding);}
@@ -11675,7 +12665,7 @@ if let Some(value)=pending_dst{let m=255u64<<dst.1;regs[dst.0]=(((regs[dst.0] as
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f382(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f406(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+8u16>32||src.1 as u16+8u16>32{return Err(ExecError::InvalidBinding);}
@@ -11705,7 +12695,7 @@ if let Some(value)=pending_dst{let m=255u64<<dst.1;regs[dst.0]=(((regs[dst.0] as
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f383(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f407(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+8u16>32||src.1 as u16+8u16>32{return Err(ExecError::InvalidBinding);}
@@ -11735,7 +12725,7 @@ if let Some(value)=pending_dst{let m=255u64<<dst.1;regs[dst.0]=(((regs[dst.0] as
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f384(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f408(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+8u16>32||src.1 as u16+8u16>32{return Err(ExecError::InvalidBinding);}
@@ -11765,7 +12755,7 @@ if let Some(value)=pending_dst{let m=255u64<<dst.1;regs[dst.0]=(((regs[dst.0] as
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f385(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f409(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+8u16>32||src.1 as u16+8u16>32{return Err(ExecError::InvalidBinding);}
@@ -11795,7 +12785,7 @@ if let Some(value)=pending_dst{let m=255u64<<dst.1;regs[dst.0]=(((regs[dst.0] as
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f386(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f410(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+8u16>32||src.1 as u16+8u16>32{return Err(ExecError::InvalidBinding);}
@@ -11825,7 +12815,7 @@ if let Some(value)=pending_dst{let m=255u64<<dst.1;regs[dst.0]=(((regs[dst.0] as
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f387(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f411(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+8u16>32||src.1 as u16+8u16>32{return Err(ExecError::InvalidBinding);}
@@ -11855,7 +12845,7 @@ if let Some(value)=pending_dst{let m=255u64<<dst.1;regs[dst.0]=(((regs[dst.0] as
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f388(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f412(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+8u16>32||src.1 as u16+8u16>32{return Err(ExecError::InvalidBinding);}
@@ -11885,7 +12875,7 @@ if let Some(value)=pending_dst{let m=255u64<<dst.1;regs[dst.0]=(((regs[dst.0] as
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f389(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f413(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+8u16>32||src.1 as u16+8u16>32{return Err(ExecError::InvalidBinding);}
@@ -11915,7 +12905,7 @@ if let Some(value)=pending_dst{let m=255u64<<dst.1;regs[dst.0]=(((regs[dst.0] as
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f390(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f414(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+8u16>32||src.1 as u16+8u16>32{return Err(ExecError::InvalidBinding);}
@@ -11945,7 +12935,7 @@ if let Some(value)=pending_dst{let m=255u64<<dst.1;regs[dst.0]=(((regs[dst.0] as
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f391(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f415(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+8u16>32||src.1 as u16+8u16>32{return Err(ExecError::InvalidBinding);}
@@ -11975,7 +12965,7 @@ if let Some(value)=pending_dst{let m=255u64<<dst.1;regs[dst.0]=(((regs[dst.0] as
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f392(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f416(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+8u16>32||src.1 as u16+8u16>32{return Err(ExecError::InvalidBinding);}
@@ -12005,7 +12995,7 @@ if let Some(value)=pending_dst{let m=255u64<<dst.1;regs[dst.0]=(((regs[dst.0] as
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f393(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f417(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+8u16>32||src.1 as u16+8u16>32{return Err(ExecError::InvalidBinding);}
@@ -12035,7 +13025,7 @@ if let Some(value)=pending_dst{let m=255u64<<dst.1;regs[dst.0]=(((regs[dst.0] as
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f394(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f418(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+8u16>32||src.1 as u16+8u16>32{return Err(ExecError::InvalidBinding);}
@@ -12065,7 +13055,7 @@ if let Some(value)=pending_dst{let m=255u64<<dst.1;regs[dst.0]=(((regs[dst.0] as
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f395(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f419(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+8u16>32||src.1 as u16+8u16>32{return Err(ExecError::InvalidBinding);}
@@ -12095,7 +13085,183 @@ if let Some(value)=pending_dst{let m=255u64<<dst.1;regs[dst.0]=(((regs[dst.0] as
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f396(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f420(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
+ram.set_paging(machine.ram_paging());
+if dst.0>=8||src.0>=8||dst.1 as u16+8u16>32||src.1 as u16+8u16>32{return Err(ExecError::InvalidBinding);}
+context.validate(8,false)?;
+let mut pending_flags=*flags;let mut pending_undefined=*undefined;
+let mut pending_dst:Option<u64>=None;
+let mut pending_src:Option<u64>=None;
+let v0:u64=((regs[src.0] as u64)>>src.1)&255u64;
+let v1:u64=(regs[0] as u64)&65535u64;
+let v2:u64=8u64;
+let v3:u64=(if v2>=16u64{0}else{v1>>v2})&65535u64;
+let v4:u64=v3&255u64;
+let v5:u64=((regs[dst.0] as u64)>>dst.1)&255u64;
+let v6:u64=v0&511u64;
+let v7:u64=v5&511u64;
+let v8:u64=(v6.wrapping_sub(v7))&511u64;
+let v9:u64=v8&255u64;
+let v10:u64=(v8>>8)&1;
+let v11:u64=(v0^v5)&255u64;
+let v12:u64=(v0^v9)&255u64;
+let v13:u64=(v11&v12)&255u64;
+let v14:u64=(v13>>7)&1;
+let v15:u64=(v11^v9)&255u64;
+let v16:u64=(v15>>4)&1;
+let v17:u64=(v9>>7)&1;
+let v18:u64=u64::from(v9==0);
+let v19:u64=u64::from((v9 as u8).count_ones()%2==0);
+let v20:u64=(!v18)&1u64;
+if v18!=0{pending_dst=Some(v4);}
+if v20!=0{pending_src=Some(v5);}
+pending_undefined&=!1u32;pending_flags=(pending_flags&!1u32)|((v10 as u32)<<0);
+pending_undefined&=!4u32;pending_flags=(pending_flags&!4u32)|((v19 as u32)<<2);
+pending_undefined&=!16u32;pending_flags=(pending_flags&!16u32)|((v16 as u32)<<4);
+pending_undefined&=!64u32;pending_flags=(pending_flags&!64u32)|((v18 as u32)<<6);
+pending_undefined&=!128u32;pending_flags=(pending_flags&!128u32)|((v17 as u32)<<7);
+pending_undefined&=!2048u32;pending_flags=(pending_flags&!2048u32)|((v14 as u32)<<11);
+if let(Some(a),Some(b))=(pending_dst,pending_src){let overlap=(255u64<<dst.1)&(255u64<<src.1);if dst.0==src.0&&((a<<dst.1)^(b<<src.1))&overlap!=0{return Err(ExecError::InvalidBinding);}}
+if let Some(value)=pending_dst{let m=255u64<<dst.1;regs[dst.0]=(((regs[dst.0] as u64)&!m)|((value<<dst.1)&m)) as u32;}
+if let Some(value)=pending_src{let m=255u64<<src.1;regs[src.0]=(((regs[src.0] as u64)&!m)|((value<<src.1)&m)) as u32;}
+*flags=pending_flags;*undefined=pending_undefined;
+*eip=context.next_eip;
+machine.retired();Ok(())
+}
+#[inline(never)] fn f421(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
+ram.set_paging(machine.ram_paging());
+if dst.0>=8||src.0>=8||dst.1 as u16+8u16>32||src.1 as u16+8u16>32{return Err(ExecError::InvalidBinding);}
+context.validate(8,false)?;
+let mut pending_flags=*flags;let mut pending_undefined=*undefined;
+let mut pending_dst:Option<u64>=None;
+let mut pending_src:Option<u64>=None;
+let v0:u64=((regs[src.0] as u64)>>src.1)&255u64;
+let v1:u64=(regs[1] as u64)&65535u64;
+let v2:u64=8u64;
+let v3:u64=(if v2>=16u64{0}else{v1>>v2})&65535u64;
+let v4:u64=v3&255u64;
+let v5:u64=((regs[dst.0] as u64)>>dst.1)&255u64;
+let v6:u64=v0&511u64;
+let v7:u64=v5&511u64;
+let v8:u64=(v6.wrapping_sub(v7))&511u64;
+let v9:u64=v8&255u64;
+let v10:u64=(v8>>8)&1;
+let v11:u64=(v0^v5)&255u64;
+let v12:u64=(v0^v9)&255u64;
+let v13:u64=(v11&v12)&255u64;
+let v14:u64=(v13>>7)&1;
+let v15:u64=(v11^v9)&255u64;
+let v16:u64=(v15>>4)&1;
+let v17:u64=(v9>>7)&1;
+let v18:u64=u64::from(v9==0);
+let v19:u64=u64::from((v9 as u8).count_ones()%2==0);
+let v20:u64=(!v18)&1u64;
+if v18!=0{pending_dst=Some(v4);}
+if v20!=0{pending_src=Some(v5);}
+pending_undefined&=!1u32;pending_flags=(pending_flags&!1u32)|((v10 as u32)<<0);
+pending_undefined&=!4u32;pending_flags=(pending_flags&!4u32)|((v19 as u32)<<2);
+pending_undefined&=!16u32;pending_flags=(pending_flags&!16u32)|((v16 as u32)<<4);
+pending_undefined&=!64u32;pending_flags=(pending_flags&!64u32)|((v18 as u32)<<6);
+pending_undefined&=!128u32;pending_flags=(pending_flags&!128u32)|((v17 as u32)<<7);
+pending_undefined&=!2048u32;pending_flags=(pending_flags&!2048u32)|((v14 as u32)<<11);
+if let(Some(a),Some(b))=(pending_dst,pending_src){let overlap=(255u64<<dst.1)&(255u64<<src.1);if dst.0==src.0&&((a<<dst.1)^(b<<src.1))&overlap!=0{return Err(ExecError::InvalidBinding);}}
+if let Some(value)=pending_dst{let m=255u64<<dst.1;regs[dst.0]=(((regs[dst.0] as u64)&!m)|((value<<dst.1)&m)) as u32;}
+if let Some(value)=pending_src{let m=255u64<<src.1;regs[src.0]=(((regs[src.0] as u64)&!m)|((value<<src.1)&m)) as u32;}
+*flags=pending_flags;*undefined=pending_undefined;
+*eip=context.next_eip;
+machine.retired();Ok(())
+}
+#[inline(never)] fn f422(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
+ram.set_paging(machine.ram_paging());
+if dst.0>=8||src.0>=8||dst.1 as u16+8u16>32||src.1 as u16+8u16>32{return Err(ExecError::InvalidBinding);}
+context.validate(8,false)?;
+let mut pending_flags=*flags;let mut pending_undefined=*undefined;
+let mut pending_dst:Option<u64>=None;
+let mut pending_src:Option<u64>=None;
+let v0:u64=((regs[src.0] as u64)>>src.1)&255u64;
+let v1:u64=(regs[2] as u64)&65535u64;
+let v2:u64=8u64;
+let v3:u64=(if v2>=16u64{0}else{v1>>v2})&65535u64;
+let v4:u64=v3&255u64;
+let v5:u64=((regs[dst.0] as u64)>>dst.1)&255u64;
+let v6:u64=v0&511u64;
+let v7:u64=v5&511u64;
+let v8:u64=(v6.wrapping_sub(v7))&511u64;
+let v9:u64=v8&255u64;
+let v10:u64=(v8>>8)&1;
+let v11:u64=(v0^v5)&255u64;
+let v12:u64=(v0^v9)&255u64;
+let v13:u64=(v11&v12)&255u64;
+let v14:u64=(v13>>7)&1;
+let v15:u64=(v11^v9)&255u64;
+let v16:u64=(v15>>4)&1;
+let v17:u64=(v9>>7)&1;
+let v18:u64=u64::from(v9==0);
+let v19:u64=u64::from((v9 as u8).count_ones()%2==0);
+let v20:u64=(!v18)&1u64;
+if v18!=0{pending_dst=Some(v4);}
+if v20!=0{pending_src=Some(v5);}
+pending_undefined&=!1u32;pending_flags=(pending_flags&!1u32)|((v10 as u32)<<0);
+pending_undefined&=!4u32;pending_flags=(pending_flags&!4u32)|((v19 as u32)<<2);
+pending_undefined&=!16u32;pending_flags=(pending_flags&!16u32)|((v16 as u32)<<4);
+pending_undefined&=!64u32;pending_flags=(pending_flags&!64u32)|((v18 as u32)<<6);
+pending_undefined&=!128u32;pending_flags=(pending_flags&!128u32)|((v17 as u32)<<7);
+pending_undefined&=!2048u32;pending_flags=(pending_flags&!2048u32)|((v14 as u32)<<11);
+if let(Some(a),Some(b))=(pending_dst,pending_src){let overlap=(255u64<<dst.1)&(255u64<<src.1);if dst.0==src.0&&((a<<dst.1)^(b<<src.1))&overlap!=0{return Err(ExecError::InvalidBinding);}}
+if let Some(value)=pending_dst{let m=255u64<<dst.1;regs[dst.0]=(((regs[dst.0] as u64)&!m)|((value<<dst.1)&m)) as u32;}
+if let Some(value)=pending_src{let m=255u64<<src.1;regs[src.0]=(((regs[src.0] as u64)&!m)|((value<<src.1)&m)) as u32;}
+*flags=pending_flags;*undefined=pending_undefined;
+*eip=context.next_eip;
+machine.retired();Ok(())
+}
+#[inline(never)] fn f423(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
+ram.set_paging(machine.ram_paging());
+if dst.0>=8||src.0>=8||dst.1 as u16+8u16>32||src.1 as u16+8u16>32{return Err(ExecError::InvalidBinding);}
+context.validate(8,false)?;
+let mut pending_flags=*flags;let mut pending_undefined=*undefined;
+let mut pending_dst:Option<u64>=None;
+let mut pending_src:Option<u64>=None;
+let v0:u64=((regs[src.0] as u64)>>src.1)&255u64;
+let v1:u64=(regs[3] as u64)&65535u64;
+let v2:u64=8u64;
+let v3:u64=(if v2>=16u64{0}else{v1>>v2})&65535u64;
+let v4:u64=v3&255u64;
+let v5:u64=((regs[dst.0] as u64)>>dst.1)&255u64;
+let v6:u64=v0&511u64;
+let v7:u64=v5&511u64;
+let v8:u64=(v6.wrapping_sub(v7))&511u64;
+let v9:u64=v8&255u64;
+let v10:u64=(v8>>8)&1;
+let v11:u64=(v0^v5)&255u64;
+let v12:u64=(v0^v9)&255u64;
+let v13:u64=(v11&v12)&255u64;
+let v14:u64=(v13>>7)&1;
+let v15:u64=(v11^v9)&255u64;
+let v16:u64=(v15>>4)&1;
+let v17:u64=(v9>>7)&1;
+let v18:u64=u64::from(v9==0);
+let v19:u64=u64::from((v9 as u8).count_ones()%2==0);
+let v20:u64=(!v18)&1u64;
+if v18!=0{pending_dst=Some(v4);}
+if v20!=0{pending_src=Some(v5);}
+pending_undefined&=!1u32;pending_flags=(pending_flags&!1u32)|((v10 as u32)<<0);
+pending_undefined&=!4u32;pending_flags=(pending_flags&!4u32)|((v19 as u32)<<2);
+pending_undefined&=!16u32;pending_flags=(pending_flags&!16u32)|((v16 as u32)<<4);
+pending_undefined&=!64u32;pending_flags=(pending_flags&!64u32)|((v18 as u32)<<6);
+pending_undefined&=!128u32;pending_flags=(pending_flags&!128u32)|((v17 as u32)<<7);
+pending_undefined&=!2048u32;pending_flags=(pending_flags&!2048u32)|((v14 as u32)<<11);
+if let(Some(a),Some(b))=(pending_dst,pending_src){let overlap=(255u64<<dst.1)&(255u64<<src.1);if dst.0==src.0&&((a<<dst.1)^(b<<src.1))&overlap!=0{return Err(ExecError::InvalidBinding);}}
+if let Some(value)=pending_dst{let m=255u64<<dst.1;regs[dst.0]=(((regs[dst.0] as u64)&!m)|((value<<dst.1)&m)) as u32;}
+if let Some(value)=pending_src{let m=255u64<<src.1;regs[src.0]=(((regs[src.0] as u64)&!m)|((value<<src.1)&m)) as u32;}
+*flags=pending_flags;*undefined=pending_undefined;
+*eip=context.next_eip;
+machine.retired();Ok(())
+}
+#[inline(never)] fn f424(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+8u16>32||src.1 as u16+8u16>32{return Err(ExecError::InvalidBinding);}
@@ -12118,7 +13284,7 @@ pending_undefined&=!4u32;pending_flags=(pending_flags&!4u32)|((v6 as u32)<<2);
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f397(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f425(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+8u16>32||src.1 as u16+8u16>32{return Err(ExecError::InvalidBinding);}
@@ -12144,7 +13310,7 @@ if let Some(value)=pending_dst{let m=255u64<<dst.1;regs[dst.0]=(((regs[dst.0] as
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f398(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f426(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+8u16>32||src.1 as u16+8u16>32{return Err(ExecError::InvalidBinding);}
@@ -12170,7 +13336,7 @@ if let Some(value)=pending_dst{let m=255u64<<dst.1;regs[dst.0]=(((regs[dst.0] as
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f399(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f427(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+8u16>32||src.1 as u16+8u16>32{return Err(ExecError::InvalidBinding);}
@@ -12196,7 +13362,7 @@ if let Some(value)=pending_dst{let m=255u64<<dst.1;regs[dst.0]=(((regs[dst.0] as
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f400(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f428(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+8u16>32||src.1 as u16+8u16>32{return Err(ExecError::InvalidBinding);}
@@ -12219,7 +13385,7 @@ pending_undefined&=!4u32;pending_flags=(pending_flags&!4u32)|((v6 as u32)<<2);
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f401(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f429(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+8u16>32||src.1 as u16+8u16>32{return Err(ExecError::InvalidBinding);}
@@ -12245,7 +13411,7 @@ if let Some(value)=pending_dst{let m=255u64<<dst.1;regs[dst.0]=(((regs[dst.0] as
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f402(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f430(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+8u16>32||src.1 as u16+8u16>32{return Err(ExecError::InvalidBinding);}
@@ -12271,7 +13437,7 @@ if let Some(value)=pending_dst{let m=255u64<<dst.1;regs[dst.0]=(((regs[dst.0] as
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f403(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f431(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+8u16>32||src.1 as u16+8u16>32{return Err(ExecError::InvalidBinding);}
@@ -12297,7 +13463,7 @@ if let Some(value)=pending_dst{let m=255u64<<dst.1;regs[dst.0]=(((regs[dst.0] as
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f404(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f432(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+8u16>32||src.1 as u16+8u16>32{return Err(ExecError::InvalidBinding);}
@@ -12338,7 +13504,7 @@ if let Some(value)=pending_dst{let m=255u64<<dst.1;regs[dst.0]=(((regs[dst.0] as
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f405(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f433(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+8u16>32||src.1 as u16+8u16>32{return Err(ExecError::InvalidBinding);}
@@ -12379,7 +13545,7 @@ if let Some(value)=pending_dst{let m=255u64<<dst.1;regs[dst.0]=(((regs[dst.0] as
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f406(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f434(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+8u16>32||src.1 as u16+8u16>32{return Err(ExecError::InvalidBinding);}
@@ -12420,7 +13586,7 @@ if let Some(value)=pending_dst{let m=255u64<<dst.1;regs[dst.0]=(((regs[dst.0] as
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f407(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f435(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+8u16>32||src.1 as u16+8u16>32{return Err(ExecError::InvalidBinding);}
@@ -12461,7 +13627,7 @@ if let Some(value)=pending_dst{let m=255u64<<dst.1;regs[dst.0]=(((regs[dst.0] as
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f408(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f436(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+8u16>32||src.1 as u16+8u16>32{return Err(ExecError::InvalidBinding);}
@@ -12501,7 +13667,7 @@ if let Some(value)=pending_dst{let m=255u64<<dst.1;regs[dst.0]=(((regs[dst.0] as
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f409(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f437(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+8u16>32||src.1 as u16+8u16>32{return Err(ExecError::InvalidBinding);}
@@ -12541,7 +13707,7 @@ if let Some(value)=pending_dst{let m=255u64<<dst.1;regs[dst.0]=(((regs[dst.0] as
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f410(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f438(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+8u16>32||src.1 as u16+8u16>32{return Err(ExecError::InvalidBinding);}
@@ -12573,7 +13739,7 @@ if let Some(value)=pending_dst{let m=255u64<<dst.1;regs[dst.0]=(((regs[dst.0] as
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f411(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f439(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+8u16>32||src.1 as u16+8u16>32{return Err(ExecError::InvalidBinding);}
@@ -12605,7 +13771,7 @@ if let Some(value)=pending_dst{let m=255u64<<dst.1;regs[dst.0]=(((regs[dst.0] as
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f412(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f440(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+8u16>32||src.1 as u16+8u16>32{return Err(ExecError::InvalidBinding);}
@@ -12639,7 +13805,7 @@ if let Some(value)=pending_dst{let m=255u64<<dst.1;regs[dst.0]=(((regs[dst.0] as
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f413(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f441(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+8u16>32||src.1 as u16+8u16>32{return Err(ExecError::InvalidBinding);}
@@ -12673,7 +13839,171 @@ if let Some(value)=pending_dst{let m=255u64<<dst.1;regs[dst.0]=(((regs[dst.0] as
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f414(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f442(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
+ram.set_paging(machine.ram_paging());
+if dst.0>=8||src.0>=8||dst.1 as u16+8u16>32||src.1 as u16+8u16>32{return Err(ExecError::InvalidBinding);}
+context.validate(8,false)?;
+let mut pending_flags=*flags;let mut pending_undefined=*undefined;
+let mut pending_dst:Option<u64>=None;
+let mut pending_src:Option<u64>=None;
+let v0:u64=((regs[src.0] as u64)>>src.1)&255u64;
+let v1:u64=(regs[0] as u64)&255u64;
+let v2:u64=((regs[dst.0] as u64)>>dst.1)&255u64;
+let v3:u64=v0&511u64;
+let v4:u64=v2&511u64;
+let v5:u64=(v3.wrapping_sub(v4))&511u64;
+let v6:u64=v5&255u64;
+let v7:u64=(v5>>8)&1;
+let v8:u64=(v0^v2)&255u64;
+let v9:u64=(v0^v6)&255u64;
+let v10:u64=(v8&v9)&255u64;
+let v11:u64=(v10>>7)&1;
+let v12:u64=(v8^v6)&255u64;
+let v13:u64=(v12>>4)&1;
+let v14:u64=(v6>>7)&1;
+let v15:u64=u64::from(v6==0);
+let v16:u64=u64::from((v6 as u8).count_ones()%2==0);
+let v17:u64=(!v15)&1u64;
+if v15!=0{pending_dst=Some(v1);}
+if v17!=0{pending_src=Some(v2);}
+pending_undefined&=!1u32;pending_flags=(pending_flags&!1u32)|((v7 as u32)<<0);
+pending_undefined&=!4u32;pending_flags=(pending_flags&!4u32)|((v16 as u32)<<2);
+pending_undefined&=!16u32;pending_flags=(pending_flags&!16u32)|((v13 as u32)<<4);
+pending_undefined&=!64u32;pending_flags=(pending_flags&!64u32)|((v15 as u32)<<6);
+pending_undefined&=!128u32;pending_flags=(pending_flags&!128u32)|((v14 as u32)<<7);
+pending_undefined&=!2048u32;pending_flags=(pending_flags&!2048u32)|((v11 as u32)<<11);
+if let(Some(a),Some(b))=(pending_dst,pending_src){let overlap=(255u64<<dst.1)&(255u64<<src.1);if dst.0==src.0&&((a<<dst.1)^(b<<src.1))&overlap!=0{return Err(ExecError::InvalidBinding);}}
+if let Some(value)=pending_dst{let m=255u64<<dst.1;regs[dst.0]=(((regs[dst.0] as u64)&!m)|((value<<dst.1)&m)) as u32;}
+if let Some(value)=pending_src{let m=255u64<<src.1;regs[src.0]=(((regs[src.0] as u64)&!m)|((value<<src.1)&m)) as u32;}
+*flags=pending_flags;*undefined=pending_undefined;
+*eip=context.next_eip;
+machine.retired();Ok(())
+}
+#[inline(never)] fn f443(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
+ram.set_paging(machine.ram_paging());
+if dst.0>=8||src.0>=8||dst.1 as u16+8u16>32||src.1 as u16+8u16>32{return Err(ExecError::InvalidBinding);}
+context.validate(8,false)?;
+let mut pending_flags=*flags;let mut pending_undefined=*undefined;
+let mut pending_dst:Option<u64>=None;
+let mut pending_src:Option<u64>=None;
+let v0:u64=((regs[src.0] as u64)>>src.1)&255u64;
+let v1:u64=(regs[1] as u64)&255u64;
+let v2:u64=((regs[dst.0] as u64)>>dst.1)&255u64;
+let v3:u64=v0&511u64;
+let v4:u64=v2&511u64;
+let v5:u64=(v3.wrapping_sub(v4))&511u64;
+let v6:u64=v5&255u64;
+let v7:u64=(v5>>8)&1;
+let v8:u64=(v0^v2)&255u64;
+let v9:u64=(v0^v6)&255u64;
+let v10:u64=(v8&v9)&255u64;
+let v11:u64=(v10>>7)&1;
+let v12:u64=(v8^v6)&255u64;
+let v13:u64=(v12>>4)&1;
+let v14:u64=(v6>>7)&1;
+let v15:u64=u64::from(v6==0);
+let v16:u64=u64::from((v6 as u8).count_ones()%2==0);
+let v17:u64=(!v15)&1u64;
+if v15!=0{pending_dst=Some(v1);}
+if v17!=0{pending_src=Some(v2);}
+pending_undefined&=!1u32;pending_flags=(pending_flags&!1u32)|((v7 as u32)<<0);
+pending_undefined&=!4u32;pending_flags=(pending_flags&!4u32)|((v16 as u32)<<2);
+pending_undefined&=!16u32;pending_flags=(pending_flags&!16u32)|((v13 as u32)<<4);
+pending_undefined&=!64u32;pending_flags=(pending_flags&!64u32)|((v15 as u32)<<6);
+pending_undefined&=!128u32;pending_flags=(pending_flags&!128u32)|((v14 as u32)<<7);
+pending_undefined&=!2048u32;pending_flags=(pending_flags&!2048u32)|((v11 as u32)<<11);
+if let(Some(a),Some(b))=(pending_dst,pending_src){let overlap=(255u64<<dst.1)&(255u64<<src.1);if dst.0==src.0&&((a<<dst.1)^(b<<src.1))&overlap!=0{return Err(ExecError::InvalidBinding);}}
+if let Some(value)=pending_dst{let m=255u64<<dst.1;regs[dst.0]=(((regs[dst.0] as u64)&!m)|((value<<dst.1)&m)) as u32;}
+if let Some(value)=pending_src{let m=255u64<<src.1;regs[src.0]=(((regs[src.0] as u64)&!m)|((value<<src.1)&m)) as u32;}
+*flags=pending_flags;*undefined=pending_undefined;
+*eip=context.next_eip;
+machine.retired();Ok(())
+}
+#[inline(never)] fn f444(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
+ram.set_paging(machine.ram_paging());
+if dst.0>=8||src.0>=8||dst.1 as u16+8u16>32||src.1 as u16+8u16>32{return Err(ExecError::InvalidBinding);}
+context.validate(8,false)?;
+let mut pending_flags=*flags;let mut pending_undefined=*undefined;
+let mut pending_dst:Option<u64>=None;
+let mut pending_src:Option<u64>=None;
+let v0:u64=((regs[src.0] as u64)>>src.1)&255u64;
+let v1:u64=(regs[2] as u64)&255u64;
+let v2:u64=((regs[dst.0] as u64)>>dst.1)&255u64;
+let v3:u64=v0&511u64;
+let v4:u64=v2&511u64;
+let v5:u64=(v3.wrapping_sub(v4))&511u64;
+let v6:u64=v5&255u64;
+let v7:u64=(v5>>8)&1;
+let v8:u64=(v0^v2)&255u64;
+let v9:u64=(v0^v6)&255u64;
+let v10:u64=(v8&v9)&255u64;
+let v11:u64=(v10>>7)&1;
+let v12:u64=(v8^v6)&255u64;
+let v13:u64=(v12>>4)&1;
+let v14:u64=(v6>>7)&1;
+let v15:u64=u64::from(v6==0);
+let v16:u64=u64::from((v6 as u8).count_ones()%2==0);
+let v17:u64=(!v15)&1u64;
+if v15!=0{pending_dst=Some(v1);}
+if v17!=0{pending_src=Some(v2);}
+pending_undefined&=!1u32;pending_flags=(pending_flags&!1u32)|((v7 as u32)<<0);
+pending_undefined&=!4u32;pending_flags=(pending_flags&!4u32)|((v16 as u32)<<2);
+pending_undefined&=!16u32;pending_flags=(pending_flags&!16u32)|((v13 as u32)<<4);
+pending_undefined&=!64u32;pending_flags=(pending_flags&!64u32)|((v15 as u32)<<6);
+pending_undefined&=!128u32;pending_flags=(pending_flags&!128u32)|((v14 as u32)<<7);
+pending_undefined&=!2048u32;pending_flags=(pending_flags&!2048u32)|((v11 as u32)<<11);
+if let(Some(a),Some(b))=(pending_dst,pending_src){let overlap=(255u64<<dst.1)&(255u64<<src.1);if dst.0==src.0&&((a<<dst.1)^(b<<src.1))&overlap!=0{return Err(ExecError::InvalidBinding);}}
+if let Some(value)=pending_dst{let m=255u64<<dst.1;regs[dst.0]=(((regs[dst.0] as u64)&!m)|((value<<dst.1)&m)) as u32;}
+if let Some(value)=pending_src{let m=255u64<<src.1;regs[src.0]=(((regs[src.0] as u64)&!m)|((value<<src.1)&m)) as u32;}
+*flags=pending_flags;*undefined=pending_undefined;
+*eip=context.next_eip;
+machine.retired();Ok(())
+}
+#[inline(never)] fn f445(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
+ram.set_paging(machine.ram_paging());
+if dst.0>=8||src.0>=8||dst.1 as u16+8u16>32||src.1 as u16+8u16>32{return Err(ExecError::InvalidBinding);}
+context.validate(8,false)?;
+let mut pending_flags=*flags;let mut pending_undefined=*undefined;
+let mut pending_dst:Option<u64>=None;
+let mut pending_src:Option<u64>=None;
+let v0:u64=((regs[src.0] as u64)>>src.1)&255u64;
+let v1:u64=(regs[3] as u64)&255u64;
+let v2:u64=((regs[dst.0] as u64)>>dst.1)&255u64;
+let v3:u64=v0&511u64;
+let v4:u64=v2&511u64;
+let v5:u64=(v3.wrapping_sub(v4))&511u64;
+let v6:u64=v5&255u64;
+let v7:u64=(v5>>8)&1;
+let v8:u64=(v0^v2)&255u64;
+let v9:u64=(v0^v6)&255u64;
+let v10:u64=(v8&v9)&255u64;
+let v11:u64=(v10>>7)&1;
+let v12:u64=(v8^v6)&255u64;
+let v13:u64=(v12>>4)&1;
+let v14:u64=(v6>>7)&1;
+let v15:u64=u64::from(v6==0);
+let v16:u64=u64::from((v6 as u8).count_ones()%2==0);
+let v17:u64=(!v15)&1u64;
+if v15!=0{pending_dst=Some(v1);}
+if v17!=0{pending_src=Some(v2);}
+pending_undefined&=!1u32;pending_flags=(pending_flags&!1u32)|((v7 as u32)<<0);
+pending_undefined&=!4u32;pending_flags=(pending_flags&!4u32)|((v16 as u32)<<2);
+pending_undefined&=!16u32;pending_flags=(pending_flags&!16u32)|((v13 as u32)<<4);
+pending_undefined&=!64u32;pending_flags=(pending_flags&!64u32)|((v15 as u32)<<6);
+pending_undefined&=!128u32;pending_flags=(pending_flags&!128u32)|((v14 as u32)<<7);
+pending_undefined&=!2048u32;pending_flags=(pending_flags&!2048u32)|((v11 as u32)<<11);
+if let(Some(a),Some(b))=(pending_dst,pending_src){let overlap=(255u64<<dst.1)&(255u64<<src.1);if dst.0==src.0&&((a<<dst.1)^(b<<src.1))&overlap!=0{return Err(ExecError::InvalidBinding);}}
+if let Some(value)=pending_dst{let m=255u64<<dst.1;regs[dst.0]=(((regs[dst.0] as u64)&!m)|((value<<dst.1)&m)) as u32;}
+if let Some(value)=pending_src{let m=255u64<<src.1;regs[src.0]=(((regs[src.0] as u64)&!m)|((value<<src.1)&m)) as u32;}
+*flags=pending_flags;*undefined=pending_undefined;
+*eip=context.next_eip;
+machine.retired();Ok(())
+}
+#[inline(never)] fn f446(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+8u16>32||src.1 as u16+8u16>32{return Err(ExecError::InvalidBinding);}
@@ -12713,7 +14043,7 @@ if let Some(value)=pending_dst{let m=255u64<<dst.1;regs[dst.0]=(((regs[dst.0] as
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f415(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f447(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+8u16>32||src.1 as u16+8u16>32{return Err(ExecError::InvalidBinding);}
@@ -12753,7 +14083,7 @@ if let Some(value)=pending_dst{let m=255u64<<dst.1;regs[dst.0]=(((regs[dst.0] as
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f416(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f448(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+8u16>32||src.1 as u16+8u16>32{return Err(ExecError::InvalidBinding);}
@@ -12794,7 +14124,7 @@ if let Some(value)=pending_dst{let m=255u64<<dst.1;regs[dst.0]=(((regs[dst.0] as
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f417(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f449(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+8u16>32||src.1 as u16+8u16>32{return Err(ExecError::InvalidBinding);}
@@ -12835,7 +14165,7 @@ if let Some(value)=pending_dst{let m=255u64<<dst.1;regs[dst.0]=(((regs[dst.0] as
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f418(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f450(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+8u16>32||src.1 as u16+8u16>32{return Err(ExecError::InvalidBinding);}
@@ -12870,7 +14200,7 @@ if let Some(value)=pending_dst{let m=255u64<<dst.1;regs[dst.0]=(((regs[dst.0] as
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f419(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f451(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+8u16>32||src.1 as u16+8u16>32{return Err(ExecError::InvalidBinding);}
@@ -12902,7 +14232,7 @@ pending_undefined&=!2048u32;pending_flags=(pending_flags&!2048u32)|((v10 as u32)
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f420(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f452(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+8u16>32||src.1 as u16+8u16>32{return Err(ExecError::InvalidBinding);}
@@ -12937,7 +14267,7 @@ if let Some(value)=pending_dst{let m=255u64<<dst.1;regs[dst.0]=(((regs[dst.0] as
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f421(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f453(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+8u16>32||src.1 as u16+8u16>32{return Err(ExecError::InvalidBinding);}
@@ -12971,7 +14301,7 @@ if let Some(value)=pending_dst{let m=255u64<<dst.1;regs[dst.0]=(((regs[dst.0] as
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f422(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f454(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+8u16>32||src.1 as u16+8u16>32{return Err(ExecError::InvalidBinding);}
@@ -13003,7 +14333,7 @@ pending_undefined&=!2048u32;pending_flags=(pending_flags&!2048u32)|((v10 as u32)
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f423(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f455(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+8u16>32||src.1 as u16+8u16>32{return Err(ExecError::InvalidBinding);}
@@ -13038,7 +14368,7 @@ if let Some(value)=pending_dst{let m=255u64<<dst.1;regs[dst.0]=(((regs[dst.0] as
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f424(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f456(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+8u16>32||src.1 as u16+8u16>32{return Err(ExecError::InvalidBinding);}
@@ -13074,7 +14404,7 @@ if let Some(value)=pending_dst{let m=255u64<<dst.1;regs[dst.0]=(((regs[dst.0] as
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f425(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f457(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+8u16>32||src.1 as u16+8u16>32{return Err(ExecError::InvalidBinding);}
@@ -13109,7 +14439,7 @@ if let Some(value)=pending_dst{let m=255u64<<dst.1;regs[dst.0]=(((regs[dst.0] as
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f426(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f458(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+8u16>32||src.1 as u16+8u16>32{return Err(ExecError::InvalidBinding);}
@@ -13145,7 +14475,47 @@ if let Some(value)=pending_dst{let m=255u64<<dst.1;regs[dst.0]=(((regs[dst.0] as
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f427(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f459(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
+ram.set_paging(machine.ram_paging());
+if dst.0>=8||src.0>=8||dst.1 as u16+8u16>32||src.1 as u16+8u16>32{return Err(ExecError::InvalidBinding);}
+context.validate(8,false)?;
+let mut pending_flags=*flags;let mut pending_undefined=*undefined;
+let mut pending_dst:Option<u64>=None;
+let mut pending_src:Option<u64>=None;
+let v0:u64=((regs[dst.0] as u64)>>dst.1)&255u64;
+let v1:u64=((regs[src.0] as u64)>>src.1)&255u64;
+let v2:u64=v0&511u64;
+let v3:u64=v1&511u64;
+let v4:u64=(v2.wrapping_add(v3))&511u64;
+let v5:u64=v4&255u64;
+let v6:u64=(v4>>8)&1;
+let v7:u64=(v0^v1)&255u64;
+let v8:u64=(!v7)&255u64;
+let v9:u64=(v0^v5)&255u64;
+let v10:u64=(v8&v9)&255u64;
+let v11:u64=(v10>>7)&1;
+let v12:u64=(v7^v5)&255u64;
+let v13:u64=(v12>>4)&1;
+let v14:u64=(v5>>7)&1;
+let v15:u64=u64::from(v5==0);
+let v16:u64=u64::from((v5 as u8).count_ones()%2==0);
+pending_dst=Some(v5);
+pending_src=Some(v0);
+pending_undefined&=!1u32;pending_flags=(pending_flags&!1u32)|((v6 as u32)<<0);
+pending_undefined&=!4u32;pending_flags=(pending_flags&!4u32)|((v16 as u32)<<2);
+pending_undefined&=!16u32;pending_flags=(pending_flags&!16u32)|((v13 as u32)<<4);
+pending_undefined&=!64u32;pending_flags=(pending_flags&!64u32)|((v15 as u32)<<6);
+pending_undefined&=!128u32;pending_flags=(pending_flags&!128u32)|((v14 as u32)<<7);
+pending_undefined&=!2048u32;pending_flags=(pending_flags&!2048u32)|((v11 as u32)<<11);
+if let(Some(a),Some(b))=(pending_dst,pending_src){let overlap=(255u64<<dst.1)&(255u64<<src.1);if dst.0==src.0&&((a<<dst.1)^(b<<src.1))&overlap!=0{return Err(ExecError::InvalidBinding);}}
+if let Some(value)=pending_dst{let m=255u64<<dst.1;regs[dst.0]=(((regs[dst.0] as u64)&!m)|((value<<dst.1)&m)) as u32;}
+if let Some(value)=pending_src{let m=255u64<<src.1;regs[src.0]=(((regs[src.0] as u64)&!m)|((value<<src.1)&m)) as u32;}
+*flags=pending_flags;*undefined=pending_undefined;
+*eip=context.next_eip;
+machine.retired();Ok(())
+}
+#[inline(never)] fn f460(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+8u16>32||src.1 as u16+8u16>32{return Err(ExecError::InvalidBinding);}
@@ -13158,7 +14528,7 @@ if let Some(value)=pending_dst{let m=255u64<<dst.1;regs[dst.0]=(((regs[dst.0] as
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f428(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f461(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+8u16>32||src.1 as u16+8u16>32{return Err(ExecError::InvalidBinding);}
@@ -13175,7 +14545,7 @@ if let Some(value)=pending_src{let m=255u64<<src.1;regs[src.0]=(((regs[src.0] as
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f429(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f462(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+8u16>32||src.1 as u16+8u16>32{return Err(ExecError::InvalidBinding);}
@@ -13187,7 +14557,7 @@ if let Some(value)=pending_dst{let m=255u64<<dst.1;regs[dst.0]=(((regs[dst.0] as
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f430(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f463(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+8u16>32||src.1 as u16+8u16>32{return Err(ExecError::InvalidBinding);}
@@ -13199,7 +14569,7 @@ if let Some(value)=pending_dst{let m=255u64<<dst.1;regs[dst.0]=(((regs[dst.0] as
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f431(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f464(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+8u16>32||src.1 as u16+8u16>32{return Err(ExecError::InvalidBinding);}
@@ -13248,7 +14618,7 @@ regs[0]=((regs[0] as u64 & !65535u64)|(pending_register_31&65535u64)) as u32;
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f432(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f465(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+8u16>32||src.1 as u16+8u16>32{return Err(ExecError::InvalidBinding);}
@@ -13285,7 +14655,7 @@ regs[0]=((regs[0] as u64 & !65535u64)|(pending_register_19&65535u64)) as u32;
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f433(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f466(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+8u16>32||src.1 as u16+8u16>32{return Err(ExecError::InvalidBinding);}
@@ -13312,7 +14682,7 @@ regs[0]=((regs[0] as u64 & !65535u64)|(pending_register_9&65535u64)) as u32;
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f434(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f467(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+8u16>32||src.1 as u16+8u16>32{return Err(ExecError::InvalidBinding);}
@@ -13340,7 +14710,7 @@ regs[0]=((regs[0] as u64 & !65535u64)|(pending_register_10&65535u64)) as u32;
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f435(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f468(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+8u16>32||src.1 as u16+8u16>32{return Err(ExecError::InvalidBinding);}
@@ -13382,7 +14752,7 @@ regs[7]=((regs[7] as u64 & !65535u64)|(pending_register_10&65535u64)) as u32;
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f436(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f469(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+8u16>32||src.1 as u16+8u16>32{return Err(ExecError::InvalidBinding);}
@@ -13404,7 +14774,7 @@ regs[7]=((regs[7] as u64 & !65535u64)|(pending_register_10&65535u64)) as u32;
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f437(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f470(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+8u16>32||src.1 as u16+8u16>32{return Err(ExecError::InvalidBinding);}
@@ -13446,7 +14816,7 @@ regs[7]=((regs[7] as u64 & !4294967295u64)|(pending_register_10&4294967295u64)) 
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f438(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f471(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+8u16>32||src.1 as u16+8u16>32{return Err(ExecError::InvalidBinding);}
@@ -13468,7 +14838,7 @@ regs[7]=((regs[7] as u64 & !4294967295u64)|(pending_register_10&4294967295u64)) 
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f439(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f472(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+8u16>32||src.1 as u16+8u16>32{return Err(ExecError::InvalidBinding);}
@@ -13494,7 +14864,7 @@ regs[6]=((regs[6] as u64 & !65535u64)|(pending_register_13&65535u64)) as u32;reg
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f440(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f473(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+8u16>32||src.1 as u16+8u16>32{return Err(ExecError::InvalidBinding);}
@@ -13540,7 +14910,7 @@ regs[7]=((regs[7] as u64 & !65535u64)|(pending_register_12&65535u64)) as u32;reg
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f441(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f474(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+8u16>32||src.1 as u16+8u16>32{return Err(ExecError::InvalidBinding);}
@@ -13560,7 +14930,7 @@ regs[6]=((regs[6] as u64 & !65535u64)|(pending_register_9&65535u64)) as u32;regs
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f442(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f475(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+8u16>32||src.1 as u16+8u16>32{return Err(ExecError::InvalidBinding);}
@@ -13586,7 +14956,7 @@ regs[6]=((regs[6] as u64 & !4294967295u64)|(pending_register_13&4294967295u64)) 
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f443(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f476(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+8u16>32||src.1 as u16+8u16>32{return Err(ExecError::InvalidBinding);}
@@ -13632,7 +15002,7 @@ regs[7]=((regs[7] as u64 & !4294967295u64)|(pending_register_12&4294967295u64)) 
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f444(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f477(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+8u16>32||src.1 as u16+8u16>32{return Err(ExecError::InvalidBinding);}
@@ -13652,7 +15022,7 @@ regs[6]=((regs[6] as u64 & !4294967295u64)|(pending_register_9&4294967295u64)) a
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f445(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f478(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 let (address,memory_context)=if let Some(a)=address.as_mut(){a.segments=machine.segments;let(o,c)=a.resolve(regs)?;(o,Some(c))}else{(0,None)};
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+8u16>32||src.1 as u16+8u16>32{return Err(ExecError::InvalidBinding);}
@@ -13676,7 +15046,7 @@ pending_undefined&=!4u32;pending_flags=(pending_flags&!4u32)|((v7 as u32)<<2);
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f446(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f479(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 let (address,memory_context)=if let Some(a)=address.as_mut(){a.segments=machine.segments;let(o,c)=a.resolve(regs)?;(o,Some(c))}else{(0,None)};
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+8u16>32||src.1 as u16+8u16>32{return Err(ExecError::InvalidBinding);}
@@ -13703,7 +15073,7 @@ for (addr,w,v) in pending_stores.into_iter().flatten(){ram.store(addr,w,v).map_e
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f447(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f480(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 let (address,memory_context)=if let Some(a)=address.as_mut(){a.segments=machine.segments;let(o,c)=a.resolve(regs)?;(o,Some(c))}else{(0,None)};
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+8u16>32||src.1 as u16+8u16>32{return Err(ExecError::InvalidBinding);}
@@ -13730,7 +15100,7 @@ for (addr,w,v) in pending_stores.into_iter().flatten(){ram.store(addr,w,v).map_e
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f448(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f481(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 let (address,memory_context)=if let Some(a)=address.as_mut(){a.segments=machine.segments;let(o,c)=a.resolve(regs)?;(o,Some(c))}else{(0,None)};
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+8u16>32||src.1 as u16+8u16>32{return Err(ExecError::InvalidBinding);}
@@ -13757,7 +15127,7 @@ for (addr,w,v) in pending_stores.into_iter().flatten(){ram.store(addr,w,v).map_e
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f449(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f482(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 let (address,memory_context)=if let Some(a)=address.as_mut(){a.segments=machine.segments;let(o,c)=a.resolve(regs)?;(o,Some(c))}else{(0,None)};
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+8u16>32||src.1 as u16+8u16>32{return Err(ExecError::InvalidBinding);}
@@ -13781,7 +15151,7 @@ pending_undefined&=!4u32;pending_flags=(pending_flags&!4u32)|((v7 as u32)<<2);
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f450(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f483(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 let (address,memory_context)=if let Some(a)=address.as_mut(){a.segments=machine.segments;let(o,c)=a.resolve(regs)?;(o,Some(c))}else{(0,None)};
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+8u16>32||src.1 as u16+8u16>32{return Err(ExecError::InvalidBinding);}
@@ -13808,7 +15178,7 @@ for (addr,w,v) in pending_stores.into_iter().flatten(){ram.store(addr,w,v).map_e
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f451(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f484(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 let (address,memory_context)=if let Some(a)=address.as_mut(){a.segments=machine.segments;let(o,c)=a.resolve(regs)?;(o,Some(c))}else{(0,None)};
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+8u16>32||src.1 as u16+8u16>32{return Err(ExecError::InvalidBinding);}
@@ -13835,7 +15205,7 @@ for (addr,w,v) in pending_stores.into_iter().flatten(){ram.store(addr,w,v).map_e
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f452(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f485(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 let (address,memory_context)=if let Some(a)=address.as_mut(){a.segments=machine.segments;let(o,c)=a.resolve(regs)?;(o,Some(c))}else{(0,None)};
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+8u16>32||src.1 as u16+8u16>32{return Err(ExecError::InvalidBinding);}
@@ -13862,7 +15232,7 @@ for (addr,w,v) in pending_stores.into_iter().flatten(){ram.store(addr,w,v).map_e
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f453(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f486(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 let (address,memory_context)=if let Some(a)=address.as_mut(){a.segments=machine.segments;let(o,c)=a.resolve(regs)?;(o,Some(c))}else{(0,None)};
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+8u16>32||src.1 as u16+8u16>32{return Err(ExecError::InvalidBinding);}
@@ -13904,7 +15274,7 @@ for (addr,w,v) in pending_stores.into_iter().flatten(){ram.store(addr,w,v).map_e
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f454(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f487(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 let (address,memory_context)=if let Some(a)=address.as_mut(){a.segments=machine.segments;let(o,c)=a.resolve(regs)?;(o,Some(c))}else{(0,None)};
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+8u16>32||src.1 as u16+8u16>32{return Err(ExecError::InvalidBinding);}
@@ -13946,7 +15316,7 @@ for (addr,w,v) in pending_stores.into_iter().flatten(){ram.store(addr,w,v).map_e
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f455(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f488(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 let (address,memory_context)=if let Some(a)=address.as_mut(){a.segments=machine.segments;let(o,c)=a.resolve(regs)?;(o,Some(c))}else{(0,None)};
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+8u16>32||src.1 as u16+8u16>32{return Err(ExecError::InvalidBinding);}
@@ -13988,7 +15358,7 @@ for (addr,w,v) in pending_stores.into_iter().flatten(){ram.store(addr,w,v).map_e
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f456(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f489(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 let (address,memory_context)=if let Some(a)=address.as_mut(){a.segments=machine.segments;let(o,c)=a.resolve(regs)?;(o,Some(c))}else{(0,None)};
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+8u16>32||src.1 as u16+8u16>32{return Err(ExecError::InvalidBinding);}
@@ -14030,7 +15400,7 @@ for (addr,w,v) in pending_stores.into_iter().flatten(){ram.store(addr,w,v).map_e
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f457(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f490(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 let (address,memory_context)=if let Some(a)=address.as_mut(){a.segments=machine.segments;let(o,c)=a.resolve(regs)?;(o,Some(c))}else{(0,None)};
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+8u16>32||src.1 as u16+8u16>32{return Err(ExecError::InvalidBinding);}
@@ -14071,7 +15441,7 @@ for (addr,w,v) in pending_stores.into_iter().flatten(){ram.store(addr,w,v).map_e
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f458(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f491(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 let (address,memory_context)=if let Some(a)=address.as_mut(){a.segments=machine.segments;let(o,c)=a.resolve(regs)?;(o,Some(c))}else{(0,None)};
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+8u16>32||src.1 as u16+8u16>32{return Err(ExecError::InvalidBinding);}
@@ -14112,7 +15482,7 @@ for (addr,w,v) in pending_stores.into_iter().flatten(){ram.store(addr,w,v).map_e
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f459(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f492(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 let (address,memory_context)=if let Some(a)=address.as_mut(){a.segments=machine.segments;let(o,c)=a.resolve(regs)?;(o,Some(c))}else{(0,None)};
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+8u16>32||src.1 as u16+8u16>32{return Err(ExecError::InvalidBinding);}
@@ -14145,7 +15515,7 @@ for (addr,w,v) in pending_stores.into_iter().flatten(){ram.store(addr,w,v).map_e
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f460(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f493(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 let (address,memory_context)=if let Some(a)=address.as_mut(){a.segments=machine.segments;let(o,c)=a.resolve(regs)?;(o,Some(c))}else{(0,None)};
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+8u16>32||src.1 as u16+8u16>32{return Err(ExecError::InvalidBinding);}
@@ -14178,7 +15548,7 @@ for (addr,w,v) in pending_stores.into_iter().flatten(){ram.store(addr,w,v).map_e
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f461(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f494(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 let (address,memory_context)=if let Some(a)=address.as_mut(){a.segments=machine.segments;let(o,c)=a.resolve(regs)?;(o,Some(c))}else{(0,None)};
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+8u16>32||src.1 as u16+8u16>32{return Err(ExecError::InvalidBinding);}
@@ -14213,7 +15583,7 @@ for (addr,w,v) in pending_stores.into_iter().flatten(){ram.store(addr,w,v).map_e
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f462(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f495(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 let (address,memory_context)=if let Some(a)=address.as_mut(){a.segments=machine.segments;let(o,c)=a.resolve(regs)?;(o,Some(c))}else{(0,None)};
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+8u16>32||src.1 as u16+8u16>32{return Err(ExecError::InvalidBinding);}
@@ -14248,7 +15618,7 @@ for (addr,w,v) in pending_stores.into_iter().flatten(){ram.store(addr,w,v).map_e
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f463(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f496(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 let (address,memory_context)=if let Some(a)=address.as_mut(){a.segments=machine.segments;let(o,c)=a.resolve(regs)?;(o,Some(c))}else{(0,None)};
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+8u16>32||src.1 as u16+8u16>32{return Err(ExecError::InvalidBinding);}
@@ -14289,7 +15659,7 @@ for (addr,w,v) in pending_stores.into_iter().flatten(){ram.store(addr,w,v).map_e
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f464(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f497(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 let (address,memory_context)=if let Some(a)=address.as_mut(){a.segments=machine.segments;let(o,c)=a.resolve(regs)?;(o,Some(c))}else{(0,None)};
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+8u16>32||src.1 as u16+8u16>32{return Err(ExecError::InvalidBinding);}
@@ -14330,7 +15700,7 @@ for (addr,w,v) in pending_stores.into_iter().flatten(){ram.store(addr,w,v).map_e
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f465(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f498(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 let (address,memory_context)=if let Some(a)=address.as_mut(){a.segments=machine.segments;let(o,c)=a.resolve(regs)?;(o,Some(c))}else{(0,None)};
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+8u16>32||src.1 as u16+8u16>32{return Err(ExecError::InvalidBinding);}
@@ -14372,7 +15742,7 @@ for (addr,w,v) in pending_stores.into_iter().flatten(){ram.store(addr,w,v).map_e
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f466(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f499(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 let (address,memory_context)=if let Some(a)=address.as_mut(){a.segments=machine.segments;let(o,c)=a.resolve(regs)?;(o,Some(c))}else{(0,None)};
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+8u16>32||src.1 as u16+8u16>32{return Err(ExecError::InvalidBinding);}
@@ -14414,7 +15784,7 @@ for (addr,w,v) in pending_stores.into_iter().flatten(){ram.store(addr,w,v).map_e
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f467(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f500(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 let (address,memory_context)=if let Some(a)=address.as_mut(){a.segments=machine.segments;let(o,c)=a.resolve(regs)?;(o,Some(c))}else{(0,None)};
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+8u16>32||src.1 as u16+8u16>32{return Err(ExecError::InvalidBinding);}
@@ -14447,7 +15817,7 @@ pending_undefined&=!2048u32;pending_flags=(pending_flags&!2048u32)|((v11 as u32)
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f468(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f501(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 let (address,memory_context)=if let Some(a)=address.as_mut(){a.segments=machine.segments;let(o,c)=a.resolve(regs)?;(o,Some(c))}else{(0,None)};
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+8u16>32||src.1 as u16+8u16>32{return Err(ExecError::InvalidBinding);}
@@ -14483,7 +15853,7 @@ for (addr,w,v) in pending_stores.into_iter().flatten(){ram.store(addr,w,v).map_e
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f469(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f502(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 let (address,memory_context)=if let Some(a)=address.as_mut(){a.segments=machine.segments;let(o,c)=a.resolve(regs)?;(o,Some(c))}else{(0,None)};
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+8u16>32||src.1 as u16+8u16>32{return Err(ExecError::InvalidBinding);}
@@ -14518,7 +15888,7 @@ for (addr,w,v) in pending_stores.into_iter().flatten(){ram.store(addr,w,v).map_e
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f470(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f503(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 let (address,memory_context)=if let Some(a)=address.as_mut(){a.segments=machine.segments;let(o,c)=a.resolve(regs)?;(o,Some(c))}else{(0,None)};
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+8u16>32||src.1 as u16+8u16>32{return Err(ExecError::InvalidBinding);}
@@ -14551,7 +15921,7 @@ pending_undefined&=!2048u32;pending_flags=(pending_flags&!2048u32)|((v11 as u32)
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f471(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f504(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 let (address,memory_context)=if let Some(a)=address.as_mut(){a.segments=machine.segments;let(o,c)=a.resolve(regs)?;(o,Some(c))}else{(0,None)};
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+8u16>32||src.1 as u16+8u16>32{return Err(ExecError::InvalidBinding);}
@@ -14587,7 +15957,7 @@ for (addr,w,v) in pending_stores.into_iter().flatten(){ram.store(addr,w,v).map_e
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f472(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f505(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 let (address,memory_context)=if let Some(a)=address.as_mut(){a.segments=machine.segments;let(o,c)=a.resolve(regs)?;(o,Some(c))}else{(0,None)};
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+8u16>32||src.1 as u16+8u16>32{return Err(ExecError::InvalidBinding);}
@@ -14624,7 +15994,7 @@ for (addr,w,v) in pending_stores.into_iter().flatten(){ram.store(addr,w,v).map_e
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f473(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f506(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 let (address,memory_context)=if let Some(a)=address.as_mut(){a.segments=machine.segments;let(o,c)=a.resolve(regs)?;(o,Some(c))}else{(0,None)};
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+8u16>32||src.1 as u16+8u16>32{return Err(ExecError::InvalidBinding);}
@@ -14660,7 +16030,7 @@ for (addr,w,v) in pending_stores.into_iter().flatten(){ram.store(addr,w,v).map_e
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f474(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f507(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 let (address,memory_context)=if let Some(a)=address.as_mut(){a.segments=machine.segments;let(o,c)=a.resolve(regs)?;(o,Some(c))}else{(0,None)};
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+8u16>32||src.1 as u16+8u16>32{return Err(ExecError::InvalidBinding);}
@@ -14697,7 +16067,47 @@ for (addr,w,v) in pending_stores.into_iter().flatten(){ram.store(addr,w,v).map_e
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f475(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f508(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+let (address,memory_context)=if let Some(a)=address.as_mut(){a.segments=machine.segments;let(o,c)=a.resolve(regs)?;(o,Some(c))}else{(0,None)};
+ram.set_paging(machine.ram_paging());
+if dst.0>=8||src.0>=8||dst.1 as u16+8u16>32||src.1 as u16+8u16>32{return Err(ExecError::InvalidBinding);}
+context.validate(8,false)?;
+let mut pending_stores:[Option<(u32,MemWidth,u32)>;1]=[None;1];let mut store_index=0;
+let mut pending_flags=*flags;let mut pending_undefined=*undefined;
+let mut pending_src:Option<u64>=None;
+let v0:u64=address as u64;
+let addr1=match memory_context{Some(c)=>c.translate(v0 as u32,MemWidth::Byte,false,*eip)?,None=>v0 as u32};let v1:u64=ram.load(addr1,MemWidth::Byte).map_err(|f|f.error(*eip))? as u64;
+let v2:u64=((regs[src.0] as u64)>>src.1)&255u64;
+let v3:u64=v1&511u64;
+let v4:u64=v2&511u64;
+let v5:u64=(v3.wrapping_add(v4))&511u64;
+let v6:u64=v5&255u64;
+let v7:u64=(v5>>8)&1;
+let v8:u64=(v1^v2)&255u64;
+let v9:u64=(!v8)&255u64;
+let v10:u64=(v1^v6)&255u64;
+let v11:u64=(v9&v10)&255u64;
+let v12:u64=(v11>>7)&1;
+let v13:u64=(v8^v6)&255u64;
+let v14:u64=(v13>>4)&1;
+let v15:u64=(v6>>7)&1;
+let v16:u64=u64::from(v6==0);
+let v17:u64=u64::from((v6 as u8).count_ones()%2==0);
+let store_addr=match memory_context{Some(c)=>c.translate(v0 as u32,MemWidth::Byte,true,*eip)?,None=>v0 as u32};ram.check_write(store_addr,MemWidth::Byte).map_err(|f|f.error(*eip))?;pending_stores[store_index]=Some((store_addr,MemWidth::Byte,v6 as u32));store_index+=1;
+pending_src=Some(v1);
+pending_undefined&=!1u32;pending_flags=(pending_flags&!1u32)|((v7 as u32)<<0);
+pending_undefined&=!4u32;pending_flags=(pending_flags&!4u32)|((v17 as u32)<<2);
+pending_undefined&=!16u32;pending_flags=(pending_flags&!16u32)|((v14 as u32)<<4);
+pending_undefined&=!64u32;pending_flags=(pending_flags&!64u32)|((v16 as u32)<<6);
+pending_undefined&=!128u32;pending_flags=(pending_flags&!128u32)|((v15 as u32)<<7);
+pending_undefined&=!2048u32;pending_flags=(pending_flags&!2048u32)|((v12 as u32)<<11);
+for (addr,w,v) in pending_stores.into_iter().flatten(){ram.store(addr,w,v).map_err(|f|f.error(*eip))?;}
+if let Some(value)=pending_src{let m=255u64<<src.1;regs[src.0]=(((regs[src.0] as u64)&!m)|((value<<src.1)&m)) as u32;}
+*flags=pending_flags;*undefined=pending_undefined;
+*eip=context.next_eip;
+machine.retired();Ok(())
+}
+#[inline(never)] fn f509(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 let (address,memory_context)=if let Some(a)=address.as_mut(){a.segments=machine.segments;let(o,c)=a.resolve(regs)?;(o,Some(c))}else{(0,None)};
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+8u16>32||src.1 as u16+8u16>32{return Err(ExecError::InvalidBinding);}
@@ -14711,7 +16121,7 @@ for (addr,w,v) in pending_stores.into_iter().flatten(){ram.store(addr,w,v).map_e
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f476(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f510(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 let (address,memory_context)=if let Some(a)=address.as_mut(){a.segments=machine.segments;let(o,c)=a.resolve(regs)?;(o,Some(c))}else{(0,None)};
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+8u16>32||src.1 as u16+8u16>32{return Err(ExecError::InvalidBinding);}
@@ -14724,7 +16134,7 @@ for (addr,w,v) in pending_stores.into_iter().flatten(){ram.store(addr,w,v).map_e
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f477(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f511(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 let (address,memory_context)=if let Some(a)=address.as_mut(){a.segments=machine.segments;let(o,c)=a.resolve(regs)?;(o,Some(c))}else{(0,None)};
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+8u16>32||src.1 as u16+8u16>32{return Err(ExecError::InvalidBinding);}
@@ -14737,7 +16147,7 @@ if let Some(value)=pending_dst{let m=255u64<<dst.1;regs[dst.0]=(((regs[dst.0] as
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f478(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f512(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 let (address,memory_context)=if let Some(a)=address.as_mut(){a.segments=machine.segments;let(o,c)=a.resolve(regs)?;(o,Some(c))}else{(0,None)};
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+8u16>32||src.1 as u16+8u16>32{return Err(ExecError::InvalidBinding);}
@@ -14750,7 +16160,7 @@ for (addr,w,v) in pending_stores.into_iter().flatten(){ram.store(addr,w,v).map_e
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f479(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f513(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 let (address,memory_context)=if let Some(a)=address.as_mut(){a.segments=machine.segments;let(o,c)=a.resolve(regs)?;(o,Some(c))}else{(0,None)};
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+8u16>32||src.1 as u16+8u16>32{return Err(ExecError::InvalidBinding);}
@@ -14777,7 +16187,7 @@ if let Some(value)=pending_dst{let m=255u64<<dst.1;regs[dst.0]=(((regs[dst.0] as
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f480(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f514(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 let (address,memory_context)=if let Some(a)=address.as_mut(){a.segments=machine.segments;let(o,c)=a.resolve(regs)?;(o,Some(c))}else{(0,None)};
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+8u16>32||src.1 as u16+8u16>32{return Err(ExecError::InvalidBinding);}
@@ -14804,7 +16214,7 @@ if let Some(value)=pending_dst{let m=255u64<<dst.1;regs[dst.0]=(((regs[dst.0] as
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f481(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f515(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 let (address,memory_context)=if let Some(a)=address.as_mut(){a.segments=machine.segments;let(o,c)=a.resolve(regs)?;(o,Some(c))}else{(0,None)};
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+8u16>32||src.1 as u16+8u16>32{return Err(ExecError::InvalidBinding);}
@@ -14831,7 +16241,7 @@ if let Some(value)=pending_dst{let m=255u64<<dst.1;regs[dst.0]=(((regs[dst.0] as
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f482(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f516(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 let (address,memory_context)=if let Some(a)=address.as_mut(){a.segments=machine.segments;let(o,c)=a.resolve(regs)?;(o,Some(c))}else{(0,None)};
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+8u16>32||src.1 as u16+8u16>32{return Err(ExecError::InvalidBinding);}
@@ -14872,7 +16282,7 @@ if let Some(value)=pending_dst{let m=255u64<<dst.1;regs[dst.0]=(((regs[dst.0] as
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f483(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f517(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 let (address,memory_context)=if let Some(a)=address.as_mut(){a.segments=machine.segments;let(o,c)=a.resolve(regs)?;(o,Some(c))}else{(0,None)};
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+8u16>32||src.1 as u16+8u16>32{return Err(ExecError::InvalidBinding);}
@@ -14914,7 +16324,7 @@ if let Some(value)=pending_dst{let m=255u64<<dst.1;regs[dst.0]=(((regs[dst.0] as
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f484(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f518(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 let (address,memory_context)=if let Some(a)=address.as_mut(){a.segments=machine.segments;let(o,c)=a.resolve(regs)?;(o,Some(c))}else{(0,None)};
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+8u16>32||src.1 as u16+8u16>32{return Err(ExecError::InvalidBinding);}
@@ -14950,7 +16360,7 @@ for (addr,w,v) in pending_stores.into_iter().flatten(){ram.store(addr,w,v).map_e
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f485(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f519(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 let (address,memory_context)=if let Some(a)=address.as_mut(){a.segments=machine.segments;let(o,c)=a.resolve(regs)?;(o,Some(c))}else{(0,None)};
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+8u16>32||src.1 as u16+8u16>32{return Err(ExecError::InvalidBinding);}
@@ -14983,7 +16393,7 @@ pending_undefined&=!2048u32;pending_flags=(pending_flags&!2048u32)|((v11 as u32)
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f486(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f520(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 let (address,memory_context)=if let Some(a)=address.as_mut(){a.segments=machine.segments;let(o,c)=a.resolve(regs)?;(o,Some(c))}else{(0,None)};
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+8u16>32||src.1 as u16+8u16>32{return Err(ExecError::InvalidBinding);}
@@ -15019,7 +16429,7 @@ if let Some(value)=pending_dst{let m=255u64<<dst.1;regs[dst.0]=(((regs[dst.0] as
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f487(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f521(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 let (address,memory_context)=if let Some(a)=address.as_mut(){a.segments=machine.segments;let(o,c)=a.resolve(regs)?;(o,Some(c))}else{(0,None)};
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+8u16>32||src.1 as u16+8u16>32{return Err(ExecError::InvalidBinding);}
@@ -15056,7 +16466,49 @@ if let Some(value)=pending_dst{let m=255u64<<dst.1;regs[dst.0]=(((regs[dst.0] as
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f488(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f522(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+let (address,memory_context)=if let Some(a)=address.as_mut(){a.segments=machine.segments;let(o,c)=a.resolve(regs)?;(o,Some(c))}else{(0,None)};
+ram.set_paging(machine.ram_paging());
+if dst.0>=8||src.0>=8||dst.1 as u16+8u16>32||src.1 as u16+8u16>32{return Err(ExecError::InvalidBinding);}
+context.validate(8,false)?;
+let mut pending_stores:[Option<(u32,MemWidth,u32)>;1]=[None;1];let mut store_index=0;
+let mut pending_flags=*flags;let mut pending_undefined=*undefined;
+let mut pending_dst:Option<u64>=None;
+let v0:u64=((regs[dst.0] as u64)>>dst.1)&255u64;
+let v1:u64=((regs[src.0] as u64)>>src.1)&255u64;
+let v2:u64=address as u64;
+let addr3=match memory_context{Some(c)=>c.translate(v2 as u32,MemWidth::Byte,false,*eip)?,None=>v2 as u32};let v3:u64=ram.load(addr3,MemWidth::Byte).map_err(|f|f.error(*eip))? as u64;
+let v4:u64=v0&511u64;
+let v5:u64=v3&511u64;
+let v6:u64=(v4.wrapping_sub(v5))&511u64;
+let v7:u64=v6&255u64;
+let v8:u64=(v6>>8)&1;
+let v9:u64=(v0^v3)&255u64;
+let v10:u64=(v0^v7)&255u64;
+let v11:u64=(v9&v10)&255u64;
+let v12:u64=(v11>>7)&1;
+let v13:u64=(v9^v7)&255u64;
+let v14:u64=(v13>>4)&1;
+let v15:u64=(v7>>7)&1;
+let v16:u64=u64::from(v7==0);
+let v17:u64=u64::from((v7 as u8).count_ones()%2==0);
+let v18:u64=(!v16)&1u64;
+let v19:u64=if v16!=0{v1}else{v3};
+let store_addr=match memory_context{Some(c)=>c.translate(v2 as u32,MemWidth::Byte,true,*eip)?,None=>v2 as u32};ram.check_write(store_addr,MemWidth::Byte).map_err(|f|f.error(*eip))?;pending_stores[store_index]=Some((store_addr,MemWidth::Byte,v19 as u32));store_index+=1;
+if v18!=0{pending_dst=Some(v3);}
+pending_undefined&=!1u32;pending_flags=(pending_flags&!1u32)|((v8 as u32)<<0);
+pending_undefined&=!4u32;pending_flags=(pending_flags&!4u32)|((v17 as u32)<<2);
+pending_undefined&=!16u32;pending_flags=(pending_flags&!16u32)|((v14 as u32)<<4);
+pending_undefined&=!64u32;pending_flags=(pending_flags&!64u32)|((v16 as u32)<<6);
+pending_undefined&=!128u32;pending_flags=(pending_flags&!128u32)|((v15 as u32)<<7);
+pending_undefined&=!2048u32;pending_flags=(pending_flags&!2048u32)|((v12 as u32)<<11);
+for (addr,w,v) in pending_stores.into_iter().flatten(){ram.store(addr,w,v).map_err(|f|f.error(*eip))?;}
+if let Some(value)=pending_dst{let m=255u64<<dst.1;regs[dst.0]=(((regs[dst.0] as u64)&!m)|((value<<dst.1)&m)) as u32;}
+*flags=pending_flags;*undefined=pending_undefined;
+*eip=context.next_eip;
+machine.retired();Ok(())
+}
+#[inline(never)] fn f523(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 let (address,memory_context)=if let Some(a)=address.as_mut(){a.segments=machine.segments;let(o,c)=a.resolve(regs)?;(o,Some(c))}else{(0,None)};
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+8u16>32||src.1 as u16+8u16>32{return Err(ExecError::InvalidBinding);}
@@ -15106,7 +16558,7 @@ regs[0]=((regs[0] as u64 & !65535u64)|(pending_register_32&65535u64)) as u32;
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f489(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f524(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 let (address,memory_context)=if let Some(a)=address.as_mut(){a.segments=machine.segments;let(o,c)=a.resolve(regs)?;(o,Some(c))}else{(0,None)};
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+8u16>32||src.1 as u16+8u16>32{return Err(ExecError::InvalidBinding);}
@@ -15144,7 +16596,7 @@ regs[0]=((regs[0] as u64 & !65535u64)|(pending_register_20&65535u64)) as u32;
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f490(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f525(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 let (address,memory_context)=if let Some(a)=address.as_mut(){a.segments=machine.segments;let(o,c)=a.resolve(regs)?;(o,Some(c))}else{(0,None)};
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+8u16>32||src.1 as u16+8u16>32{return Err(ExecError::InvalidBinding);}
@@ -15172,7 +16624,7 @@ regs[0]=((regs[0] as u64 & !65535u64)|(pending_register_10&65535u64)) as u32;
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f491(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f526(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 let (address,memory_context)=if let Some(a)=address.as_mut(){a.segments=machine.segments;let(o,c)=a.resolve(regs)?;(o,Some(c))}else{(0,None)};
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+8u16>32||src.1 as u16+8u16>32{return Err(ExecError::InvalidBinding);}
@@ -15201,7 +16653,7 @@ regs[0]=((regs[0] as u64 & !65535u64)|(pending_register_11&65535u64)) as u32;
 *eip=context.next_eip;
 machine.retired();Ok(())
 }
-#[inline(never)] fn f492(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f527(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+8u16>32||src.1 as u16+8u16>32{return Err(ExecError::InvalidBinding);}
@@ -15234,7 +16686,7 @@ regs[7]=((regs[7] as u64 & !65535u64)|(pending_register_13&65535u64)) as u32;reg
 *eip=pending_eip;
 if !pending_resume{machine.retired();}Ok(())
 }
-#[inline(never)] fn f493(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f528(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+8u16>32||src.1 as u16+8u16>32{return Err(ExecError::InvalidBinding);}
@@ -15267,7 +16719,7 @@ regs[7]=((regs[7] as u64 & !4294967295u64)|(pending_register_13&4294967295u64)) 
 *eip=pending_eip;
 if !pending_resume{machine.retired();}Ok(())
 }
-#[inline(never)] fn f494(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f529(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+8u16>32||src.1 as u16+8u16>32{return Err(ExecError::InvalidBinding);}
@@ -15304,7 +16756,7 @@ regs[6]=((regs[6] as u64 & !65535u64)|(pending_register_16&65535u64)) as u32;reg
 *eip=pending_eip;
 if !pending_resume{machine.retired();}Ok(())
 }
-#[inline(never)] fn f495(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f530(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+8u16>32||src.1 as u16+8u16>32{return Err(ExecError::InvalidBinding);}
@@ -15335,7 +16787,7 @@ regs[6]=((regs[6] as u64 & !65535u64)|(pending_register_12&65535u64)) as u32;reg
 *eip=pending_eip;
 if !pending_resume{machine.retired();}Ok(())
 }
-#[inline(never)] fn f496(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f531(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+8u16>32||src.1 as u16+8u16>32{return Err(ExecError::InvalidBinding);}
@@ -15372,7 +16824,7 @@ regs[6]=((regs[6] as u64 & !4294967295u64)|(pending_register_16&4294967295u64)) 
 *eip=pending_eip;
 if !pending_resume{machine.retired();}Ok(())
 }
-#[inline(never)] fn f497(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f532(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 ram.set_paging(machine.ram_paging());
 if dst.0>=8||src.0>=8||dst.1 as u16+8u16>32||src.1 as u16+8u16>32{return Err(ExecError::InvalidBinding);}
@@ -15403,7 +16855,7 @@ regs[6]=((regs[6] as u64 & !4294967295u64)|(pending_register_12&4294967295u64)) 
 *eip=pending_eip;
 if !pending_resume{machine.retired();}Ok(())
 }
-#[inline(never)] fn f498(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f533(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 machine.checkpoint_flags(*eip,*flags,*undefined);
 ram.set_paging(machine.ram_paging());
@@ -15463,7 +16915,7 @@ if !pending_resume{machine.retired();}Ok(())
 if result.is_err(){machine.flag_checkpoint=None;}
 result
 }
-#[inline(never)] fn f499(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f534(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 machine.checkpoint_flags(*eip,*flags,*undefined);
 ram.set_paging(machine.ram_paging());
@@ -15522,7 +16974,7 @@ if !pending_resume{machine.retired();}Ok(())
 if result.is_err(){machine.flag_checkpoint=None;}
 result
 }
-#[inline(never)] fn f500(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f535(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 machine.checkpoint_flags(*eip,*flags,*undefined);
 ram.set_paging(machine.ram_paging());
@@ -15582,7 +17034,7 @@ if !pending_resume{machine.retired();}Ok(())
 if result.is_err(){machine.flag_checkpoint=None;}
 result
 }
-#[inline(never)] fn f501(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f536(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 machine.checkpoint_flags(*eip,*flags,*undefined);
 ram.set_paging(machine.ram_paging());
@@ -15641,7 +17093,7 @@ if !pending_resume{machine.retired();}Ok(())
 if result.is_err(){machine.flag_checkpoint=None;}
 result
 }
-#[inline(never)] fn f502(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f537(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 machine.checkpoint_flags(*eip,*flags,*undefined);
 ram.set_paging(machine.ram_paging());
@@ -15705,7 +17157,7 @@ if !pending_resume{machine.retired();}Ok(())
 if result.is_err(){machine.flag_checkpoint=None;}
 result
 }
-#[inline(never)] fn f503(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f538(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 machine.checkpoint_flags(*eip,*flags,*undefined);
 ram.set_paging(machine.ram_paging());
@@ -15768,7 +17220,7 @@ if !pending_resume{machine.retired();}Ok(())
 if result.is_err(){machine.flag_checkpoint=None;}
 result
 }
-#[inline(never)] fn f504(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f539(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 machine.checkpoint_flags(*eip,*flags,*undefined);
 ram.set_paging(machine.ram_paging());
@@ -15832,7 +17284,7 @@ if !pending_resume{machine.retired();}Ok(())
 if result.is_err(){machine.flag_checkpoint=None;}
 result
 }
-#[inline(never)] fn f505(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
+#[inline(never)] fn f540(regs:&mut [u32;8],flags:&mut u32,undefined:&mut u32,eip:&mut u32,dst:(usize,u8),src:(usize,u8),context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,k:&[u64])->Result<(),ExecError>{
 if let Some(a)=address.as_mut(){a.segments=machine.segments;a.resolve(regs)?;}
 machine.checkpoint_flags(*eip,*flags,*undefined);
 ram.set_paging(machine.ram_paging());
