@@ -207,7 +207,7 @@ fn vbe_lfb_and_all_pixel_formats_scanout() {
     // Also verify LFB access through 386 paging (virtual 0x20000 -> physical LFB_BASE).
     p.ram.store(0x1000, MemWidth::Dword, 0x2003).unwrap();
     p.ram.store(0x2080, MemWidth::Dword, LFB_BASE | 3).unwrap();
-    p.ram.set_paging(Some(pil_cpu::memory::Paging { directory: 0x1000, user: false }));
+    p.ram.set_paging(Some(pil_cpu::memory::Paging { directory: 0x1000, user: false, wp: false }));
     p.ram.store(0x20000, MemWidth::Dword, 0x0011_2233).unwrap();
     p.ram.set_paging(None);
     assert_eq!(p.ram.svga().unwrap().bytes()[0..4], [0x33, 0x22, 0x11, 0x00]);

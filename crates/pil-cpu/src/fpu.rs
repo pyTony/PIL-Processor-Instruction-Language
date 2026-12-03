@@ -78,6 +78,11 @@ pub enum Outcome {
     /// The instruction retired with an unmasked exception; ERROR# is
     /// signalled (IRQ13 through the AT busy latch).
     ErrorSignalled,
+    /// The instruction observed a pending unmasked x87 exception with CR0.NE=1
+    /// on 486+, raising native vector 16 (#MF) without retiring.
+    MathFault,
+    /// A memory operand failed a 486+ alignment check (#AC, vector 17).
+    AlignmentCheck,
     /// The AT busy latch is still set from an unmasked exception: the CPU
     /// waits on BUSY# before this instruction (taking interrupts) until
     /// port F0h is written; the instruction has not run.

@@ -53,7 +53,7 @@ validation remain strictly unchanged. Select `486dx` explicitly via `--cpu 486dx
 5. `INVD` (`0F 08`) and `WBINVD` (`0F 09`) — CPL 0 only, architectural no-ops in
    PIL's coherent RAM model.
 
-### Stage 3 — 486 control registers, `CR0.WP`, and native `#MF` (`CR0.NE`)
+### Stage 3 — 486 control registers, `CR0.WP`, and native `#MF` (`CR0.NE`) (Done)
 - Admit `CR0` bits `NE` (bit 5), `WP` (bit 16), `AM` (bit 18), `NW` (bit 29),
   `CD` (bit 30) with `#GP(0)` on `CD=0 && NW=1`, plus `CR3` `PWT`/`PCD` (bits
   3/4), when `CpuModel::I486Dx`.
@@ -63,7 +63,7 @@ validation remain strictly unchanged. Select `486dx` explicitly via `--cpu 486dx
   native `#MF` (vector 16) on the next waiting FPU instruction or `FWAIT`
   (bypassed by no-wait control forms); when `NE=0`, keep AT `IRQ13` / port `F0h`.
 
-### Stage 4 — Alignment Check (`CR0.AM` + `EFLAGS.AC` → `#AC` vector 17)
+### Stage 4 — Alignment Check (`CR0.AM` + `EFLAGS.AC` → `#AC` vector 17) (Done)
 - When `I486Dx && CR0.AM && EFLAGS.AC && CPL == 3`, check natural alignment on
   user data accesses before commit and raise `#AC` (vector 17, error code `0`).
 - Gate compiled blocks on `ac_active` so normal execution remains fast.

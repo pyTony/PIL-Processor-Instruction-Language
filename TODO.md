@@ -20,7 +20,7 @@ compiler TODO is archived at
 See [docs/development/486DX_SVGA_WINDOWS_PLAN.md](docs/development/486DX_SVGA_WINDOWS_PLAN.md).
 
 ### Completed baseline
-- **486DX Stages 1–2:** `CpuModel` (`I386`/`I486Dx`), `EFLAGS.AC`, Stage 2 instructions (`BSWAP`, `XADD`, `CMPXCHG`, `INVLPG`, `INVD`, `WBINVD`) (Stages 3–4 in `feat/486dx-stage3-stage4`).
+- **486DX Stages 1–4:** `CpuModel` (`I386`/`I486Dx`), `EFLAGS.AC`, Stage 2 instructions (`BSWAP`, `XADD`, `CMPXCHG`, `INVLPG`, `INVD`, `WBINVD`), `CR0` (`NE`, `WP`, `AM`, `NW`, `CD`) / `CR3` (`PWT`/`PCD`), supervisor `CR0.WP` enforcement, native `#MF` (vector 16), and `#AC` (vector 17).
 - **VESA VBE 2.0 SVGA (PR #342):** 4 MiB banked + LFB VRAM, `INT 10h AH=4Fh` (`4F00h`–`4F09h`), Win32/X11 SVGA rendering, and VBE mouse bounds.
 - **`Setup` TUI scrolling:** viewport scrolling in `src/host/setup.rs`.
 - **Standard 80387/486DX x87 instruction set:** complete, including `FLDL2T`, `FLDL2E`, `FST m32fp`, `FIST m16int`, `FIST m32int`, `FNOP`, `FDECSTP`, `FINCSTP`, `FFREE ST(i)`, `FPREM`, and `FPREM1`.

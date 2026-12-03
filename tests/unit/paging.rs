@@ -34,7 +34,7 @@ fn host_writes_to_page_tables_flush_the_tlb(){
  for bulk in [false,true]{
   let mut r=tables();
   r.store(0x9010,MemWidth::Byte,0x99).unwrap();r.store(0x5010,MemWidth::Byte,0x55).unwrap();
-  let supervisor=Some(Paging{directory:PD,user:false});
+  let supervisor=Some(Paging{directory:PD,user:false,wp:false});
   r.set_paging(supervisor);
   assert_eq!(r.load(0x2010,MemWidth::Byte).unwrap(),0x99);
   r.host_access();
@@ -52,7 +52,7 @@ fn the_tlb_follows_page_table_writes_directory_changes_and_dirty_bits(){
  // its tables to change them.
  r.store(PT0+6*4,MemWidth::Dword,PT0|3).unwrap();
  r.store(0x9010,MemWidth::Byte,0x99).unwrap();r.store(0x5010,MemWidth::Byte,0x55).unwrap();
- let supervisor=Some(Paging{directory:PD,user:false});
+ let supervisor=Some(Paging{directory:PD,user:false,wp:false});
  r.set_paging(supervisor);
  // Linear 2010h is frame 9010h, from the walk and then from the TLB.
  assert_eq!(r.load(0x2010,MemWidth::Byte).unwrap(),0x99);
@@ -65,7 +65,7 @@ fn the_tlb_follows_page_table_writes_directory_changes_and_dirty_bits(){
  r.store(0x2010,MemWidth::Byte,0x56).unwrap();
  assert_eq!(dword(&r,PT0+8)&0x40,0x40,"dirty");
  // A user access to a supervisor page faults from the cache as well.
- r.set_paging(Some(Paging{directory:PD,user:true}));
+ r.set_paging(Some(Paging{directory:PD,user:true,wp:false}));
  assert!(r.load(0x2010,MemWidth::Byte).is_err());
  // Another directory: nothing of the old translations is used.
  let mut other=tables();other.store(PT0+8,MemWidth::Dword,0x9000|3).unwrap();
@@ -75,15 +75,15 @@ fn the_tlb_follows_page_table_writes_directory_changes_and_dirty_bits(){
  other.store(pd2,MemWidth::Dword,pt2|7).unwrap();
  other.store(0x9010,MemWidth::Byte,0x99).unwrap();other.store(0x5010,MemWidth::Byte,0x55).unwrap();
  other.store(PT0+8,MemWidth::Dword,0x5000|3).unwrap();
- other.set_paging(Some(Paging{directory:PD,user:false}));
+ other.set_paging(Some(Paging{directory:PD,user:false,wp:false}));
  assert_eq!(other.load(0x2010,MemWidth::Byte).unwrap(),0x55);
- other.set_paging(Some(Paging{directory:pd2,user:false}));
+ other.set_paging(Some(Paging{directory:pd2,user:false,wp:false}));
  assert_eq!(other.load(0x2010,MemWidth::Byte).unwrap(),0x99,"the second directory maps 2000h to 9000h");
 }
 
 #[test]
 fn walk_maps_linear_pages_and_sets_accessed_and_dirty_bits(){
- let mut r=tables();r.set_paging(Some(Paging{directory:PD,user:false}));
+ let mut r=tables();r.set_paging(Some(Paging{directory:PD,user:false,wp:false}));
  r.store(0xe000_0010,MemWidth::Dword,0x1234_5678).unwrap();
  assert_eq!(r.load(0xe000_0010,MemWidth::Dword).unwrap(),0x1234_5678);
  assert_eq!(dword(&r,0x5010),0x1234_5678,"E0000010h is frame 5000h");
@@ -102,7 +102,7 @@ fn walk_maps_linear_pages_and_sets_accessed_and_dirty_bits(){
 #[test]
 fn page_faults_name_the_linear_address_and_set_no_accessed_bits(){
  let fault=|r:&Ram,linear:u32,write:bool|r.translate(linear,write).unwrap_err();
- let mut r=tables();r.set_paging(Some(Paging{directory:PD,user:false}));
+ let mut r=tables();r.set_paging(Some(Paging{directory:PD,user:false,wp:false}));
  // Missing PDE (linear 400000h) and missing PTE (3000h): bit 0 clear.
  for (linear,write,code) in [(0x40_0000,false,0),(0x40_0000,true,2),(0x3000,false,0),(0x3abc,true,2)]{
   let f=fault(&r,linear,write);assert_eq!((f.address,f.page),(linear,Some(code)));
@@ -112,7 +112,7 @@ fn page_faults_name_the_linear_address_and_set_no_accessed_bits(){
  r.store(0x4000,MemWidth::Byte,1).unwrap();
  // User level: a supervisor page is a protection fault, so is a write to
  // a read-only page; error bit 2 is set for user accesses.
- r.set_paging(Some(Paging{directory:PD,user:true}));
+ r.set_paging(Some(Paging{directory:PD,user:true,wp:false}));
  for (linear,write,code) in [(0xe000_0000,false,5),(0x2000,true,7),(0x4000,true,7),(0x3000,false,4)]{
   let f=fault(&r,linear,write);assert_eq!((f.address,f.page),(linear,Some(code)));
  }
@@ -121,11 +121,11 @@ fn page_faults_name_the_linear_address_and_set_no_accessed_bits(){
  assert_eq!(dword(&r,PD+0x380*4),PT_HIGH|7,"a faulting walk leaves the PDE's A bit clear");
  assert_eq!(dword(&r,PT0+8),0x9000|3);
  // A dword from 2FFEh: the fault names 3000h, and a store writes nothing.
- let mut r=tables();r.set_paging(Some(Paging{directory:PD,user:false}));let before=r.clone();
+ let mut r=tables();r.set_paging(Some(Paging{directory:PD,user:false,wp:false}));let before=r.clone();
  let f=r.store(0x2ffe,MemWidth::Dword,0xffff_ffff).unwrap_err();assert_eq!((f.address,f.page),(0x3000,Some(2)));
  let (mut a,mut b)=(r,before);a.set_paging(None);b.set_paging(None);assert_eq!(a.bytes()[0x9ff0..0xa000],b.bytes()[0x9ff0..0xa000]);
  // A table outside RAM is a bus fault, not #PF.
- let mut r=tables();r.store(PD+4,MemWidth::Dword,0x00ff_f007).unwrap();r.set_paging(Some(Paging{directory:PD,user:false}));
+ let mut r=tables();r.store(PD+4,MemWidth::Dword,0x00ff_f007).unwrap();r.set_paging(Some(Paging{directory:PD,user:false,wp:false}));
  assert_eq!(fault(&r,0x40_0000,false).page,None);
 }
 
@@ -273,7 +273,7 @@ fn main(){
  let mut ram=Ram::new(0x20000);
  for(at,v)in [(0x10000,0x11007),(0x11000,7),(0x11004,0x1007),(0x11008,0x9003),(0x1100c,0xa007),(0xa000,0xa5a5a5a5)]{ram.store(at,MemWidth::Dword,v).unwrap();}
  let flat=SegmentCache{base:0,limit:0xffff,access:SegmentAccess::Data{writable:true,expand_down:false,big:true,dpl:3}};
- let mut m=SegmentState{segments:[flat;6],selectors:[3;6],msw:0x11,real_mode:false,ss_shadow:1,sti_shadow:0,tables:[(0,0);2],controls:[0,0x10000],flag_checkpoint:None,ldt_tr:[SystemSegment::default();2],paging:true,debug:[0;6],cpu_model:Default::default()};
+ let mut m=SegmentState{segments:[flat;6],selectors:[3;6],msw:0x11,real_mode:false,ss_shadow:1,sti_shadow:0,tables:[(0,0);2],controls:[0,0x10000],flag_checkpoint:None,ldt_tr:[SystemSegment::default();2],paging:true,debug:[0;6],cpu_model:Default::default(),cr0_hi:0};
  m.segments[1].access=SegmentAccess::Code{readable:true,conforming:false,big:false,dpl:3};
  let mut regs=[0;8];regs[4]=0x3004;regs[5]=0x4567;
  let mut flags=0xad7;let mut undefined=0x10;let mut ip=0x100;

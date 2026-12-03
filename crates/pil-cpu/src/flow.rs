@@ -26,6 +26,8 @@ pub enum ExecError {
     /// #TS (vector 10): the TSS cannot supply an inner-level stack; the
     /// error code names the TSS or the stack selector.
     InvalidTss { eip: u32, error_code: u16 },
+    /// #AC (vector 17): unaligned user-mode memory access on 486+ with CR0.AM and EFLAGS.AC.
+    AlignmentCheck { eip: u32 },
 }
 
 impl FlowContext {

@@ -52,7 +52,7 @@ fn paging_accessed_bit_writes_invalidate_watched_physical_code(){
     ram.store(0x1000,super::super::MemWidth::Dword,0x2007).unwrap();
     ram.store(0x2000,super::super::MemWidth::Dword,0x3007).unwrap();
     let stamp=ram.watch_code(0x1000,4).unwrap();
-    ram.set_paging(Some(super::super::memory::Paging{directory:0x1000,user:false}));
+    ram.set_paging(Some(super::super::memory::Paging{directory:0x1000,user:false,wp:false}));
     ram.load(0,super::super::MemWidth::Byte).unwrap();
     ram.set_paging(None); // settles the PDE/PTE accessed bits
     assert!(!ram.code_unchanged(stamp,0x1000,4));
