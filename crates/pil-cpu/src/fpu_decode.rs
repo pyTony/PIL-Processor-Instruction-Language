@@ -7,6 +7,10 @@ pub enum Operation {
     Fnclex,
     /// Old 8087/80287 controls (FENI, FDISI, FSETPM) are FNOP on 80387.
     LegacyControlNop,
+    Fnop,
+    Fdecstp,
+    Fincstp,
+    Ffree(u8),
     FnstswAx,
     /// Store the 16-bit status word to a memory operand (DD /7).
     FnstswM16,
@@ -33,7 +37,11 @@ pub enum Operation {
     Fsincos,
     Fptan,
     Fpatan,
+    Fprem,
+    Fprem1,
     Fld1,
+    Fldl2t,
+    Fldl2e,
     Fldpi,
     Fldlg2,
     Fldln2,
@@ -49,6 +57,7 @@ pub enum Operation {
     FstSt(u8),
     FstpSt(u8),
     FldM32,
+    FstM32,
     FstpM32,
     FldM64,
     FstM64,
@@ -58,6 +67,8 @@ pub enum Operation {
     FildM16,
     FildM32,
     FildM64,
+    FistM16,
+    FistM32,
     FistpM16,
     FistpM32,
     FistpM64,
@@ -113,7 +124,14 @@ pub fn classify(opcode: u8, modrm: u8) -> Result<Operation, DecodeError> {
             (0xd9, 0xfb) => Some(Operation::Fsincos),
             (0xd9, 0xf2) => Some(Operation::Fptan),
             (0xd9, 0xf3) => Some(Operation::Fpatan),
+            (0xd9, 0xd0) => Some(Operation::Fnop),
+            (0xd9, 0xf5) => Some(Operation::Fprem1),
+            (0xd9, 0xf6) => Some(Operation::Fdecstp),
+            (0xd9, 0xf7) => Some(Operation::Fincstp),
+            (0xd9, 0xf8) => Some(Operation::Fprem),
             (0xd9, 0xe8) => Some(Operation::Fld1),
+            (0xd9, 0xe9) => Some(Operation::Fldl2t),
+            (0xd9, 0xea) => Some(Operation::Fldl2e),
             (0xd9, 0xeb) => Some(Operation::Fldpi),
             (0xd9, 0xec) => Some(Operation::Fldlg2),
             (0xd9, 0xed) => Some(Operation::Fldln2),
@@ -126,6 +144,7 @@ pub fn classify(opcode: u8, modrm: u8) -> Result<Operation, DecodeError> {
             (0xd9, 0xfa) => Some(Operation::Fsqrt),
             (0xd9, 0xc0..=0xc7) => Some(Operation::FldSt(rm)),
             (0xd9, 0xc8..=0xcf) => Some(Operation::Fxch(rm)),
+            (0xdd, 0xc0..=0xc7) => Some(Operation::Ffree(rm)),
             (0xdd, 0xd0..=0xd7) => Some(Operation::FstSt(rm)),
             (0xdd, 0xd8..=0xdf) => Some(Operation::FstpSt(rm)),
             (0xdd, 0xe0..=0xe7) => Some(Operation::UnorderedCompare { index: rm, pop: false }),
@@ -159,6 +178,7 @@ pub fn classify(opcode: u8, modrm: u8) -> Result<Operation, DecodeError> {
     } else {
         match (opcode, reg) {
             (0xd9, 0) => Some(Operation::FldM32),
+            (0xd9, 2) => Some(Operation::FstM32),
             (0xd9, 3) => Some(Operation::FstpM32),
             (0xd9, 4) => Some(Operation::Fldenv),
             (0xd9, 5) => Some(Operation::Fldcw),
@@ -171,10 +191,12 @@ pub fn classify(opcode: u8, modrm: u8) -> Result<Operation, DecodeError> {
             (0xdd, 6) => Some(Operation::Fnsave),
             (0xdd, 7) => Some(Operation::FnstswM16),
             (0xdb, 0) => Some(Operation::FildM32),
+            (0xdb, 2) => Some(Operation::FistM32),
             (0xdb, 3) => Some(Operation::FistpM32),
             (0xdb, 5) => Some(Operation::FldM80),
             (0xdb, 7) => Some(Operation::FstpM80),
             (0xdf, 0) => Some(Operation::FildM16),
+            (0xdf, 2) => Some(Operation::FistM16),
             (0xdf, 3) => Some(Operation::FistpM16),
             (0xdf, 5) => Some(Operation::FildM64),
             (0xdf, 4) => Some(Operation::FbldM80),
@@ -331,6 +353,25 @@ mod tests {
         assert_eq!(classify(0xda, 0x36), Ok(Operation::IntegerMemoryArithmetic {
             kind: Arithmetic::Divide, bytes: 4
         }));
+    }
+    #[test]
+    fn remaining_x87_opcodes_are_classified() {
+        assert_eq!(classify(0xd9, 0xd0), Ok(Operation::Fnop));
+        assert_eq!(classify(0xd9, 0xe9), Ok(Operation::Fldl2t));
+        assert_eq!(classify(0xd9, 0xea), Ok(Operation::Fldl2e));
+        assert_eq!(classify(0xd9, 0xf5), Ok(Operation::Fprem1));
+        assert_eq!(classify(0xd9, 0xf6), Ok(Operation::Fdecstp));
+        assert_eq!(classify(0xd9, 0xf7), Ok(Operation::Fincstp));
+        assert_eq!(classify(0xd9, 0xf8), Ok(Operation::Fprem));
+        for i in 0..8u8 {
+            assert_eq!(classify(0xdd, 0xc0 + i), Ok(Operation::Ffree(i)));
+        }
+        for mode in [0u8, 1, 2] {
+            let m = mode << 6;
+            assert_eq!(classify(0xd9, m | 0x10), Ok(Operation::FstM32));
+            assert_eq!(classify(0xdb, m | 0x10), Ok(Operation::FistM32));
+            assert_eq!(classify(0xdf, m | 0x10), Ok(Operation::FistM16));
+        }
     }
     #[test]
     fn unsupported_is_not_silent_success() {

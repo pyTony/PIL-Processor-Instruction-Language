@@ -128,6 +128,18 @@ impl X87State {
         self.tags.swap(a, b);
         Ok(())
     }
+    pub fn fdecstp(&mut self) {
+        self.set_top((self.top() + 7) & 7);
+        self.status &= !0x0200;
+    }
+    pub fn fincstp(&mut self) {
+        self.set_top((self.top() + 1) & 7);
+        self.status &= !0x0200;
+    }
+    pub fn ffree(&mut self, logical: usize) {
+        let physical = self.physical(logical);
+        self.tags[physical] = Tag::Empty;
+    }
 }
 #[cfg(test)]
 #[path = "../../../tests/unit/fpu_state.rs"]
