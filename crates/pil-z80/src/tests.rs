@@ -8,9 +8,14 @@ use pil_ir::exec::CoreState;
 use pil_ir::{compile, RegView};
 
 use crate::bus::{FlatMemory, Z80Bus};
-use crate::cpm::{CpmMachine, StopReason};
+use crate::console::{
+    keymap_bytes, map_input_char, translate_output_byte, BackspaceMode, Charset, KeymapMode,
+    MemoryConsole, SpecialKey,
+};
+use crate::cpm::{CpmMachine, StopReason, ALV_ADDR, DPB_ADDR};
 use crate::cpu::Z80Cpu;
 use crate::isa::*;
+use crate::shell::CpmShell;
 
 fn run_z80(code: &[u8], steps: usize, setup: impl FnOnce(&mut Z80Cpu, &mut FlatMemory)) -> (Z80Cpu, FlatMemory) {
     let mut cpu = Z80Cpu::new();
@@ -437,7 +442,7 @@ fn cpm_hello_and_host_folder_file_roundtrip() {
     m.load_program(&hello, "").unwrap();
     let summary = m.run(10_000);
     assert_eq!(summary.reason, StopReason::WarmBoot);
-    assert_eq!(m.output, b"Hi!");
+    assert_eq!(m.output_bytes(), b"Hi!");
 
     // Test user-area host folder mounting (A/0) and sequential BDOS write/read roundtrip.
     let dir = std::env::temp_dir().join(format!(
@@ -493,7 +498,150 @@ fn cpm_hello_and_host_folder_file_roundtrip() {
     m2.load_program(&prog, "").unwrap();
     let s2 = m2.run(10_000);
     assert_eq!(s2.reason, StopReason::WarmBoot);
-    assert_eq!(m2.output, b"OK123");
-    assert!(user0.join("TEST.TXT").is_file());
+    assert_eq!(m2.output_bytes(), b"OK123");
+    assert!(user0.join("test.txt").is_file());
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn console_charsets_keymaps_and_ansi_escape_passthrough() {
+    // ISO 646-FI translates 0x7B..0x7D outside ANSI CSI sequences, preserves ESC [ 31 m.
+    let mut esc = 0u8;
+    let bytes = b"\x1b[31m\x7b\x7c\x7d\x5b\x5c\x5d\x1b[0m";
+    let rendered: String = bytes
+        .iter()
+        .map(|&b| translate_output_byte(b, 0x7f, Charset::Fi, &mut esc))
+        .collect();
+    assert_eq!(rendered, "\x1b[31mäöåÄÖÅ\x1b[0m");
+    assert_eq!(map_input_char('ä', Charset::Fi), 0x7b);
+    assert_eq!(map_input_char('Å', Charset::Fi), 0x5d);
+
+    // CP437 8-bit block graphics
+    let mut esc2 = 0u8;
+    assert_eq!(translate_output_byte(0xdb, 0xff, Charset::Cp437, &mut esc2), '\u{2588}');
+
+    // Keymaps & backspace modes
+    assert_eq!(keymap_bytes(KeymapMode::Ws, SpecialKey::Up), &[0x05]);
+    assert_eq!(keymap_bytes(KeymapMode::Ws, SpecialKey::Home), &[0x11, 0x13]);
+    assert_eq!(keymap_bytes(KeymapMode::Bbc, SpecialKey::Up), &[0x07]);
+    assert!(keymap_bytes(KeymapMode::Bbc3, SpecialKey::Up).is_empty());
+    assert_eq!(BackspaceMode::Bs.byte(), 0x08);
+    assert_eq!(BackspaceMode::Del.byte(), 0x7f);
+}
+
+#[test]
+fn bdos_console_input_dynamic_dpb_and_runcpm_calls() {
+    let dir = std::env::temp_dir().join(format!(
+        "pil-cpm-bdos-{}-{}",
+        std::process::id(),
+        SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos()
+    ));
+    let user0 = dir.join("A").join("0");
+    fs::create_dir_all(&user0).unwrap();
+    fs::write(user0.join("DATA.BIN"), vec![0u8; 8192]).unwrap();
+
+    let mut m = CpmMachine::new();
+    m.mount_disk_root(&dir).unwrap();
+    m.push_input(b"Zhello\r");
+    // Program exercises:
+    // - BDOS 11 (CONST -> FFh), BDOS 1 (CONIN 'Z' + echo)
+    // - BDOS 6 (E=FEh status FFh, E=FFh non-blocking 'h', E=FFh 'e')
+    // - BDOS 10 (read line "llo\r" into 0x0200)
+    // - BDOS 230 (set 8-bit mask), BDOS 2 (emit 0xDB)
+    // - BDOS 27 (ALV) & BDOS 31 (DPB), checks SPT==128
+    // - BDOS 251 (version 0x64) -> stored at 0x0220
+    let mut prog = vec![
+        0x0e, 0x0b, 0xcd, 0x05, 0x00, // C=11 -> A = FFh
+        0x32, 0x10, 0x02,             // LD (0210h), A
+        0x0e, 0x01, 0xcd, 0x05, 0x00, // C=1 -> 'Z'
+        0x32, 0x11, 0x02,             // LD (0211h), A
+        0x0e, 0x06, 0x1e, 0xff, 0xcd, 0x05, 0x00, // C=6, E=FF -> 'h'
+        0x32, 0x12, 0x02,
+        0x11, 0x00, 0x02,             // DE = 0200h (max=10)
+        0x0e, 0x0a, 0xcd, 0x05, 0x00, // C=10 read line ("ello")
+        0x0e, 0xe6, 0x1e, 0xff, 0xcd, 0x05, 0x00, // BDOS 230 mask=FFh
+        0x0e, 0x02, 0x1e, 0xdb, 0xcd, 0x05, 0x00, // BDOS 2 emit 0xDB
+        0x0e, 0xfb, 0xcd, 0x05, 0x00, // BDOS 251 -> 0x64
+        0x32, 0x20, 0x02,
+        0x0e, 0x1f, 0xcd, 0x05, 0x00, // BDOS 31 -> HL = DPB_ADDR
+        0x22, 0x22, 0x02,
+        0x0e, 0x1b, 0xcd, 0x05, 0x00, // BDOS 27 -> HL = ALV_ADDR
+        0x22, 0x24, 0x02,
+        0xc9,
+    ];
+    prog.resize(0x0100, 0);
+    prog.push(10); // max_len at 0x0200
+    prog.resize(0x0130, 0);
+
+    m.load_program(&prog, "").unwrap();
+    let s = m.run(20_000);
+    assert_eq!(s.reason, StopReason::WarmBoot);
+    assert_eq!(m.bus.mem[0x0210], 0xff);
+    assert_eq!(m.bus.mem[0x0211], b'Z');
+    assert_eq!(m.bus.mem[0x0212], b'h');
+    assert_eq!(m.bus.mem[0x0201], 4);
+    assert_eq!(&m.bus.mem[0x0202..0x0206], b"ello");
+    assert_eq!(m.bus.mem[0x0220], 0x64);
+    let dpb_ret = u16::from(m.bus.mem[0x0222]) | (u16::from(m.bus.mem[0x0223]) << 8);
+    let alv_ret = u16::from(m.bus.mem[0x0224]) | (u16::from(m.bus.mem[0x0225]) << 8);
+    assert_eq!(dpb_ret, DPB_ADDR);
+    assert_eq!(alv_ret, ALV_ADDR);
+    assert!(m.output_bytes().contains(&0xdb));
+    // ALV byte 0 has directory + data blocks marked allocated.
+    assert_ne!(m.bus.mem[ALV_ADDR as usize], 0);
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn cpm_shell_commands_and_path_execution() {
+    let dir = std::env::temp_dir().join(format!(
+        "pil-cpm-shell-{}-{}",
+        std::process::id(),
+        SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos()
+    ));
+    let a0 = dir.join("A").join("0");
+    let b0 = dir.join("B").join("0");
+    let b3 = dir.join("B").join("3");
+    fs::create_dir_all(&a0).unwrap();
+    fs::create_dir_all(&b0).unwrap();
+    fs::create_dir_all(&b3).unwrap();
+
+    // Place a small transient binary in A/0 that prints "P!" and exits via RET.
+    let mut prog = vec![0x11, 0x09, 0x01, 0x0e, 0x09, 0xcd, 0x05, 0x00, 0xc9];
+    prog.extend_from_slice(b"P!$");
+    let cmd_file = format!("PING.{}", "COM");
+    fs::write(a0.join(&cmd_file), &prog).unwrap();
+    fs::write(a0.join("NOTE.TXT"), b"hello shell\x1aignored").unwrap();
+
+    let mut m = CpmMachine::with_console(Box::new(MemoryConsole::new()));
+    m.mount_disk_root(&dir).unwrap();
+    let mut sh = CpmShell::new(m);
+
+    assert!(sh.run_line("ALIAS L=DIR *.TXT ; USER 0"));
+    assert!(sh.run_line("# comment ignored"));
+    assert!(sh.run_line("L"));
+    assert!(sh.run_line("COPY NOTE.TXT B3:COPY.TXT"));
+    assert!(b3.join("copy.txt").is_file());
+    assert!(sh.run_line("B3:"));
+    assert_eq!(sh.machine.current_drive, 1);
+    assert_eq!(sh.machine.user, 3);
+    // Transient command resolved via default PATH ($0: A0:) from B3: without changing shell drive/user.
+    assert!(sh.run_line("PING"));
+    assert_eq!(sh.machine.current_drive, 1);
+    assert_eq!(sh.machine.user, 3);
+    assert!(sh.run_line("TYPE COPY.TXT"));
+    assert!(sh.run_line("REN RENAMED.TXT=COPY.TXT"));
+    assert!(b3.join("renamed.txt").is_file());
+    assert!(sh.run_line("ERA RENAMED.TXT"));
+    assert!(!b3.join("renamed.txt").is_file());
+    assert!(sh.run_line("PATH A0:; SPEED 4; SPEED FULL; KEYMAP WS; TIME OFF; HELP DIR"));
+    assert!(!sh.run_line("EXIT"));
+
+    let text = String::from_utf8_lossy(sh.machine.output_bytes());
+    assert!(text.contains("NOTE.TXT"), "DIR missing NOTE.TXT:\n{text}");
+    assert!(text.contains("P!"), "transient command missing P!:\n{text}");
+    assert!(text.contains("hello shell"), "TYPE missing text:\n{text}");
+    assert!(!text.contains("ignored"), "TYPE did not stop at ^Z:\n{text}");
+
     fs::remove_dir_all(dir).unwrap();
 }
