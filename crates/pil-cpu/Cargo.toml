@@ -12,6 +12,9 @@ publish = false
 name = "pil_cpu"
 path = "src/lib.rs"
 
+[dependencies]
+pil-ir = { path = "../pil-ir" }
+
 [features]
 # Omit the generated native PIL instruction-form table (see the pil crate).
 compact-interpreter = []

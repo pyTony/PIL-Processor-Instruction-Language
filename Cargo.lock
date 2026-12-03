@@ -159,12 +159,26 @@ dependencies = [
 [[package]]
 name = "pil-cpu"
 version = "0.38.0-alpha.1"
+dependencies = [
+ "pil-ir",
+]
+
+[[package]]
+name = "pil-ir"
+version = "0.38.0-alpha.1"
 
 [[package]]
 name = "pil-pc"
 version = "0.38.0-alpha.1"
 dependencies = [
  "pil-cpu",
+]
+
+[[package]]
+name = "pil-z80"
+version = "0.38.0-alpha.1"
+dependencies = [
+ "pil-ir",
 ]
 
 [[package]]

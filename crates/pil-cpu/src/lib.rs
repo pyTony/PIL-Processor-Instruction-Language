@@ -22,20 +22,40 @@ pub mod cache;
 pub mod trace;
 pub mod interrupt;
 pub use flow::{ExecError, FlowContext};
-pub type R<T> = Result<T, String>;
+pub use pil_ir::{
+    define, mask, number, slot, value, width, Binary, Binding, FlagSpec, IsaSpec, Shift, Value,
+    MAX_PROGRAM_STORES, R,
+};
 pub const ARITH_FLAGS: u32 = 0x8d5;
 
-#[derive(Clone, Copy, Debug)]
-pub struct Value { pub bits: u64, pub width: u8 }
-pub fn mask(w: u8) -> u64 { if w == 64 { u64::MAX } else { (1u64 << w) - 1 } }
-pub fn value(bits: u64, width: u8) -> Value { Value { bits: bits & mask(width), width } }
+pub const X86_FLAGS: &[FlagSpec] = &[
+    FlagSpec { name: "CF", bit: 0, required: true },
+    FlagSpec { name: "PF", bit: 2, required: true },
+    FlagSpec { name: "AF", bit: 4, required: true },
+    FlagSpec { name: "ZF", bit: 6, required: true },
+    FlagSpec { name: "SF", bit: 7, required: true },
+    FlagSpec { name: "TF", bit: 8, required: false },
+    FlagSpec { name: "IF", bit: 9, required: false },
+    FlagSpec { name: "DF", bit: 10, required: false },
+    FlagSpec { name: "OF", bit: 11, required: true },
+    FlagSpec { name: "IOPL0", bit: 12, required: false },
+    FlagSpec { name: "IOPL1", bit: 13, required: false },
+    FlagSpec { name: "NT", bit: 14, required: false },
+    FlagSpec { name: "VM", bit: 17, required: false },
+    FlagSpec { name: "AC", bit: 18, required: false },
+];
 
-#[derive(Clone, Copy, Debug)]
-pub enum Binding { Dst, Src }
-#[derive(Clone, Copy, Debug)]
-pub enum Shift { Left, Right, Arithmetic }
-#[derive(Clone, Copy, Debug)]
-pub enum Binary { Add, Sub, Mul, Div, Rem, Xor, And, Or }
+pub const X86_ISA: IsaSpec = IsaSpec {
+    name: "i386",
+    reg_count: 8,
+    reg_bits: 32,
+    pc_bits: 32,
+    addr_bits: 32,
+    allowed_operand_widths: &[8, 16, 32],
+    flags: X86_FLAGS,
+};
+
+const _: () = assert!(X86_ISA.required_flags_mask() == ARITH_FLAGS);
 #[derive(Clone, Copy, Debug)]
 pub enum Flag { CF, PF, AF, ZF, SF, TF, IF, DF, OF, IOPL0, IOPL1, NT, VM, AC }
 impl Flag {
@@ -1083,28 +1103,10 @@ impl Program {
     }
 }
 
-pub fn number(s: &str) -> R<u64> {
-    if let Some(hex) = s.strip_prefix("0x") {
-        u64::from_str_radix(hex, 16).map_err(|_| format!("bad number: {s}"))
-    } else { s.parse().map_err(|_| format!("bad number: {s}")) }
-}
 /// Staged RAM stores one PIL program may commit together (PUSHA needs eight).
 // Up to eight staged stores live on the stack; ENTER with a nesting level
 // needs up to 33 (BP, 31 copied frame pointers and the new frame pointer).
 pub const MAX_STORES:usize=8;
-pub const MAX_PROGRAM_STORES:usize=33;
-pub fn width(s: &str) -> R<u8> {
-    let w = number(s)?;
-    if (1..=64).contains(&w) { Ok(w as u8) } else { Err("width must be 1..64".into()) }
-}
-pub fn slot(names: &HashMap<String, usize>, s: &str) -> R<usize> {
-    names.get(s).copied().ok_or_else(|| format!("undefined value: {s}"))
-}
-pub fn define(names: &mut HashMap<String, usize>, widths: &mut Vec<u8>, s: &str, w: u8) -> R<usize> {
-    if names.contains_key(s) { return Err(format!("duplicate value: {s}")); }
-    let id = widths.len();
-    widths.push(w); names.insert(s.to_owned(), id); Ok(id)
-}
 pub fn compile(source: &str, operand_width: u8) -> R<Program> {
     if ![8,16,32].contains(&operand_width) { return Err("operand width must be 8,16,32".into()); }
     let mut names = HashMap::new();
@@ -2813,5 +2815,106 @@ mod jcc32_packing_tests {
             packed.iter().any(|op| matches!(op, PackedOp::Jcc16 { cond: 5, w: 32 })),
             "expected PackedOp::Jcc16 {{ cond: 5, w: 32 }}, got {packed:?}"
         );
+    }
+}
+
+#[cfg(test)]
+mod pil_ir_parity_tests {
+    use super::*;
+    use std::process::Command;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    #[test]
+    fn shared_pil_ir_matches_x86_descriptions_and_codegen() {
+        let ops_all_widths = [
+            "add", "adc", "sub", "sbb", "cmp", "and", "or", "xor", "test", "not", "neg", "inc",
+            "dec", "shl", "shr", "sar", "rol", "ror", "rcl", "rcr", "xchg",
+        ];
+        let ops_8 = ["daa", "das", "clc", "stc", "cmc"];
+
+        let cases: &[(u32, u32, u32, u32)] = &[
+            (0x0000_0000, 0x0000_0000, 0x002, 0x000),
+            (0x1234_567f, 0x9abc_de01, 0x8d5, 0x000),
+            (0xffff_ff80, 0x0000_0081, 0x003, 0x8d5),
+            (0x0000_009a, 0x0000_0007, 0x011, 0x000),
+            (0x8000_0000, 0x0000_001f, 0x041, 0x000),
+        ];
+
+        let mut rust_src = String::new();
+        let mut main_calls = String::new();
+        let mut fn_id = 0usize;
+
+        for (op, widths) in ops_all_widths
+            .iter()
+            .map(|&o| (o, &[8u8, 16, 32][..]))
+            .chain(ops_8.iter().map(|&o| (o, &[8u8][..])))
+        {
+            let raw = description(op).unwrap();
+            for &w in widths {
+                let text = instantiate(&raw, w);
+                let x86_prog = compile(&text, w).unwrap();
+                let ir_prog = pil_ir::compile(&X86_ISA, &text, w).unwrap();
+                let fn_name = format!("x86_{op}_{w}_{fn_id}");
+                fn_id += 1;
+                rust_src.push_str(&pil_ir::codegen::emit_rust(&X86_ISA, &ir_prog, &fn_name));
+
+                let dst_view = View { register: 0, low: 0, width: w };
+                let src_view = View { register: 1, low: 0, width: w };
+                let ir_dst = pil_ir::RegView::new(0, 0, w);
+                let ir_src = pil_ir::RegView::new(1, 0, w);
+
+                for &(a, b, fl, uf) in cases {
+                    let mut x86_cpu = Cpu { regs: [a, b, 3, 4, 5, 6, 7, 8], eflags: fl, undefined_flags: uf, eip: 0x100 };
+                    execute(&x86_prog, &mut x86_cpu, dst_view, src_view).unwrap();
+
+                    let mut ir_regs = [a, b, 3, 4, 5, 6, 7, 8];
+                    let mut ir_flags = fl;
+                    let mut ir_undef = uf;
+                    let mut ir_pc = 0x100u32;
+                    let mut ir_state = pil_ir::exec::CoreState {
+                        regs: &mut ir_regs,
+                        flags: &mut ir_flags,
+                        undefined_flags: &mut ir_undef,
+                        pc: &mut ir_pc,
+                    };
+                    pil_ir::exec::execute(&X86_ISA, &ir_prog, &mut ir_state, ir_dst, ir_src, None, None, 0).unwrap();
+
+                    assert_eq!(ir_regs, x86_cpu.regs, "{op}/{w} regs mismatch for ({a:#x},{b:#x})");
+                    assert_eq!(ir_flags, x86_cpu.eflags, "{op}/{w} flags mismatch for ({a:#x},{b:#x})");
+                    assert_eq!(ir_undef, x86_cpu.undefined_flags, "{op}/{w} undef mismatch for ({a:#x},{b:#x})");
+
+                    main_calls.push_str(&format!(
+                        "{{ let mut r = [{a}u32, {b}, 3, 4, 5, 6, 7, 8]; let mut f = {fl}u32; let mut u = {uf}u32; let mut pc = 0x100u32; let mut m = []; \
+                        {fn_name}(&mut r, &mut f, &mut u, &mut pc, (0, 0), (1, 0), 0x100, 0, 0, &mut m).unwrap(); \
+                        assert_eq!(r, {:?}, \"{op}/{w} codegen regs\"); \
+                        assert_eq!(f, {:#x}u32, \"{op}/{w} codegen flags\"); \
+                        assert_eq!(u, {:#x}u32, \"{op}/{w} codegen undef\"); }}\n",
+                        x86_cpu.regs, x86_cpu.eflags, x86_cpu.undefined_flags
+                    ));
+                }
+            }
+        }
+
+        let dir = std::env::temp_dir().join(format!(
+            "pil-x86-ir-parity-{}-{}",
+            std::process::id(),
+            SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos()
+        ));
+        std::fs::create_dir(&dir).unwrap();
+        let rs = dir.join("parity.rs");
+        let bin = dir.join(if cfg!(windows) { "parity.exe" } else { "parity" });
+        let full = format!("{rust_src}\nfn main() {{\n{main_calls}}}\n");
+        std::fs::write(&rs, full).unwrap();
+        let rustc = std::env::var_os("RUSTC").unwrap_or_else(|| "rustc".into());
+        let out = Command::new(rustc)
+            .args(["--edition=2021", "-Dwarnings", "-O"])
+            .arg(&rs)
+            .arg("-o")
+            .arg(&bin)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        assert!(Command::new(&bin).status().unwrap().success());
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }

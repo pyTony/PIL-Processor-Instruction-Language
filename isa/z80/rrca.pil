@@ -1,0 +1,22 @@
+# Z80 RRCA: rotate A right, old bit 0 -> CF and bit 7; X/Y from result; HF=NF=0.
+read a dst 8
+const one8 8 1
+const seven8 8 7
+const zero 1 0
+bit c a 0
+lshr lo a one8
+zext c8 c 8
+shl hi c8 seven8
+or r lo hi
+bit xf r 3
+bit yf r 5
+write dst r
+preserve_flag SF
+preserve_flag ZF
+preserve_flag PF
+flag CF c
+flag HF zero
+flag NF zero
+flag XF xf
+flag YF yf
+retire

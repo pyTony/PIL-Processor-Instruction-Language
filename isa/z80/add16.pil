@@ -1,0 +1,24 @@
+# Z80 ADD HL/IX/IY, rp: 16-bit add preserving SF/ZF/PF; HF from bit 11 carry; X/Y from high byte.
+read a dst 16
+read b src 16
+zext aw a 17
+zext bw b 17
+add wide aw bw
+trunc r wide 16
+bit cf wide 16
+xor ab a b
+xor abr ab r
+bit hf abr 12
+bit xf r 11
+bit yf r 13
+const nf 1 0
+write dst r
+preserve_flag SF
+preserve_flag ZF
+preserve_flag PF
+flag CF cf
+flag HF hf
+flag NF nf
+flag XF xf
+flag YF yf
+retire

@@ -1,0 +1,28 @@
+# Z80 ED CPI/CPD/CPIR/CPDR flags: dst is A, src is memory byte, reg 0 is decremented BC.
+read a dst 8
+read v src 8
+read_reg bc 0 0 16
+sub res a v
+xor av a v
+xor avr av res
+bit hf avr 4
+const z8 8 0
+const one8 8 1
+select hsub hf one8 z8
+sub n res hsub
+bit sf res 7
+zero zf res
+bit xf n 3
+bit yf n 1
+zero bc_zero bc
+not pf bc_zero
+const one 1 1
+preserve_flag CF
+flag NF one
+flag PF pf
+flag XF xf
+flag HF hf
+flag YF yf
+flag ZF zf
+flag SF sf
+retire

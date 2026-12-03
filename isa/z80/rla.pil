@@ -1,0 +1,21 @@
+# Z80 RLA: rotate A left through CF; X/Y from result; HF=NF=0.
+read a dst 8
+read_flag cin CF
+const one8 8 1
+const zero 1 0
+bit c a 7
+shl hi a one8
+zext c8 cin 8
+or r hi c8
+bit xf r 3
+bit yf r 5
+write dst r
+preserve_flag SF
+preserve_flag ZF
+preserve_flag PF
+flag CF c
+flag HF zero
+flag NF zero
+flag XF xf
+flag YF yf
+retire

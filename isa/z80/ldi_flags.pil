@@ -1,0 +1,17 @@
+# Z80 ED LDI/LDD/LDIR/LDDR flags: dst is (v + A) & 0xff, src is post-decrement BC.
+read n dst 8
+read bc src 16
+const zero 1 0
+zero bc_zero bc
+not pf bc_zero
+bit xf n 3
+bit yf n 1
+preserve_flag SF
+preserve_flag ZF
+preserve_flag CF
+flag NF zero
+flag HF zero
+flag PF pf
+flag XF xf
+flag YF yf
+retire
