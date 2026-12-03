@@ -1246,8 +1246,8 @@ impl Z80Cpu {
                 return Some(9);
             }
             if y == 6 { // TSTIO n, using C as the 8-bit I/O address
-                let mask = self.fetch(bus);
                 let value = bus.io_read(u16::from(self.c()));
+                let mask = self.fetch(bus);
                 self.set_f(Self::sz53p(value & mask) | FLAG_HF);
                 return Some(12);
             }
