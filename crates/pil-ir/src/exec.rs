@@ -88,11 +88,22 @@ pub fn execute(
     let pc_mask = isa.pc_mask();
     let addr_mask = isa.addr_mask();
 
-    let mut values = vec![value(0, 1); p.widths.len()];
+    let mut stack_values = [value(0, 1); 64];
+    let mut heap_values = Vec::new();
+    let values: &mut [Value] = if p.widths.len() <= stack_values.len() {
+        &mut stack_values[..p.widths.len()]
+    } else {
+        heap_values.resize(p.widths.len(), value(0, 1));
+        &mut heap_values
+    };
     let mut pending_dst: Option<Value> = None;
     let mut pending_src: Option<Value> = None;
-    let mut pending_regs: Vec<(RegView, Value)> = Vec::new();
-    let mut pending_stores: Vec<(u32, u8, u32)> = Vec::new();
+    let mut stack_regs = [None; 8];
+    let mut reg_count = 0usize;
+    let mut extra_regs: Vec<(RegView, Value)> = Vec::new();
+    let mut stack_stores = [None; 8];
+    let mut store_count = 0usize;
+    let mut extra_stores: Vec<(u32, u8, u32)> = Vec::new();
     let mut pending_flags = *state.flags;
     let mut pending_undefined = *state.undefined_flags;
     let mut pending_pc = flow.next_pc & pc_mask;
@@ -208,11 +219,17 @@ pub fn execute(
             }
             CoreToken::StoreIf(_, _, c, _) if values[c].bits == 0 => {}
             CoreToken::Store(a, v, w) | CoreToken::StoreIf(a, v, _, w) => {
-                if pending_stores.len() >= MAX_PROGRAM_STORES {
+                if store_count >= MAX_PROGRAM_STORES {
                     return Err("too many staged stores".into());
                 }
                 let at = (values[a].bits as u32) & addr_mask;
-                pending_stores.push((at, w / 8, values[v].bits as u32));
+                let entry = (at, w / 8, values[v].bits as u32);
+                if store_count < stack_stores.len() {
+                    stack_stores[store_count] = Some(entry);
+                } else {
+                    extra_stores.push(entry);
+                }
+                store_count += 1;
             }
             CoreToken::BranchIf(a, c) => {
                 if values[c].bits != 0 {
@@ -242,7 +259,13 @@ pub fn execute(
                 }
             }
             CoreToken::WriteReg(reg, low, a, w) => {
-                pending_regs.push((RegView::new(reg, low, w), values[a]));
+                let entry = (RegView::new(reg, low, w), values[a]);
+                if reg_count < stack_regs.len() {
+                    stack_regs[reg_count] = Some(entry);
+                } else {
+                    extra_regs.push(entry);
+                }
+                reg_count += 1;
             }
             CoreToken::Flag(bit, a) => {
                 let m = 1u32 << bit;
@@ -276,7 +299,7 @@ pub fn execute(
                         return Err("invalid conflicting destination/source bindings".into());
                     }
                 }
-                for (at, bytes, val) in pending_stores {
+                for (at, bytes, val) in stack_stores.into_iter().flatten().chain(extra_stores) {
                     let b = bus.as_deref_mut().ok_or("memory bus required")?;
                     b.write(at, bytes, val)?;
                 }
@@ -286,7 +309,7 @@ pub fn execute(
                 if let Some(x) = pending_src {
                     state.write_reg(src, x, reg_mask);
                 }
-                for (view, x) in pending_regs {
+                for (view, x) in stack_regs.into_iter().flatten().chain(extra_regs) {
                     state.write_reg(view, x, reg_mask);
                 }
                 *state.flags = pending_flags;

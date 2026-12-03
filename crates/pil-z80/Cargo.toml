@@ -13,3 +13,6 @@ path = "src/lib.rs"
 
 [dependencies]
 pil-ir = { path = "../pil-ir" }
+
+[dev-dependencies]
+crossterm = { version = "0.29", default-features = false, features = ["events", "windows"] }
