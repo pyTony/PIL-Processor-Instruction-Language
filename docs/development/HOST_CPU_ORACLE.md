@@ -100,7 +100,7 @@ https://doc.rust-lang.org/reference/inline-assembly.html
 https://doc.rust-lang.org/core/arch/x86_64/fn.__cpuid.html
 
 Instruction/flag references and ABI work are listed in the
-[x86-64 plan](X86_64_VERIFICATION_PLAN.md). No external tests or implementation
+[x86-64 plan](../history/development/X86_64_VERIFICATION_PLAN.md). No external tests or implementation
 code imported. Next:extend admitted operations and add the separate pinned386
 hardware-vector adapter.
 

@@ -1,0 +1,89 @@
+# PC devices reference
+
+Hardware device profiles inside the shared PC machine layer (`crates/pil-pc`
+and `crates/pil-bios`), independent of any guest program.
+
+## VGA and VESA VBE 2.0 SVGA
+
+- **CRTC & I/O address selection:** Colour-text CRTC registers (`3B4h`/`3D4h`
+  index, `3B5h`/`3D5h` data; byte and index/data word accesses) and
+  miscellaneous output (`3C2h` write / `3CCh` read, default `67h`) select the
+  colour (`3D4h`/`3D5h`, status `3DAh`, BDA `0040:0063` = `3D4h`) or monochrome
+  (`3B4h`/`3B5h`, status `3BAh`) bank; inactive bank reads return `FFh`. Cursor
+  shape, cursor address, and display start (32 KiB wrap) are writable; locked
+  CRTC timing registers `0..7` ignore writes (overflow bit 4 writable), and
+  unsupported timing/misc changes stop explicitly.
+- **CGA & Mode 13h:**
+  - Modes `04h` (`320x200` 4-colour), `05h` (BW-bit palette variant), and `06h`
+    (`640x200` 2-colour) use the CGA interleaved framebuffer at `B800:0000`
+    (even lines at `0000h`, odd at `2000h`, 80 bytes/line); `AH=0Bh` and port
+    `3D9h` control the CGA palette.
+  - Mode `13h` exposes `320x200` linear 8bpp VRAM at `A000:0000` backed by the
+    256-entry DAC (`3C6h`–`3C9h`). Both CGA and mode `13h` support `INT 10h`
+    pixel read/write (`AH=0Ch`/`0Dh`). Demos: `programs/dos/MANDCGA.COM`,
+    `programs/dos/MANDCYC.COM`, `programs/dos/CUBE2.BAS`, `--write-dos-mandel`.
+- **Graphics-mode text (`graphics_text.rs`):** Modes `04h`/`05h`/`06h`/`13h`
+  render 8x8 character cells (`40x25`, or `80x25` in mode `06h`) from the
+  original ROM font (`F000:FA6E`, `rom_font.rs`) for `00h`–`7Fh` and `INT 1Fh`
+  for `80h`–`FFh` (stops if `INT 1Fh` is 0). Supports `AH=0Eh` teletype (colour
+  `BL`; DOS CON uses colour 7 via FreeDOS `INT 29h`), `AH=09h`/`0Ah`, `AH=08h`
+  glyph match, and `AH=06h`/`07h` scroll on page 0.
+- **EGA/VGA 16-colour planar modes (`crates/pil-cpu/src/vga_planar.rs`):**
+  Colour VGA BIOS identity (`AX=1A00h` -> `AL=1Ah`/`BX=0008h`; `AH=12h BL=10h`
+  -> `BH=0`/`BL=3` 256 KiB/`CX=0009h`; BDA `0485h=16`, `0487h=60h`,
+  `0488h=09h`, `0489h=11h`). Four 64 KiB planes map at `A0000h–AFFFFh` during
+  planar modes (`0Dh`, `0Eh`, `10h`, `12h`) and text-mode plane-2 font memory
+  (map mask `04h`, read map 2, odd/even and chain-4 off). Ports: `3C4h`/`3C5h`
+  sequencer, `3CEh`/`3CFh` graphics controller, `3C0h`/`3C1h` attribute
+  controller (flip-flop reset on `3DAh` read). Supports latch loads on reads,
+  read modes 0–1, write modes 0–3, data rotate, ALU op, bit mask, map mask,
+  `AH=10h` palette/DAC (`00h`–`03h`, `07h`–`09h`, `10h`, `12h`, `15h`,
+  `17h`–`19h`), and `AX=1130h` (`BH=0/1/3`; `AX=1101h/1102h/1104h` font loads
+  for boot). Verified by `programs/dos/MANDVGA.COM` + `tools/verify_mandel_vga.py`.
+- **VESA VBE 2.0 SVGA (`crates/pil-cpu/src/svga_vram.rs`, `crates/pil-bios/src/vbe.rs`):**
+  4 MiB SVGA VRAM mapped behind the 64 KiB banked `A0000h` window and the
+  Linear Framebuffer at `E0000000h`. `INT 10h AH=4Fh`: `4F00h` (VBE 1.2/2.0
+  `"VBE2"` controller info, 64x64 KiB blocks, switchable 8-bit DAC, mode list at
+  `C000:4000`), `4F01h` (mode info with `WinFuncPtr` `F000:F323` and
+  `PhysBasePtr` `E0000000h` for 4bpp `102h`/`104h`, 8bpp `100h`–`107h`,
+  15/16/24bpp `10Dh`–`118h`, 32bpp `120h`–`123h`), `4F02h`/`4F03h` (LFB bit 14,
+  no-clear bit 15, legacy `006Ah`), `4F05h` (Window A bank switch + far call),
+  `4F06h`/`4F07h` (scanline length and display-start panning), and
+  `4F08h`/`4F09h` (6/8-bit DAC width and palette). Host scanout renders all
+  4/8/15/16/24/32bpp VBE formats.
+
+## PIT channel 0 and joystick absence
+
+- **Channel 0 (`crates/pil-pc/src/pit.rs`):** 1,193,182 Hz input clock, binary
+  modes 2 (rate generator) and 3 (square wave, including aliases 6/7) with
+  low-only, high-only, or low/high byte access; count `0` = `65,536`, count
+  `1` rejected. Counter latches hold an unread snapshot across repeated latch
+  requests; a new control word holds the previous count/IRQ total until the
+  reload completes (live low/high rewrite of the active divisor without a new
+  control word keeps phase for GW-BASIC 3.23). Unsupported modes (`0/1/4/5`),
+  BCD, channel 1, read-back/status, and GATE transitions stop explicitly.
+- **Clocks & timer hooks:** Host-clock sessions advance PIT phase and BIOS
+  ticks from monotonic host time (clockless sessions advance whole BIOS ticks
+  deterministically). Custom real-mode `INT 1Ch` hooks run through a synthetic
+  BIOS IRQ0 wrapper (saving `EAX`/`DS`), and guest real-mode `INT 08h`
+  handlers receive IRQ0 through the PIC.
+- **Absent game port:** Port `201h` reads `FFh` and ignores writes; `INT 15h
+  AH=84h` returns unsupported (`AH=86h`, `CF=1`).
+
+## Sound Blaster 2.0 digital audio
+
+- **Configuration (`crates/pil-pc/src/soundblaster.rs`):** Emulates the **8-bit
+  unsigned mono PCM DSP** of a Sound Blaster 2.0 (`BLASTER=A220 I5 D1 T3`,
+  inherited by EXEC children). No OPL2/OPL3 FM, MIDI/UART, stereo, 16-bit DMA,
+  recording/ADC DMA, or SB16 commands; FM aliases `228h`/`229h` and `388h`/`389h`
+  read `FFh` and ignore writes.
+- **Ports & DMA:** Reset via `226h` (`1` then `0` -> `AAh` at `22Ah`), write
+  status at `22Ch`, read status/IRQ ack at `22Eh`, DSP version `2.01` (`E1h`).
+  Supports `10h` direct DAC, `14h` single-cycle DMA, `1Ch` auto-init DMA,
+  `20h`, `40h`, `41h`, `48h`, `80h`, `D0h`/`D1h`/`D3h`/`D4h`/`D8h`/`DAh`,
+  `E0h`/`E1h`/`E4h`/`E8h`, and `F2h` software IRQ (IRQ5 via master 8259A, or
+  IRQ7 via mixer `80h`; 8-bit DMA channel 1 / page `83h` with 64 KiB page wrap
+  and bounded `4,000`–`44,100 Hz` rates).
+- **Host output:** Queues up to 8 PCM blocks to Rust host audio (`--dos-console`
+  / `--pildos`; muted with `speaker_volume=0`). Note: `tools/dos_terminal.py`
+  exercises guest DMA/IRQ logic without forwarding PCM audio to the host.
