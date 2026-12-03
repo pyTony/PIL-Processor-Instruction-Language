@@ -146,16 +146,32 @@ impl Eq for CodeOrigins{}
 /// them), so this TLB is never staler than the tables, only less stale
 /// than the 386's.
 #[derive(Clone,Debug)]
-struct Tlb{tags:Box<[u32;256]>,frames:Box<[u32;256]>,bits:Box<[u8;256]>,tables:Box<[u64;64]>,directory:Option<u32>,used:bool}
-impl Default for Tlb{fn default()->Self{Self{tags:Box::new([0;256]),frames:Box::new([0;256]),bits:Box::new([0;256]),tables:Box::new([0;64]),directory:None,used:false}}}
+struct Tlb{tags:Box<[u32;256]>,frames:Box<[u32;256]>,bits:Box<[u8;256]>,tables:Box<[u64]>,directory:Option<u32>,used:bool}
+impl Default for Tlb{fn default()->Self{Self::new(16*1024*1024)}}
 impl PartialEq for Tlb{fn eq(&self,_:&Self)->bool{true}}
 impl Eq for Tlb{}
 impl Tlb{
+    fn table_words(bytes:usize)->usize{bytes.div_ceil(4096).div_ceil(64).max(1)}
+    fn new(bytes:usize)->Self{Self{tags:Box::new([0;256]),frames:Box::new([0;256]),bits:Box::new([0;256]),tables:vec![0u64;Self::table_words(bytes)].into_boxed_slice(),directory:None,used:false}}
     fn flush(&mut self){if self.used{self.tags.fill(0);self.tables.fill(0);self.used=false;}}
-    /// Frames above 16 MiB are not tracked: their writes cannot be seen,
-    /// so their translations are not kept.
-    fn table(&mut self,physical:u32)->bool{let f=physical>>12;if f>=4096{return false;}self.tables[(f>>6)as usize]|=1<<(f&63);true}
-    fn holds_table(&self,index:usize)->bool{let f=index>>12;f<4096&&self.tables[f>>6]&(1<<(f&63))!=0}
+    fn resize(&mut self,bytes:usize){
+        self.flush();
+        self.tables=vec![0u64;Self::table_words(bytes)].into_boxed_slice();
+    }
+    /// Frames outside installed RAM are not tracked: their writes cannot be
+    /// seen, so their translations are not kept.
+    fn table(&mut self,physical:u32)->bool{
+        let f=(physical>>12) as usize;
+        let word=f>>6;
+        if word>=self.tables.len(){return false;}
+        self.tables[word]|=1<<(f&63);
+        true
+    }
+    fn holds_table(&self,index:usize)->bool{
+        let f=index>>12;
+        let word=f>>6;
+        word<self.tables.len()&&self.tables[word]&(1<<(f&63))!=0
+    }
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct MicroTlb {
@@ -197,7 +213,21 @@ pub struct Ram {
 /// mode guest addresses end at 10FFEFh, so guests cannot reach it.
 pub const PLANE_ALIAS:u32=0xf000_0000;
 impl Ram {
-    pub fn new(bytes:usize)->Self {Self{data:vec![0;bytes],readonly:Vec::new(),rom:Vec::new(),a20_enabled:true,planar:None,svga:None,paging:std::cell::Cell::new(None),micro_tlb:std::cell::Cell::new(None),marks:Default::default(),tlb:Default::default(),code_watch:CodeWatch::new(bytes),text_watch:None,video_watch:None,planar_trace:None,code_origins:Default::default()}}
+    pub fn new(bytes:usize)->Self {Self{data:vec![0;bytes],readonly:Vec::new(),rom:Vec::new(),a20_enabled:true,planar:None,svga:None,paging:std::cell::Cell::new(None),micro_tlb:std::cell::Cell::new(None),marks:Default::default(),tlb:std::cell::RefCell::new(Tlb::new(bytes)),code_watch:CodeWatch::new(bytes),text_watch:None,video_watch:None,planar_trace:None,code_origins:Default::default()}}
+    /// Resize physical RAM cleanly before execution (preserving existing contents
+    /// below `bytes` and invalidating cached code/TLB state).
+    pub fn resize(&mut self,bytes:usize)->Result<(),String>{
+        self.settle();
+        if self.readonly.iter().chain(self.rom.iter()).any(|r|r.end>bytes){
+            return Err("cannot shrink RAM below existing ROM or read-only ranges".into());
+        }
+        self.data.resize(bytes,0);
+        self.code_watch=CodeWatch::new(bytes);
+        self.tlb.get_mut().resize(bytes);
+        self.micro_tlb.set(None);
+        self.code_origins.ranges.clear();
+        Ok(())
+    }
     pub fn track_resource(&mut self,identity:usize){self.code_origins=CodeOrigins{identity:Some(identity),ranges:Default::default()};}
     pub fn resource_origin(&self,address:u32)->Option<(usize,u32)>{
         if self.paging.get().is_some(){return None;}
@@ -782,5 +812,34 @@ mod micro_tlb_tests {
 
         ram.set_paging(Some(Paging { directory: 0x1000, user: false, wp: false }));
         assert_eq!(ram.fast_conventional_limit(), 0);
+    }
+
+    #[test]
+    fn tlb_tracks_and_flushes_page_tables_above_16_mib_and_resize_checks_bounds() {
+        let mut ram = Ram::new(32 << 20);
+        assert!(ram.resize(64 << 20).is_ok());
+        assert_eq!(ram.bytes().len(), 64 << 20);
+        // Put page directory and page table above 16 MiB (at 20 MiB and 20 MiB + 4 KiB).
+        let pd = 0x0140_0000u32;
+        let pt = 0x0140_1000u32;
+        ram.store(pd, MemWidth::Dword, pt | 0x23).unwrap();
+        ram.store(pd + (pt >> 22) * 4, MemWidth::Dword, pt | 0x23).unwrap();
+        // Identity map the page table itself and map linear 0x4000 -> physical 0x0150_0000.
+        ram.store(pt + ((pt >> 12) & 0x3ff) * 4, MemWidth::Dword, pt | 0x23).unwrap();
+        ram.store(pt + 4 * 4, MemWidth::Dword, 0x0150_0023).unwrap();
+
+        ram.set_paging(Some(Paging { directory: pd, user: false, wp: false }));
+        assert_eq!(ram.translate(0x4123, false).unwrap(), 0x0150_0123);
+        assert!(ram.tlb_contains(0x4123), "TLB should track tables above 16 MiB");
+
+        // Writing into the page-table frame at 20 MiB must flush the TLB.
+        ram.store(pt + 4 * 4, MemWidth::Dword, 0x0160_0023).unwrap();
+        assert!(!ram.tlb_contains(0x4123), "TLB should flush when table above 16 MiB changes");
+        assert_eq!(ram.translate(0x4123, false).unwrap(), 0x0160_0123);
+
+        // Resizing below a ROM range is refused.
+        ram.set_paging(None);
+        ram.rom(0x0200_0000, 0x1000).unwrap();
+        assert!(ram.resize(16 << 20).is_err());
     }
 }

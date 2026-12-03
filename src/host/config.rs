@@ -4,7 +4,7 @@ use std::path::{Path,PathBuf};
 
 #[derive(Debug,Default)]
 struct Config{drives:Vec<(u8,PathBuf)>,disk_sets:Vec<(u8,PathBuf)>,country:Option<u16>,program:Option<String>,args:Option<String>,
-    cpu:Option<crate::address::CpuModel>,fpu:Option<bool>,mouse:Option<bool>,ansi:Option<bool>,utc_offset:Option<i64>,host_pointer:Option<HostPointer>,speaker_volume:Option<u8>,
+    cpu:Option<crate::address::CpuModel>,fpu:Option<bool>,ram_mb:Option<u32>,mouse:Option<bool>,ansi:Option<bool>,utc_offset:Option<i64>,host_pointer:Option<HostPointer>,speaker_volume:Option<u8>,
     forms_model:Option<FormsModel>,
     /// `mhz`: Some(None) for max/unlimited, Some(Some(khz)) for a target MHz.
     mhz:Option<Option<u32>>,
@@ -64,7 +64,7 @@ impl FormsModel{
 /// The settings `pil --dos-console` takes from a configuration besides the
 /// drives and country (which `apply` loads into the machine).
 #[derive(Debug,Default,PartialEq,Eq)]
-pub(crate) struct ConsoleSettings{pub(crate) cpu:Option<crate::address::CpuModel>,pub(crate) fpu:Option<bool>,pub(crate) mouse:bool,pub(crate) ansi:bool,pub(crate) utc_offset:Option<i64>,pub(crate) host_pointer:Option<HostPointer>,pub(crate) speaker_volume:Option<u8>,pub(crate) forms_model:Option<FormsModel>,pub(crate) cpu_khz:Option<u32>}
+pub(crate) struct ConsoleSettings{pub(crate) cpu:Option<crate::address::CpuModel>,pub(crate) fpu:Option<bool>,pub(crate) ram_mb:Option<u32>,pub(crate) mouse:bool,pub(crate) ansi:bool,pub(crate) utc_offset:Option<i64>,pub(crate) host_pointer:Option<HostPointer>,pub(crate) speaker_volume:Option<u8>,pub(crate) forms_model:Option<FormsModel>,pub(crate) cpu_khz:Option<u32>}
 
 /// Parse a CPU speed in MHz (`--mhz` / `mhz = ...`) into kHz (`None` for max/unlimited).
 pub(crate) fn parse_mhz(text:&str)->Result<Option<u32>,String>{
@@ -187,6 +187,11 @@ fn parse(text:&str,parent:&Path)->Result<Config,String>{
                 config.mhz=Some(parse_mhz(value).map_err(|e|format!("{e} on config line {}",i+1))?);
                 continue;
             },
+            "ram"|"ram_mb"=>{
+                once(config.ram_mb.is_some())?;
+                config.ram_mb=Some(crate::bios::boot::parse_ram_mb(value).map_err(|e|format!("{e} on config line {}",i+1))?);
+                continue;
+            },
             "engine"|"com1"=>{
                 if value.is_empty(){return Err(format!("empty {key} on config line {}",i+1));}
                 continue;
@@ -245,7 +250,7 @@ pub(crate) fn startup_optional(explicit:Option<&str>)->Result<Option<(String,Opt
 /// FPU, mouse, ANSI driver, clock offset, host pointer, speaker volume and forms model for `pil --dos-console`.
 pub(crate) fn console_settings(explicit:Option<&str>)->Result<ConsoleSettings,String>{
     let Some(config)=load(explicit)? else{return Ok(ConsoleSettings::default())};
-    Ok(ConsoleSettings{cpu:config.cpu,fpu:config.fpu,mouse:config.mouse==Some(true),ansi:config.ansi==Some(true),utc_offset:config.utc_offset,host_pointer:config.host_pointer,speaker_volume:config.speaker_volume,forms_model:config.forms_model,cpu_khz:config.mhz.flatten()})
+    Ok(ConsoleSettings{cpu:config.cpu,fpu:config.fpu,ram_mb:config.ram_mb,mouse:config.mouse==Some(true),ansi:config.ansi==Some(true),utc_offset:config.utc_offset,host_pointer:config.host_pointer,speaker_volume:config.speaker_volume,forms_model:config.forms_model,cpu_khz:config.mhz.flatten()})
 }
 /// The drive `own_programs` names (default D:) and the report of copying
 /// programs/dos next to the configuration into its host folder.

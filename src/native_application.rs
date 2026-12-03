@@ -1742,6 +1742,7 @@ pub(crate) fn open(
     config: Option<&str>,
     fpu: Option<&str>,
     cpu: Option<&str>,
+    ram_mb: Option<u32>,
 ) -> Result<dos::session::Session, String> {
     let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
     let application = Application::read(&bytes)?;
@@ -1751,7 +1752,7 @@ pub(crate) fn open(
     }
     drives.push(dos::Source::Memory(dos::MemDir::default()));
     let loaded = dos::load_with_drives(&application.image, &application.name, drives, None)?;
-    let mut session = dos::session::configured(loaded, args, config, mount.map(|_| b'C'), fpu, cpu)?;
+    let mut session = dos::session::configured(loaded, args, config, mount.map(|_| b'C'), fpu, cpu, ram_mb)?;
     application.attach(&mut session, None)?;
     Ok(session)
 }

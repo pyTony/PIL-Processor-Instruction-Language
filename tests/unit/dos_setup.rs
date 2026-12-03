@@ -27,7 +27,7 @@ fn typed(s:&mut Setup,text:&str){for c in text.chars(){s.key(Key::Char(c),NONE);
 #[test]
 fn every_documented_setting_has_a_field_and_the_screen_fits(){
     let keys:Vec<_>=FIELDS.iter().map(|f|f.key).collect();
-    for key in ["program","args","a","b","c","d","e","country","fpu","mouse","ansi","utc_offset","host_pointer","own_programs","com1","speaker_volume","forms_model","headless","shell","rust_graphics","engine"]{
+    for key in ["program","args","a","b","c","d","e","country","fpu","mouse","ansi","utc_offset","host_pointer","own_programs","com1","speaker_volume","forms_model","ram","headless","shell","rust_graphics","engine"]{
         assert!(keys.contains(&key),"{key}");
     }
     assert!(FIRST_FIELD+VISIBLE_FIELDS<=ROWS-3);
@@ -95,6 +95,12 @@ fn bad_values_are_refused_before_they_reach_the_file(){
     s.key(Key::Escape,NONE);
     select(&mut s,"com1");typed(&mut s,"tcp:0");s.key(Key::Enter,NONE);
     assert!(s.editing.is_some());
+    s.key(Key::Escape,NONE);
+    select(&mut s,"ram");typed(&mut s,"1");s.key(Key::Enter,NONE);
+    assert!(s.editing.is_some());assert!(s.status().contains("2..=1024 MiB"));
+    s.key(Key::Escape,NONE);
+    select(&mut s,"ram");typed(&mut s,"64M");s.key(Key::Enter,NONE);
+    assert!(s.editing.is_none());assert_eq!(s.doc.get("ram").as_deref(),Some("64M"));
 }
 
 #[test]
