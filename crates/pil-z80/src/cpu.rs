@@ -9,6 +9,14 @@ use pil_ir::{CoreProgram, RegView};
 use crate::bus::Z80Bus;
 use crate::isa::*;
 
+/// CPU instruction-set model selected by the emulator.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum CpuModel {
+    #[default]
+    Z80,
+    Z180,
+}
+
 struct CompiledOps {
     add8: CoreProgram,
     adc8: CoreProgram,
@@ -112,6 +120,7 @@ enum IndexReg {
 
 #[derive(Clone, Debug)]
 pub struct Z80Cpu {
+    model: CpuModel,
     pub regs: [u32; 16],
     pub flags: u32,
     pub undefined_flags: u32,
@@ -135,8 +144,14 @@ impl Default for Z80Cpu {
 
 impl Z80Cpu {
     pub fn new() -> Self {
+        Self::with_model(CpuModel::Z80)
+    }
+
+    /// Construct a CPU with the requested instruction-set model.
+    pub fn with_model(model: CpuModel) -> Self {
         let _ = ops();
         let mut cpu = Self {
+            model,
             regs: [0; 16],
             flags: 0xff,
             undefined_flags: 0,
@@ -1081,6 +1096,11 @@ impl Z80Cpu {
 
     fn step_ed(&mut self, bus: &mut dyn Z80Bus) -> u32 {
         let op = self.fetch_op(bus);
+        if self.model == CpuModel::Z180 {
+            if let Some(t) = self.step_ed_z180(bus, op) {
+                return t;
+            }
+        }
         let x = op >> 6;
         let y = (op >> 3) & 7;
         let z = op & 7;
@@ -1184,6 +1204,105 @@ impl Z80Cpu {
             return self.step_block(bus, y, z);
         }
         8
+    }
+
+
+    /// Execute an ED opcode added by the Z180. `None` means the
+    /// opcode retains its ordinary Z80 interpretation.
+    fn step_ed_z180(&mut self, bus: &mut dyn Z80Bus, op: u8) -> Option<u32> {
+        let x = op >> 6;
+        let y = (op >> 3) & 7;
+        let z = op & 7;
+
+        // IN0 r,(n). ED 30 is the flags-only form (r code 6).
+        if x == 0 && z == 0 {
+            let port = u16::from(self.fetch(bus));
+            let value = bus.io_read(port);
+            if y != 6 {
+                self.set_raw8(y, value);
+            }
+            self.set_f((self.f() & FLAG_CF) | Self::sz53p(value));
+            return Some(12);
+        }
+
+        // OUT0 (n),r. The y=6 encoding is not an OUT0 instruction.
+        if x == 0 && z == 1 && y != 6 {
+            let port = u16::from(self.fetch(bus));
+            bus.io_write(port, self.raw8(y));
+            return Some(13);
+        }
+
+        // TST r and TST (HL).
+        if x == 0 && z == 4 {
+            let value = if y == 6 { bus.read(self.hl()) } else { self.raw8(y) };
+            self.set_f(Self::sz53p(self.a() & value) | FLAG_HF);
+            return Some(if y == 6 { 10 } else { 7 });
+        }
+
+        if x == 1 && z == 4 {
+            if y == 4 { // TST n
+                let mask = self.fetch(bus);
+                self.set_f(Self::sz53p(self.a() & mask) | FLAG_HF);
+                return Some(9);
+            }
+            if y == 6 { // TSTIO n, using C as the 8-bit I/O address
+                let mask = self.fetch(bus);
+                let value = bus.io_read(u16::from(self.c()));
+                self.set_f(Self::sz53p(value & mask) | FLAG_HF);
+                return Some(12);
+            }
+            if y & 1 != 0 { // MLT BC, DE, HL, SP
+                let pair = y >> 1;
+                let product = match pair {
+                    0 => u32::from(self.b()) * u32::from(self.c()),
+                    1 => u32::from(self.d()) * u32::from(self.e()),
+                    2 => u32::from(self.h()) * u32::from(self.l()),
+                    _ => u32::from((self.sp() >> 8) as u8) * u32::from(self.sp() as u8),
+                } as u16;
+                match pair {
+                    0 => self.set_bc(product),
+                    1 => self.set_de(product),
+                    2 => self.set_hl(product),
+                    _ => self.set_sp(product),
+                }
+                return Some(17);
+            }
+        }
+
+        // SLP enters the existing halted state; IRQ/NMI handling wakes it.
+        if op == 0x76 {
+            self.halted = true;
+            return Some(8);
+        }
+
+        // OTIM, OTIMR, OTDM, OTDMR.
+        if x == 2 && z == 3 && y < 4 {
+            let decrement = y & 1 != 0;
+            let repeat = y >= 2;
+            let step = if decrement { 0xffff } else { 1 };
+            let value = bus.read(self.hl());
+            bus.io_write(u16::from(self.c()), value);
+            self.set_hl(self.hl().wrapping_add(step));
+            self.set_c(self.c().wrapping_add(step as u8));
+            self.set_b(self.b().wrapping_sub(1));
+            self.set_f((self.f() & FLAG_CF) | Self::sz53(self.b()) | FLAG_NF);
+            if repeat && self.b() != 0 {
+                self.pc = self.pc.wrapping_sub(2);
+            }
+            return Some(14);
+        }
+
+        None
+    }
+
+    #[inline]
+    fn sz53(value: u8) -> u8 {
+        (value & (FLAG_SF | FLAG_YF | FLAG_XF)) | if value == 0 { FLAG_ZF } else { 0 }
+    }
+
+    #[inline]
+    fn sz53p(value: u8) -> u8 {
+        Self::sz53(value) | if value.count_ones() % 2 == 0 { FLAG_PF } else { 0 }
     }
 
     fn step_block(&mut self, bus: &mut dyn Z80Bus, y: u8, z: u8) -> u32 {
