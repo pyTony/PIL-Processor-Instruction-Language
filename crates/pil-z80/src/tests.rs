@@ -691,9 +691,8 @@ fn z180_ed_instruction_subset() {
     // OTIM sends (HL) to C, increments HL/C, decrements B and updates flags.
     cpu.set_hl(0x1000);
     cpu.set_bc(0x0122);
-    bus.mem[0x1000] = 0xa5;
-    bus.mem[16] = 0xed;
-    bus.mem[17] = 0x83;
+    bus.mem.write(0x1000, 0xa5);
+    bus.mem.load_at(16, &[0xed, 0x83]);
     cpu.pc = 16;
     assert_eq!(cpu.step(&mut bus), 14);
     assert_eq!(bus.writes.last(), Some(&(0x22, 0xa5)));
