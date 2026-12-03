@@ -37,8 +37,8 @@ def validate_setup():
     engines = executable_candidates()
     if not any(path.is_file() for path in engines):
         raise SystemExit(
-            f"No pil_cpm executable found in {root}.\\n"
-            "Build it with: cargo build --release -p pil-z80 --example pil_cpm\\n"
+            f"No pil_cpm executable found in {root}.\n"
+            "Build it with: cargo build --release -p pil-z80 --example pil_cpm\n"
             "Or set PIL_CPM_ENGINE to an existing executable."
         )
     disk_root.joinpath("A", "0").mkdir(parents=True, exist_ok=True)
@@ -51,21 +51,21 @@ def powershell_quote(value):
 def windows():
     engine = next(path for path in executable_candidates() if path.is_file())
     desktop = (
-        "$desktop = [Environment]::GetFolderPath('Desktop')\\n"
-        "$shell = New-Object -ComObject WScript.Shell\\n"
-        "$link = $shell.CreateShortcut((Join-Path $desktop 'PIL CP-M.lnk'))\\n"
-        f"$link.TargetPath = {powershell_quote(engine)}\\n"
-        f"$link.Arguments = {powershell_quote('--disk ' + str(disk_root))}\\n"
-        f"$link.WorkingDirectory = {powershell_quote(root)}\\n"
-        f"$link.IconLocation = {powershell_quote(str(icon) + ',0')}\\n"
-        "$link.Description = 'PIL CP/M 2.2'\\n"
+        "$desktop = [Environment]::GetFolderPath('Desktop')\n"
+        "$shell = New-Object -ComObject WScript.Shell\n"
+        "$link = $shell.CreateShortcut((Join-Path $desktop 'PIL CP-M.lnk'))\n"
+        f"$link.TargetPath = {powershell_quote(engine)}\n"
+        f"$link.Arguments = {powershell_quote('--disk ' + str(disk_root))}\n"
+        f"$link.WorkingDirectory = {powershell_quote(root)}\n"
+        f"$link.IconLocation = {powershell_quote(str(icon) + ',0')}\n"
+        "$link.Description = 'PIL CP/M 2.2'\n"
         "$link.Save()"
     )
     subprocess.run(
         ["powershell.exe", "-NoProfile", "-Command", desktop],
         check=True,
     )
-    print(f"Created PIL CP-M Desktop shortcut.\\nTarget: {engine}\\nDisk: {disk_root}")
+    print(f"Created PIL CP-M Desktop shortcut.\nTarget: {engine}\nDisk: {disk_root}")
 
 
 def desktop_folder(home):
@@ -87,8 +87,8 @@ def desktop_folder(home):
 
 def desktop_quote(value):
     text = str(value)
-    for ch in ("\\\\", '"', "`", "$"):
-        text = text.replace(ch, "\\\\" + ch)
+    for ch in ("\\", '"', "`", "$"):
+        text = text.replace(ch, "\\" + ch)
     return '"' + text + '"'
 
 
@@ -104,7 +104,7 @@ def unix():
     home = Path.home()
     termux = "TERMUX_VERSION" in os.environ or "com.termux" in os.environ.get("PREFIX", "")
     exec_line = f"{desktop_quote(engine)} --disk {desktop_quote(disk_root)}"
-    entry = "\\n".join([
+    entry = "\n".join([
         "[Desktop Entry]",
         "Type=Application",
         "Name=PIL CP/M",
@@ -122,7 +122,7 @@ def unix():
         write_executable(folder / "pil-cpm.desktop", entry)
 
     if termux:
-        widget = "\\n".join([
+        widget = "\n".join([
             "#!/data/data/com.termux/files/usr/bin/sh",
             "# PIL CP/M 2.2 for Termux:Widget.",
             f"cd {desktop_quote(root)}",
@@ -130,7 +130,7 @@ def unix():
             "",
         ])
         write_executable(home / ".shortcuts" / "PIL CP-M", widget)
-    print(f"Created PIL CP/M shortcut.\\nTarget: {engine}\\nDisk: {disk_root}")
+    print(f"Created PIL CP/M shortcut.\nTarget: {engine}\nDisk: {disk_root}")
 
 
 if __name__ == "__main__":
