@@ -178,6 +178,7 @@ dependencies = [
 name = "pil-z80"
 version = "0.38.0-alpha.1"
 dependencies = [
+ "crossterm",
  "pil-ir",
 ]
 
