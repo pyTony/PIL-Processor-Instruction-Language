@@ -1493,7 +1493,9 @@ fn run_with_backend_inner(mut p:Loaded,budget:usize,output:&mut impl crate::host
                     }
                     if !handled&&blocks_enabled&&b.fallback_blocks(){
                         lazy.flush(&mut p.cpu.eflags,&mut p.cpu.undefined_flags);
-                        let fallback_chain=chain&&!may_compiled;
+                        // One shared block per pass, so the next compiled block start is seen
+                        // (chaining kept hot loops in the shared engine for most slices).
+                        let fallback_chain=false;
                         if let Some(r)=p.blocks.run(&mut p.cache,&p.image,&mut p.cpu,&mut p.ram,&mut p.fpu,&mut machine,block_budget,fallback_chain){
                             p.image.set_segment_state(machine);p.selectors=machine.selectors;
                             execution_steps+=r.steps;completed+=r.steps;pil_steps+=r.pil_steps;
