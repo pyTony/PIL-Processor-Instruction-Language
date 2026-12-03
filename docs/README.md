@@ -59,14 +59,6 @@ build/package checks and full Mandelbrot comparisons. No new full FreeDOS-image,
 ARM or legacy hardware run is claimed. Details: [current status](development/STATUS.md),
 [DOS service contracts](DOS_PROBE.md), [feature matrix](../delivery/source/FEATURE_MATRIX.md).
 
-## Next architecture work
-
-The [I/O service and debugger proposal](development/IO_SERVICE_AND_DEBUGGER_DESIGN.md)
-records the user's direction: host-backed DOS compatibility services, analogous
-to Wine's Windows API provision, with lispy3/z80-cpm debugger patterns.
-The [IDE plan](development/IDE_PLAN.md) outlines the full tripartite development
-environment (Editor, Listener, Inspector) based on the `lispy_machine.pyw` layout.
-
 ## What PIL does
 
 PIL describes an instruction as typed bit-vector calculations and explicit
@@ -127,22 +119,29 @@ questions; proposed syntax and plans are not implementation claims.
 
 | Document | Purpose |
 |---|---|
-| [Development status](development/STATUS.md) | Work log, verification evidence and continuation notes; newest entries first |
-| [Dine architecture](development/DINE_ARCHITECTURE.md) | DOS compatibility code, hardware boundaries and current separation |
-| [Roadmap](ROADMAP.md) | Emulator and portability goals, with historical planning notes |
-| [386 instruction completion plan](development/ISA_COMPLETION_PLAN.md) | Ordered instruction-family work, dependencies and acceptance gates |
-| [Machine-readable ISA backlog](development/ISA_BACKLOG.json) | Family/form inventory; not an opcode-completion percentage |
-| [Measured FreeDOS probe results](development/FREEDOS_PROBE_RESULTS.md) | Actual image extraction validation,first blockers and next-work priorities |
-| [Host CPU oracle](development/HOST_CPU_ORACLE.md) | Native CPU comparisons, flag policies, provenance and artifacts |
-| [External test suites](development/EXTERNAL_TEST_SUITES.md) | Pinned suites, licensing and adapter plans; distinguish plans from executed suites |
-| [x86-64 verification plan](development/X86_64_VERIFICATION_PLAN.md) | Modern host verification and future true 64-bit guest support |
-| [OS compatibility targets](development/OS_COMPATIBILITY_TARGETS.md) | Future Windows editions and machine requirements; not current boot support |
+| [Active TODO](../TODO.md) | `0.40`/`0.90`/`1.00` milestones, staged branches, and post-486 roadmap |
+| [Development status](development/STATUS.md) | Recent work log, verification evidence, and continuation notes (newest first) |
+| [Dine architecture](development/DINE_ARCHITECTURE.md) | `pil-cpu`, `pil-pc`, `pil-bios`, and DOS boundaries |
+| [486DX, SVGA, and Windows plan](development/486DX_SVGA_WINDOWS_PLAN.md) | 486DX CPU profile, SVGA graphics, and protected-mode Windows roadmap |
+| [Linux boot plan](development/LINUX_BOOT_PLAN.md) | PC machine layer, MCC Interim Linux, and Microcore / Tiny Core targets |
+| [OS compatibility targets](development/OS_COMPATIBILITY_TARGETS.md) | Later Windows editions and machine requirements; not current boot support |
+| [Block compiler](development/BLOCK_COMPILER.md) | Precompiled forms, run-time blocks, compact/common builds, and native app boundaries |
+| [PC devices](development/PC_DEVICES.md) | VGA/VBE 2.0 SVGA, PIT channel 0, and Sound Blaster 2.0 device profiles |
+| [Debugging and profiling](development/DEBUGGING_AND_PROFILING.md) | Runtime debugger, `PIL_DOS_HISTORY`, host profiling, and `--ignore-unassigned-out` |
+| [External test suites](development/EXTERNAL_TEST_SUITES.md) | `SingleStepTests/80386`, `test386.asm`, and DOSBox-X comparison summary |
+| [Host CPU oracle](development/HOST_CPU_ORACLE.md) | Native x86-64 hardware comparisons, flag policies, and planned v2 trampoline |
+| [Modular CI](development/CI.md) | Affected-path CI routing and check jobs |
+| [DOS games](development/DOS_GAMES.md) | Bounded DOS game compatibility notes (exported to `docs/DOS_GAMES.md`) |
+| [Roadmap](ROADMAP.md) | Runtime delivery policy and historical planning notes |
 | [Tiny386 adapter plan](platform/tiny386-adapter.md) | Proposed device/platform boundary and reuse considerations |
 
 ## History, sources and handoff
 
 | Document | Purpose |
 |---|---|
+| [Archived status log](history/STATUS_2026-10_to_2026-11-21.md) | Older `STATUS.md` entries from October through 21 November 2026 |
+| [Archived development docs](history/development/) | Completed phase notes, dated investigations, FreeDOS/benchmark reports, and early plans (e.g. `ISA_COMPLETION_PLAN.md`, `ISA_BACKLOG.json`, `X86_64_VERIFICATION_PLAN.md`, `FREEDOS_PROBE_RESULTS.md`, `IDE_PLAN.md`, `IO_SERVICE_AND_DEBUGGER_DESIGN.md`) |
+| [Archived precompiled docs](history/precompiled/) | Removed per-program compiler docs and design references (`NATIVE_DOS_ARCHITECTURE.md`, `COMPILER_REUSE.md`, `BLOCK_EXECUTION_UPGRADE.md`) |
 | [Changelog](CHANGELOG.md) | Development changes by version |
 | [Revision history](REVISION_HISTORY.md) | Detailed changes, verification evidence and user-reported results |
 | [Machine-readable revision history](revision_history.json) | Structured releases, checks and measurements |

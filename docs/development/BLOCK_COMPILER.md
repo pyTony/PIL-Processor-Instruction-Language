@@ -58,9 +58,10 @@ when the repository tracks a host executable or shared library.
 Yes. Checked on 13 November 2026 against `origin/dev` (8b5e280):
 
 - Block PRs #133, #134, #140, #164 and #167 are merged.
-- `docs/development/NATIVE_DOS_ARCHITECTURE.md` (the full "atomic native
-  blocks" design, 1,080 lines), `COMPILER_REUSE.md` and
-  `BLOCK_EXECUTION_UPGRADE.md` are on dev and stay as design references.
+- [NATIVE_DOS_ARCHITECTURE.md](../history/precompiled/NATIVE_DOS_ARCHITECTURE.md)
+  (the full "atomic native blocks" design), [COMPILER_REUSE.md](../history/precompiled/COMPILER_REUSE.md)
+  and [BLOCK_EXECUTION_UPGRADE.md](../history/precompiled/BLOCK_EXECUTION_UPGRADE.md)
+  are archived under `docs/history/precompiled/` as design references.
 - Tony's local stashes from 10 November with compiler work: every file blob
   in them (dos_compile.rs, cache.rs, memory.rs, tests/unit/cache.rs,
   dos_backend.rs, build_dos_shadow.py) is in dev history; `DOS_NATIVE.md`
@@ -232,3 +233,38 @@ host register allocation, branch folding), calling the shared `dine` library
 only for startup, memory/MMIO/paging helpers, DOS/BIOS/device services,
 interrupts and unreached/modified-code fallback. `pil` and `dine` themselves
 remain program-independent libraries.
+
+## Compact and common-forms builds
+
+Build modes trade precompiled native-form table size and compile memory against
+interpreter fallback without changing instruction semantics:
+
+| Mode | Feature flags | Compiled forms | Source table bytes | Windows release `pil.exe` bytes |
+|---|---|---|---|---|
+| Default | *(none)* | 5,369 | 10,128,523 | 13,628,928 |
+| Common forms | `--features common-forms` | 506 | 944,371 | 4,476,928 |
+| Compact | `--features compact-interpreter` | 0 | 0 | 3,879,936 |
+
+- `PIL_PRECOMPILED=off` disables native execution at runtime without shrinking
+  the binary; use `--features common-forms` or `--features compact-interpreter`
+  for smaller builds (`compact-interpreter` takes precedence if both are set).
+- CI checks both generated tables:
+  `pil --emit-precompiled-forms crates/pil-cpu/src/precompiled/forms.rs --check`
+  and `--common --check` on `common_forms.rs`.
+- On Termux, use `sh tools/build_termux.sh --common` or `--compact` (plus
+  `--release` as needed); avoid unbounded direct Cargo release builds on
+  memory-constrained hosts.
+
+## Native application boundaries and accounting
+
+- **Execution boundary:** Ahead-of-time native applications relocate initial
+  images and emit prepared register, segment, and initialized-data state at
+  compile time, while keeping CPU semantics, flag formulas, memory/MMIO/paging,
+  devices, and DOS/BIOS services in the shared libraries. Runtime-generated or
+  modified code and overlays remain separate and are accounted for explicitly;
+  third-party binaries stay outside Git.
+- **Native execution accounting:** `PIL_PRECOMPILED=required` (alias `strict`)
+  runs shared native forms/blocks and stops before any instruction without a
+  native form. Session snapshots track retired counts via
+  `native_block_instructions`, `native_single_instructions`,
+  `interpreter_instructions`, and `native_total_instructions`.

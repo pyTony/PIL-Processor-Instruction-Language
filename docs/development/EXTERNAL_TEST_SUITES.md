@@ -244,10 +244,17 @@ complements rather than replaces the hardware-derived oracle.
 Credits: Daniel Balsom/GloriousCow and SingleStepTests contributors; barotto and
 test386.asm contributors; PCjs/IBMulator ancestry as documented by that project.
 
+### DOSBox-X same-binary comparison
+
+Measured on 29 October 2026: an original self-checking DOS COM smoke fixture
+(`tools/verify_dosbox_cpu.py`) matched `548/548` checks against DOSBox-X. See
+[DOSBOX_CPU_COMPARISON.md](../history/development/DOSBOX_CPU_COMPARISON.md)
+for the detailed run record.
+
 ## Related plans
 
-[386 completion](ISA_COMPLETION_PLAN.md) orders the CPU/effect/system work.
-[Modern CPU/x86-64 verification](X86_64_VERIFICATION_PLAN.md) adds a parallel
+[386 completion](../history/development/ISA_COMPLETION_PLAN.md) orders the CPU/effect/system work.
+[Modern CPU/x86-64 verification](../history/development/X86_64_VERIFICATION_PLAN.md) adds a parallel
 oracle for defined overlapping behavior and later true64-bit operations.
 It cannot replace the386-specific hardware lane. [OS targets](OS_COMPATIBILITY_TARGETS.md)
 describe later machine milestones,not suite passes or current boot support.
