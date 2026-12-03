@@ -1,0 +1,154 @@
+# Z80 CPU Canary and CP/M 2.2 Testing Setup
+
+This guide explains how to set up and run the `pil-ir` / `pil-z80` tests and the
+interactive CP/M 2.2 runner (`pil_cpm`) on any fresh Windows or Linux machine,
+without requiring a pre-existing `z80-cpm` installation.
+
+## Prerequisites
+
+- Rust toolchain (`cargo` and `rustc`, edition 2021)
+- A clone of this repository (`dev` branch)
+
+No Python or third-party CP/M system image is required for the built-in tests or
+to start an empty CP/M disk directory.
+
+## 1. Built-in unit, exhaustive `DAA`, and codegen parity tests
+
+Run the ISA-agnostic IR tests and the Z80 / CP/M suite from the repository root:
+
+```sh
+cargo test -p pil-ir -p pil-z80
+```
+
+This runs:
+- **`pil-ir` (2 tests):** data-driven `IsaSpec` / `FlagSpec` validation and
+  shared interpreter vs `rustc`-compiled codegen parity on a synthetic ISA.
+- **`pil-z80` (24 tests):** Z80 opcode, flag, index-register (`IX`/`IY`),
+  block-instruction (`LDIR`/`CPIR`), `RLD`/`RRD`, I/O, `IM 1/2`, `NMI`, `EI`
+  delay, T-state timing, exhaustive 65,536-input `DAA`, `rustc`-compiled Rust
+  codegen parity across `isa/z80/*.pil`, ISO 646-FI / CP437 / keymap console
+  checks, BDOS/BIOS calls, and built-in CCP shell commands.
+
+To also verify that the shared `pil-ir` engine matches `pil-cpu` bit-for-bit
+on the existing x86 descriptions in `isa/i386/*.pil`:
+
+```sh
+cargo test -p pil-cpu pil_ir_parity_tests
+```
+
+## 2. Setting up a standalone CP/M disk directory from scratch
+
+Third-party CP/M software is kept outside the repository. On a fresh machine you
+can create either a single flat drive folder or a multi-drive directory tree
+with CP/M user areas (`0`–`15`).
+
+### Option A: Single flat drive folder (`--dir`)
+
+Every file in the folder is visible on drive `A:`:
+
+```sh
+mkdir cpm_disk
+cargo run --release -p pil-z80 --example pil_cpm -- --dir ./cpm_disk --time
+```
+
+### Option B: Multi-drive directory with user areas (`--disk`)
+
+Create one subfolder per drive letter (`A`..`P`). Creating a `0` subfolder
+enables CP/M user areas (`A/0`, `A/1`, ... `A/15`) on that drive:
+
+**Linux / macOS:**
+
+```sh
+mkdir -p cpm_disks/A/0 cpm_disks/B/0
+cargo run --release -p pil-z80 --example pil_cpm -- --disk ./cpm_disks --time
+```
+
+**Windows PowerShell:**
+
+```powershell
+New-Item -ItemType Directory -Force cpm_disks\A\0, cpm_disks\B\0 | Out-Null
+cargo run --release -p pil-z80 --example pil_cpm -- --disk .\cpm_disks --time
+```
+
+> **Note:** Once `A/0` exists on a drive, files placed directly in `A/` are not
+> visible to CP/M (the shell warns on startup and lists them). Put `.COM` and
+> data files inside `A/0/` (user 0), `A/1/`, etc.
+
+### Interactive shell & CLI options
+
+Omitting `PROGRAM` opens the built-in `A0>` prompt (`HELP` lists commands:
+`DIR`, `ERA`, `REN`, `COPY`/`CP`, `TYPE`, `USER`, `PATH`, `ALIAS`/`UNALIAS`,
+`TIME`, `SPEED`, `KEYMAP`, `EXIT`, plus `;` command chaining and `#` comments):
+
+```sh
+# One-shot command execution without entering the interactive prompt:
+cargo run --release -p pil-z80 --example pil_cpm -- --disk ./cpm_disks -c "DIR A0:"
+
+# Run one program directly (mounts its folder automatically if not already mapped):
+cargo run --release -p pil-z80 --example pil_cpm -- --disk ./cpm_disks --time ./cpm_disks/A/0/MYPROG.COM
+```
+
+Useful flags:
+- `--drive X=DIR`: mount an extra drive letter (`A`..`P`).
+- `--charset fi|cp437`: ISO 646-FI 7-bit letters or 8-bit CP437 box graphics.
+- `--backspace bs|del`: Backspace sends `^H` (`08h`) or `DEL` (`7Fh`).
+- `--startup FILE`: run shell commands from `FILE` on startup (defaults to
+  `STARTUP.CPM` on `A0:` if present).
+- `--speed MHz|full` / `--mhz MHz`: throttle simulated Z80 clock speed (e.g.
+  `--speed 4`) or set the reference clock for `--time` (default `4.0` MHz).
+- `Ctrl+]` or `F12`: immediately stop a running program in raw terminal mode.
+
+## 3. Running external Z80 instruction exercisers (`ZEXDOC` / `ZEXALL`)
+
+Frank Cringle's public Z80 instruction exercisers (`zexdoc.com` for documented
+flags, `zexall.com` for all flags including undocumented `X`/`Y` bits) are
+available from standard CP/M / Z80 test archives (or assembled from
+`zexdoc.mac` / `zexall.mac`).
+
+1. Copy `zexdoc.com` and/or `zexall.com` into `./cpm_disks/A/0/` (or `./cpm_disk/`).
+2. Run in `--release` mode:
+
+```sh
+cargo run --release -p pil-z80 --example pil_cpm -- --disk ./cpm_disks --time ./cpm_disks/A/0/zexdoc.com
+cargo run --release -p pil-z80 --example pil_cpm -- --disk ./cpm_disks --time ./cpm_disks/A/0/zexall.com
+```
+
+In `--release`, full `ZEXDOC` executes ~5.76 billion instructions (~46.7 billion
+T-states, 67/67 `OK`) in roughly 3 minutes on a modern desktop CPU.
+
+## 4. Optional: Building Z80 C benchmarks with `z80-cpm`
+
+If you want to compile and run the C benchmarks (such as Whetstone) on a fresh
+machine without copying prebuilt binaries:
+
+1. Clone [`pyTony/z80-cpm`](https://github.com/pyTony/z80-cpm) alongside this
+   repository (requires Python 3; `cc.py` installs `uc80`/`um80` on first use):
+
+```sh
+git clone https://github.com/pyTony/z80-cpm ../z80-cpm
+```
+
+2. Build a **plain Z80** binary (`--cpu z80` is required — see Z180 scope below):
+
+```sh
+python ../z80-cpm/cc.py ../z80-cpm/whetstone.c --cpu z80 -o ../z80-cpm/whetstone-z80.com
+```
+
+3. Run it under `pil_cpm`:
+
+```sh
+cargo run --release -p pil-z80 --example pil_cpm -- --dir ../z80-cpm --time ../z80-cpm/whetstone-z80.com
+```
+
+## 5. Architecture scope and Z180 status
+
+- **Supported (`pil-z80`):** Plain Zilog Z80 (all documented opcodes and common
+  undocumented forms including `IXH`/`IXL`/`IYH`/`IYL`, `SLL`, `DDCB`/`FDCB`
+  register copies, `X`/`Y` flags, `WZ`/MEMPTR, `IM 0/1/2`, `NMI`, `EI` delay,
+  and T-state counting).
+- **Not yet supported (`Z180`):** Z180-specific extensions (`MLT`, `TST`,
+  `TSTIO`, `IN0`/`OUT0`, `OTIM`/`OTDM`, `SLP`, and the 1 MiB MMU) are **not**
+  implemented. On a plain Z80, the Z180 `MLT` opcodes (`ED 4C` / `5C` / `6C` /
+  `7C`) decode as undocumented `NEG` aliases (matching real Z80 silicon), so a
+  binary compiled with `--cpu z180` will produce corrupted math results instead
+  of failing loudly. Always build or select `--cpu z80` binaries for `pil-z80`.
