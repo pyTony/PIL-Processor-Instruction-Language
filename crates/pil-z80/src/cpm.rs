@@ -919,7 +919,8 @@ impl CpmMachine {
             return;
         };
         let _ = fs::create_dir_all(&dir);
-        let path = dir.join(Self::fcb_host_name(&pat));
+        let name = Self::fcb_host_name(&pat);
+        let path = find_case_insensitive(&dir, &name).unwrap_or_else(|| dir.join(&name));
         if File::create(&path).is_ok() {
             self.open_files.insert(fcb, OpenFile { path });
             self.bus.write(fcb.wrapping_add(12), 0);

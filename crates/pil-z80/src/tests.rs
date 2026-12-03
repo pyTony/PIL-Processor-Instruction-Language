@@ -499,7 +499,7 @@ fn cpm_hello_and_host_folder_file_roundtrip() {
     let s2 = m2.run(10_000);
     assert_eq!(s2.reason, StopReason::WarmBoot);
     assert_eq!(m2.output_bytes(), b"OK123");
-    assert!(user0.join("TEST.TXT").is_file());
+    assert!(user0.join("test.txt").is_file());
     fs::remove_dir_all(dir).unwrap();
 }
 
@@ -621,7 +621,7 @@ fn cpm_shell_commands_and_path_execution() {
     assert!(sh.run_line("# comment ignored"));
     assert!(sh.run_line("L"));
     assert!(sh.run_line("COPY NOTE.TXT B3:COPY.TXT"));
-    assert!(b3.join("COPY.TXT").is_file());
+    assert!(b3.join("copy.txt").is_file());
     assert!(sh.run_line("B3:"));
     assert_eq!(sh.machine.current_drive, 1);
     assert_eq!(sh.machine.user, 3);
@@ -631,9 +631,9 @@ fn cpm_shell_commands_and_path_execution() {
     assert_eq!(sh.machine.user, 3);
     assert!(sh.run_line("TYPE COPY.TXT"));
     assert!(sh.run_line("REN RENAMED.TXT=COPY.TXT"));
-    assert!(b3.join("RENAMED.TXT").is_file());
+    assert!(b3.join("renamed.txt").is_file());
     assert!(sh.run_line("ERA RENAMED.TXT"));
-    assert!(!b3.join("RENAMED.TXT").is_file());
+    assert!(!b3.join("renamed.txt").is_file());
     assert!(sh.run_line("PATH A0:; SPEED 4; SPEED FULL; KEYMAP WS; TIME OFF; HELP DIR"));
     assert!(!sh.run_line("EXIT"));
 

@@ -441,7 +441,8 @@ impl CpmShell {
                 }
             };
             let target_name = CpmMachine::fcb_host_name(&target_fcb11);
-            let dst_path = dst_dir.join(&target_name);
+            let dst_path = find_case_insensitive(&dst_dir, &target_name)
+                .unwrap_or_else(|| dst_dir.join(&target_name));
             if same_path(&src_path, &dst_path) {
                 self.print_error("SAME FILE");
                 continue;
