@@ -80,7 +80,7 @@ pub(crate) fn run(session:&mut Session,options:&host_console::Options,plain:bool
     }
 }
 pub(crate) fn cli(args:&[String],text_alias:bool,log_path:&str)->Result<i32,String>{
-    let(mut config,mut mount,mut tail,mut fpu,mut cpu,mut program)=(None,None,None,None,None,None);
+    let(mut config,mut mount,mut tail,mut fpu,mut cpu,mut ram_mb,mut program)=(None,None,None,None,None,None,None);
     let mut options=host_console::Options{window:cfg!(windows)&&!text_alias,mouse:false,ansi:false,country:None,utc_offset:None,host_pointer:Default::default(),speaker_volume:host_console::speaker::DEFAULT_VOLUME,rtc_year:None,guest_keymap:None};
     let mut plain=false;
     let mut boot:Option<(String,u8)>=None;
@@ -101,6 +101,10 @@ pub(crate) fn cli(args:&[String],text_alias:bool,log_path:&str)->Result<i32,Stri
             "--speaker-volume"=>{
                 let value=args.get(at+1).ok_or("missing DOS console option value")?;
                 speaker_volume=Some(value.parse::<u8>().ok().filter(|v|*v<=100).ok_or("--speaker-volume takes 0..100")?);at+=1;
+            },
+            "--ram"=>{
+                let value=args.get(at+1).ok_or("missing DOS console option value")?;
+                ram_mb=Some(crate::bios::boot::parse_ram_mb(value)?);at+=1;
             },
             "--floppy"=>{floppies.push(std::path::PathBuf::from(args.get(at+1).ok_or("--floppy takes a diskette image")?));at+=1;},
             "--hd-image"=>{hard_disk=Some(args.get(at+1).ok_or("--hd-image takes a fixed-disk image")?.clone());at+=1;},
@@ -139,6 +143,7 @@ pub(crate) fn cli(args:&[String],text_alias:bool,log_path:&str)->Result<i32,Stri
         if let Some((_,notes))=&folder{for note in notes{eprintln!("--hd-folder: {note}");}}
         let result=(||{
             let mut machine=dos::boot_command(&image,drive,hard_disk.as_deref(),folder.as_ref().map(|f|f.0.image.as_path()))?;
+            if let Some(mb)=ram_mb.or(defaults.ram_mb){machine.select_ram_mb(mb)?;}
             let cpu=cpu.or(defaults.cpu.map(|c|c.name()));
             let fpu=fpu.or(defaults.fpu.map(|on|if on{"80387"}else{"none"}));
             if let Some(model)=cpu{machine.select_cpu(crate::address::CpuModel::parse(model)?)?;}
@@ -167,7 +172,7 @@ pub(crate) fn cli(args:&[String],text_alias:bool,log_path:&str)->Result<i32,Stri
     let startup=if program.is_none(){Some(crate::dos_config::startup(config)?)}else{None};
     let path=program.as_deref().or_else(||startup.as_ref().map(|s|s.0.as_str())).ok_or("DOS program required")?;
     let tail=tail.or_else(||startup.as_ref().and_then(|s|s.1.as_deref()));
-    let mut session=dos::session::open(path,mount,tail,config,fpu.or(defaults.fpu.map(|on|if on{"80387"}else{"none"})),cpu.or(defaults.cpu.map(|c|c.name())))?;
+    let mut session=dos::session::open(path,mount,tail,config,fpu.or(defaults.fpu.map(|on|if on{"80387"}else{"none"})),cpu.or(defaults.cpu.map(|c|c.name())),ram_mb.or(defaults.ram_mb))?;
     let result=run(&mut session,&options,plain);
     session.log_stop(&mut dos::stoplog::Logger::new(log_path,path));
     result

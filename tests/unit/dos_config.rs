@@ -159,3 +159,13 @@ fn forms_model_parses_exposes_console_settings_and_disables_runtime_forms_when_n
     }
     std::fs::remove_dir_all(root).unwrap();
 }
+#[test]
+fn ram_setting_parses_suffixes_and_rejects_invalid_sizes(){
+    assert_eq!(parse("mouse=1\n",Path::new("base")).unwrap().ram_mb,None);
+    for (text,want) in [("ram=64",64),("ram=32M",32),("ram_mb=128MB",128),("ram-mb= 1024 MiB ",1024),("ram=2m",2)]{
+        assert_eq!(parse(text,Path::new("base")).unwrap().ram_mb,Some(want),"{text}");
+    }
+    for bad in ["ram=0","ram=1","ram=1025","ram=64K","ram=abc","ram=","ram=32\nram_mb=64"]{
+        assert!(parse(bad,Path::new("base")).is_err(),"{bad}");
+    }
+}

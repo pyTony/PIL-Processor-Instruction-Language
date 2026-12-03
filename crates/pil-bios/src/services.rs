@@ -91,6 +91,7 @@ pub fn dispatch<F>(p:&mut Machine<F>,vector:u8)->Result<Option<Option<u8>>,Strin
         },
         (0x15,0x87)=>{block_move::block_move(p)?;None},
         (0x15,0xe8) if p.cpu.regs[0]as u8==0x01=>{block_move::memory_size(p);None},
+        (0x15,0xe8) if p.cpu.regs[0]as u8==0x20=>{block_move::memory_map(p)?;None},
         (0x15,0xe8)=>{
             p.cpu.regs[0]=(p.cpu.regs[0]&0xffff00ff)|0x8600;
             p.cpu.eflags|=1;p.cpu.undefined_flags&=!1;None

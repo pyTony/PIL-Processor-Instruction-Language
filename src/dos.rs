@@ -13,8 +13,8 @@ const DOS_COMPAT_VERSION:u16=0x1606; // major6, minor22 decimal
 const PSP:u16=0x1000;
 const LOAD:u16=PSP+0x10;
 const LIMIT:usize=0xa0000;
-/// Physical RAM; DOS MCB allocations still end at the 640 KiB LIMIT.
-const PHYSICAL_RAM:usize=16*1024*1024;
+/// Default physical RAM; DOS MCB allocations still end at the 640 KiB LIMIT.
+const PHYSICAL_RAM:usize=crate::bios::boot::DEFAULT_RAM;
 /// Paragraphs of the environment block the probe gives each program.
 const ENV_PARAS:u16=0x10;
 const ENV:u16=PSP-1-ENV_PARAS;
@@ -232,6 +232,9 @@ pub(crate) trait LoadedOps{
     /// Select the CPU model (`386` default, or `486dx`) before executing the
     /// first guest instruction. Selecting `486dx` also enables the integrated FPU.
     fn select_cpu(&mut self,model:crate::address::CpuModel)->Result<(),String>;
+    /// Select installed physical RAM in MiB (`2..=1024`, default 16) before
+    /// executing the first guest instruction.
+    fn select_ram_mb(&mut self,mb:u32)->Result<(),String>;
     /// Run the RTC and DOS's date in `year` (1980-2099), from today's month,
     /// day and time on the session clock: for systems that cannot read a
     /// date in this century (Linux 0.99 takes CMOS year 26 as 1926).
@@ -263,6 +266,20 @@ impl LoadedOps for Loaded{
         self.image.cpu_model=model;
         self.cache.clear();
         self.blocks.clear();
+        Ok(())
+    }
+    fn select_ram_mb(&mut self,mb:u32)->Result<(),String>{
+        if !(crate::bios::boot::MIN_RAM_MB..=crate::bios::boot::MAX_RAM_MB).contains(&mb){
+            return Err(format!("RAM size {mb} MiB must be {}..={} MiB",crate::bios::boot::MIN_RAM_MB,crate::bios::boot::MAX_RAM_MB));
+        }
+        let bytes=(mb as usize)*1024*1024;
+        if bytes!=self.ram.bytes().len(){
+            self.ram.resize(bytes)?;
+            self.image.system[2]=(0x100000,bytes as u32);
+            if self.booted{self.image.end=bytes as u32;}
+            self.cache.clear();
+            self.blocks.clear();
+        }
         Ok(())
     }
     fn set_rtc_year(&mut self,year:u32)->Result<(),String>{
@@ -1765,7 +1782,7 @@ fn ranked(counts:&BTreeMap<String,usize>)->Vec<(&String,&usize)>{let mut v:Vec<_
 pub fn report(paths:&[String],budget:usize)->Result<String,String>{
     if paths.is_empty()||paths.len()>256{return Err("DOS probe accepts 1..256 file paths".into());}
     if !(1..=MAX_STEPS).contains(&budget){return Err("DOS step budget must be 1..1000000".into());}
-    let mut report=format!("DOS executable probe v{}; step budget={} per program: concrete PIL interpreter plus minimal host DOS-call shim.\nSHIM PROFILE version6.22, OEM FF, serial0, no ROM; 80387 unavailable (no coprocessor installed); PSP:0040 supplies AH30 and AH33/06 version; default drive A: (empty, read-only; images and host folders become drives only in --dos-session); country 001 (358 Finland on request in --dos-session), code page 437; AH67 moves the handle table to an AH48 block when it grows; AH52 list of lists at 0070:0026 (first MCB, 40-entry SFT, NUL device; no drives, DPB or CDS); AH34 InDOS at 0070:0001; Ctrl-C/Ctrl-Break at a DOS break check echoes ^C and calls INT 23h (default handler at 0070:0074 ends the program); INT1A/AH00 advances deterministic tick counter; PSP:002C environment with COMSPEC and the program path; INT21/AH3D validates DS:DX and returns file-not-found except for the program's own file, which opens read-only for AH3F/AH42; INT21/AH3E tracks open PSP handles 0..4; INT21/AH40 writes CON handles 0..2; INT21/AH31 ends the run as a TSR exit; date 1980-01-01 (no clock driver); first-fit allocation only; FFh read-only bus C000-C7FF and F000-FFFF (C800-EFFF too without XMS) with PC/AT model byte FCh and BIOS date 01/10/84 at F000:FFF5; vectors Dine answers start at entries at F000:F000+3n (a private HLT, n, IRET), caught by address, and INT n through a vector a program changed runs its handler; HLT with IF=1 idles one timer tick; PIT channel 0 latch reads 0 (time moves a tick at a time); NUL device; 16 MiB physical RAM (15 MiB extended: AX E801 and CMOS; INT15 AH87 block move); XMS 3.0 driver at 0070:03D0 (INT2F 4300h/4310h; 48 handles, HMA; INT15 AH88 then reports 0 KiB; PIL_XMS=off removes it) and DOS=UMB: C800-EFFF upper memory behind a system MCB at 9FFF, linked by AX=5803h; no LFN API; INT2F installation checks find no PRINT, ASSIGN, APPEND, redirector, Windows, DPMI or ANSI.SYS; colour VGA INT10 (AH10 palette/DAC, AX1130 8x8 font, AH12 BL10, AH1A; 16-colour planar modes 0D/0E/10/12; VBE 2.0 SVGA with 4 MiB banked + LFB); INT33 reset finds no mouse driver; no serial port (COM1 only in --dos-session); CMOS at ports 70h/71h reads as an AT with 640K conventional and 15 MiB extended memory and no disks, its clock as AH2A/AH2C; MZ programs load whole 512-byte pages, as DOS does. Not a running DOS kernel.\n",env!("CARGO_PKG_VERSION"),budget);
+    let mut report=format!("DOS executable probe v{}; step budget={} per program: concrete PIL interpreter plus minimal host DOS-call shim.\nSHIM PROFILE version6.22, OEM FF, serial0, no ROM; 80387 unavailable (no coprocessor installed); PSP:0040 supplies AH30 and AH33/06 version; default drive A: (empty, read-only; images and host folders become drives only in --dos-session); country 001 (358 Finland on request in --dos-session), code page 437; AH67 moves the handle table to an AH48 block when it grows; AH52 list of lists at 0070:0026 (first MCB, 40-entry SFT, NUL device; no drives, DPB or CDS); AH34 InDOS at 0070:0001; Ctrl-C/Ctrl-Break at a DOS break check echoes ^C and calls INT 23h (default handler at 0070:0074 ends the program); INT1A/AH00 advances deterministic tick counter; PSP:002C environment with COMSPEC and the program path; INT21/AH3D validates DS:DX and returns file-not-found except for the program's own file, which opens read-only for AH3F/AH42; INT21/AH3E tracks open PSP handles 0..4; INT21/AH40 writes CON handles 0..2; INT21/AH31 ends the run as a TSR exit; date 1980-01-01 (no clock driver); first-fit allocation only; FFh read-only bus C000-C7FF and F000-FFFF (C800-EFFF too without XMS) with PC/AT model byte FCh and BIOS date 01/10/84 at F000:FFF5; vectors Dine answers start at entries at F000:F000+3n (a private HLT, n, IRET), caught by address, and INT n through a vector a program changed runs its handler; HLT with IF=1 idles one timer tick; PIT channel 0 latch reads 0 (time moves a tick at a time); NUL device; 16 MiB physical RAM (15 MiB extended: AX E801/E820 and CMOS; INT15 AH87 block move); XMS 3.0 driver at 0070:03D0 (INT2F 4300h/4310h; 48 handles, HMA; INT15 AH88 then reports 0 KiB; PIL_XMS=off removes it) and DOS=UMB: C800-EFFF upper memory behind a system MCB at 9FFF, linked by AX=5803h; no LFN API; INT2F installation checks find no PRINT, ASSIGN, APPEND, redirector, Windows, DPMI or ANSI.SYS; colour VGA INT10 (AH10 palette/DAC, AX1130 8x8 font, AH12 BL10, AH1A; 16-colour planar modes 0D/0E/10/12; VBE 2.0 SVGA with 4 MiB banked + LFB); INT33 reset finds no mouse driver; no serial port (COM1 only in --dos-session); CMOS at ports 70h/71h reads as an AT with 640K conventional and 15 MiB extended memory and no disks, its clock as AH2A/AH2C; MZ programs load whole 512-byte pages, as DOS does. Not a running DOS kernel.\n",env!("CARGO_PKG_VERSION"),budget);
     let mut inputs:Vec<(String,Result<Vec<u8>,String>)>=Vec::new();
     let mut fingerprints:BTreeMap<u64,Vec<Vec<u8>>>=BTreeMap::new();
     for path in paths{

@@ -50,6 +50,7 @@ pub(crate) const FIELDS:&[Field]=&[
     field("com1","COM1",Kind::Text,"console or tcp:PORT.",true),
     field("speaker_volume","Speaker volume",Kind::Text,"PC speaker volume 0..100 (0 mutes; default 5).",false),
     field("forms_model","Forms model",Kind::Choice(&["full","compact","none"]),"Precompiled forms: full (default), compact (common forms) or none (interpreter only).",false),
+    field("ram","RAM (MiB)",Kind::Text,"Physical RAM in MiB: 2..1024 (default 16).",false),
     field("headless","Headless",Kind::Bool,"Run without a window, through the terminal.",true),
     field("shell","Shell",Kind::Bool,"The program is a command shell (for headless: /K CTTY COM1).",true),
     field("rust_graphics","Rust graphics",Kind::Bool,"Native Windows CGA/VGA with headless.",true),
@@ -145,6 +146,7 @@ pub(crate) fn check_value(key:&str,value:&str)->Result<(),String>{
     let value=value.trim();
     match key{
         "utc_offset"=>super::parse_offset(value).map(|_|()),
+        "ram"=>crate::bios::boot::parse_ram_mb(value).map(|_|()),
         "speaker_volume"=>if value.parse::<u8>().is_ok_and(|v|v<=100){Ok(())}else{Err("speaker volume must be 0..100".into())},
         "args"=>{
             if !value.chars().all(|c|(' '..='~').contains(&c)){return Err("the command line must be printable ASCII".into());}

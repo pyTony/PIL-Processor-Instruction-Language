@@ -1192,7 +1192,7 @@ fn dos_time_scales_bios_ticks_like_the_clock_driver(){
  // 65543 ticks are 359,998 hundredths: 00:59:59.98 (CH=0, CL=59, DH=59, DL=98).
  let mut p=load(&[0xb4,0x2c,0xcd,0x21,0xfa,0xf4],"time.com").unwrap();p.timer_ticks=65543;
  let r=run(p,10).unwrap();assert_eq!(r.loaded.cpu.regs[1]&0xffff,0x003b);assert_eq!(r.loaded.cpu.regs[2]&0xffff,0x3b62);assert_eq!(r.loaded.timer_ticks,65544);
- // INT 15 AX=E820 is unsupported on this AT-class BIOS; INT 2F AX=0600 finds no ASSIGN.
+ // INT 15 AX=E820 with invalid EDX/ECX returns CF=1 AH=86h; INT 2F AX=0600 finds no ASSIGN.
  let r=run(load(&[0xb8,0x20,0xe8,0xcd,0x15,0xfa,0xf4],"e820.com").unwrap(),10).unwrap();assert_eq!((r.loaded.cpu.regs[0]>>8)&255,0x86);assert_eq!(r.loaded.cpu.eflags&1,1);
  let r=run(load(&[0xb8,0x00,0x06,0xcd,0x2f,0xfa,0xf4],"assign.com").unwrap(),10).unwrap();assert_eq!(r.loaded.cpu.regs[0]&0xffff,0x0600);
 }
@@ -4015,4 +4015,119 @@ fn bios_display_combination_query_handles_fractint_probe(){
     // Unrecognized AL values return a cleared AL while preserving AH.
     int10(&mut p,0x1f01,0,0,0);
     assert_eq!(p.cpu.regs[0]&0xffff,0x1f00);
+}
+
+#[test]
+fn int15_e820_enumerates_memory_map_and_handles_invalid_calls_atomically(){
+    let mut p=load(&[0xcd,0x15],"e820.com").unwrap();
+    let es=p.image.segments[SegmentRegister::Es.index()].base;
+    let di=0x200u32;
+    let ard=|ram:&Ram,at:u32|->(u64,u64,u32){
+        let mut b=[0u8;20];
+        for i in 0..20u32{b[i as usize]=ram.load(at+i,MemWidth::Byte).unwrap() as u8;}
+        (u64::from_le_bytes(b[0..8].try_into().unwrap()),u64::from_le_bytes(b[8..16].try_into().unwrap()),u32::from_le_bytes(b[16..20].try_into().unwrap()))
+    };
+    // Default 16 MiB: 0..640K usable, 640K..1M reserved, 1M..16M usable.
+    p.cpu.regs=[0x1111e820,24,0x534d_4150,0,0xfffe,5,0x2222_3333,0x4444_0000|di];
+    p.cpu.eflags=0x203;p.cpu.undefined_flags=1;
+    service(&mut p,0x15,&mut vec![]).unwrap();
+    assert_eq!((p.cpu.regs[0],p.cpu.regs[1],p.cpu.regs[2],p.cpu.regs[3],p.cpu.regs[6],p.cpu.regs[7]&0xffff,p.cpu.eflags&1),(0x534d_4150,20,0x534d_4150,1,0x2222_3333,di,0));
+    assert_eq!(ard(&p.ram,es+di),(0,0xa0000,1));
+    p.cpu.regs[0]=0xe820;p.cpu.regs[1]=20;
+    service(&mut p,0x15,&mut vec![]).unwrap();
+    assert_eq!(p.cpu.regs[3],2);
+    assert_eq!(ard(&p.ram,es+di),(0xa0000,0x60000,2));
+    p.cpu.regs[0]=0xe820;p.cpu.regs[1]=20;
+    service(&mut p,0x15,&mut vec![]).unwrap();
+    assert_eq!(p.cpu.regs[3],0);
+    assert_eq!(ard(&p.ram,es+di),(0x100000,0xf00000,1));
+
+    // Scaled to 64 MiB: extended usable region becomes 63 MiB.
+    p.select_ram_mb(64).unwrap();
+    p.cpu.regs[0]=0xe820;p.cpu.regs[1]=20;p.cpu.regs[2]=0x534d_4150;p.cpu.regs[3]=2;
+    service(&mut p,0x15,&mut vec![]).unwrap();
+    assert_eq!(p.cpu.regs[3],0);
+    assert_eq!(ard(&p.ram,es+di),(0x100000,(63u64<<20),1));
+
+    // Invalid EDX, small ECX, or out-of-range EBX -> CF=1, AH=86h, buffer untouched.
+    p.ram.write_bytes(es+0x300,&[0xaa;20]).unwrap();
+    for (ecx,edx,ebx) in [(20,0x1234,0),(19,0x534d_4150,0),(20,0x534d_4150,3)]{
+        p.cpu.regs[0]=0x1234e820;p.cpu.regs[1]=ecx;p.cpu.regs[2]=edx;p.cpu.regs[3]=ebx;p.cpu.regs[7]=0x300;
+        p.cpu.eflags=0x202;
+        service(&mut p,0x15,&mut vec![]).unwrap();
+        assert_eq!((p.cpu.regs[0],p.cpu.eflags&1),(0x12348620,1));
+        assert_eq!(&p.ram.bytes()[(es+0x300) as usize..(es+0x314) as usize],[0xaa;20]);
+    }
+
+    // Read-only destination faults before modifying any byte or register.
+    p.ram.write_bytes(es+0x400,&[0x55;20]).unwrap();
+    p.ram.protect(es+0x413,1).unwrap();
+    p.cpu.regs[0]=0xe820;p.cpu.regs[1]=20;p.cpu.regs[2]=0x534d_4150;p.cpu.regs[3]=0;p.cpu.regs[7]=0x400;
+    let before=p.cpu.regs;
+    assert!(service(&mut p,0x15,&mut vec![]).is_err());
+    assert_eq!(p.cpu.regs,before);
+    assert_eq!(&p.ram.bytes()[(es+0x400) as usize..(es+0x414) as usize],[0x55;20]);
+}
+
+#[test]
+fn configurable_ram_updates_memory_map_bios_cmos_boot_and_session(){
+    // Bounds enforcement.
+    let mut p=load(&[0xcd,0x15],"ram.com").unwrap();
+    assert!(p.select_ram_mb(1).is_err());
+    assert!(p.select_ram_mb(1025).is_err());
+
+    // 2 MiB: low boundary.
+    p.select_ram_mb(2).unwrap();
+    p.select_xms(false).unwrap();
+    p.cpu.regs[0]=0xe801;
+    service(&mut p,0x15,&mut vec![]).unwrap();
+    assert_eq!((p.cpu.regs[0]&0xffff,p.cpu.regs[1]&0xffff,p.cpu.regs[2]&0xffff,p.cpu.regs[3]&0xffff),(1024,1024,0,0));
+
+    // 64 MiB: read/write above 16 MiB, E801 reports 3C00h + 768*64K, CMOS reports 64512 KiB, block move copies at 48 MiB.
+    p.select_ram_mb(64).unwrap();
+    assert_eq!(p.image.system[2],(0x100000,64*1024*1024));
+    p.ram.set_a20_enabled(true);
+    p.ram.store(0x03ff_fffc,MemWidth::Dword,0xdead_beef).unwrap();
+    assert_eq!(p.ram.load(0x03ff_fffc,MemWidth::Dword).unwrap(),0xdead_beef);
+    p.cpu.regs[0]=0xe801;
+    service(&mut p,0x15,&mut vec![]).unwrap();
+    assert_eq!((p.cpu.regs[0]&0xffff,p.cpu.regs[1]&0xffff,p.cpu.regs[2]&0xffff,p.cpu.regs[3]&0xffff),(0x3c00,0x3c00,768,768));
+    for (index,want) in [(0x17u8,0x00u8),(0x18,0xfc),(0x30,0x00),(0x31,0xfc)]{
+        p.cmos_index=index;p.cpu.eip=0x100;p.ram.write_bytes(0x10100,&[0xe4,0x71]).unwrap();
+        ports::io(&mut p).unwrap();assert_eq!(p.cpu.regs[0]&255,u32::from(want));
+    }
+    p.ram.write_bytes(0x30000,&[0x11,0x22,0x33,0x44]).unwrap();
+    block_move_call(&mut p,2,(0x30000,0xffff,0x93),(0x0300_0000,0xffff,0x93));
+    service(&mut p,0x15,&mut vec![]).unwrap();
+    assert_eq!(p.cpu.eflags&1,0);
+    assert_eq!(&p.ram.bytes()[0x0300_0000..0x0300_0004],&[0x11,0x22,0x33,0x44]);
+
+    // 128 MiB: AH=88h and CMOS saturate at 0xFFFF KiB; E801 returns 1792*64K above 16 MiB.
+    p.select_ram_mb(128).unwrap();
+    p.cpu.regs[0]=0x8800;
+    service(&mut p,0x15,&mut vec![]).unwrap();
+    assert_eq!(p.cpu.regs[0]&0xffff,0xffff);
+    p.cpu.regs[0]=0xe801;
+    service(&mut p,0x15,&mut vec![]).unwrap();
+    assert_eq!((p.cpu.regs[0]&0xffff,p.cpu.regs[2]&0xffff),(0x3c00,1792));
+    for index in [0x17u8,0x18,0x30,0x31]{
+        p.cmos_index=index;p.cpu.eip=0x100;p.ram.write_bytes(0x10100,&[0xe4,0x71]).unwrap();
+        ports::io(&mut p).unwrap();assert_eq!(p.cpu.regs[0]&255,0xff);
+    }
+
+    // Booted machine updates image.end as well.
+    let mut sector=[0u8;512];sector[0]=0xf4;sector[510]=0x55;sector[511]=0xaa;
+    let mut booted=boot(&vec![sector;2880].concat(),0).unwrap();
+    booted.select_ram_mb(32).unwrap();
+    assert_eq!(booted.image.end,32*1024*1024);
+
+    // Session pre-run command, snapshot field, and post-start rejection.
+    let mut s=session::Session::new(load(&[0xeb,0xfe],"RAM_SESS.COM").unwrap());
+    let (bad,quit)=s.command(0,"ram 1").unwrap();
+    assert!(!quit&&bad.contains("\"ok\":false"),"{bad}");
+    let (ok,_)=s.command(1,"ram 64").unwrap();
+    assert!(ok.contains("\"ok\":true")&&ok.contains("\"ram_mb\":64"),"{ok}");
+    let (_,_)=s.command(2,"run 1").unwrap();
+    let (late,_)=s.command(3,"ram 32").unwrap();
+    assert!(late.contains("\"ok\":false")&&late.contains("fresh session"),"{late}");
 }

@@ -4,8 +4,29 @@ use pil_cpu::Cpu;
 use pil_cpu::guest::{Image,SYSTEM_RANGES};
 use pil_pc::disks::Disk;
 
+/// Minimum, default, and maximum physical RAM sizes in MiB.
+pub const MIN_RAM_MB:u32=2;
+pub const DEFAULT_RAM_MB:u32=16;
+pub const MAX_RAM_MB:u32=1024;
 /// Default physical RAM installed in a PC session (16 MiB).
-pub const DEFAULT_RAM:usize=16*1024*1024;
+pub const DEFAULT_RAM:usize=(DEFAULT_RAM_MB as usize)*1024*1024;
+
+/// Parse a physical RAM size in MiB (`2..=1024`, optional `M`, `MB` or `MiB` suffix).
+pub fn parse_ram_mb(text:&str)->Result<u32,String>{
+    let trimmed=text.trim();
+    let lower=trimmed.to_ascii_lowercase();
+    let digits=lower.strip_suffix("mib")
+        .or_else(||lower.strip_suffix("mb"))
+        .or_else(||lower.strip_suffix('m'))
+        .unwrap_or(&lower)
+        .trim();
+    let mb=(!digits.is_empty()&&digits.bytes().all(|b|b.is_ascii_digit()))
+        .then(||digits.parse::<u32>().ok())
+        .flatten()
+        .filter(|v|(MIN_RAM_MB..=MAX_RAM_MB).contains(v))
+        .ok_or_else(||format!("RAM size {text:?} must be {MIN_RAM_MB}..={MAX_RAM_MB} MiB (e.g. 16, 64 or 64M)"))?;
+    Ok(mb)
+}
 
 /// Vectors the BIOS itself serves after POST: timer and keyboard IRQs,
 /// video, equipment, memory size, disk, serial, system services, keyboard,

@@ -89,3 +89,9 @@ fn speaker_volume_option_takes_0_to_100(){
     for v in ["101","-1","x"]{assert!(cli(&args(v),false,"").unwrap_err().contains("0..100"),"{v}");}
     assert!(cli(&["--speaker-volume".to_string()],false,"").unwrap_err().contains("missing"));
 }
+#[test]
+fn ram_option_validates_bounds_and_missing_value(){
+    let args=|v:&str|vec!["--ram".to_string(),v.to_string()];
+    for v in ["0","1","2048","abc","64K"]{assert!(cli(&args(v),false,"").unwrap_err().contains("2..=1024 MiB"),"{v}");}
+    assert!(cli(&["--ram".to_string()],false,"").unwrap_err().contains("missing"));
+}
