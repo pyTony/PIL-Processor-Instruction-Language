@@ -2393,6 +2393,20 @@ fn dos_extended_error_reports_failed_open_and_survives_unrelated_calls(){
  p.cpu.regs[0]=0x5900;p.cpu.regs[3]=0;service(&mut p,0x21,&mut out).unwrap();assert_eq!(p.cpu.regs[0],6);
  p.cpu.regs[0]=0x5900;p.cpu.regs[3]=1;assert!(service(&mut p,0x21,&mut out).is_err());
 }
+#[test]
+fn bios_seek_succeeds_and_unknown_video_modes_are_ignored(){
+ let mut p=load(&[0xcd,0x13],"bios.com").unwrap();let mut out=vec![];
+ // INT 13h AH=0Ch (seek) and friends: AH=00h, CF=0, upper bits kept.
+ for ah in [0x0cu32,0x0d,0x10,0x11,0x14]{
+  p.cpu.regs[0]=0xabcd0000|(ah<<8)|0x34;p.cpu.regs[2]=0x80;p.cpu.eflags|=1;
+  service(&mut p,0x13,&mut out).unwrap();
+  assert_eq!((p.cpu.regs[0],p.cpu.eflags&1),(0xabcd0034,0),"AH={ah:02x}");
+ }
+ // INT 10h AH=00h with a mode the BIOS does not have leaves the mode alone.
+ let before=p.ram.load(0x449,MemWidth::Byte).unwrap();
+ p.cpu.regs[0]=0x007f;service(&mut p,0x10,&mut out).unwrap();
+ assert_eq!(p.ram.load(0x449,MemWidth::Byte).unwrap(),before);
+}
 /// AH09 with `text` (ending in $) at PSP:0300.
 fn ansi_print(p:&mut Loaded,text:&[u8])->Result<(),String>{
  let psp=u32::from(PSP)*16;p.ram.write_bytes(psp+0x300,text).unwrap();

@@ -1,3 +1,20 @@
+# Speedsys: INT 13h seek and unknown video modes no longer stop the run — 4 December 2026
+
+Tony's Speedsys 4.78 run (stop log) ended on INT 13h AH=0Ch and, earlier, on
+INT 10h AL=7Fh.
+- INT 13h AH=0Ch, 0Dh, 10h, 11h and 14h (seek, alternate reset, ready test,
+  recalibrate, diagnostics) with no BIOS disk return AH=00h, CF=0, as the AT
+  disk BIOS does for calls that move no data (crates/pil-bios/src/services.rs).
+- INT 10h AH=00h with a mode number the VGA BIOS does not define (not 0-7,
+  0Dh-13h) leaves the mode and screen alone; defined modes this model lacks
+  (0, 1, 7) still stop (console.rs).
+- Not done: DOS open of a host file over 16 MiB (still stops); the stray
+  full-height lines in Speedsys's VESA screen (stride table checked, looks
+  right; planar 4bpp and bank handling unchecked).
+
+Local Linux, debug: new test bios_seek_succeeds_and_unknown_video_modes_are_ignored
+passes; dos::tests 231 pass. Not run: Speedsys itself, release, Windows.
+
 # Native PIL applications run their compiled blocks: dispatch, verifier, metadata — 4 December 2026
 
 Review of `--emit-native-pil` (#332 and later), asked for by Tony.
