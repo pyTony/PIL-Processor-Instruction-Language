@@ -645,3 +645,68 @@ fn cpm_shell_commands_and_path_execution() {
 
     fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn z180_ed_instruction_subset() {
+    use crate::cpu::CpuModel;
+
+    let mut cpu = Z80Cpu::with_model(CpuModel::Z180);
+    let mut bus = IoTestBus {
+        mem: FlatMemory::new(),
+        ports: HashMap::from([(0x22, 0x5a), (0x23, 0x0f)]),
+        writes: Vec::new(),
+    };
+
+    // IN0 B,(22h), OUT0 (23h),C
+    bus.mem.load_at(0, &[0xed, 0x00, 0x22, 0xed, 0x09, 0x23]);
+    assert_eq!(cpu.step(&mut bus), 12);
+    assert_eq!(cpu.b(), 0x5a);
+    assert_eq!(cpu.step(&mut bus), 13);
+    assert_eq!(bus.writes, vec![(0x23, 0)]);
+
+    // TST B: A & B == 0, A is not modified, H/Z/P set.
+    cpu.set_a(0xf0);
+    cpu.set_b(0x0f);
+    bus.mem.load_at(6, &[0xed, 0x04]);
+    cpu.pc = 6;
+    assert_eq!(cpu.step(&mut bus), 7);
+    assert_eq!(cpu.a(), 0xf0);
+    assert_eq!(cpu.f(), FLAG_HF | FLAG_ZF | FLAG_PF);
+
+    // TST n and MLT BC.
+    bus.mem.load_at(8, &[0xed, 0x64, 0x0f, 0xed, 0x4c]);
+    cpu.pc = 8;
+    assert_eq!(cpu.step(&mut bus), 9);
+    cpu.set_bc(0x1234);
+    assert_eq!(cpu.step(&mut bus), 17);
+    assert_eq!(cpu.bc(), 0x03a8);
+
+    // TSTIO n uses the low-byte C port.
+    cpu.set_c(0x22);
+    bus.mem.load_at(13, &[0xed, 0x74, 0xf0]);
+    cpu.pc = 13;
+    assert_eq!(cpu.step(&mut bus), 12);
+    assert_eq!(cpu.f() & (FLAG_HF | FLAG_SF | FLAG_YF | FLAG_XF), FLAG_HF);
+
+    // OTIM sends (HL) to C, increments HL/C, decrements B and updates flags.
+    cpu.set_hl(0x1000);
+    cpu.set_bc(0x0122);
+    bus.mem.write(0x1000, 0xa5);
+    bus.mem.load_at(16, &[0xed, 0x83]);
+    cpu.pc = 16;
+    assert_eq!(cpu.step(&mut bus), 14);
+    assert_eq!(bus.writes.last(), Some(&(0x22, 0xa5)));
+    assert_eq!(cpu.hl(), 0x1001);
+    assert_eq!(cpu.bc(), 0x0023);
+    assert_eq!(cpu.f() & (FLAG_NF | FLAG_ZF), FLAG_NF | FLAG_ZF);
+
+    // Z80 mode keeps the ED 4C NEG alias; only Z180 interprets it as MLT BC.
+    let mut z80 = Z80Cpu::new();
+    z80.set_a(2);
+    z80.set_bc(0x0304);
+    bus.mem.load_at(32, &[0xed, 0x4c]);
+    z80.pc = 32;
+    z80.step(&mut bus);
+    assert_eq!(z80.a(), 0xfe);
+    assert_eq!(z80.bc(), 0x0304);
+}
