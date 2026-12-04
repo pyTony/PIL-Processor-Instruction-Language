@@ -15,6 +15,10 @@ Review of `--emit-native-pil` (#332 and later), asked for by Tony.
   engine off (9.5 s against 0.44 s, debug). Refreshing the stamp did not help
   (the store itself changes it); per-code-line stamps are the likely fix.
 
+- Test: `pil_backend_uses_runtime_block_fallback_for_x87_and_uncompiled_code`
+  asserted chaining in the fallback (`runs < blocks`); it now asserts the
+  shared engine ran blocks.
+
 Cloud Linux, debug: loop fixture compiled share 25% -> 99% (5,181,491 of
 5,242,947), exit codes unchanged; verify_native_application.py passes; 0
 rustc warnings. Not run: the whole suite, release builds, Windows.

@@ -2290,12 +2290,9 @@ mod tests {
         let blocks = &session.machine().unwrap().blocks;
         if precompiled::forms() > 0 {
             assert!(blocks.blocks > 0, "expected runtime block fallback for x87 loop");
-            assert!(
-                blocks.runs < blocks.blocks,
-                "expected runtime fallback block chaining (runs={} < blocks={})",
-                blocks.runs,
-                blocks.blocks
-            );
+            // The fallback runs one shared block per pass (so the next compiled
+            // block start is seen); it no longer chains inside a slice.
+            assert!(blocks.runs > 0, "expected the shared engine to run blocks");
         }
         let (reply, _) = session.command(0, "snapshot").unwrap();
         assert!(reply.contains("\"pil_compiled_blocks\":1"), "{reply}");
