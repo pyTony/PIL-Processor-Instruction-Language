@@ -647,6 +647,44 @@ fn cpm_shell_commands_and_path_execution() {
 }
 
 #[test]
+fn shell_cpu_and_timing_commands() {
+    use crate::cpu::CpuModel;
+
+    let machine = CpmMachine::with_console(Box::new(MemoryConsole::new()));
+    let mut shell = CpmShell::new(machine);
+
+    assert_eq!(shell.machine.cpu.model(), CpuModel::Z80);
+    assert!(shell.run_line("CPU"));
+    assert!(shell.run_line("CPU Z180"));
+    assert_eq!(shell.machine.cpu.model(), CpuModel::Z180);
+    assert!(shell.run_line("CPU Z80"));
+    assert_eq!(shell.machine.cpu.model(), CpuModel::Z80);
+
+    // TIMING is the explicit status/on/off interface. TIME retains its
+    // original no-argument toggle behavior for compatibility.
+    assert!(shell.run_line("TIMING"));
+    assert!(!shell.timing);
+    assert!(shell.run_line("TIMING ON"));
+    assert!(shell.timing);
+    assert!(shell.run_line("TIMING"));
+    assert!(shell.run_line("TIMING OFF"));
+    assert!(!shell.timing);
+    assert!(shell.run_line("TIME"));
+    assert!(shell.timing);
+    assert!(shell.run_line("TIME OFF"));
+    assert!(!shell.timing);
+
+    assert!(shell.run_line("CPU M68000"));
+    assert_eq!(shell.machine.cpu.model(), CpuModel::Z80);
+
+    let output = String::from_utf8_lossy(shell.machine.output_bytes());
+    assert!(output.contains("CPU: Z80"), "missing Z80 status: {output}");
+    assert!(output.contains("CPU: Z180"), "missing Z180 status: {output}");
+    assert!(output.contains("Timing: ON"), "missing timing status: {output}");
+    assert!(output.contains("Usage: CPU [Z80|Z180]"), "missing CPU usage: {output}");
+}
+
+#[test]
 fn z180_ed_instruction_subset() {
     use crate::cpu::CpuModel;
 
