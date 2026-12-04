@@ -630,6 +630,7 @@ fn cpm_shell_commands_and_path_execution() {
     assert_eq!(sh.machine.current_drive, 1);
     assert_eq!(sh.machine.user, 3);
     assert!(sh.run_line("TYPE COPY.TXT"));
+    assert!(sh.run_line("TIME"));
     assert!(sh.run_line("REN RENAMED.TXT=COPY.TXT"));
     assert!(b3.join("renamed.txt").is_file());
     assert!(sh.run_line("ERA RENAMED.TXT"));
@@ -642,6 +643,9 @@ fn cpm_shell_commands_and_path_execution() {
     assert!(text.contains("P!"), "transient command missing P!:\n{text}");
     assert!(text.contains("hello shell"), "TYPE missing text:\n{text}");
     assert!(!text.contains("ignored"), "TYPE did not stop at ^Z:\n{text}");
+    assert!(text.contains("Host:"), "TIME did not report the last run:\n{text}");
+    assert!(text.contains("T-states"), "TIME omitted T-state count:\n{text}");
+    assert!(text.contains("real-time"), "TIME omitted speed ratio:\n{text}");
 
     fs::remove_dir_all(dir).unwrap();
 }
@@ -664,8 +668,8 @@ fn shell_cpu_and_timing_commands() {
     assert!(shell.run_line("CPU Z80"));
     assert_eq!(shell.machine.cpu.model(), CpuModel::Z80);
 
-    // TIMING is the explicit status/on/off interface. TIME retains its
-    // original no-argument toggle behavior for compatibility.
+    // TIMING controls automatic summaries. TIME reports the last run, while
+    // TIME ON/OFF remains a compatibility form for controlling summaries.
     assert!(shell.run_line("TIMING"));
     assert!(!shell.timing);
     assert!(shell.run_line("TIMING ON"));
@@ -674,6 +678,8 @@ fn shell_cpu_and_timing_commands() {
     assert!(shell.run_line("TIMING OFF"));
     assert!(!shell.timing);
     assert!(shell.run_line("TIME"));
+    assert!(shell.machine.output_bytes().ends_with(b"No program timing available yet."));
+    assert!(shell.run_line("TIME ON"));
     assert!(shell.timing);
     assert!(shell.run_line("TIME OFF"));
     assert!(!shell.timing);
