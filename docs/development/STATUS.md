@@ -1,3 +1,24 @@
+# Native PIL applications run their compiled blocks: dispatch, verifier, metadata — 4 December 2026
+
+Review of `--emit-native-pil` (#332 and later), asked for by Tony.
+- Dispatch: with a compiled backend, the shared block engine chained blocks
+  for a whole 256-step slice whenever the slice began away from a compiled
+  block start, so hot loops ran 25-33% compiled (loop bodies of 3 and 4
+  instructions); with `PIL_PRECOMPILED=off` it was 99%. The fallback now runs
+  one shared block per pass (src/dos.rs), so the next compiled start is seen.
+  Untested: programs that are mostly not compiled may chain less.
+- tools/verify_native_application.py asserts `pil_compiled_instructions` for
+  `--pil` builds; `native_total_instructions` also counts the shared engine.
+- `.native.json` of a `--pil` build described the older shared-forms path.
+- Not fixed: data written inside the span of compiled code (min to max byte)
+  makes every dispatch compare the whole span; 21x slower with the shared
+  engine off (9.5 s against 0.44 s, debug). Refreshing the stamp did not help
+  (the store itself changes it); per-code-line stamps are the likely fix.
+
+Cloud Linux, debug: loop fixture compiled share 25% -> 99% (5,181,491 of
+5,242,947), exit codes unchanged; verify_native_application.py passes; 0
+rustc warnings. Not run: the whole suite, release builds, Windows.
+
 # Fused INC/DEC branches keep the carry of the previous block — 28 November 2026
 
 Review of 8ad623e (pack 32-bit Jcc, fuse AddLazy/LogicLazy branches, add

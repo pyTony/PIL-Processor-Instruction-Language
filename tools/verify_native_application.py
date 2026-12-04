@@ -53,6 +53,9 @@ def check(engine, runtime, work, name, data, tail, expected, exit_code, pil=Fals
         assert reply['detail'] == f'exit code {exit_code}', reply
         assert reply['interpreter_instructions'] == 0, reply
         assert 0 < reply['native_total_instructions'] <= reply['steps'], reply
+        if pil:
+            # native_total also counts the shared block engine; this counts generated code only.
+            assert 0 < reply['pil_compiled_instructions'] <= reply['steps'], reply
         process.stdin.write('quit\n')
         process.stdin.flush()
         json.loads(process.stdout.readline())
