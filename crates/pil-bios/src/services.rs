@@ -60,6 +60,13 @@ pub fn dispatch<F>(p:&mut Machine<F>,vector:u8)->Result<Option<Option<u8>>,Strin
             p.cpu.eflags|=1;p.cpu.undefined_flags&=!1;
             None
         },
+        // Seek, alternate reset, ready test, recalibrate and diagnostics need no
+        // data transfer: the AT disk BIOS reports success (AH=00h, CF=0).
+        (0x13,0x0c|0x0d|0x10|0x11|0x14)=>{
+            p.cpu.regs[0]&=!0xff00;
+            p.cpu.eflags&=!1;p.cpu.undefined_flags&=!1;
+            None
+        },
         (0x13,ah) if !matches!(ah,0x00..=0x05|0x08..=0x0d|0x10|0x11|0x14..=0x18)=>{
             let status=if p.cpu.regs[2]&0x80==0{0x441}else{0x474};
             p.ram.store(status,MemWidth::Byte,1).map_err(|e|format!("BIOS disk status write: {e:?}"))?;

@@ -313,6 +313,10 @@ fn set_other_mode<F>(p:&mut Machine<F>,al:u32)->Result<(),String>{
         commit(p,&writes)?;p.vga.reset_palette();p.vga.bios_sync(Some(0),None,None);return Ok(());
     }
     let mode=al&0x7f;
+    // A VGA BIOS ignores a mode number it does not have (programs probe for
+    // vendor modes): the current mode and screen stay as they are. Modes it
+    // does define but this model lacks (0, 1, 7, 0Fh) still stop the run.
+    if !matches!(mode,0..=7|0x0d..=0x13){return Ok(());}
     if !matches!(mode,2|3){return Err(format!("BIOS video mode {mode:02x} is outside the VGA BIOS profile (02h, 03h, 04h-06h, 0Dh, 0Eh, 10h, 12h, 13h)"));}
     let mut writes=vec![(0x449,MemWidth::Byte,mode),(0x44a,MemWidth::Word,COLS),(0x44c,MemWidth::Word,PAGE),
         (0x463,MemWidth::Word,0x3d4),(0x44e,MemWidth::Word,0),(0x460,MemWidth::Word,0x0607),(0x462,MemWidth::Byte,0),(0x484,MemWidth::Byte,ROWS-1),(0x465,MemWidth::Byte,0x29),(0x485,MemWidth::Word,16)];
