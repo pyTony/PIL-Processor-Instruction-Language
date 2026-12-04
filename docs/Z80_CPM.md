@@ -76,9 +76,13 @@ cargo run --release -p pil-z80 --example pil_cpm -- --disk .\cpm_disks --time
 
 ### Interactive shell & CLI options
 
-Omitting `PROGRAM` opens the built-in `A0>` prompt (`HELP` lists commands:
-`DIR`, `ERA`, `REN`, `COPY`/`CP`, `TYPE`, `USER`, `PATH`, `ALIAS`/`UNALIAS`,
-`TIME`, `SPEED`, `KEYMAP`, `EXIT`, plus `;` command chaining and `#` comments):
+Omitting `PROGRAM` opens the built-in `A0>` prompt. In addition to the file
+commands, the shell supports `CPU Z80|Z180` to select the instruction-set model
+and `TIMING ON|OFF` to control per-program timing summaries. `TIMING` without
+an argument reports the current setting. The original `TIME` command remains
+available for compatibility; `TIME` without an argument toggles timing.
+`HELP` lists the complete command set, including `SPEED`, `KEYMAP`, and
+`EXIT`, plus `;` command chaining and `#` comments:
 
 ```sh
 # One-shot command execution without entering the interactive prompt:
@@ -142,13 +146,17 @@ cargo run --release -p pil-z80 --example pil_cpm -- --dir ../z80-cpm --time ../z
 
 ## 5. Architecture scope and Z180 status
 
-- **Supported (`pil-z80`):** Plain Zilog Z80 (all documented opcodes and common
-  undocumented forms including `IXH`/`IXL`/`IYH`/`IYL`, `SLL`, `DDCB`/`FDCB`
-  register copies, `X`/`Y` flags, `WZ`/MEMPTR, `IM 0/1/2`, `NMI`, `EI` delay,
-  and T-state counting).
-- **Not yet supported (`Z180`):** Z180-specific extensions (`MLT`, `TST`,
-  `TSTIO`, `IN0`/`OUT0`, `OTIM`/`OTDM`, `SLP`, and the 1 MiB MMU) are **not**
-  implemented. On a plain Z80, the Z180 `MLT` opcodes (`ED 4C` / `5C` / `6C` /
-  `7C`) decode as undocumented `NEG` aliases (matching real Z80 silicon), so a
-  binary compiled with `--cpu z180` will produce corrupted math results instead
-  of failing loudly. Always build or select `--cpu z80` binaries for `pil-z80`.
+- **Z80:** The standard Z80 instruction set and the documented/common
+  undocumented forms listed above are supported.
+- **Z180 (partial):** The emulator includes the ED-prefixed Z180 subset currently
+  implemented in `step_ed_z180`: `IN0`/`OUT0`, `TST` (register, `(HL)`, and
+  immediate), `TSTIO`, `MLT`, `SLP`, and the `OTIM`/`OTIMR`/`OTDM`/`OTDMR`
+  block-I/O instructions. Select it interactively with `CPU Z180`; use
+  `CPU Z80` to switch back. The switch changes the decoder without resetting
+  the CPU registers or counters.
+- **Not implemented:** The Z180 memory-management unit and 1 MiB logical-to-physical
+  address translation are not implemented in this code path. Selecting
+  `CPU Z180` therefore enables the implemented Z180 instruction subset, not a
+  complete Z180 system. On a Z80, Z180 `MLT` encodings overlap undocumented
+  `NEG` aliases, so Z180 binaries using those instructions must be run after
+  selecting `CPU Z180`.
