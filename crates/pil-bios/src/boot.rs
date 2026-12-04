@@ -23,7 +23,9 @@ pub fn attach_fixed_disk<F>(p:&mut Machine<F>,disk:Disk)->Result<(),String>{
     let unit=u8::try_from(p.disks.fixed_count()).map_err(|_|"too many fixed disks")?;
     if unit>=2{return Err("the AT controller takes two fixed disks".into());}
     p.disks.attach(0x80+unit,disk)?;
-    disk::install_fixed_table(p)
+    disk::install_fixed_table(p)?;
+    if !p.booted{vectors::hook_disk_irq(p)?;}
+    Ok(())
 }
 
 /// Attach BIOS drives, clear conventional memory above the BDA, set POST IVT

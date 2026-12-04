@@ -51,7 +51,19 @@ const VBE_WINFUNC_CODE:&[u8]=&[
     0xcb,
 ];
 pub const VBE_WINFUNC_PTR:u32=((SEGMENT as u32)<<16)|(VBE_WINFUNC_OFFSET as u32);
-pub const END:u32=MOUSE_RETURN+1+VBE_WINFUNC_CODE.len()as u32;
+// The BIOS fixed-disk IRQ14 handler (INT 76h): set the disk-interrupt flag,
+// bit 7 of 0040:008E, then EOI to the slave and the master PIC.
+pub const DISK_IRQ_OFFSET:u16=VBE_WINFUNC_OFFSET+VBE_WINFUNC_CODE.len() as u16;
+const DISK_IRQ_CODE:&[u8]=&[0x50,0x1e,0x31,0xc0,0x8e,0xd8,0x80,0x0e,0x8e,0x04,0x80,0xb0,0x20,0xe6,0xa0,0xe6,0x20,0x1f,0x58,0xcf];
+pub const END:u32=MOUSE_RETURN+1+(VBE_WINFUNC_CODE.len()+DISK_IRQ_CODE.len())as u32;
+/// Points a zero IRQ14 vector at the BIOS handler, so a program that starts
+/// the AT controller with interrupts enabled but has no INT 76h of its own
+/// is not stopped; the handler acknowledges the interrupt.
+pub fn hook_disk_irq<F>(p:&mut Machine<F>)->Result<(),String>{
+    let n=u32::from(p.speaker.pic.slave_vector(6));
+    if p.ram.load(n*4,MemWidth::Dword).map_err(|e|format!("INT {n:02x}h vector read: {e:?}"))?!=0{return Ok(());}
+    p.ram.store(n*4,MemWidth::Dword,u32::from(SEGMENT)<<16|u32::from(DISK_IRQ_OFFSET)).map_err(|e|format!("INT {n:02x}h vector: {e:?}"))
+}
 /// The far pointer of vector n's entry.
 pub fn entry(n:u8)->u32{u32::from(SEGMENT)<<16|(u32::from(FIRST)+3*u32::from(n))}
 /// Writes the entries (into the read-only BIOS area, before it is protected)
@@ -61,7 +73,7 @@ pub fn install(ram:&mut Ram)->Result<(),String>{
     for n in 0..=255u8{code[3*usize::from(n)..][..3].copy_from_slice(&[0xf4,n,0xcf]);}
     code.extend_from_slice(TIMER_CODE);code.extend_from_slice(BREAK_CODE);
     code.push(0xf4); // callback continuation, never executed by the guest
-    code.extend_from_slice(VBE_WINFUNC_CODE);
+    code.extend_from_slice(VBE_WINFUNC_CODE);code.extend_from_slice(DISK_IRQ_CODE);
     ram.write_bytes(ENTRIES,&code).map_err(|e|format!("interrupt entries: {e:?}"))?;
     for n in ANSWERED{ram.store(u32::from(n)*4,MemWidth::Dword,entry(n)).map_err(|e|format!("INT {n:02x}h vector: {e:?}"))?;}
     Ok(())

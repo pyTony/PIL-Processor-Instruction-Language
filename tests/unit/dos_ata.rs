@@ -124,6 +124,8 @@ fn a_dos_program_can_have_a_fixed_disk_too(){
     p.cpu.regs[0]=0x1500;p.cpu.regs[2]=0x80;bios_disk::int13(&mut p).unwrap();
     assert_eq!((p.cpu.regs[0]>>8&0xff,p.cpu.regs[1]&0xffff,p.cpu.regs[2]&0xffff),(3,0,10*16*63));
     assert_eq!(p.cpu.eflags&1,0);
+    // IRQ14 leads to the BIOS handler, which a program without its own INT 76h needs.
+    assert_eq!(p.ram.load(0x76*4,crate::memory::MemWidth::Dword).unwrap(),0xf000_0000|u32::from(crate::bios::vectors::DISK_IRQ_OFFSET));
 }
 
 #[test]
