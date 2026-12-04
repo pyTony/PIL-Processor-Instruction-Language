@@ -170,6 +170,16 @@ impl Z80Cpu {
         cpu
     }
 
+    /// Return the currently selected instruction-set model.
+    pub fn model(&self) -> CpuModel {
+        self.model
+    }
+
+    /// Change the instruction-set model without resetting registers or counters.
+    pub fn set_model(&mut self, model: CpuModel) {
+        self.model = model;
+    }
+
     pub fn reset(&mut self) {
         self.regs = [0; 16];
         self.regs[SLOT_A] = 0xff;
