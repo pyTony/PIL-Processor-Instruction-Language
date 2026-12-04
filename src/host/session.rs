@@ -26,6 +26,11 @@ pub struct Session{loaded:Option<Loaded>,stop:Stop,steps:usize,started:bool,exce
     /// The guest's keyboard layout for pasted text in a booted machine.
     pub(crate) keymap:super::guest_keymap::Keymap}
 impl Session{
+    /// A fixed disk visible to the program through INT 13h and the AT
+    /// controller (not as a DOS drive).
+    pub(crate) fn attach_fixed_disk(&mut self,disk:crate::pc::disks::Disk)->Result<(),String>{
+        crate::bios::boot::attach_fixed_disk(self.loaded.as_mut().ok_or("session state lost")?,disk)
+    }
     pub(crate) fn mount_media(&mut self,letter:u8,path:&str)->Result<String,String>{
         let source=open_mount_source(path)?;
         self.loaded.as_mut().ok_or("session state lost")?.dos.drive.mount(letter,source)?;

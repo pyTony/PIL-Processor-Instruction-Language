@@ -94,7 +94,8 @@ DOS and ROM:
       DISK start a disk instead of DOS (docs/BOOT.md); --hd-folder DIR
       adds a host folder as a FAT16 fixed disk, changes copied back;
       --guest-keymap us|uk|fi is the booted system's keyboard layout for
-      pasted text.
+      pasted text. In DOS mode --hd-image DISK gives the program a fixed
+      disk for INT 13h and the AT controller (not a DOS drive).
       Without PROGRAM, the configuration's program and args start; its
       fpu, mouse, ansi, utc_offset and host_pointer apply unless options
       are given. --host-pointer: the window's own arrow is hidden while the

@@ -18,11 +18,14 @@ impl Disk{
         };
         Ok(Self{data,cylinders,heads,sectors,file:None,handle:None})
     }
-    /// A fixed-disk image: 16 heads and 63 sectors per track, the usual
-    /// BIOS translation, and as many whole cylinders as the image holds.
+    /// A fixed-disk image: 16 heads and 63 sectors per track (what the AT
+    /// controller's CHS addressing reaches) and as many whole cylinders as
+    /// the image holds, up to 16383 (about 7.8 GiB). The image is held in
+    /// memory. INT 13h of a disk over 1024 cylinders is translated, see
+    /// `bios_geometry`, and reaches all of it through its extensions.
     pub fn fixed(data:Vec<u8>)->Result<Self,String>{
         let cylinders=(data.len()/(16*63*512)) as u32;
-        if cylinders==0||cylinders>1024{return Err(format!("{} bytes is not a fixed-disk image of 1-1024 cylinders (16 heads, 63 sectors)",data.len()));}
+        if cylinders==0||cylinders>16383{return Err(format!("{} bytes is not a fixed-disk image of 1-16383 cylinders (16 heads, 63 sectors)",data.len()));}
         Ok(Self{data,cylinders,heads:16,sectors:63,file:None,handle:None})
     }
     /// A fixed disk from a file, written back to it sector by sector.
@@ -52,9 +55,20 @@ impl Disk{
     pub fn cmos_type(&self)->u8{
         match (self.cylinders,self.sectors){(40,_)=>1,(80,15)=>2,(80,9)=>3,(80,18)=>4,(80,36)=>5,_=>0}
     }
+    /// The geometry INT 13h reports and its CHS calls use: the disk's own
+    /// up to 1024 cylinders, else the usual translation: the head count
+    /// doubles (32, 64, 128, at last 255) until the cylinders fit in 1024,
+    /// with 63 sectors a track (a disk beyond that is reached through the
+    /// extensions).
+    pub fn bios_geometry(&self)->(u32,u32,u32){
+        if self.cylinders<=1024{return self.geometry();}
+        let heads=[32,64,128,255].into_iter().find(|h|self.total()/(h*63)<=1024).unwrap_or(255);
+        ((self.total()/(heads*63)).min(1024),heads,63)
+    }
     pub fn lba(&self,cylinder:u32,head:u32,sector:u32)->Option<u32>{
-        (cylinder<self.cylinders&&head<self.heads&&(1..=self.sectors).contains(&sector))
-            .then(||(cylinder*self.heads+head)*self.sectors+sector-1)
+        let (cylinders,heads,sectors)=self.bios_geometry();
+        (cylinder<cylinders&&head<heads&&(1..=sectors).contains(&sector))
+            .then(||(cylinder*heads+head)*sectors+sector-1)
     }
     pub fn total(&self)->u32{(self.data.len()/512) as u32}
 }

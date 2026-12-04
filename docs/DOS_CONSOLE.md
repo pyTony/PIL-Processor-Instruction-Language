@@ -318,3 +318,15 @@ Local Linux:
 
 The Windows front ends type-check for x86_64-pc-windows-gnu. Neither has
 been run on Windows yet.
+
+## A fixed disk for a DOS program
+
+`pil --dos-console PROGRAM --hd-image DISK` attaches the image as fixed disk
+80h beside Dine's DOS, for programs that read the disk themselves (benchmarks
+that call INT 13h or probe the AT controller). It is not a DOS drive: DOS
+keeps its own (`--mount`, `C=`), so the two never write the same file system.
+Written sectors go back to the image file. Images of up to 16383 cylinders
+(about 7.8 GiB) work; the image is held in memory. INT 13h reports a disk over
+1024 cylinders with the usual head translation and reaches all of it through
+the extensions (AH=41h, 42h, 43h, 48h). `pil --new-hd-image FILE MEGABYTES`
+makes an empty image.
