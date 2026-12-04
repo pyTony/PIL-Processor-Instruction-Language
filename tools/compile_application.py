@@ -95,11 +95,13 @@ def main(argv=None):
         'application': executable.name,
         'shared_runtime': runtime.name,
         'startup_relocation': 'completed during compilation',
-        'application_dispatch': 'native address dispatch to shared native CPU forms',
+        'application_dispatch': ('PIL-lowered Rust basic blocks compiled into the application'
+                                 if args.pil else 'native address dispatch to shared native CPU forms'),
         'original_file_required_at_runtime': False,
         'retained_executable_resources': True,
         'original_input_bytes_retained_as_resources': True,
-        'modified_or_generated_code': 'separate shared interpreter path',
+        'modified_or_generated_code': ('shared block engine or interpreter; compiled blocks resume when code bytes match again'
+                                       if args.pil else 'separate shared interpreter path'),
         'complete_native_coverage': 'must be measured; not asserted by this build',
     }
     metadata.write_text(json.dumps(record, indent=2) + '\n', encoding='utf-8')

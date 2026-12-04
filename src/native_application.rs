@@ -2290,11 +2290,10 @@ mod tests {
         let blocks = &session.machine().unwrap().blocks;
         if precompiled::forms() > 0 {
             assert!(blocks.blocks > 0, "expected runtime block fallback for x87 loop");
-            assert!(
-                blocks.runs < blocks.blocks,
-                "expected runtime fallback block chaining (runs={} < blocks={})",
-                blocks.runs,
-                blocks.blocks
+            assert_eq!(
+                blocks.runs, blocks.blocks,
+                "single-block fallback dispatch must return to the DOS loop after each block (runs={}, blocks={})",
+                blocks.runs, blocks.blocks
             );
         }
         let (reply, _) = session.command(0, "snapshot").unwrap();
