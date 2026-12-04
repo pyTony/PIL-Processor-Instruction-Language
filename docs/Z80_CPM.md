@@ -78,9 +78,10 @@ cargo run --release -p pil-z80 --example pil_cpm -- --disk .\cpm_disks --time
 
 Omitting `PROGRAM` opens the built-in `A0>` prompt. In addition to the file
 commands, the shell supports `CPU Z80|Z180` to select the instruction-set model
-and `TIMING ON|OFF` to control per-program timing summaries. `TIMING` without
-an argument reports the current setting. The original `TIME` command remains
-available for compatibility; `TIME` without an argument toggles timing.
+and `TIMING ON|OFF` to control per-program timing summaries.
+`TIMING` without an argument reports the current setting. `TIME` displays
+the most recent program's timing report; `TIME ON|OFF` remains as a
+compatibility form for controlling automatic summaries.
 `HELP` lists the complete command set, including `SPEED`, `KEYMAP`, and
 `EXIT`, plus `;` command chaining and `#` comments:
 
