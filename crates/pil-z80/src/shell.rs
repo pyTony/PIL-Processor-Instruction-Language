@@ -12,6 +12,7 @@ const CTRL_Z: u8 = 0x1a;
 pub struct CpmShell {
     pub machine: CpmMachine,
     pub timing: bool,
+    last_summary: Option<CpmRunSummary>,
     pub color: bool,
     pub path: Vec<String>,
     pub aliases: HashMap<String, String>,
@@ -26,6 +27,7 @@ impl CpmShell {
         Self {
             machine,
             timing: false,
+            last_summary: None,
             color: false,
             path: vec!["$0:".into(), "A0:".into()],
             aliases: HashMap::new(),
@@ -234,9 +236,8 @@ impl CpmShell {
                 self.aliases.remove(&args[0].to_ascii_uppercase());
             }
             "CPU" => self.cmd_cpu(args),
-            "TIMING" => self.cmd_timing(args, false),
-            // Preserve the original TIME command: no argument toggles timing.
-            "TIME" => self.cmd_timing(args, true),
+            "TIMING" => self.cmd_timing(args),
+            "TIME" => self.cmd_time(args),
             "SPEED" => self.cmd_speed(args.first().copied()),
             "KEYMAP" => self.cmd_keymap(args.first().copied()),
             _ => self.run_transient(words[0], args),
@@ -574,7 +575,7 @@ impl CpmShell {
         self.print_text(&format!("\r\nCPU: {model}"));
     }
 
-    fn cmd_timing(&mut self, args: &[&str], toggle_without_argument: bool) {
+    fn cmd_timing(&mut self, args: &[&str]) {
         if args.len() > 1 {
             self.print_error("Usage: TIMING [ON|OFF]");
             return;
@@ -588,13 +589,24 @@ impl CpmShell {
                     return;
                 }
             }
-        } else if toggle_without_argument {
-            self.timing = !self.timing;
         }
         self.print_text(&format!(
             "\r\nTiming: {}",
             if self.timing { "ON" } else { "OFF" }
         ));
+    }
+
+    fn cmd_time(&mut self, args: &[&str]) {
+        if !args.is_empty() {
+            self.cmd_timing(args);
+            return;
+        }
+        if let Some(summary) = self.last_summary.as_ref() {
+            let report = format_summary(summary, self.machine.ref_mhz);
+            self.print_text(&format!("\r\n{report}"));
+        } else {
+            self.print_text("\r\nNo program timing available yet.");
+        }
     }
 
     fn cmd_speed(&mut self, arg: Option<&str>) {
@@ -649,7 +661,7 @@ impl CpmShell {
                 "USER" => "USER n  Switch user area 0..15 (or use B3: / 3: directly).",
                 "CPU" => "CPU [Z80|Z180]  Select the emulated instruction-set model.",
                 "TIMING" => "TIMING [ON|OFF]  Enable or disable per-program timing summaries.",
-                "TIME" => "TIME [ON|OFF]  Legacy timing switch; TIME without an argument toggles.",
+                "TIME" => "TIME  Show the most recent program timing summary (TIME ON|OFF is a compatibility switch).",
                 "SPEED" => "SPEED [MHz|FULL]  Throttle CPU to MHz or run at full host speed.",
                 "KEYMAP" => "KEYMAP [AUTO|WS|BBC|BBC3]  Cursor key encoding (Ctrl+] or F12 stops).",
                 _ => "Built-in: DIR ERA REN COPY TYPE USER PATH ALIAS UNALIAS CPU TIMING TIME SPEED KEYMAP HELP EXIT",
@@ -664,7 +676,7 @@ impl CpmShell {
              \r\n  COPY src [dst]   copy files (CP)       USER n          switch user area\
              \r\n  PATH [list]      command search path   ALIAS n=text    short names\
              \r\n  CPU [Z80|Z180]   select CPU model      TIMING [ON|OFF] timing summaries\
-             \r\n  TIME [ON|OFF]    legacy timing switch  SPEED [MHz|FULL] throttle speed\
+             \r\n  TIME             show last run timing   SPEED [MHz|FULL] throttle speed\
              \r\n  KEYMAP [mode]    cursor key codes      B: / B3:        switch drive/user\
              \r\n  HELP [topic]     this help (or ?)      EXIT            leave (BYE, QUIT)\
              \r\nCtrl+] or F12 stops a running program immediately.",
@@ -705,6 +717,7 @@ impl CpmShell {
             return;
         }
         let summary = self.machine.run(self.max_steps);
+        self.last_summary = Some(summary.clone());
         self.machine.select_drive(saved_drive);
         self.machine.set_user(saved_user);
 
@@ -714,12 +727,12 @@ impl CpmShell {
     }
 }
 
-pub fn print_summary(summary: &CpmRunSummary, ref_mhz: f64) {
+pub(crate) fn format_summary(summary: &CpmRunSummary, ref_mhz: f64) -> String {
     let active = (summary.elapsed_secs - summary.idle_secs).max(0.0);
     let sim = summary.tstates as f64 / (ref_mhz * 1_000_000.0);
     let speedup = if active > 0.0 { sim / active } else { 0.0 };
-    eprintln!(
-        "\n[{:?}] Host: {:.3}s active / {:.3}s total\n  {} instructions | {} T-states\n  Emulated: {:.2}s @ {:.3}MHz ({:.2}x real-time)",
+    format!(
+        "[{:?}] Host: {:.3}s active / {:.3}s total\n  {} instructions | {} T-states\n  Emulated: {:.2}s @ {:.3}MHz ({:.2}x real-time)",
         summary.reason,
         active,
         summary.elapsed_secs,
@@ -728,7 +741,11 @@ pub fn print_summary(summary: &CpmRunSummary, ref_mhz: f64) {
         sim,
         ref_mhz,
         speedup,
-    );
+    )
+}
+
+pub fn print_summary(summary: &CpmRunSummary, ref_mhz: f64) {
+    eprintln!("\n{}", format_summary(summary, ref_mhz));
 }
 
 fn parse_du_prefix(s: &str) -> Option<(Option<u8>, Option<u8>, Option<&str>)> {
