@@ -82,7 +82,7 @@ and `TIMING ON|OFF` to control per-program timing summaries. `TIMING` without
 an argument reports the current setting. The original `TIME` command remains
 available for compatibility; `TIME` without an argument toggles timing.
 `HELP` lists the complete command set, including `SPEED`, `KEYMAP`, and
-`EXIT`, plus `; ` command chaining and `#` comments:
+`EXIT`, plus `;` command chaining and `#` comments:
 
 ```sh
 # One-shot command execution without entering the interactive prompt:
