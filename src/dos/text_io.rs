@@ -161,13 +161,15 @@ pub(crate) fn cli(args:&[String],text_alias:bool,log_path:&str)->Result<i32,Stri
         }
         return result;
     }
-    if hard_disk.is_some(){return Err("--hd-image needs --boot (a booted machine)".into());}
     if folder.is_some(){return Err("--hd-folder needs --boot (a booted machine); for DOS use --mount".into());}
     if !floppies.is_empty(){return Err("--floppy needs --boot (a booted machine)".into());}
     let startup=if program.is_none(){Some(crate::dos_config::startup(config)?)}else{None};
     let path=program.as_deref().or_else(||startup.as_ref().map(|s|s.0.as_str())).ok_or("DOS program required")?;
     let tail=tail.or_else(||startup.as_ref().and_then(|s|s.1.as_deref()));
     let mut session=dos::session::open(path,mount,tail,config,fpu.or(defaults.fpu.map(|on|if on{"80387"}else{"none"})),cpu.or(defaults.cpu.map(|c|c.name())))?;
+    // A fixed disk for the program's own INT 13h and ATA probes; DOS keeps
+    // its mounted drives.
+    if let Some(disk)=&hard_disk{session.attach_fixed_disk(crate::pc::disks::Disk::fixed_file(std::path::Path::new(disk))?)?;}
     let result=run(&mut session,&options,plain);
     session.log_stop(&mut dos::stoplog::Logger::new(log_path,path));
     result

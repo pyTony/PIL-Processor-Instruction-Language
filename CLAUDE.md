@@ -1,3 +1,32 @@
+# A fixed disk for DOS programs, and disks over 504 MiB — 5 December 2026
+
+Tony: Speedsys 4.78 stopped at its disk tests because Dine's DOS mode had no
+disk for INT 13h or the ATA ports; he also wanted images larger than the old
+504 MiB limit.
+- `pil --dos-console PROGRAM --hd-image DISK`: the image is attached as fixed
+  disk 80h next to Dine's DOS (`pil_bios::boot::attach_fixed_disk`): INT 13h,
+  the AT controller (1F0h-1F7h, 3F6h, no longer tied to a booted machine),
+  the INT 41h table, BDA 0040:0075 and CMOS see it, written sectors go back
+  to the file. DOS keeps its own drives (`--mount`, image `C=`); the disk is
+  not a DOS drive, so DOS and the raw disk never write the same FAT.
+- Images up to 16383 cylinders (about 7.8 GiB; 16 heads, 63 sectors, held in
+  memory) instead of 1024. INT 13h reports a disk over 1024 cylinders with
+  the usual translation (32, 64, 128, then 255 heads, 63 sectors, at most 1024
+  cylinders, `Disk::bios_geometry`); AH=41h, 42h, 43h and 48h (EDD 2.1: LBA
+  read and write through a disk address packet, drive parameters) reach all
+  of it. The AT controller keeps 16 heads (CHS) and LBA.
+- Not done: `--hd-image` in `--dos-session` and `--dos-text`; AH=44h, 47h and
+  49h; images read from the file as needed instead of whole; whether Speedsys
+  now gets past its disk tests (not run; it is not in the repo).
+
+Cloud Linux, debug: 840 + 307 + 39 + 25 + 5 + 2 Rust tests pass, 2 ignored
+(2 new in tests/unit/dos_ata.rs: a DOS program's fixed disk through INT 13h,
+CMOS and IDENTIFY; a 1100-cylinder disk translated to 32 heads, AH=41h, 48h,
+42h of the last sector and a read past the end); the controller test now
+says "answers only with a fixed disk". Portable-path, program-specific and
+layer checks pass. Not run: release, Windows, Speedsys, a program writing
+through INT 43h.
+
 # Speedsys: INT 13h seek and unknown video modes no longer stop the run — 4 December 2026
 
 Tony's Speedsys 4.78 run (stop log) ended on INT 13h AH=0Ch and, earlier, on

@@ -45,7 +45,7 @@ pub fn install_table<F>(p:&mut Machine<F>)->Result<(),String>{
 const FDPT:u32=0xfe401;
 pub fn install_fixed_table<F>(p:&mut Machine<F>)->Result<(),String>{
     for (unit,vector) in [(0usize,0x41u32),(1,0x46)]{
-        let Some((cylinders,heads,sectors))=p.disks.fixed[unit].as_ref().map(Disk::geometry)else{continue};
+        let Some((cylinders,heads,sectors))=p.disks.fixed[unit].as_ref().map(Disk::bios_geometry)else{continue};
         let c=cylinders as u16;let mut table=[0u8;16];
         table[0..2].copy_from_slice(&c.to_le_bytes());table[2]=heads as u8;
         table[3..5].copy_from_slice(&c.to_le_bytes());table[5..7].copy_from_slice(&0xffffu16.to_le_bytes());
@@ -113,11 +113,12 @@ pub fn int13<F>(p:&mut Machine<F>)->Result<Option<u8>,String>{
         },
         0x08=>{
             let Some(disk)=p.disks.get(drive).cloned()else{finish(p,drive,missing)?;return Ok(None)};
-            let max_cylinder=disk.cylinders-1;
-            let cl=(disk.sectors&0x3f)|(max_cylinder>>2&0xc0);
+            let (cylinders,heads,sectors)=disk.bios_geometry();
+            let max_cylinder=cylinders-1;
+            let cl=(sectors&0x3f)|(max_cylinder>>2&0xc0);
             p.cpu.regs[1]=(p.cpu.regs[1]&!0xffff)|(max_cylinder&0xff)<<8|cl;
             let drives=u32::from(if drive&0x80==0{p.disks.floppies()}else{u16::from(p.disks.fixed_count())});
-            p.cpu.regs[2]=(p.cpu.regs[2]&!0xffff)|(disk.heads-1)<<8|drives;
+            p.cpu.regs[2]=(p.cpu.regs[2]&!0xffff)|(heads-1)<<8|drives;
             if drive&0x80==0{
                 p.cpu.regs[3]=(p.cpu.regs[3]&!0xff)|u32::from(disk.cmos_type());
                 p.cpu.regs[7]=(p.cpu.regs[7]&!0xffff)|u32::from(DPT_OFFSET);
@@ -139,6 +140,42 @@ pub fn int13<F>(p:&mut Machine<F>)->Result<Option<u8>,String>{
         0x17|0x18=>{
             if ah==0x18{p.cpu.regs[7]=(p.cpu.regs[7]&!0xffff)|u32::from(DPT_OFFSET);load_es(p,DPT_SEGMENT);}
             finish(p,drive,if present{0}else{missing})?;
+        },
+        // Extensions (EDD) for fixed disks: installation check, LBA read and
+        // write through a disk address packet at DS:SI, drive parameters.
+        0x41 if drive&0x80!=0&&present&&p.cpu.regs[3]&0xffff==0x55aa=>{
+            p.cpu.regs[3]=(p.cpu.regs[3]&!0xffff)|0xaa55;p.cpu.regs[1]=(p.cpu.regs[1]&!0xffff)|1;
+            p.cpu.regs[0]=(p.cpu.regs[0]&!0xff00)|0x2100;p.cpu.eflags&=!1;p.cpu.undefined_flags&=!1;
+        },
+        0x42|0x43|0x48 if drive&0x80!=0&&present=>{
+            let ds=u32::from(p.selectors[SegmentRegister::Ds.index()]);
+            let packet=(ds<<4)+(p.cpu.regs[6]&0xffff);
+            let rd=|p:&Machine<F>,at:u32,w:MemWidth|p.ram.load(packet+at,w).map_err(|e|format!("INT 13h extension packet at {packet:05x}h: {e:?}"));
+            if ah==0x48{
+                if rd(p,0,MemWidth::Word)?<0x1a{finish(p,drive,0x01)?;return Ok(None);}
+                let disk=p.disks.get(drive).unwrap();let (c,h,s)=disk.bios_geometry();
+                let mut out=Vec::with_capacity(0x1a);
+                out.extend_from_slice(&0x1au16.to_le_bytes());out.extend_from_slice(&2u16.to_le_bytes());
+                for v in [c,h,s]{out.extend_from_slice(&v.to_le_bytes());}
+                out.extend_from_slice(&u64::from(disk.total()).to_le_bytes());out.extend_from_slice(&512u16.to_le_bytes());
+                p.ram.write_bytes(packet,&out).map_err(|e|format!("INT 13h drive parameters at {packet:05x}h: {e:?}"))?;
+                finish(p,drive,0)?;return Ok(None);
+            }
+            if rd(p,0,MemWidth::Byte)?<0x10{finish(p,drive,0x01)?;return Ok(None);}
+            let count=rd(p,2,MemWidth::Word)?;
+            let buffer=(rd(p,6,MemWidth::Word)?<<4)+rd(p,4,MemWidth::Word)?;
+            let first=u64::from(rd(p,8,MemWidth::Dword)?)|u64::from(rd(p,12,MemWidth::Dword)?)<<32;
+            let total=u64::from(p.disks.get(drive).unwrap().total());
+            if count==0||first+u64::from(count)>total{finish(p,drive,0x04)?;return Ok(None);}
+            let first=first as u32;let count=u32::from(count);
+            if ah==0x42{
+                let bytes=p.disks.get(drive).unwrap().data[first as usize*512..(first+count) as usize*512].to_vec();
+                p.ram.write_bytes(buffer,&bytes).map_err(|e|format!("INT 13h read into {buffer:05x}h: {e:?}"))?;
+            }else{
+                let bytes:Vec<u8>=(0..count*512).map(|i|p.ram.load(buffer+i,MemWidth::Byte).map(|b|b as u8)).collect::<Result<_,_>>().map_err(|e|format!("INT 13h write from {buffer:05x}h: {e:?}"))?;
+                p.disks.get_mut(drive).unwrap().write(first,&bytes)?;
+            }
+            finish(p,drive,0)?;
         },
         // Recalibrate, ready test, seek, controller diagnostics: nothing to wait for.
         0x0c|0x0d|0x10|0x11|0x14=>finish(p,drive,if present{0}else{missing})?,

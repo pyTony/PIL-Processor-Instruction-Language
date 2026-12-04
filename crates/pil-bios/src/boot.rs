@@ -16,6 +16,16 @@ pub const BIOS:[u8;14]=[0x08,0x09,0x10,0x11,0x12,0x13,0x14,0x15,0x16,0x17,0x19,0
 /// master PIC's IRQs 2-7 (0Ah-0Fh) and the slave PIC's IRQs 70h-77h.
 pub fn dummy(n:u8)->bool{n<8||(0x0a..=0x0f).contains(&n)||(0x70..=0x77).contains(&n)}
 
+/// Give a machine that did not boot (Dine's DOS) a fixed disk: INT 13h, the
+/// AT controller, the parameter table and the BIOS data area see it as on a
+/// booted machine. The next free fixed unit (80h, then 81h) is used.
+pub fn attach_fixed_disk<F>(p:&mut Machine<F>,disk:Disk)->Result<(),String>{
+    let unit=u8::try_from(p.disks.fixed_count()).map_err(|_|"too many fixed disks")?;
+    if unit>=2{return Err("the AT controller takes two fixed disks".into());}
+    p.disks.attach(0x80+unit,disk)?;
+    disk::install_fixed_table(p)
+}
+
 /// Attach BIOS drives, clear conventional memory above the BDA, set POST IVT
 /// vectors, parameter tables and equipment word, and read sector 0 to 0000:7C00.
 pub fn setup_boot<F>(p:&mut Machine<F>,floppy:Option<(u8,Disk)>,fixed:Vec<Disk>,drive:u8)->Result<(),String>{

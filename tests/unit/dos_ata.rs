@@ -101,13 +101,29 @@ fn irq14_reaches_the_guest_handler(){
 }
 
 #[test]
-fn the_controller_belongs_to_a_booted_machine_with_a_fixed_disk(){
+fn the_controller_answers_only_with_a_fixed_disk(){
     let mut floppy=vec![0u8;1_474_560];floppy[510]=0x55;floppy[511]=0xaa;
     let mut p=boot(&floppy,0).unwrap();
     assert!(Ata::io(&mut p,0x1f7,true,false,0).unwrap().is_none());
     assert_eq!(ports::cmos(&p,0x12).unwrap(),0);
     let mut q=load(&[0xcd,0x20],"T").unwrap();
     assert!(Ata::io(&mut q,0x1f7,true,false,0).unwrap().is_none());
+}
+
+#[test]
+fn a_dos_program_can_have_a_fixed_disk_too(){
+    let mut p=load(&[0xcd,0x20],"T").unwrap();
+    assert!(!p.booted);
+    crate::bios::boot::attach_fixed_disk(&mut p,Disk::fixed(disk()).unwrap()).unwrap();
+    // The controller, the BIOS data area and CMOS all see one fixed disk.
+    assert_eq!(p.ram.load(0x475,crate::memory::MemWidth::Byte).unwrap(),1);
+    assert_eq!(ports::cmos(&p,0x12).unwrap(),0xf0);
+    out(&mut p,0x1f6,0xa0);out(&mut p,0x1f7,0xec);
+    assert_eq!(inp(&mut p,0x1f7)&0x08,0x08,"IDENTIFY data ready");
+    // INT 13h reports it: AH=15h type 3 (fixed disk), 10*16*63 sectors.
+    p.cpu.regs[0]=0x1500;p.cpu.regs[2]=0x80;bios_disk::int13(&mut p).unwrap();
+    assert_eq!((p.cpu.regs[0]>>8&0xff,p.cpu.regs[1]&0xffff,p.cpu.regs[2]&0xffff),(3,0,10*16*63));
+    assert_eq!(p.cpu.eflags&1,0);
 }
 
 #[test]
@@ -165,4 +181,42 @@ fn a_second_fixed_disk_is_the_primary_slave(){
     assert!(irq(&mut p));
     assert!(p.disks.sector(0x81,9).unwrap().iter().all(|&b|b==0x77));
     assert_eq!(&p.disks.sector(0x80,9).unwrap()[..2],&9u16.to_le_bytes());
+}
+
+#[test]
+fn a_disk_over_1024_cylinders_is_translated_and_reached_by_the_extensions(){
+    use crate::memory::MemWidth::*;
+    // 1100 cylinders of 16 heads and 63 sectors (about 540 MiB); the last
+    // sector starts with a mark.
+    let mut data=vec![0u8;1100*16*63*512];
+    let last=1100*16*63-1;data[last*512..last*512+4].copy_from_slice(b"LAST");
+    let mut p=load(&[0xcd,0x20],"T").unwrap();
+    crate::bios::boot::attach_fixed_disk(&mut p,Disk::fixed(data).unwrap()).unwrap();
+    let ds=crate::address::SegmentRegister::Ds.index();p.selectors[ds]=0;
+    // AH=08h: translated to 32 heads and 550 cylinders (max 549: CH 25h,
+    // CL 80h|63), DH 1Fh.
+    p.cpu.regs[0]=0x0800;p.cpu.regs[2]=0x80;bios_disk::int13(&mut p).unwrap();
+    assert_eq!((p.cpu.regs[1]&0xffff,p.cpu.regs[2]&0xffff),(0x25bf,0x1f01));
+    // AH=41h: extensions present, version 2.1, packet access.
+    p.cpu.regs[0]=0x4100;p.cpu.regs[3]=0x55aa;p.cpu.regs[2]=0x80;bios_disk::int13(&mut p).unwrap();
+    assert_eq!((p.cpu.regs[3]&0xffff,p.cpu.regs[0]>>8&0xff,p.cpu.regs[1]&0xffff,p.cpu.eflags&1),(0xaa55,0x21,1,0));
+    // AH=48h: the parameters, with all the sectors of the disk.
+    p.ram.store(0x500,Word,0x1e).unwrap();
+    p.cpu.regs[0]=0x4800;p.cpu.regs[2]=0x80;p.cpu.regs[6]=0x500;bios_disk::int13(&mut p).unwrap();
+    assert_eq!(p.cpu.eflags&1,0);
+    assert_eq!(p.ram.load(0x500,Word).unwrap(),0x1a);
+    assert_eq!((p.ram.load(0x504,Dword).unwrap(),p.ram.load(0x508,Dword).unwrap(),p.ram.load(0x50c,Dword).unwrap()),(550,32,63));
+    assert_eq!(p.ram.load(0x510,Dword).unwrap() as usize,last+1);
+    // AH=42h: the last sector, past what CHS reaches.
+    for (at,v) in [(0x600u32,0x0001_0010u32),(0x604,0x0000_0700),(0x608,last as u32),(0x60c,0)]{p.ram.store(at,Dword,v).unwrap();}
+    p.cpu.regs[0]=0x4200;p.cpu.regs[2]=0x80;p.cpu.regs[6]=0x600;bios_disk::int13(&mut p).unwrap();
+    assert_eq!(p.cpu.eflags&1,0,"AH={:02x}",p.cpu.regs[0]>>8&0xff);
+    assert_eq!(p.ram.load(0x700,Dword).unwrap(),u32::from_le_bytes(*b"LAST"));
+    // A read past the end is refused: sector not found.
+    p.ram.store(0x608,Dword,last as u32+1).unwrap();
+    p.cpu.regs[0]=0x4200;p.cpu.regs[2]=0x80;p.cpu.regs[6]=0x600;bios_disk::int13(&mut p).unwrap();
+    assert_eq!((p.cpu.eflags&1,p.cpu.regs[0]>>8&0xff),(1,0x04));
+    // Diskettes have no extensions.
+    p.cpu.regs[0]=0x4100;p.cpu.regs[3]=0x55aa;p.cpu.regs[2]=0;bios_disk::int13(&mut p).unwrap();
+    assert_eq!(p.cpu.eflags&1,1);
 }
