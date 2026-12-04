@@ -655,8 +655,12 @@ fn shell_cpu_and_timing_commands() {
 
     assert_eq!(shell.machine.cpu.model(), CpuModel::Z80);
     assert!(shell.run_line("CPU"));
+    shell.machine.cpu.set_bc(0x1234);
+    shell.machine.cpu.tstates = 9876;
     assert!(shell.run_line("CPU Z180"));
     assert_eq!(shell.machine.cpu.model(), CpuModel::Z180);
+    assert_eq!(shell.machine.cpu.bc(), 0x1234, "CPU switch must preserve registers");
+    assert_eq!(shell.machine.cpu.tstates, 9876, "CPU switch must preserve counters");
     assert!(shell.run_line("CPU Z80"));
     assert_eq!(shell.machine.cpu.model(), CpuModel::Z80);
 
