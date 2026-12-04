@@ -717,8 +717,9 @@ impl CpmShell {
 pub fn print_summary(summary: &CpmRunSummary, ref_mhz: f64) {
     let active = (summary.elapsed_secs - summary.idle_secs).max(0.0);
     let sim = summary.tstates as f64 / (ref_mhz * 1_000_000.0);
+    let speedup = if active > 0.0 { sim / active } else { 0.0 };
     eprintln!(
-        "\n[{:?}] {:.3}s active ({:.3}s total), {} instructions, {} T-states ({:.2}s @ {:.3}MHz)",
+        "\n[{:?}] Host: {:.3}s active / {:.3}s total\n  {} instructions | {} T-states\n  Emulated: {:.2}s @ {:.3}MHz ({:.2}x real-time)",
         summary.reason,
         active,
         summary.elapsed_secs,
@@ -726,6 +727,7 @@ pub fn print_summary(summary: &CpmRunSummary, ref_mhz: f64) {
         summary.tstates,
         sim,
         ref_mhz,
+        speedup,
     );
 }
 
