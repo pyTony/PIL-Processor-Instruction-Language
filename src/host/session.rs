@@ -149,6 +149,16 @@ impl Session{
         p.ram.stop_text_watch();
         Ok(())
     }
+    /// Diagnostic: record writes to the planar columns and rows where stray
+    /// lines were seen (see docs/DOS_CONSOLE.md).
+    pub(crate) fn start_planar_trace(&mut self)->Result<(),String>{
+        let p=self.loaded.as_mut().ok_or("session state lost")?;
+        p.ram.start_planar_trace(vec![6,22,38,49,65],(370,430));Ok(())
+    }
+    pub(crate) fn stop_planar_trace(&mut self)->Result<(),String>{
+        let p=self.loaded.as_mut().ok_or("session state lost")?;
+        p.ram.stop_planar_trace();Ok(())
+    }
     pub(crate) fn enable_service_trace(&mut self)->Result<(),String>{
         let p=self.loaded.as_mut().ok_or("session state lost")?;
         p.services_trace.enable();Ok(())

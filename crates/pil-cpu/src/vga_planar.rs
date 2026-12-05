@@ -30,6 +30,7 @@ impl Planar {
         Self{planes:vec![0;4*plane_size],plane_size,bank_offset:0,latch:std::cell::Cell::new([0;4]),seq:[3,1,0x0f,0,6],gc:[0,0,0,0,0,0,5,0x0f,0xff],seq_index:0,gc_index:0}
     }
     pub fn plane_size(&self)->usize{self.plane_size}
+    pub fn latch_bytes(&self)->[u8;4]{self.latch.get()}
     pub fn bank(&self)->u16{(self.bank_offset/PLANE)as u16}
     pub fn set_bank(&mut self,bank:u16){self.bank_offset=usize::from(bank)*PLANE;}
     pub fn plane(&self,n:usize)->&[u8]{&self.planes[n*self.plane_size..(n+1)*self.plane_size]}
