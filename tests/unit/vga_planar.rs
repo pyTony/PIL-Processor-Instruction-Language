@@ -99,3 +99,22 @@ fn planar_trace_records_only_chosen_columns_and_rows_with_the_site(){
     ram.stop_planar_trace();
     assert!(ram.planar_trace_json().contains(r#""enabled":false"#));
 }
+
+#[test]
+fn planar_mask_trace_catches_cyan_on_unwanted_pixels_with_registers_and_code(){
+    let mut ram=Ram::new(0x110000);
+    let mut p=Planar::new();
+    p.gc[0]=11;p.gc[1]=15;p.gc[8]=0x80;p.seq[2]=15;
+    ram.set_planar(Some(p));
+    let mut mask=vec![1u8;640*480];
+    for y in 0..480{mask[y*640+48]=2;}
+    ram.start_planar_mask_trace(mask);
+    ram.text_watch_site(0x0010,0x20);
+    ram.planar_trace_context(0x0010,[1,2,3,4,0x100,6,7,8]);
+    ram.store(0xa0000+5*80+6,MemWidth::Byte,0).unwrap();   // pixel x=48: unwanted
+    ram.store(0xa0000+5*80+7,MemWidth::Byte,0).unwrap();   // x=56: allowed
+    let json=ram.planar_trace_json();
+    assert!(json.contains(r#""matching_writes":1"#),"{json}");
+    assert!(json.contains("00000001 00000002 00000003 00000004 00000100"),"{json}");
+    assert!(json.contains(r#""code_dumps":[{"site":"0010:20""#),"{json}");
+}

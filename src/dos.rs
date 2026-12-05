@@ -1181,7 +1181,7 @@ fn run_with_backend_inner(mut p:Loaded,budget:usize,output:&mut impl crate::host
     let stop=loop{
         crate::profile::site(p.selectors[1],p.cpu.eip);
         if execution_steps==budget{break Stop::Budget;}
-        if watched{p.ram.text_watch_site(p.selectors[1],p.cpu.eip);}
+        if watched{p.ram.text_watch_site(p.selectors[1],p.cpu.eip);p.ram.planar_trace_context(p.selectors[2],p.cpu.regs);}
         if history_enabled{
             let entry=history::Dispatch::capture(&p);
             p.history.record(entry);

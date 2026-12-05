@@ -126,7 +126,7 @@ impl VideoWatch{
 /// columns and rows (stride 80), with the writing instruction's CS:IP and the
 /// VGA registers in force. Not architectural state.
 #[derive(Clone,Debug,Default)]
-struct PlanarTrace{site:(u16,u32),columns:Vec<usize>,rows:(usize,usize),total:u64,entries:Vec<String>}
+struct PlanarTrace{site:(u16,u32),ss:u16,regs:[u32;8],columns:Vec<usize>,rows:(usize,usize),mask:Option<Vec<u8>>,total:u64,entries:Vec<String>,dumps:Vec<String>}
 impl PartialEq for PlanarTrace{fn eq(&self,_:&Self)->bool{true}}
 impl Eq for PlanarTrace{}
 /// Optional origin hints for code read from an immutable executable resource.
@@ -430,21 +430,41 @@ impl Ram {
     }
     /// Record writes to the given byte columns (stride 80) and row range of the planar window.
     pub fn start_planar_trace(&mut self,columns:Vec<usize>,rows:(usize,usize)){self.planar_trace=Some(PlanarTrace{columns,rows,..Default::default()});}
+    /// Record cyan (set/reset colour 11, write mode 0) writes that land on a
+    /// pixel the 640x480 `mask` marks 2 (not meant to be drawn); any row/column.
+    pub fn start_planar_mask_trace(&mut self,mask:Vec<u8>){self.planar_trace=Some(PlanarTrace{mask:Some(mask),..Default::default()});}
+    /// Registers at the instruction being run, kept for the trace entries.
+    pub fn planar_trace_context(&mut self,ss:u16,regs:[u32;8]){if let Some(t)=self.planar_trace.as_mut(){t.ss=ss;t.regs=regs;}}
     pub fn stop_planar_trace(&mut self){self.planar_trace=None;}
     pub fn planar_trace_enabled(&self)->bool{self.planar_trace.is_some()}
     pub fn planar_trace_json(&self)->String{
-        self.planar_trace.as_ref().map_or_else(||r#"{"enabled":false}"#.into(),|t|format!(r#"{{"enabled":true,"matching_writes":{},"first":[{}]}}"#,t.total,t.entries.join(",")))
+        self.planar_trace.as_ref().map_or_else(||r#"{"enabled":false}"#.into(),|t|format!(r#"{{"enabled":true,"matching_writes":{},"first":[{}],"code_dumps":[{}]}}"#,t.total,t.entries.join(","),t.dumps.join(",")))
     }
     fn trace_planar_write(&mut self,at:usize,byte:u8){
-        let Some(t)=self.planar_trace.as_mut() else{return;};
         let Some(p)=self.planar.as_deref() else{return;};
+        let Some(t)=self.planar_trace.as_ref() else{return;};
         let off=p.bank()as usize*super::vga_planar::PLANE+at;
         let (row,col)=(off/80,off%80);
-        if row<t.rows.0||row>=t.rows.1||!t.columns.contains(&col){return;}
+        if let Some(mask)=t.mask.as_ref(){
+            let cyan=p.gc[0]&15==11&&p.gc[1]&15==15&&p.gc[5]&3==0&&p.gc[3]&0x18==0;
+            let bits=if p.gc[5]&3==0{p.gc[8]}else{0xff};
+            let stray=(0..8).any(|b|bits&(0x80>>b)!=0&&mask.get(row*640+col*8+b)==Some(&2));
+            if !cyan||!stray||row>=480{return;}
+        }else if row<t.rows.0||row>=t.rows.1||!t.columns.contains(&col){return;}
+        let entry=format!(r#"{{"site":"{:04X}:{:X}","row":{row},"col":{col},"value":{byte},"seq_map":{},"gc":{:?},"latch":{:?},"regs_eax_ecx_edx_ebx_esp_ebp_esi_edi":"{}","ss":"{:04X}"}}"#,t.site.0,t.site.1,p.seq[2],p.gc,p.latch_bytes(),t.regs.map(|r|format!("{r:08X}")).join(" "),t.ss);
+        let (site,ss,sp)=(t.site,t.ss,t.regs[4]);
+        let new_dump=t.dumps.len()<4&&!t.dumps.iter().any(|d|d.contains(&format!(r#""site":"{:04X}:{:X}""#,site.0,site.1)));
+        let dump=if new_dump{
+            let hex=|lin:usize,n:usize|self.data.get(lin..lin+n).map_or(String::new(),|b|b.iter().map(|x|format!("{x:02X}")).collect());
+            let start=((site.0 as usize)<<4)+(site.1 as usize).saturating_sub(0xa0);
+            let from=(site.1 as usize).saturating_sub(0xa0);
+            let stack=((ss as usize)<<4)+(sp as usize&0xffff);
+            Some(format!(r#"{{"site":"{:04X}:{:X}","code_from_ip":"{from:X}","code":"{}","stack_words":"{}"}}"#,site.0,site.1,hex(start,0x100),hex(stack,0x40)))
+        }else{None};
+        let t=self.planar_trace.as_mut().unwrap();
         t.total=t.total.saturating_add(1);
-        if t.entries.len()<48{
-            t.entries.push(format!(r#"{{"site":"{:04X}:{:X}","row":{row},"col":{col},"value":{byte},"seq_map":{},"gc":{:?},"latch":{:?}}}"#,t.site.0,t.site.1,p.seq[2],p.gc,p.latch_bytes()));
-        }
+        if t.entries.len()<48{t.entries.push(entry);}
+        if let Some(d)=dump{t.dumps.push(d);}
     }
     pub fn start_video_watch(&mut self){self.video_watch=Some(VideoWatch::default());}
     pub fn stop_video_watch(&mut self){self.video_watch=None;}
