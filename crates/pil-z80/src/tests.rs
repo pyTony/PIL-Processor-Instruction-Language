@@ -630,6 +630,7 @@ fn cpm_shell_commands_and_path_execution() {
     assert_eq!(sh.machine.current_drive, 1);
     assert_eq!(sh.machine.user, 3);
     assert!(sh.run_line("TYPE COPY.TXT"));
+    assert!(sh.run_line("TIME"));
     assert!(sh.run_line("REN RENAMED.TXT=COPY.TXT"));
     assert!(b3.join("renamed.txt").is_file());
     assert!(sh.run_line("ERA RENAMED.TXT"));
@@ -642,8 +643,55 @@ fn cpm_shell_commands_and_path_execution() {
     assert!(text.contains("P!"), "transient command missing P!:\n{text}");
     assert!(text.contains("hello shell"), "TYPE missing text:\n{text}");
     assert!(!text.contains("ignored"), "TYPE did not stop at ^Z:\n{text}");
+    assert!(text.contains("Host:"), "TIME did not report the last run:\n{text}");
+    assert!(text.contains("T-states"), "TIME omitted T-state count:\n{text}");
+    assert!(text.contains("real-time"), "TIME omitted speed ratio:\n{text}");
 
     fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn shell_cpu_and_timing_commands() {
+    use crate::cpu::CpuModel;
+
+    let machine = CpmMachine::with_console(Box::new(MemoryConsole::new()));
+    let mut shell = CpmShell::new(machine);
+
+    assert_eq!(shell.machine.cpu.model(), CpuModel::Z80);
+    assert!(shell.run_line("CPU"));
+    shell.machine.cpu.set_bc(0x1234);
+    shell.machine.cpu.tstates = 9876;
+    assert!(shell.run_line("CPU Z180"));
+    assert_eq!(shell.machine.cpu.model(), CpuModel::Z180);
+    assert_eq!(shell.machine.cpu.bc(), 0x1234, "CPU switch must preserve registers");
+    assert_eq!(shell.machine.cpu.tstates, 9876, "CPU switch must preserve counters");
+    assert!(shell.run_line("CPU Z80"));
+    assert_eq!(shell.machine.cpu.model(), CpuModel::Z80);
+
+    // TIMING controls automatic summaries. TIME reports the last run, while
+    // TIME ON/OFF remains a compatibility form for controlling summaries.
+    assert!(shell.run_line("TIMING"));
+    assert!(!shell.timing);
+    assert!(shell.run_line("TIMING ON"));
+    assert!(shell.timing);
+    assert!(shell.run_line("TIMING"));
+    assert!(shell.run_line("TIMING OFF"));
+    assert!(!shell.timing);
+    assert!(shell.run_line("TIME"));
+    assert!(shell.machine.output_bytes().ends_with(b"No program timing available yet."));
+    assert!(shell.run_line("TIME ON"));
+    assert!(shell.timing);
+    assert!(shell.run_line("TIME OFF"));
+    assert!(!shell.timing);
+
+    assert!(shell.run_line("CPU M68000"));
+    assert_eq!(shell.machine.cpu.model(), CpuModel::Z80);
+
+    let output = String::from_utf8_lossy(shell.machine.output_bytes());
+    assert!(output.contains("CPU: Z80"), "missing Z80 status: {output}");
+    assert!(output.contains("CPU: Z180"), "missing Z180 status: {output}");
+    assert!(output.contains("Timing: ON"), "missing timing status: {output}");
+    assert!(output.contains("Usage: CPU [Z80|Z180]"), "missing CPU usage: {output}");
 }
 
 #[test]
