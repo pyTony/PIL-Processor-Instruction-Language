@@ -24,7 +24,10 @@ disk for INT 13h or the ATA ports; he also wanted images larger than the old
   first 48 writes to those byte columns, rows 370-429 (below the drawn boxes),
   with CS:IP, value, map mask, GC registers and latches, as `planar_trace` in
   PILdos-snapshots.jsonl (`Ram::start_planar_trace`; blocks are bypassed while
-  it is on). Test: planar_trace_records_only_chosen_columns_and_rows_with_the_site.
+  it is on). With `PIL_PLANAR_MASK=FILE` (640x480 bytes, 2 = pixel that
+  must not get cyan; Tony's mask from DOSBox-X) it records instead the cyan
+  writes (set/reset 11) that hit such pixels, with registers, SS and 256 code
+  bytes and 64 stack bytes at the site (`code_dumps`). Test: planar_trace_records_only_chosen_columns_and_rows_with_the_site.
 - Not done: `--hd-image` in `--dos-session` and `--dos-text`; AH=44h, 47h and
   49h; images read from the file as needed instead of whole; whether Speedsys
   now gets past its disk tests (not run; it is not in the repo).
