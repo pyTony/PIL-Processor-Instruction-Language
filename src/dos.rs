@@ -1176,7 +1176,7 @@ fn run_with_backend_inner(mut p:Loaded,budget:usize,output:&mut impl crate::host
     // Native blocks would hide intermediate control flow from the trace.
     // The ordinary one-instruction interpreter still handles any DOS guest.
     let history_enabled=p.history.enabled();
-    let watched=p.ram.text_watch_enabled();
+    let watched=p.ram.text_watch_enabled()||p.ram.planar_trace_enabled();
     let blocks_enabled=matches!(mode,crate::precompiled::Mode::On|crate::precompiled::Mode::Required)&&!history_enabled&&!watched;
     let stop=loop{
         crate::profile::site(p.selectors[1],p.cpu.eip);

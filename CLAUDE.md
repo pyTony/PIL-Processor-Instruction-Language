@@ -16,6 +16,15 @@ disk for INT 13h or the ATA ports; he also wanted images larger than the old
   cylinders, `Disk::bios_geometry`); AH=41h, 42h, 43h and 48h (EDD 2.1: LBA
   read and write through a disk address packet, drive parameters) reach all
   of it. The AT controller keeps 16 heads (CHS) and LBA.
+- Speedsys's stray full-height cyan lines (VGA mode 12h, 640x480; they appear
+  once the benchmark moves on, not at startup; DOSBox-X does not draw them):
+  cause not found. Planar write, latch and register code was read against the
+  VGA rules and found consistent. New diagnostic: host menu > Diagnostics >
+  "Trace writes to planar video columns 6,22,38,49,65 (slow)" records the
+  first 48 writes to those byte columns, rows 370-429 (below the drawn boxes),
+  with CS:IP, value, map mask, GC registers and latches, as `planar_trace` in
+  PILdos-snapshots.jsonl (`Ram::start_planar_trace`; blocks are bypassed while
+  it is on). Test: planar_trace_records_only_chosen_columns_and_rows_with_the_site.
 - Not done: `--hd-image` in `--dos-session` and `--dos-text`; AH=44h, 47h and
   49h; images read from the file as needed instead of whole; whether Speedsys
   now gets past its disk tests (not run; it is not in the repo).

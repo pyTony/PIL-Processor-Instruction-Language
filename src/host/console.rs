@@ -501,6 +501,8 @@ fn drive(session:&mut Session,front:&mut Front,rx:&mpsc::Receiver<Event>,sound:&
                     else if id==8{note=Some(session.stop_text_write_watch().map(|_|"Text memory write watch disabled".to_string()).unwrap_or_else(|e|e));}
                     else if id==9{note=Some(session.enable_service_trace().map(|_|"INT 10h/16h/21h service trace enabled".to_string()).unwrap_or_else(|e|e));}
                     else if id==10{note=Some(session.disable_service_trace().map(|_|"Service trace disabled".to_string()).unwrap_or_else(|e|e));}
+                    else if id==11{note=Some(session.start_planar_trace().map(|_|"Planar write trace enabled (slow; columns 6,22,38,49,65 rows 370-429)".to_string()).unwrap_or_else(|e|e));}
+                    else if id==12{note=Some(session.stop_planar_trace().map(|_|"Planar write trace disabled".to_string()).unwrap_or_else(|e|e));}
                     else if let Some((mode,msg))=host_pointer_command(id){front.host_pointer=mode;note=Some(msg.into());}
                     else if id!=0{note=front.media_command(session,id);}
                 },
@@ -717,6 +719,8 @@ impl Front{
                 (8,"Disable text video-memory watch".into()),
                 (9,"Trace BIOS video/keyboard and DOS calls".into()),
                 (10,"Disable BIOS/DOS service trace".into()),
+                (11,"Trace writes to planar video columns 6,22,38,49,65 (slow)".into()),
+                (12,"Disable planar write trace".into()),
             ]));
             w.window.popup(groups);return true;
         }

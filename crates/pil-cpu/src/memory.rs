@@ -122,6 +122,13 @@ impl VideoWatch{
             self.total,self.graphics,self.text,self.changed_known)
     }
 }
+/// Diagnostic: the first guest writes into planar memory at chosen byte
+/// columns and rows (stride 80), with the writing instruction's CS:IP and the
+/// VGA registers in force. Not architectural state.
+#[derive(Clone,Debug,Default)]
+struct PlanarTrace{site:(u16,u32),columns:Vec<usize>,rows:(usize,usize),total:u64,entries:Vec<String>}
+impl PartialEq for PlanarTrace{fn eq(&self,_:&Self)->bool{true}}
+impl Eq for PlanarTrace{}
 /// Optional origin hints for code read from an immutable executable resource.
 /// A hint never authorizes execution: the application backend still checks its
 /// compiled bytes. Ordinary CPU writes can leave hints stale safely; changed
@@ -182,6 +189,7 @@ pub struct Ram {
     code_watch:CodeWatch,
     text_watch:Option<TextWatch>,
     video_watch:Option<VideoWatch>,
+    planar_trace:Option<PlanarTrace>,
     code_origins:CodeOrigins,
 }
 /// Host-only alias of the four planes (plane n at PLANE_ALIAS + n*10000h),
@@ -189,7 +197,7 @@ pub struct Ram {
 /// mode guest addresses end at 10FFEFh, so guests cannot reach it.
 pub const PLANE_ALIAS:u32=0xf000_0000;
 impl Ram {
-    pub fn new(bytes:usize)->Self {Self{data:vec![0;bytes],readonly:Vec::new(),rom:Vec::new(),a20_enabled:true,planar:None,svga:None,paging:std::cell::Cell::new(None),micro_tlb:std::cell::Cell::new(None),marks:Default::default(),tlb:Default::default(),code_watch:CodeWatch::new(bytes),text_watch:None,video_watch:None,code_origins:Default::default()}}
+    pub fn new(bytes:usize)->Self {Self{data:vec![0;bytes],readonly:Vec::new(),rom:Vec::new(),a20_enabled:true,planar:None,svga:None,paging:std::cell::Cell::new(None),micro_tlb:std::cell::Cell::new(None),marks:Default::default(),tlb:Default::default(),code_watch:CodeWatch::new(bytes),text_watch:None,video_watch:None,planar_trace:None,code_origins:Default::default()}}
     pub fn track_resource(&mut self,identity:usize){self.code_origins=CodeOrigins{identity:Some(identity),ranges:Default::default()};}
     pub fn resource_origin(&self,address:u32)->Option<(usize,u32)>{
         if self.paging.get().is_some(){return None;}
@@ -415,9 +423,28 @@ impl Ram {
     pub fn text_watch_enabled(&self)->bool{self.text_watch.is_some()}
     pub fn text_watch_site(&mut self,cs:u16,ip:u32){
         if let Some(w)=self.text_watch.as_mut(){w.site=(cs,ip);}
+        if let Some(t)=self.planar_trace.as_mut(){t.site=(cs,ip);}
     }
     pub fn text_watch_json(&self)->String{
         self.text_watch.as_ref().map_or_else(||r#"{"enabled":false}"#.into(),TextWatch::json)
+    }
+    /// Record writes to the given byte columns (stride 80) and row range of the planar window.
+    pub fn start_planar_trace(&mut self,columns:Vec<usize>,rows:(usize,usize)){self.planar_trace=Some(PlanarTrace{columns,rows,..Default::default()});}
+    pub fn stop_planar_trace(&mut self){self.planar_trace=None;}
+    pub fn planar_trace_enabled(&self)->bool{self.planar_trace.is_some()}
+    pub fn planar_trace_json(&self)->String{
+        self.planar_trace.as_ref().map_or_else(||r#"{"enabled":false}"#.into(),|t|format!(r#"{{"enabled":true,"matching_writes":{},"first":[{}]}}"#,t.total,t.entries.join(",")))
+    }
+    fn trace_planar_write(&mut self,at:usize,byte:u8){
+        let Some(t)=self.planar_trace.as_mut() else{return;};
+        let Some(p)=self.planar.as_deref() else{return;};
+        let off=p.bank()as usize*super::vga_planar::PLANE+at;
+        let (row,col)=(off/80,off%80);
+        if row<t.rows.0||row>=t.rows.1||!t.columns.contains(&col){return;}
+        t.total=t.total.saturating_add(1);
+        if t.entries.len()<48{
+            t.entries.push(format!(r#"{{"site":"{:04X}:{:X}","row":{row},"col":{col},"value":{byte},"seq_map":{},"gc":{:?},"latch":{:?}}}"#,t.site.0,t.site.1,p.seq[2],p.gc,p.latch_bytes()));
+        }
     }
     pub fn start_video_watch(&mut self){self.video_watch=Some(VideoWatch::default());}
     pub fn stop_video_watch(&mut self){self.video_watch=None;}
@@ -570,6 +597,7 @@ impl Ram {
         if allow_planar{
             if let Some(at)=self.window(index){
                 self.note_video_write(index,None);
+                self.trace_planar_write(at,byte);
                 self.planar.as_deref_mut().unwrap().write(at,byte);
                 return;
             }

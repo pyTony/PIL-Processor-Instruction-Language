@@ -82,3 +82,20 @@ fn chain4_selects_address_low_bits_and_still_respects_map_mask(){
  p.seq[4]=6;p.seq[2]=15;p.write(28,0x88);
  assert_eq!([0,1,2,3].map(|n|p.peek(n,28)),[0x88;4]);
 }
+
+#[test]
+fn planar_trace_records_only_chosen_columns_and_rows_with_the_site(){
+    let mut ram=Ram::new(0x110000);
+    ram.set_planar(Some(Planar::new()));
+    assert!(ram.planar_trace_json().contains(r#""enabled":false"#));
+    ram.start_planar_trace(vec![6],(370,430));
+    ram.text_watch_site(0x34d0,0xa8b1);
+    ram.store(0xa0000+380*80+6,MemWidth::Byte,0x01).unwrap();
+    ram.store(0xa0000+380*80+7,MemWidth::Byte,0x01).unwrap();
+    ram.store(0xa0000+100*80+6,MemWidth::Byte,0x01).unwrap();
+    let json=ram.planar_trace_json();
+    assert!(json.contains(r#""matching_writes":1"#),"{json}");
+    assert!(json.contains(r#""site":"34D0:A8B1","row":380,"col":6"#),"{json}");
+    ram.stop_planar_trace();
+    assert!(ram.planar_trace_json().contains(r#""enabled":false"#));
+}
