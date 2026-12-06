@@ -30,6 +30,7 @@ fn device(port:u16)->Option<&'static str>{Some(match port{
     0x200..=0x207=>"game/joystick port",0x220..=0x22f=>"Sound Blaster",
     0x278..=0x27f|0x378..=0x37f|0x3bc..=0x3bf=>"parallel port",
     0x2e8..=0x2ef|0x2f8..=0x2ff|0x3e8..=0x3ef|0x3f8..=0x3ff=>"serial port",
+    0x388..=0x389=>"AdLib/OPL2 FM",
     0x3b0..=0x3bb|0x3c0..=0x3df=>"video controller",
     0x3f0..=0x3f5|0x3f7=>"floppy controller",
     _=>return None,
@@ -208,7 +209,7 @@ pub fn transfer<F:Firmware>(p:&mut Machine<F>,first:u8,port:u16,width:u8)->Resul
     // yet, so these ports float high on reads and ignore writes rather than
     // stopping the entire DOS program. This deliberately does not simulate
     // OPL timers, synthesize audio, or claim an installed AdLib device.
-    if (0x380..=0x38b).contains(&port)&&(!word||port<0x38b){
+    if matches!(port,0x380..=0x387|0x38a..=0x38b)&&(!word||!matches!(port,0x387|0x38b)){
         if input{p.cpu.regs[0]|=if word{0xffff}else{0xff};}
         return Ok(());
     }
@@ -217,7 +218,7 @@ pub fn transfer<F:Firmware>(p:&mut Machine<F>,first:u8,port:u16,width:u8)->Resul
         if p.speaker.ignored_out.insert(port){eprintln!("Ignored unassigned OUT port {port:04X}h, width {}, value {:04X}, CS:IP={:04X}:{:04X}",if word{16}else{8},p.cpu.regs[0]&if word{65535}else{255},p.selectors[1],p.cpu.eip);}
         return Ok(());
     }
-    if word&&matches!(port,0x224|0x228){
+    if word&&matches!(port,0x224|0x228|0x388){
         // The 8-bit ISA Sound Blaster mixer uses consecutive index/data
         // ports (224h/225h), as do its FM aliases (228h/229h). An AT word I/O to an 8-bit card is split
         // into two byte cycles, not treated as a native 16-bit register.
@@ -255,7 +256,7 @@ pub fn transfer<F:Firmware>(p:&mut Machine<F>,first:u8,port:u16,width:u8)->Resul
     // Digital audio card and its ISA channel-1 DMA controller. Route
     // only the documented DMA registers; other channels keep their current
     // compatibility behaviour until their devices are implemented.
-    if matches!(port,0x02|0x03|0x08|0x0a|0x0b|0x0c|0x0d|0x0e|0x0f|0x83|0x220..=0x22f){
+    if matches!(port,0x02|0x03|0x08|0x0a|0x0b|0x0c|0x0d|0x0e|0x0f|0x83|0x220..=0x22f|0x388|0x389){
         let now=p.clock_offset.map(|_|p.speaker.pit_now(p.clock_offset));
         p.sb.tick(now,&p.ram,&mut p.speaker.pic)?;
         if let Some(value)=p.sb.io(port,input,p.cpu.regs[0]as u8,&p.ram,&mut p.speaker.pic)?{

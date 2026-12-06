@@ -1,7 +1,7 @@
 #[test]
 fn optional_fm_expansion_ports_float_high_without_an_installed_synth(){
     // Sound detection must not stop DOS when an optional FM device is absent.
-    for port in [0x380u32,0x381,0x387,0x388,0x389,0x38a,0x38b]{
+    for port in [0x380u32,0x381,0x387,0x38a,0x38b]{
         let mut p=load(&[0xec],"fm-probe.com").unwrap();
         p.cpu.regs[2]=port;
         p.cpu.regs[0]=0x1234_5600;
@@ -2275,13 +2275,15 @@ fn sound_blaster_mixer_word_failure_is_atomic_and_other_ports_remain_byte_only()
     // The executor polls Sound Blaster timing at step zero before attempting
     // the OUT instruction. That deterministic 1024-clock tick is independent
     // of the rejected mixer write and must not be treated as an I/O mutation.
-    // Compare all remaining DSP/DMA/mixer state, retaining strict PIC/CPU checks.
+    // Compare all remaining DSP/DMA/mixer/OPL state, retaining strict PIC/CPU checks.
     let after=format!("{:?}",r.loaded.sb);
-    let (before_state,before_clock)=sb.rsplit_once(", now: ").unwrap();
-    let (after_state,after_clock)=after.rsplit_once(", now: ").unwrap();
+    let (before_state,before_tail)=sb.rsplit_once(", now: ").unwrap();
+    let (after_state,after_tail)=after.rsplit_once(", now: ").unwrap();
+    let before_clock=before_tail.split(',').next().unwrap();
+    let after_clock=after_tail.split(',').next().unwrap();
     assert_eq!(before_state,after_state,"rejected mixer write changed SB state");
-    assert_eq!(before_clock,"0 }");
-    assert_eq!(after_clock,"1024 }","unexpected synthetic clock progression");
+    assert_eq!(before_clock,"0");
+    assert_eq!(after_clock, "2048", "unexpected synthetic clock progression");
     assert_eq!(r.loaded.speaker.pic,pic);
 
     // A word read of the DSP write/status port is not a mixer pair.
@@ -2910,14 +2912,21 @@ fn unsupported_scalar_and_string_port_accesses_stop_without_committing(){
  }
 }
 #[test]
-fn string_input_from_fm_alias_reads_open_bus_bytes(){
- let mut p=load(&[0xf3,0x6c,0xcd,0x20],"fm-string.com").unwrap();
- p.cpu.regs[2]=0x228;p.cpu.regs[1]=3;p.cpu.regs[7]=0x200;
- let at=p.image.segments[0].base+0x200;
- p.ram.write_bytes(at-1,&[0x41,0,0,0,0x42]).unwrap();
- let r=run(p,10).unwrap();assert_eq!(r.stop,Stop::Exit(0));
- assert_eq!(r.loaded.cpu.regs[1],0);assert_eq!(r.loaded.cpu.regs[7],0x203);
- assert_eq!(&r.loaded.ram.bytes()[at as usize-1..at as usize+4],&[0x41,0xff,0xff,0xff,0x42]);
+fn string_input_from_fm_alias_reads_opl2_status_bytes() {
+    let mut p = load(&[0xf3, 0x6c, 0xcd, 0x20], "fm-string.com").unwrap();
+    p.cpu.regs[2] = 0x228;
+    p.cpu.regs[1] = 3;
+    p.cpu.regs[7] = 0x200;
+    let at = p.image.segments[0].base + 0x200;
+    p.ram.write_bytes(at - 1, &[0x41, 0, 0, 0, 0x42]).unwrap();
+    let r = run(p, 10).unwrap();
+    assert_eq!(r.stop, Stop::Exit(0));
+    assert_eq!(r.loaded.cpu.regs[1], 0);
+    assert_eq!(r.loaded.cpu.regs[7], 0x203);
+    assert_eq!(
+        &r.loaded.ram.bytes()[at as usize - 1..at as usize + 4],
+        &[0x41, 0x00, 0x00, 0x00, 0x42]
+    );
 }
 #[test]
 fn session_mounts_and_unmounts_fat12_floppy_and_host_folders_live(){

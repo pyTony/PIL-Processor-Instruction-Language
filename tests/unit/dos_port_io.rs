@@ -10,7 +10,7 @@ fn fm_alias_word_cycles_preserve_dsp_reply_and_upper_ax(){
         p.sb.io(0x226,false,0,&p.ram,&mut p.speaker.pic).unwrap();
         let ram=p.ram.clone();
         assert_eq!(io(&mut p),Ok(Some(1)));
-        assert_eq!(p.cpu.regs[0],if opcode==0xed{0xa5a5_ffff}else{0xa5a5_1234});
+        assert_eq!(p.cpu.regs[0],if opcode==0xed{0xA5A5_FF00}else{0xa5a5_1234});
         assert_eq!(p.ram,ram);
         assert_eq!(p.sb.io(0x22a,true,0,&p.ram,&mut p.speaker.pic).unwrap(),Some(0xaa));
     }

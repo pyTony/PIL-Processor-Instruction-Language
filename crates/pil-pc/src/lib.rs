@@ -17,6 +17,7 @@ pub mod vga_regs;
 pub mod serial;
 pub mod keyboard;
 pub mod history;
+pub mod opl2;
 
 /// The machine, with `dos` holding the state of what runs on it: Dine's DOS
 /// (the pil crate's `dos::Loaded` is `Machine<Dos>`). Code in this module never looks
