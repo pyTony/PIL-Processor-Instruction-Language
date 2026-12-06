@@ -697,6 +697,47 @@ fn host_pointer_menu_marks_active_choice_and_maps_commands(){
 }
 
 #[test]
+fn cpu_speed_menu_and_pacer_throttle_and_clamp_backlog(){
+    let max_items=cpu_speed_menu_items(None);
+    assert_eq!(max_items.len(),6);
+    assert!(max_items[0].1.starts_with("* "));
+    assert!(!max_items[1].1.starts_with("* "));
+
+    let xt_items=cpu_speed_menu_items(Some(4_770));
+    assert!(xt_items[1].1.starts_with("* 4.77 MHz"));
+    let custom_items=cpu_speed_menu_items(Some(12_000));
+    assert_eq!(custom_items.len(),7);
+    assert_eq!(custom_items[6].1,"* 12 MHz (custom)");
+
+    assert_eq!(cpu_speed_command(20).map(|(k,_)|k),Some(None));
+    assert_eq!(cpu_speed_command(21).map(|(k,_)|k),Some(Some(4_770)));
+    assert_eq!(cpu_speed_command(24).map(|(k,_)|k),Some(Some(33_000)));
+    assert_eq!(cpu_speed_command(19),None);
+
+    let t0=Instant::now();
+    let mut pacer=CpuPacer::new(None,t0);
+    assert!(!pacer.is_throttled());
+    assert_eq!(pacer.take_slice(20_000),20_000);
+
+    // 4 MHz at 4 cycles/step = 1,000,000 steps/sec = 10,000 steps per 10 ms.
+    pacer.set_khz(Some(4_000),t0);
+    assert!(pacer.is_throttled());
+    assert_eq!(pacer.take_slice(20_000),0);
+    pacer.refill(t0+Duration::from_millis(10));
+    assert_eq!(pacer.take_slice(20_000),10_000);
+    pacer.spend(6_000);
+    assert_eq!(pacer.take_slice(20_000),4_000);
+    pacer.spend(4_000);
+    assert_eq!(pacer.take_slice(20_000),0);
+
+    // Long pause (5 seconds) must be clamped to PACER_MAX_BACKLOG (50 ms = 50,000 steps).
+    pacer.refill(t0+Duration::from_secs(5));
+    assert_eq!(pacer.take_slice(100_000),50_000);
+    pacer.reset(t0+Duration::from_secs(6));
+    assert_eq!(pacer.take_slice(100_000),0);
+}
+
+#[test]
 fn booted_serial_mouse_range_and_visibility_track_guest_port_state(){
     let mut disk=vec![0u8;1_474_560];disk[0]=0xfa;disk[1]=0xf4;disk[510]=0x55;disk[511]=0xaa;
     let mut session=Session::new(crate::dos::boot::boot(&disk,0).unwrap());

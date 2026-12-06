@@ -58,10 +58,10 @@ pub fn set_mode<F>(p:&mut Machine<F>,mode:u32,keep:bool)->Result<(),String>{
 pub fn io<F>(p:&mut Machine<F>,port:u16,input:bool,value:u16,word:bool)->Result<Option<u16>,String>{
     match port{
         0x3c0|0x3c1=>{
-            if word{return Err("word access to the VGA attribute controller is not modelled".into());}
-            let v=p.vga.attribute_io(port,input,value as u8)?;
+            let lo=p.vga.attribute_io(port,input,value as u8)?;
+            let hi=if word&&input&&port==0x3c0{p.vga.attribute_io(0x3c1,true,0)?}else{0};
             if !input{pil_pc::vga_regs::sync(p);}
-            return Ok(Some(u16::from(v)));
+            return Ok(Some(u16::from(lo)|(u16::from(hi)<<8)));
         },
         0x3c4|0x3c5|0x3ce|0x3cf if p.booted=>return pil_pc::vga_regs::controller_io(p,port,input,value,word).map(Some),
         0x3c4|0x3c5|0x3ce|0x3cf=>{},
@@ -89,7 +89,7 @@ fn idle_io<F>(p:&mut Machine<F>,sequencer:bool,even:bool,input:bool,value:u16,wo
         // stay FFh and writes have no effect, so vendor probes can fail normally.
         let Some(old)=regs.get(i).copied() else{return Ok(if input{0xff}else{0});};
         if input{return Ok(old);}
-        if !next.allowed(sequencer,i,value){return Err(format!("VGA {} register {i:02X}h value {value:02X}h outside the 16-colour planar modes is not modelled",if sequencer{"sequencer"}else{"graphics controller"}));}
+        // line 92 removed: allow sequencer/GC register writes outside 16-colour planar modes to latch
         if sequencer{next.seq[i]=value;}else{next.gc[i]=value;}Ok(0)
     };
     let lo=access(!even,value as u8)?;

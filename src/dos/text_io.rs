@@ -81,7 +81,7 @@ pub(crate) fn run(session:&mut Session,options:&host_console::Options,plain:bool
 }
 pub(crate) fn cli(args:&[String],text_alias:bool,log_path:&str)->Result<i32,String>{
     let(mut config,mut mount,mut tail,mut fpu,mut cpu,mut program)=(None,None,None,None,None,None);
-    let mut options=host_console::Options{window:cfg!(windows)&&!text_alias,mouse:false,ansi:false,country:None,utc_offset:None,host_pointer:Default::default(),speaker_volume:host_console::speaker::DEFAULT_VOLUME,rtc_year:None,guest_keymap:None};
+    let mut options=host_console::Options{window:cfg!(windows)&&!text_alias,mouse:false,ansi:false,country:None,utc_offset:None,host_pointer:Default::default(),speaker_volume:host_console::speaker::DEFAULT_VOLUME,rtc_year:None,guest_keymap:None,cpu_khz:None};
     let mut plain=false;
     let mut boot:Option<(String,u8)>=None;
     let mut hard_disk:Option<String>=None;
@@ -89,6 +89,7 @@ pub(crate) fn cli(args:&[String],text_alias:bool,log_path:&str)->Result<i32,Stri
     let mut floppies:Vec<std::path::PathBuf>=Vec::new();
     let mut host_pointer=None;
     let mut speaker_volume=None;
+    let mut cpu_khz:Option<Option<u32>>=None;
     let mut at=0;
     while at<args.len(){
         match args[at].as_str(){
@@ -101,6 +102,10 @@ pub(crate) fn cli(args:&[String],text_alias:bool,log_path:&str)->Result<i32,Stri
             "--speaker-volume"=>{
                 let value=args.get(at+1).ok_or("missing DOS console option value")?;
                 speaker_volume=Some(value.parse::<u8>().ok().filter(|v|*v<=100).ok_or("--speaker-volume takes 0..100")?);at+=1;
+            },
+            "--mhz"=>{
+                let value=args.get(at+1).ok_or("--mhz takes a number in MHz (0.1..1000) or max")?;
+                cpu_khz=Some(crate::dos_config::parse_mhz(value)?);at+=1;
             },
             "--floppy"=>{floppies.push(std::path::PathBuf::from(args.get(at+1).ok_or("--floppy takes a diskette image")?));at+=1;},
             "--hd-image"=>{hard_disk=Some(args.get(at+1).ok_or("--hd-image takes a fixed-disk image")?.clone());at+=1;},
@@ -130,6 +135,7 @@ pub(crate) fn cli(args:&[String],text_alias:bool,log_path:&str)->Result<i32,Stri
     options.utc_offset=options.utc_offset.or(defaults.utc_offset);
     options.host_pointer=host_pointer.or(defaults.host_pointer).unwrap_or_default();
     options.speaker_volume=speaker_volume.or(defaults.speaker_volume).unwrap_or(host_console::speaker::DEFAULT_VOLUME);
+    options.cpu_khz=cpu_khz.unwrap_or(defaults.cpu_khz);
     if let Some((image,drive))=boot{
         // A booted disk: the machine without Dine's DOS (no program, drives
         // or configuration file of its own).

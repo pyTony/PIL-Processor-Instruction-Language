@@ -432,4 +432,123 @@ class FrontendTests(unittest.TestCase):
             finally:
                 client.close()
 
+    def test_load_snapshots_jsonl_decodes_text_cells_and_diffs_registers(self):
+        snap1 = {
+            'schema': 1,
+            'time_unix_ms': 1000,
+            'status': 'running',
+            'steps': 100,
+            'active_executable': 'TEST.COM',
+            'current_instruction': {
+                'location': '1000:0100',
+                'instruction_bytes': 'B0 41 E6 E9 F4',
+                'registers': [1, 2, 3, 4, 5, 6, 7, 8],
+                'selectors': [0x1000, 0x1000, 0x1000, 0x1000, 0, 0],
+                'eflags': 0x202,
+                'msw': 0x12,
+            },
+            'video': {
+                'bios_mode': 1,
+                'graphics_mode': False,
+                'bios_columns': 40,
+                'crtc_start': 0,
+                'sequencer': [3, 9, 3, 0, 0],
+                'graphics_controller': [0, 0, 0, 0, 0, 16, 14, 0, 255],
+            },
+            'text_cells_first5_hex': '410f421e',
+            'recent_dispatches': [],
+        }
+        snap2 = dict(snap1, time_unix_ms=1016, steps=250)
+        snap2['current_instruction'] = dict(
+            snap1['current_instruction'],
+            location='1000:0102',
+            registers=[99, 2, 3, 4, 5, 6, 7, 8],
+            eflags=0x246,
+        )
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / 'PILdos-snapshots.jsonl'
+            p.write_text(json.dumps(snap1) + '\n' + json.dumps(snap2) + '\n', encoding='utf-8')
+            loaded = front.load_snapshots_jsonl(p)
+            self.assertEqual(len(loaded), 2)
+            self.assertEqual(loaded[0]['steps'], 100)
+            self.assertEqual(loaded[1]['steps'], 250)
+
+            cols, rows, cells = front.decode_snapshot_text_cells(loaded[0])
+            self.assertEqual(cols, 40)
+            self.assertEqual(rows, 1)
+            self.assertEqual(cells[:2], [(0x41, 0x0f), (0x42, 0x1e)])
+
+            rows_diff = front.diff_snapshot_registers(loaded[1], loaded[0])
+            changed = {name for name, _val, is_changed in rows_diff if is_changed}
+            self.assertIn('EAX', changed)
+            self.assertIn('EFLAGS', changed)
+            self.assertNotIn('ECX', changed)
+
+            bad = Path(d) / 'not_snapshots.jsonl'
+            bad.write_text('{"foo": 1}\n', encoding='utf-8')
+            with self.assertRaises(ValueError):
+                front.load_snapshots_jsonl(bad)
+
+    def test_assemble_nasm_runs_assembler_and_reports_errors(self):
+        with tempfile.TemporaryDirectory() as d:
+            dpath = Path(d)
+            fake_nasm = dpath / 'fake_nasm.py'
+            fake_nasm.write_text(
+                'import sys, pathlib\n'
+                'args = sys.argv[1:]\n'
+                'out = args[args.index("-o") + 1]\n'
+                'lst = args[args.index("-l") + 1]\n'
+                'src = pathlib.Path(args[-1]).read_text(encoding="utf-8")\n'
+                'if "ERR" in src:\n'
+                '    sys.stderr.write("sample.asm:1: error: syntax error\\n")\n'
+                '    sys.exit(1)\n'
+                'pathlib.Path(out).write_bytes(bytes.fromhex("b041e6e9f4"))\n'
+                'pathlib.Path(lst).write_text("     1 00000000 B041 mov al, 0x41\\n", encoding="utf-8")\n',
+                encoding='utf-8',
+            )
+            import sys
+            res = front.assemble_nasm(
+                'bits 16\norg 0x100\nmov al, 0x41\nout 0xe9, al\nhlt\n',
+                nasm_cmd=[sys.executable, str(fake_nasm)],
+            )
+            self.assertTrue(res['ok'])
+            self.assertEqual(res['bytes'], bytes.fromhex('b041e6e9f4'))
+            self.assertIn('mov al, 0x41', res['listing'])
+
+            bad = front.assemble_nasm('ERR\n', nasm_cmd=[sys.executable, str(fake_nasm)])
+            self.assertFalse(bad['ok'])
+            self.assertIn('syntax error', bad['stderr'])
+
+            with self.assertRaises(FileNotFoundError):
+                front.find_nasm(str(dpath / 'no-such-nasm'))
+
+    def test_dos_mode_engine_client_debugs_large_com_with_breakpoints_and_stdout(self):
+        engine = front.find_engine()
+        com = bytearray([0xb4, 0x09, 0xba, 0x0c, 0x01, 0xcd, 0x21, 0xb8, 0x00, 0x4c, 0xcd, 0x21])
+        com.extend(b'Hi!\r\n$')
+        com.extend(b'\x90' * (5000 - len(com)))
+        with tempfile.TemporaryDirectory() as d:
+            com_path = Path(d) / 'big.com'
+            com_path.write_bytes(com)
+            client = front.EngineClient([engine], com_path, dos_mode=True)
+            try:
+                ev, _, init_msg = client.events.get(timeout=5)
+                self.assertEqual(ev, 'reply')
+                self.assertEqual(init_msg['state']['eip'], 0x100)
+                self.assertGreater(init_msg['state']['ram_size'], 65536)
+                self.assertTrue(client.request('break 0x105'))
+                client.events.get(timeout=5)
+                self.assertTrue(client.request('run 64'))
+                _, _, bp_msg = client.events.get(timeout=5)
+                self.assertEqual(bp_msg['status'], 'breakpoint')
+                self.assertEqual(bp_msg['state']['eip'], 0x105)
+                self.assertTrue(client.request('step'))
+                _, _, step_msg = client.events.get(timeout=5)
+                self.assertEqual(bytes(step_msg['guest_output']), b'Hi!\r\n')
+                self.assertTrue(client.request('run 64'))
+                _, _, end_msg = client.events.get(timeout=5)
+                self.assertEqual(end_msg['status'], 'halt')
+            finally:
+                client.close()
+
 if __name__=='__main__':unittest.main()

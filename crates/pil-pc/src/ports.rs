@@ -89,6 +89,10 @@ impl Speaker{
         });
         *initial+(start.elapsed().as_nanos()*u128::from(PIT_HZ)/1_000_000_000)as u64
     }
+    /// Non-mutating read of the host PIT clock if it has been started.
+    pub fn pit_peek(&self)->Option<u64>{
+        self.pit_clock.map(|(start,initial)|initial+(start.elapsed().as_nanos()*u128::from(PIT_HZ)/1_000_000_000)as u64)
+    }
     /// The PIT clock for a guest port access. An AT bus I/O cycle takes about
     /// a microsecond, longer than one PIT clock (838 ns), so no two accesses
     /// see the same count: on a host clock this waits until the next PIT
@@ -176,11 +180,15 @@ pub fn transfer<F:Firmware>(p:&mut Machine<F>,first:u8,port:u16,width:u8)->Resul
     }
     if matches!(port,0x3b4|0x3b5|0x3d4|0x3d5|0x3c2|0x3cc|0x3cd|0x3de|0x3df|0x3c6..=0x3c9|0x3d8|0x3d9){
         let word=first&1!=0;
-        if word&&!matches!(port,0x3b4|0x3d4|0x3de){return Err("VGA word access must start at CRTC index port 3B4h, 3D4h or extension port 3DEh".into());}
         let mut device=p.vga.clone();
         let lo=device.io(port,input,p.cpu.regs[0] as u8)?.ok_or_else(||format!("unsupported VGA port direction at {port:04X}h"))?;
-        let hi=if word{device.io(port+1,input,(p.cpu.regs[0]>>8)as u8)?.unwrap()}else{0};
+        let hi=if word{device.io(port+1,input,(p.cpu.regs[0]>>8)as u8)?.unwrap_or(if input{0xff}else{0})}else{0};
+        let prev_start=p.vga.start();
         p.vga=device;
+        if !input&&p.vga.start()!=prev_start{
+            let fv=p.clock_offset.map(|_|retrace_frame(p.speaker.pit_now(p.clock_offset),p.vga.crtc()));
+            p.vga.note_start_write(fv);
+        }
         if !input{super::vga_regs::sync(p);}
         if input{let mask=if word{65535}else{255};p.cpu.regs[0]=(p.cpu.regs[0]&!mask)|u32::from(lo)|(u32::from(hi)<<8);}
         return Ok(());
@@ -362,15 +370,12 @@ pub fn transfer<F:Firmware>(p:&mut Machine<F>,first:u8,port:u16,width:u8)->Resul
             0x3da|0x3ba=>{
                 p.vga.reset_attribute_flip_flop();
                 s.retrace=s.retrace.wrapping_add(1);
-                // Sample a repeating VGA scanout phase. Display-blanking
-                // (status bit 0) lasts for several polls, rather than
-                // alternating on every IN: a guest may sample the same
-                // level twice to synchronize video-memory updates.
-                // Bit 3 remains asserted only during vertical retrace.
-                let phase = s.retrace & 0x3f;
-                let vblank = phase >= 56;
-                let hblank = vblank || (phase & 0x0f) >= 8;
-                (if hblank { 1 } else { 0 }) | (if vblank { 8 } else { 0 })
+                let pit_clock=p.clock_offset.map(|_|s.pit_now(p.clock_offset));
+                if let Some(now)=pit_clock{
+                    let (frame,in_vblank)=retrace_frame(now,p.vga.crtc());
+                    p.vga.latch_display_start(frame,in_vblank);
+                }
+                retrace_status(s.retrace,pit_clock,p.vga.crtc())
             },
             0x40=>{let now=s.pit_io(p.clock_offset);s.pit.read(now)},
             0x42=>{let now=s.pit_io(p.clock_offset);s.counter2.read(now)?},
@@ -471,4 +476,57 @@ pub fn cmos<F>(p:&Machine<F>,index:u8)->Result<u8,String>{
         0x33=>0,
         _=>return Err(format!("CMOS register {index:02x}h is not modelled")),
     })
+}
+
+/// Compute `(frame_index, in_vblank)` from the host PIT clock and CRTC vertical
+/// display lines (60 Hz for >= 480 lines, 70 Hz otherwise).
+pub fn retrace_frame(now:u64,crtc:&[u8;25])->(u64,bool){
+    let lines=(u32::from(crtc[0x12])
+        |((u32::from(crtc[7])&0x02)<<7)
+        |((u32::from(crtc[7])&0x40)<<3))+1;
+    let hz=if lines>=480{60u64}else{70u64};
+    let period=u64::from(PIT_HZ)/hz;
+    (now/period,(now%period)>=period-period/10)
+}
+
+/// Video Status Register 1 (ports 3DAh/3BAh): bit 3 is vertical retrace,
+/// bit 0 is horizontal blanking (also asserted during vertical retrace).
+/// When a host PIT clock is active, vertical retrace follows real 60/70 Hz
+/// frame timing derived from CRTC vertical display lines; headless runs
+/// without a host clock keep the deterministic 64-poll cycle.
+pub fn retrace_status(retrace:u32,pit_clock:Option<u64>,crtc:&[u8;25])->u8{
+    let phase=retrace&0x3f;
+    let vblank=match pit_clock{
+        Some(now)=>retrace_frame(now,crtc).1,
+        None=>phase>=56,
+    };
+    let hblank=vblank||(phase&0x0f)>=8;
+    (if hblank{1}else{0})|(if vblank{8}else{0})
+}
+
+#[cfg(test)]
+mod retrace_tests{
+    use super::*;
+    #[test]
+    fn wall_clock_retrace_paces_60hz_and_70hz_modes_without_poll_drift(){
+        let crtc_400=crate::vga::Vga::default().crtc().to_owned();
+        // 400 lines -> 70 Hz (period = 17,045 PIT ticks, vblank in last 10%).
+        for poll in 0..100{
+            assert_eq!(retrace_status(poll,Some(0),&crtc_400)&8,0,"must not vblank on poll count alone");
+        }
+        assert_eq!(retrace_status(0,Some(15_341),&crtc_400)&9,9);
+        assert_eq!(retrace_status(0,Some(17_045),&crtc_400)&8,0);
+
+        // 480 lines (e.g. 320x240@60Hz / 640x480) -> 60 Hz (period = 19,886 PIT ticks).
+        let mut crtc_480=crtc_400;
+        crtc_480[0x12]=0xdf;crtc_480[7]=0x2e;
+        assert_eq!(retrace_status(0,Some(16_000),&crtc_480)&8,0);
+        assert_eq!(retrace_status(0,Some(17_898),&crtc_480)&9,9);
+        assert_eq!(retrace_status(0,Some(19_886),&crtc_480)&8,0);
+
+        // Headless (None) keeps deterministic 64-poll cycle and 8-poll hblank.
+        assert_eq!(retrace_status(55,None,&crtc_400)&8,0);
+        assert_eq!(retrace_status(56,None,&crtc_400)&9,9);
+        assert_eq!(retrace_status(8,None,&crtc_400)&9,1);
+    }
 }

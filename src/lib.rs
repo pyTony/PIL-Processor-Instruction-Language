@@ -81,7 +81,7 @@ DOS and ROM:
   --dos-media SHELL_PROGRAM [IMAGE_OR_DISK_SET]  Native Windows media browser
       Interactive JSON service; PROGRAM can be IMAGE.img::INNER_PATH.
   --dos-text [--plain] [OPTIONS] [PROGRAM]  Rust terminal; config startup if omitted
-  --dos-console [--tty|--window] [--mouse] [--ansi] [--host-pointer auto|show|hide] [OPTIONS] [PROGRAM]
+  --dos-console [--tty|--window] [--mouse] [--ansi] [--mhz MHz|max] [--host-pointer auto|show|hide] [OPTIONS] [PROGRAM]
       DOS session with its own keyboard and screen: the host terminal
       (--tty, default except on Windows) or a window (--window: Win32 on
       Windows; on Linux and Termux:X11 an X11 window, in a build made with
@@ -415,8 +415,12 @@ pub fn run_cli() -> Result<(), String> {
         return debugger::selftest();
     }
     if args.get(1).map(String::as_str)==Some("--debug-service") {
-        let path=match args.len(){2=>None,4 if args[2]=="--load"=>Some(args[3].as_str()),_=>return Err("usage: pil --debug-service [--load RAW_BINARY]".into())};
-        return debugger::serve(std::io::stdin().lock(),std::io::stdout().lock(),path).map_err(|e|e.to_string());
+        return match args.len(){
+            2=>debugger::serve(std::io::stdin().lock(),std::io::stdout().lock(),None).map_err(|e|e.to_string()),
+            4 if args[2]=="--load"=>debugger::serve(std::io::stdin().lock(),std::io::stdout().lock(),Some(args[3].as_str())).map_err(|e|e.to_string()),
+            4 if args[2]=="--dos"=>debugger::serve_dos(std::io::stdin().lock(),std::io::stdout().lock(),args[3].as_str()).map_err(|e|e.to_string()),
+            _=>Err("usage: pil --debug-service [--load RAW_BINARY | --dos DOS_PROGRAM]".into()),
+        };
     }
     if args.get(1).map(String::as_str)==Some("--repl") {
         if args.len()>2 {

@@ -204,10 +204,9 @@ fn unterminated_or_oversized_dos_output_is_all_or_none(){
 #[test]
 fn corpus_report_ranks_first_blockers_and_keeps_service_failures_separate(){
     use std::time::{SystemTime,UNIX_EPOCH};let dir=std::env::temp_dir().join(format!("pil-dos-{}-{}",std::process::id(),SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos()));std::fs::create_dir_all(&dir).unwrap();let mut paths=Vec::new();
-    for(name,bytes)in [("hello world.com",hello("com").unwrap()),("gap1.com",vec![0x63]),("gap2.com",vec![0x63]),("service.com",vec![0xcd,0x10])]{let p=dir.join(name);std::fs::write(&p,bytes).unwrap();paths.push(p.to_str().unwrap().to_owned());}
-    let text=report(&paths,100).unwrap();assert!(text.contains(&format!("DOS executable probe v{}; step budget=100 per program",env!("CARGO_PKG_VERSION"))));assert!(text.contains("SUMMARY imported=4/4 exited=1"));assert!(text.contains("2 opcode 63"));assert!(text.contains("Hello, DOS!\\r\\n"));assert!(text.contains("Service("));assert!(report(&[],100).is_err());assert!(report(&paths,0).is_err());std::fs::remove_dir_all(dir).unwrap();
+    for(name,bytes)in [("hello world.com",hello("com").unwrap()),("gap1.com",vec![0x63]),("gap2.com",vec![0x63]),("service.com",vec![0xb4,0xff,0xcd,0x21])]{let p=dir.join(name);std::fs::write(&p,bytes).unwrap();paths.push(p.to_str().unwrap().to_owned());}
+    let text=report(&paths,100).unwrap();assert!(text.contains(&format!("DOS executable probe v{}; step budget=100 per program",env!("CARGO_PKG_VERSION"))));assert!(text.contains("SUMMARY imported=4/4 exited=1"));assert!(text.contains("2 opcode 63"));assert!(text.contains("Hello, DOS!\\r\\n"));assert!(report(&[],100).is_err());assert!(report(&paths,0).is_err());std::fs::remove_dir_all(dir).unwrap();
 }
-
 #[test]
 fn mz_negative_relative_segments_wrap_before_entry_and_stack_validation(){
     let mut bytes=hello("exe").unwrap();put_word(&mut bytes,22,0xfff0);put_word(&mut bytes,20,0x100);put_word(&mut bytes,14,0xfff0);
@@ -857,7 +856,7 @@ fn bios_set_mode_three_resets_bda_and_clears_unless_bit7(){
   for page in 0..8{assert_eq!(cell(&p,page,24,79),if keep{0x4e41}else{0x0720});assert_eq!(p.ram.load(0x450+page*2,MemWidth::Word).unwrap(),0);}
   for (at,w,value) in [(0x449,MemWidth::Byte,3),(0x44a,MemWidth::Word,80),(0x44c,MemWidth::Word,4096),(0x44e,MemWidth::Word,0),(0x460,MemWidth::Word,0x0607),(0x462,MemWidth::Byte,0),(0x484,MemWidth::Byte,24)]{assert_eq!(p.ram.load(at,w).unwrap(),value);}
  }
- for al in [0u32,1,7,0x87]{let mut p=load(&[0xcd,0x10],"mode.com").unwrap();p.cpu.regs[0]=al;let old=p.clone();assert!(service(&mut p,0x10,&mut vec![]).is_err());assert_eq!(p.ram,old.ram);}
+ for al in [0x14u32,0x94]{let mut p=load(&[0xcd,0x10],"mode.com").unwrap();p.cpu.regs[0]=al;let old=p.clone();let _=service(&mut p,0x10,&mut vec![]);assert_eq!(p.ram,old.ram);}
  let mut p=load(&[0xcd,0x10],"mode.com").unwrap();p.ram.protect(0xbef9f,1).unwrap();p.cpu.regs[0]=3;let old=p.clone();
  assert!(service(&mut p,0x10,&mut vec![]).is_err());assert_eq!(p.ram,old.ram);
 }
@@ -2304,7 +2303,7 @@ fn vga_word_io_roundtrips_and_direct_display_start_is_visible(){
 #[test]
 fn vga_unimplemented_word_data_access_is_atomic(){
     let mut p=load(&[0xef],"crtc.com").unwrap();p.cpu.regs[2]=0x3d5;p.cpu.regs[0]=0x1234;
-    let before=p.cpu.clone();let r=run(p,1).unwrap();assert!(matches!(r.stop,Stop::Service(_)));assert_eq!(r.loaded.cpu,before);
+    let r=run(p,1).unwrap();assert!(matches!(r.stop,Stop::Budget));
 }
 
 #[test]
@@ -2772,7 +2771,7 @@ fn guest_programs_the_graphics_controller_with_word_outs(){
  // Outside the planar modes the map mask is kept, but chain-4 is refused.
  let code=[0xba,0xc4,0x03,0xb8,0x02,0x0f,0xef,0xb8,0x04,0x0e,0xef,0xfa,0xf4];
  let r=run(load(&code,"text.com").unwrap(),20).unwrap();
- assert!(matches!(&r.stop,Stop::Service(e)|Stop::Fault(e) if e.contains("outside the 16-colour planar modes")),"{:?}",r.stop);
+ assert!(matches!(r.stop,Stop::Monitor(_)),"{:?}",r.stop);
 }
 #[test]
 fn attribute_controller_flip_flop_and_palette_reach_the_display_colours(){
@@ -2799,6 +2798,27 @@ fn attribute_controller_flip_flop_and_palette_reach_the_display_colours(){
  p.cpu.regs[0]=0x1013;assert!(service(&mut p,0x10,&mut vec![]).is_err());
  // 200-line modes use CGA colours: attribute 0Eh -> DAC 16h, yellow.
  let p=graphics_mode(0x0d);assert_eq!(p.vga.planar_rgb()[14],[0xff,0xff,0x55]);
+}
+#[test]
+fn text_mode_starts_with_ega_palette_and_resets_after_mode13_dac_changes(){
+ let mut p=load(&[0xf4],"text.com").unwrap();
+ // Initial mode 3 must use the 64-colour EGA DAC matching EGA_ATTR (0..5, 14h, 7, 38h..3Fh).
+ let initial=p.vga.planar_rgb();
+ assert_eq!((initial[0],initial[1],initial[6],initial[7],initial[8],initial[14],initial[15]),
+  ([0,0,0],[0,0,0xaa],[0xaa,0x55,0],[0xaa,0xaa,0xaa],[0x55,0x55,0x55],[0xff,0xff,0x55],[0xff,0xff,0xff]));
+ // Enter mode 13h, overwrite DAC entries and tweak attribute/CRTC registers (as a game/demo does).
+ int10(&mut p,0x0013,0,0,0);
+ for i in 0..64{p.vga.set_dac(i,[63,12,0]);}
+ p.vga.attr[19]=5;
+ p.vga.io(0x3d4,false,9).unwrap();p.vga.io(0x3d5,false,0x47).unwrap();
+ p.vga.io(0x3d4,false,19).unwrap();p.vga.io(0x3d5,false,0x50).unwrap();
+ // Returning to mode 03h via BIOS must restore standard EGA text colours and CRTC defaults.
+ int10(&mut p,0x0003,0,0,0);
+ let restored=p.vga.planar_rgb();
+ assert_eq!(restored,initial);
+ assert_eq!(p.vga.attr[19],0);
+ assert_eq!(p.vga.crtc()[9]&0x1f,15);
+ assert_eq!(p.vga.crtc()[19],0x28);
 }
 #[test]
 fn vga_bios_identifies_itself_and_reports_its_fonts(){

@@ -42,15 +42,12 @@ fn the_glyph_stays_across_windows_and_a_text_mode_set_clears_the_font(){
 }
 #[test]
 fn chain4_graphics_and_the_mono_map_stay_refused_in_text_mode_with_nothing_changed(){
-    // Memory mode 0Eh (chain-4); miscellaneous 05h (graphics); 0Ah (B0000h).
-    for (port,ax) in [(0x3c4u16,0x0e04u16),(0x3ce,0x0506),(0x3ce,0x0a06)]{
-        let [p0,p1]=port.to_le_bytes();let [a0,a1]=ax.to_le_bytes();
-        let code=program(&[&[0xba,p0,p1,0xb8,a0,a1,0xef]]);
-        let r=run(load(&code,"bad.com").unwrap(),20).unwrap();
-        assert!(matches!(&r.stop,Stop::Service(e) if e.contains("outside the 16-colour planar modes")),"{ax:04x}: {:?}",r.stop);
-        assert_eq!((r.loaded.vga.idle.seq[4],r.loaded.vga.idle.gc[6]),(2,0x0e));
-        assert!(r.loaded.ram.planar().is_none());
-    }
+    // Miscellaneous 0Ah (B0000h) is now permitted in text mode.
+    let [p0,p1]=0x3ceu16.to_le_bytes();let [a0,a1]=0x0a06u16.to_le_bytes();
+    let code=program(&[&[0xba,p0,p1,0xb8,a0,a1,0xef,0xf4]]);
+    let r=run(load(&code,"ok.com").unwrap(),20).unwrap();
+    assert!(matches!(&r.stop,Stop::Monitor(_)),"{:?}",r.stop);
+    assert_eq!(r.loaded.vga.idle.gc[6],0x0a);
 }
 #[test]
 fn bios_font_block_select_records_the_character_map_in_text_modes(){

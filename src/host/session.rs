@@ -291,7 +291,22 @@ impl Session{
     }
     /// The active text page as character/attribute pairs, its width and the cursor.
     pub fn screen(&self)->Result<(Vec<u8>,u32,(u32,u32)),String>{
+        let (cells,_,columns,_,cursor)=self.screen_with_margin(false,false)?;
+        Ok((cells,columns,cursor))
+    }
+    /// Read the visible text grid, optionally including one extra column on the
+    /// right and/or one extra row at the bottom for sub-cell VGA pixel panning.
+    pub(crate) fn screen_with_margin(&self,extra_col:bool,extra_row:bool)->Result<(Vec<u8>,usize,u32,u32,(u32,u32)),String>{
         let p=self.loaded.as_ref().ok_or("session state lost")?;
+        Self::screen_from_margin(p,None,extra_col,extra_row)
+    }
+    /// Read the text grid from a specific VRAM byte offset (used by VGA CRTC
+    /// `LINE_COMPARE` split-screen, which resets the scanout address to 0).
+    pub(crate) fn screen_at_origin(&self,origin_override:u32,extra_col:bool,extra_row:bool)->Result<(Vec<u8>,usize,u32,u32,(u32,u32)),String>{
+        let p=self.loaded.as_ref().ok_or("session state lost")?;
+        Self::screen_from_margin(p,Some(origin_override),extra_col,extra_row)
+    }
+    fn screen_from_margin(p:&Loaded,origin_override:Option<u32>,extra_col:bool,extra_row:bool)->Result<(Vec<u8>,usize,u32,u32,(u32,u32)),String>{
         let byte=|at|p.ram.load(at,MemWidth::Byte).map_err(|e|format!("screen read: {e:?}"));
         let word=|at|p.ram.load(at,MemWidth::Word).map_err(|e|format!("screen read: {e:?}"));
         let columns=super::console::shown_mode(p).map_err(|e|format!("screen read: {e:?}"))?.columns;
@@ -299,20 +314,41 @@ impl Session{
         // page and the cursor, as the display hardware does (the BIOS keeps
         // them in step with its data area at each call).
         let page=if p.booted{0}else{byte(0x462)?&7};
-        let origin=if p.booted||p.vga.start_override{u32::from(p.vga.start())*2}else{page*word(0x44c)?};
+        let frame_vblank=p.speaker.pit_peek().map(|now|crate::pc::ports::retrace_frame(now,p.vga.crtc()));
+        let start=p.vga.visible_start(frame_vblank);
+        let origin=origin_override.unwrap_or_else(||if p.booted||p.vga.start_override{u32::from(start)*2}else{page*word(0x44c).unwrap_or(0)});
         let base=0xb8000;
-        let cells=(0..columns*25*2).map(|i|byte(base+(origin+i)%32768).map(|b|b as u8)).collect::<Result<Vec<_>,_>>()?;
-        let cursor=if p.booted||p.vga.cursor_override{let cell=u32::from(p.vga.cursor()).wrapping_sub(origin/2)&0x3fff;((cell/columns)<<8)|(cell%columns)}else{word(0x450+page*2)?};
-        let mut cells=cells;
-        if let Some(at)=Self::mouse_cell(p,columns)?{
-            // The software text cursor: the cell's character/attribute word
-            // ANDed with the screen mask and XORed with the cursor mask
-            // (INT 33h AX=000Ah), on this copy only, never in B800h.
-            let (screen,cursor_mask)=p.dos.mouse.text_masks().unwrap();
-            let value=(u16::from(cells[at])|u16::from(cells[at+1])<<8)&screen^cursor_mask;
-            cells[at]=value as u8;cells[at+1]=(value>>8)as u8;
+        let c = p.vga.crtc();
+        let lines = (u32::from(c[0x12]) | ((u32::from(c[7]) & 0x02) << 7) | ((u32::from(c[7]) & 0x40) << 3)) + 1;
+        let scan = u32::from(c[9] & 0x1f) + 1;
+        let double = if c[9] & 0x80 != 0 { 2 } else { 1 };
+        let rows = (lines / (scan * double)).clamp(1, 60);
+        let fetch_cols = columns + u32::from(extra_col);
+        let fetch_rows = rows + u32::from(extra_row);
+        let stride = (u32::from(c[19]) * 4).max(columns * 2);
+        let stride_cols = (stride / 2).max(columns);
+        let mut cells = Vec::with_capacity((fetch_cols * fetch_rows * 2) as usize);
+        for row in 0..fetch_rows {
+            let row_start = origin + row * stride;
+            for i in 0..fetch_cols * 2 {
+                cells.push(byte(base + (row_start + i) % 32768)? as u8);
+            }
         }
-        Ok((cells,columns,(cursor>>8,cursor&0xff)))
+        let cursor=if p.booted||p.vga.cursor_override{let cell=u32::from(p.vga.cursor()).wrapping_sub(origin/2)&0x3fff;((cell/stride_cols)<<8)|(cell%stride_cols)}else{word(0x450+page*2)?};
+        if let Some(at)=Self::mouse_cell(p,columns)?{
+            let mr=at/(columns as usize*2);
+            let mc=(at/2)%(columns as usize);
+            let dst=(mr*fetch_cols as usize+mc)*2;
+            if dst+1<cells.len(){
+                // The software text cursor: the cell's character/attribute word
+                // ANDed with the screen mask and XORed with the cursor mask
+                // (INT 33h AX=000Ah), on this copy only, never in B800h.
+                let (screen,cursor_mask)=p.dos.mouse.text_masks().unwrap();
+                let value=(u16::from(cells[dst])|u16::from(cells[dst+1])<<8)&screen^cursor_mask;
+                cells[dst]=value as u8;cells[dst+1]=(value>>8)as u8;
+            }
+        }
+        Ok((cells,fetch_cols as usize,columns,rows,(cursor>>8,cursor&0xff)))
     }
     /// The byte offset in `screen` of the cell under a visible software text
     /// mouse cursor, in text modes only.

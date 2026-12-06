@@ -275,7 +275,7 @@ pub(crate) fn set_mode_num<F>(p:&mut Machine<F>,mode:u32,keep:bool)->Result<(),S
         p.vga.vbe.clear_active(mode as u16);
         p.vga.mode_sets=p.vga.mode_sets.wrapping_add(1);program_display(p);
         p.vga.bios_cga_mode(mode);
-        if matches!(mode,2|3){
+        if matches!(mode,0..=3){
             if let Some(planes)=p.ram.planar().cloned(){p.vga.graphics_vram=Some(planes);}
             p.ram.set_planar(None);
             p.vga.font=None;
@@ -317,14 +317,20 @@ fn set_other_mode<F>(p:&mut Machine<F>,al:u32)->Result<(),String>{
     // vendor modes): the current mode and screen stay as they are. Modes it
     // does define but this model lacks (0, 1, 7, 0Fh) still stop the run.
     if !matches!(mode,0..=7|0x0d..=0x13){return Ok(());}
-    if !matches!(mode,2|3){return Err(format!("BIOS video mode {mode:02x} is outside the VGA BIOS profile (02h, 03h, 04h-06h, 0Dh, 0Eh, 10h, 12h, 13h)"));}
-    let mut writes=vec![(0x449,MemWidth::Byte,mode),(0x44a,MemWidth::Word,COLS),(0x44c,MemWidth::Word,PAGE),
-        (0x463,MemWidth::Word,0x3d4),(0x44e,MemWidth::Word,0),(0x460,MemWidth::Word,0x0607),(0x462,MemWidth::Byte,0),(0x484,MemWidth::Byte,ROWS-1),(0x465,MemWidth::Byte,0x29),(0x485,MemWidth::Word,16)];
+    if !matches!(mode,0..=3){return Err(format!("BIOS video mode {mode:02x} is outside the VGA BIOS profile (00h-06h, 0Dh, 0Eh, 10h, 12h, 13h)"));}
+    let cols=if mode<2{40}else{COLS};
+    let page_size=if mode<2{0x800}else{PAGE};
+    let cells=cols*ROWS;
+    let cga_mode=if mode<2{0x28}else{0x29};
+    let mut writes=vec![(0x449,MemWidth::Byte,mode),(0x44a,MemWidth::Word,cols),(0x44c,MemWidth::Word,page_size),
+        (0x463,MemWidth::Word,0x3d4),(0x44e,MemWidth::Word,0),(0x460,MemWidth::Word,0x0607),(0x462,MemWidth::Byte,0),(0x484,MemWidth::Byte,ROWS-1),(0x465,MemWidth::Byte,cga_mode),(0x485,MemWidth::Word,16)];
     writes.extend((0..8).map(|page|(0x450+page*2,MemWidth::Word,0)));
     if al&0x80==0{
-        writes.extend((0..8).flat_map(|page|(0..CELLS).map(move|cell|(VIDEO+page*PAGE+cell*2,MemWidth::Word,0x0720))));
+        writes.extend((0..8).flat_map(|page|(0..cells).map(move|cell|(VIDEO+page*page_size+cell*2,MemWidth::Word,0x0720))));
     }
-    commit(p,&writes)
+    commit(p,&writes)?;
+    p.vga.reset_text_mode(mode<2);
+    Ok(())
 }
 
 fn select_page<F>(p:&mut Machine<F>)->Result<(),String>{
@@ -332,8 +338,7 @@ fn select_page<F>(p:&mut Machine<F>)->Result<(),String>{
     if page>=8{return Err("BIOS video page must be 0..7".into());}
     let mode=byte(p,0x449)?;
     if matches!(mode,4|5|6|0x13)&&page!=0{return Ok(());}
-    let offset=if super::planar::geometry(mode).is_some(){super::planar::page_offset(mode,page)? as u32}else{page*PAGE};
-    commit(p,&[(0x462,MemWidth::Byte,page),(0x44e,MemWidth::Word,offset)])?;
+    let offset=if super::planar::geometry(mode).is_some(){super::planar::page_offset(mode,page)? as u32}else{page*(if mode<2{0x800}else{PAGE})};    commit(p,&[(0x462,MemWidth::Byte,page),(0x44e,MemWidth::Word,offset)])?;
     if super::planar::geometry(mode).is_some(){p.vga.bios_sync(Some(offset as u16),None,None);}
     Ok(())
 }

@@ -8,7 +8,7 @@ use super::serial::{MockSerial, SerialTransport};
 
 #[path="debug_service.rs"]
 mod service;
-pub use service::serve;
+pub use service::{serve, serve_dos};
 
 const MAX_RUN: usize = 10_000;
 const DEFAULT_RUN: usize = 100;

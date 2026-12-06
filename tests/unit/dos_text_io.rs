@@ -89,3 +89,14 @@ fn speaker_volume_option_takes_0_to_100(){
     for v in ["101","-1","x"]{assert!(cli(&args(v),false,"").unwrap_err().contains("0..100"),"{v}");}
     assert!(cli(&["--speaker-volume".to_string()],false,"").unwrap_err().contains("missing"));
 }
+#[test]
+fn mhz_option_validates_range_and_accepts_max(){
+    assert_eq!(crate::dos_config::parse_mhz("max").unwrap(),None);
+    assert_eq!(crate::dos_config::parse_mhz("full").unwrap(),None);
+    assert_eq!(crate::dos_config::parse_mhz("0").unwrap(),None);
+    assert_eq!(crate::dos_config::parse_mhz("4.77").unwrap(),Some(4_770));
+    assert_eq!(crate::dos_config::parse_mhz("33").unwrap(),Some(33_000));
+    let args=|v:&str|vec!["--mhz".to_string(),v.to_string()];
+    for v in ["0.05","-1","1001","fast"]{assert!(cli(&args(v),false,"").unwrap_err().contains("0.1..1000"),"{v}");}
+    assert!(cli(&["--mhz".to_string()],false,"").unwrap_err().contains("--mhz"));
+}
