@@ -153,7 +153,16 @@ impl Session{
     /// lines were seen (see docs/DOS_CONSOLE.md).
     pub(crate) fn start_planar_trace(&mut self)->Result<(),String>{
         let p=self.loaded.as_mut().ok_or("session state lost")?;
-        p.ram.start_planar_trace(vec![6,22,38,49,65],(370,430));Ok(())
+        // PIL_PLANAR_MASK=FILE: 640x480 bytes, 2 = a pixel that must not get cyan.
+        match std::env::var_os("PIL_PLANAR_MASK"){
+            Some(path)=>{
+                let mask=std::fs::read(&path).map_err(|e|format!("PIL_PLANAR_MASK: {e}"))?;
+                if mask.len()!=640*480{return Err("PIL_PLANAR_MASK must be 307200 bytes (640x480)".into());}
+                p.ram.start_planar_mask_trace(mask);
+            }
+            None=>p.ram.start_planar_trace(vec![6,22,38,49,65],(370,430)),
+        }
+        Ok(())
     }
     pub(crate) fn stop_planar_trace(&mut self)->Result<(),String>{
         let p=self.loaded.as_mut().ok_or("session state lost")?;

@@ -86,4 +86,17 @@ mod tests{
         assert_eq!(&plane.plane(2)[usize::from(b'A')*32..usize::from(b'A')*32+16],&expected[usize::from(b'A')*16..usize::from(b'A')*16+16]);
         assert_eq!(&plane.plane(2)[usize::from(b'A')*32+16..usize::from(b'A')*32+32],&[0;16]);
     }
+
+    #[test]
+    fn rom_has_a_copyright_year_string_that_dos_rom_scanners_find(){
+        let disk_bytes=vec![0u8;1440*1024];
+        let m=boot::boot_bios(&disk_bytes,0).unwrap();
+        // Scanners look through F000:0000..FFFA for "198x," or "199x,"; one that
+        // does not find it skips a POP DS and leaves DS=F000.
+        let rom:Vec<u8>=(0..0xfffbu32).map(|i|m.ram.load(0xf0000+i,MemWidth::Byte).unwrap() as u8).collect();
+        let at=rom.windows(5).position(|w|w[0]==b'1'&&w[1]==b'9'&&(w[2]==b'8'||w[2]==b'9')&&w[3].is_ascii_digit()&&w[4]==b',');
+        let at=at.expect("copyright year string in F000:0000..FFFA");
+        // It must not sit on the fixed disk parameter tables (E401h, E411h).
+        assert!(!(0xe401..0xe421).contains(&at),"banner at {at:#x} overlaps the disk tables");
+    }
 }
