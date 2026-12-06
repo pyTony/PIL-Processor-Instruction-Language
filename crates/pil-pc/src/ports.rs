@@ -367,10 +367,10 @@ pub fn transfer<F:Firmware>(p:&mut Machine<F>,first:u8,port:u16,width:u8)->Resul
                 // alternating on every IN: a guest may sample the same
                 // level twice to synchronize video-memory updates.
                 // Bit 3 remains asserted only during vertical retrace.
-                let phase=s.retrace&0x3f;
-                let vblank=phase>=56;
-                let hblank=vblank||(phase&7)>=4;
-                (if hblank{1}else{0})|(if vblank{8}else{0})
+                let phase = s.retrace & 0x3f;
+                let vblank = phase >= 56;
+                let hblank = vblank || (phase & 0x0f) >= 8;
+                (if hblank { 1 } else { 0 }) | (if vblank { 8 } else { 0 })
             },
             0x40=>{let now=s.pit_io(p.clock_offset);s.pit.read(now)},
             0x42=>{let now=s.pit_io(p.clock_offset);s.counter2.read(now)?},

@@ -117,7 +117,6 @@ impl SoundBlaster{
     /// change DSP timing, DMA state, or the PIC.
     pub fn take_pcm(&mut self)->Vec<(u32,Vec<i16>)>{self.pcm.drain(..).collect()}
     fn start(&mut self,ram:&Ram,length:usize,auto:bool,at:u64)->Result<(),String>{
-        if self.playback.is_some(){return Err("Sound Blaster DMA playback already active".into());}
         let bytes=self.dma.take(ram,length)?;
         if bytes.is_empty(){return Ok(());}
         self.queue(&bytes);
