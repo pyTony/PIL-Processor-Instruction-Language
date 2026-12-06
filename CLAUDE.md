@@ -18,7 +18,12 @@ disk for INT 13h or the ATA ports; he also wanted images larger than the old
   of it. The AT controller keeps 16 heads (CHS) and LBA.
 - Speedsys's stray full-height cyan lines (VGA mode 12h, 640x480; they appear
   once the benchmark moves on, not at startup; DOSBox-X does not draw them):
-  cause not found. Planar write, latch and register code was read against the
+  FIXED: the cause was not video. Speedsys scans F000:0000..FFFA for a
+  "198x,"/"199x," copyright string and, when it finds none, skips a POP DS
+  and keeps DS=F000, which corrupts its box heights. The ROM now carries
+  "PIL BIOS (C) 1994, PIL" at F000:E000 (rom_font.rs; test
+  rom_has_a_copyright_year_string_that_dos_rom_scanners_find; found by Tony and
+  Gemini). Earlier reading: planar write, latch and register code was read against the
   VGA rules and found consistent. New diagnostic: host menu > Diagnostics >
   "Trace writes to planar video columns 6,22,38,49,65 (slow)" records the
   first 48 writes to those byte columns, rows 370-429 (below the drawn boxes),
