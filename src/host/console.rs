@@ -339,11 +339,11 @@ fn serial_mouse_range(p:&Loaded)->(i32,i32){
     }
 }
 fn serial_mouse_active(session:&Session)->bool{
-    session.machine().is_some_and(|p|p.booted&&p.com1.as_ref().is_some_and(crate::pc::serial::Serial::mouse_active))
+    session.machine().is_some_and(|p|p.booted&&(p.com1.as_ref().is_some_and(crate::pc::serial::Serial::mouse_active)||p.speaker.ps2_mouse_active()))
 }
 #[cfg(any(windows,all(unix,feature="x11"),test))]
 fn guest_mouse_visible(p:&Loaded)->bool{
-    p.dos.mouse.view().visible||(p.booted&&p.com1.as_ref().is_some_and(crate::pc::serial::Serial::mouse_active))
+    p.dos.mouse.view().visible||(p.booted&&(p.com1.as_ref().is_some_and(crate::pc::serial::Serial::mouse_active)||p.speaker.ps2_mouse_active()))
 }
 
 /// Options of `pil --dos-console`.
@@ -567,7 +567,7 @@ fn drive(session:&mut Session,front:&mut Front,rx:&mpsc::Receiver<Event>,sound:&
                             let (mw,mh)=serial_mouse_range(p);
                             let gx=(i64::from(x)*i64::from(mw)).div_euclid(i64::from(width)) as i32;
                             let gy=(i64::from(y)*i64::from(mh)).div_euclid(i64::from(height)) as i32;
-                            let btns=buttons&3;
+                            let btns=buttons&7;
                             let (dx,dy,prev_btns)=last_serial_mouse.map_or((0,0,0),|(lx,ly,lb)|(gx-lx,gy-ly,lb));
                             if raw_deltas{
                                 if btns!=prev_btns{session.serial_mouse(0,0,btns)?;}
