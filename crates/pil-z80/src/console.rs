@@ -322,6 +322,7 @@ pub fn read_edited_line<C: CpmConsole + ?Sized>(
     mut history: Option<&mut Vec<String>>,
 ) -> Option<Vec<u8>> {
     let mut buf: Vec<u8> = Vec::new();
+    let mut fresh: Vec<u8> = Vec::new();
     let mut pos = 0usize;
     let mut hist_idx = history.as_ref().map_or(0, |h| h.len());
     loop {
@@ -339,7 +340,7 @@ pub fn read_edited_line<C: CpmConsole + ?Sized>(
                 }
                 if let Some(hist) = history.as_deref_mut() {
                     let text: String = buf.iter().map(|&b| char::from(b)).collect();
-                    if !text.trim().is_empty() {
+                    if !text.trim().is_empty() && hist.last() != Some(&text) {
                         hist.push(text);
                     }
                 }
@@ -419,6 +420,9 @@ pub fn read_edited_line<C: CpmConsole + ?Sized>(
             0x05 if echo => {
                 if let Some(hist) = history.as_deref() {
                     if !hist.is_empty() && hist_idx > 0 {
+                        if hist_idx == hist.len() {
+                            fresh = buf.clone();
+                        }
                         hist_idx -= 1;
                         let slice = hist[hist_idx].as_bytes();
                         let next = slice[..slice.len().min(max_len)].to_vec();
@@ -428,14 +432,15 @@ pub fn read_edited_line<C: CpmConsole + ?Sized>(
             }
             0x18 if echo => {
                 if let Some(hist) = history.as_deref() {
-                    if hist_idx + 1 < hist.len() {
+                    if hist_idx < hist.len() {
                         hist_idx += 1;
-                        let slice = hist[hist_idx].as_bytes();
-                        let next = slice[..slice.len().min(max_len)].to_vec();
+                        let next = if hist_idx < hist.len() {
+                            let slice = hist[hist_idx].as_bytes();
+                            slice[..slice.len().min(max_len)].to_vec()
+                        } else {
+                            fresh.clone()
+                        };
                         replace_edited_line(con, &mut buf, &mut pos, next);
-                    } else {
-                        hist_idx = hist.len();
-                        replace_edited_line(con, &mut buf, &mut pos, Vec::new());
                     }
                 } else {
                     replace_edited_line(con, &mut buf, &mut pos, Vec::new());

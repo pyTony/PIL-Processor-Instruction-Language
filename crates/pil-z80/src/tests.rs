@@ -982,4 +982,15 @@ fn test_console_line_editing_home_ctrl_a_and_history() {
     con.input.extend(b"\x05!\r");
     let line3 = read_edited_line(&mut con, 64, true, Some(&mut history)).unwrap();
     assert_eq!(line3, b"abcd!");
+
+    // History navigation: Up -> last ("abcd!"), Up -> prev ("abcd"), Down -> last ("abcd!"),
+    // Down -> clears line (or restores unsaved input), then Up -> still brings last ("abcd!").
+    con.input.extend(b"\x05\x05\x18\x18\x05\r");
+    let line4 = read_edited_line(&mut con, 64, true, Some(&mut history)).unwrap();
+    assert_eq!(line4, b"abcd!");
+
+    // Typing unsaved text, browsing Up, then returning Down restores the unsaved text.
+    con.input.extend(b"draft\x05\x18!\r");
+    let line5 = read_edited_line(&mut con, 64, true, Some(&mut history)).unwrap();
+    assert_eq!(line5, b"draft!");
 }
