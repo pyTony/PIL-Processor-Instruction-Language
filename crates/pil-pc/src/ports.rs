@@ -170,8 +170,21 @@ pub fn io<F:Firmware>(p:&mut Machine<F>)->Result<Option<u32>,String>{
 /// FIRST is the effective scalar IN/OUT opcode and WIDTH is the operand
 /// size in bytes.  The caller handles its own guest instruction retirement.
 pub fn transfer<F:Firmware>(p:&mut Machine<F>,first:u8,port:u16,width:u8)->Result<(),String>{
-    if width==4{return Err(format!("dword I/O at port {port:04x}h is not modelled in Dine"));}
     let input=first&2==0;
+    // PCI configuration ports (0CF8h..0CFFh, mechanism #1/#2): no PCI host
+    // bridge is present on this ISA/VLB profile, so reads float high and
+    // writes are ignored across byte, word, and dword widths.
+    if matches!(port,0x0cf8..=0x0cff){
+        if input{
+            match width{
+                1=>p.cpu.regs[0]|=0xff,
+                2=>p.cpu.regs[0]|=0xffff,
+                _=>p.cpu.regs[0]=0xffff_ffff,
+            }
+        }
+        return Ok(());
+    }
+    if width==4{return Err(format!("dword I/O at port {port:04x}h is not modelled in Dine"));}
     if matches!(port,0x3c0|0x3c1|0x3c4|0x3c5|0x3ce|0x3cf){
         let word=first&1!=0;
         let value=F::vga_controller_io(p,port,input,p.cpu.regs[0]as u16,word)?;
