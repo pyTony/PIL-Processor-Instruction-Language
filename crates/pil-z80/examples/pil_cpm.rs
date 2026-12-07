@@ -15,7 +15,32 @@ use pil_z80::console::{
     KeymapMode, SpecialKey,
 };
 use pil_z80::cpm::{CpmMachine, StopReason};
+use pil_z80::cpu::CpuModel;
 use pil_z80::shell::{print_summary, CpmShell};
+
+#[cfg(windows)]
+fn enable_windows_vt() {
+    const STD_OUTPUT_HANDLE: i32 = -11;
+    const ENABLE_VIRTUAL_TERMINAL_PROCESSING: u32 = 0x0004;
+    extern "system" {
+        fn GetStdHandle(n_std_handle: i32) -> isize;
+        fn GetConsoleMode(h_console_handle: isize, lp_mode: *mut u32) -> i32;
+        fn SetConsoleMode(h_console_handle: isize, dw_mode: u32) -> i32;
+    }
+    unsafe {
+        let handle = GetStdHandle(STD_OUTPUT_HANDLE);
+        if handle == 0 || handle == -1 {
+            return;
+        }
+        let mut mode = 0u32;
+        if GetConsoleMode(handle, &mut mode) != 0 {
+            let _ = SetConsoleMode(handle, mode | ENABLE_VIRTUAL_TERMINAL_PROCESSING);
+        }
+    }
+}
+
+#[cfg(not(windows))]
+fn enable_windows_vt() {}
 
 struct RawModeGuard(bool);
 
@@ -58,6 +83,9 @@ struct HostConsole {
 impl HostConsole {
     fn new(charset: Charset, backspace: BackspaceMode) -> Self {
         let is_tty = io::stdin().is_terminal() && io::stdout().is_terminal();
+        if is_tty {
+            enable_windows_vt();
+        }
         let raw_guard = RawModeGuard::acquire(is_tty);
         Self {
             is_tty,
@@ -173,12 +201,52 @@ impl HostConsole {
             }
         }
     }
+
+    fn redraw_line_tail(&mut self, buf: &[u8], pos: usize, old_len: usize) {
+        self.write_bytes(&buf[pos..]);
+        let extra = old_len.saturating_sub(buf.len());
+        for _ in 0..extra {
+            self.write_byte(b' ');
+        }
+        for _ in 0..(buf.len() + extra).saturating_sub(pos) {
+            self.write_byte(0x08);
+        }
+        self.flush();
+    }
+
+    fn replace_edited_line(&mut self, buf: &mut Vec<u8>, pos: &mut usize, next: Vec<u8>) {
+        for _ in 0..*pos {
+            self.write_byte(0x08);
+        }
+        let old = buf.len();
+        *buf = next;
+        self.write_bytes(buf);
+        let gap = old.saturating_sub(buf.len());
+        for _ in 0..gap {
+            self.write_byte(b' ');
+        }
+        for _ in 0..gap {
+            self.write_byte(0x08);
+        }
+        *pos = buf.len();
+        self.flush();
+    }
 }
 
 impl CpmConsole for HostConsole {
     fn write_byte(&mut self, b: u8) {
         let ch = translate_output_byte(b, self.mask, self.charset, &mut self.esc_state);
         self.out_buf.push(ch);
+        if self.esc_state == 0 {
+            self.flush();
+        }
+    }
+
+    fn write_bytes(&mut self, bytes: &[u8]) {
+        for &b in bytes {
+            let ch = translate_output_byte(b, self.mask, self.charset, &mut self.esc_state);
+            self.out_buf.push(ch);
+        }
         if self.esc_state == 0 {
             self.flush();
         }
@@ -257,6 +325,7 @@ impl CpmConsole for HostConsole {
         }
 
         let mut buf: Vec<u8> = Vec::new();
+        let mut pos = 0usize;
         let mut hist_idx = self.history.len();
         let saved_keymap = self.keymap;
         loop {
@@ -280,54 +349,101 @@ impl CpmConsole for HostConsole {
                     return Some(buf);
                 }
                 0x08 | 0x7f => {
-                    if !buf.is_empty() {
-                        buf.pop();
+                    if pos > 0 {
+                        let old = buf.len();
+                        pos -= 1;
+                        buf.remove(pos);
                         if echo {
-                            self.write_str("\x08 \x08");
+                            self.write_byte(0x08);
+                            self.redraw_line_tail(&buf, pos, old);
+                        }
+                    }
+                }
+                0x07 => {
+                    if pos < buf.len() {
+                        let old = buf.len();
+                        buf.remove(pos);
+                        if echo {
+                            self.redraw_line_tail(&buf, pos, old);
+                        }
+                    }
+                }
+                0x13 => {
+                    if pos > 0 {
+                        pos -= 1;
+                        if echo {
+                            self.write_byte(0x08);
                             self.flush();
+                        }
+                    }
+                }
+                0x04 => {
+                    if pos < buf.len() {
+                        let b = buf[pos];
+                        pos += 1;
+                        if echo {
+                            self.write_byte(b);
+                            self.flush();
+                        }
+                    }
+                }
+                0x11 => {
+                    if let Some(k) = self.read_byte() {
+                        match k {
+                            0x13 | b's' | b'S' => {
+                                if echo {
+                                    for _ in 0..pos {
+                                        self.write_byte(0x08);
+                                    }
+                                    self.flush();
+                                }
+                                pos = 0;
+                            }
+                            0x04 | b'd' | b'D' => {
+                                if echo && pos < buf.len() {
+                                    self.write_bytes(&buf[pos..]);
+                                    self.flush();
+                                }
+                                pos = buf.len();
+                            }
+                            _ => {}
                         }
                     }
                 }
                 0x05 if echo && !self.history.is_empty() && hist_idx > 0 => {
-                    // Up arrow (WordStar ^E) recalls previous history entry
                     hist_idx -= 1;
-                    for _ in 0..buf.len() {
-                        self.write_str("\x08 \x08");
-                    }
-                    buf = self.history[hist_idx].as_bytes().to_vec();
-                    buf.truncate(max_len);
-                    for &b in &buf {
-                        self.write_byte(b);
-                    }
-                    self.flush();
+                    let slice = self.history[hist_idx].as_bytes();
+                    let next = slice[..slice.len().min(max_len)].to_vec();
+                    self.replace_edited_line(&mut buf, &mut pos, next);
                 }
                 0x18 if echo && hist_idx + 1 < self.history.len() => {
                     hist_idx += 1;
-                    for _ in 0..buf.len() {
-                        self.write_str("\x08 \x08");
-                    }
-                    buf = self.history[hist_idx].as_bytes().to_vec();
-                    buf.truncate(max_len);
-                    for &b in &buf {
-                        self.write_byte(b);
-                    }
-                    self.flush();
+                    let slice = self.history[hist_idx].as_bytes();
+                    let next = slice[..slice.len().min(max_len)].to_vec();
+                    self.replace_edited_line(&mut buf, &mut pos, next);
                 }
                 0x15 | 0x18 => {
                     if echo {
-                        for _ in 0..buf.len() {
-                            self.write_str("\x08 \x08");
-                        }
-                        self.flush();
+                        self.replace_edited_line(&mut buf, &mut pos, Vec::new());
+                    } else {
+                        buf.clear();
+                        pos = 0;
                     }
-                    buf.clear();
                 }
                 _ => {
                     if buf.len() < max_len && ch >= 0x20 {
-                        buf.push(ch);
+                        let old = buf.len();
+                        buf.insert(pos, ch);
                         if echo {
                             self.write_byte(ch);
-                            self.flush();
+                            pos += 1;
+                            if pos < buf.len() {
+                                self.redraw_line_tail(&buf, pos, old + 1);
+                            } else {
+                                self.flush();
+                            }
+                        } else {
+                            pos += 1;
                         }
                     }
                 }
@@ -431,6 +547,7 @@ fn main() -> Result<(), String> {
     let mut backspace = BackspaceMode::Bs;
     let mut startup: Option<PathBuf> = None;
     let mut color_mode = "auto".to_string();
+    let mut cpu_model = CpuModel::Z80;
     let mut command_line: Option<String> = None;
     let mut show_time = false;
     let mut speed_mhz: Option<f64> = None;
@@ -477,6 +594,14 @@ fn main() -> Result<(), String> {
             "--color" | "-color" => {
                 color_mode = args.next().ok_or("--color needs auto, on, or off")?;
             }
+            "--cpu" | "-cpu" => {
+                let val = args.next().ok_or("--cpu needs z80 or z180")?;
+                cpu_model = match val.to_ascii_lowercase().as_str() {
+                    "z80" => CpuModel::Z80,
+                    "z180" => CpuModel::Z180,
+                    _ => return Err("unknown --cpu (expected z80 or z180)".into()),
+                };
+            }
             "-c" | "--command" => {
                 command_line = Some(args.next().ok_or("-c needs a command string")?);
             }
@@ -514,6 +639,7 @@ fn main() -> Result<(), String> {
                        --backspace bs|del  Backspace sends ^H (bs) or 7Fh (del)\n\
                        --startup FILE      Run startup commands before prompt\n\
                        --color auto|on|off ANSI colour in shell output\n\
+                       --cpu z80|z180      CPU model (z180 adds MLT/TST/IN0/OUT0/SLP/MMU)\n\
                        -c, --command CMDS  Run semicolon-separated shell commands and exit\n\
                        --time              Print run timing after each program\n\
                        --speed MHz|full    Throttle Z80 clock speed\n\
@@ -537,6 +663,7 @@ fn main() -> Result<(), String> {
 
     let console = Box::new(HostConsole::new(charset, backspace));
     let mut machine = CpmMachine::with_console(console);
+    machine.set_cpu_model(cpu_model);
     machine.speed_mhz = speed_mhz;
     machine.ref_mhz = ref_mhz;
 

@@ -2,7 +2,9 @@
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
+use crate::ansi::AnsiScreen;
 use crate::console::KeymapMode;
 use crate::cpm::{find_case_insensitive, parse_path_entry, CpmMachine, CpmRunSummary, StopReason};
 use crate::cpu::CpuModel;
@@ -231,6 +233,7 @@ impl CpmShell {
                 }
             }
             "PATH" => self.cmd_path(args),
+            "PLAY" => self.cmd_play(args),
             "ALIAS" => self.cmd_alias(args, trimmed.get(5..).unwrap_or("")),
             "UNALIAS" if !args.is_empty() => {
                 self.aliases.remove(&args[0].to_ascii_uppercase());
@@ -450,24 +453,31 @@ impl CpmShell {
         self.print_text(&msg);
     }
 
-    fn cmd_type(&mut self, spec: &str) {
+    fn resolve_single_file(&mut self, spec: &str) -> Option<PathBuf> {
         let (drv, usr, pat) = match self.resolve_spec(spec) {
             Ok(v) => v,
             Err(e) => {
                 self.print_error(&e);
-                return;
+                return None;
             }
         };
         if pat.contains(&b'?') {
             self.print_error("Ambiguous file name");
-            return;
+            return None;
         }
         let Some(dir) = self.machine.drive_dir(drv, usr) else {
             self.print_error("NO FILE");
-            return;
+            return None;
         };
         let Some(path) = find_case_insensitive(&dir, &CpmMachine::fcb_host_name(&pat)) else {
             self.print_error("NO FILE");
+            return None;
+        };
+        Some(path)
+    }
+
+    fn cmd_type(&mut self, spec: &str) {
+        let Some(path) = self.resolve_single_file(spec) else {
             return;
         };
         let Ok(bytes) = fs::read(path) else {
@@ -481,6 +491,113 @@ impl CpmShell {
             }
             self.machine.console.write_byte(b);
         }
+        self.machine.console.flush();
+    }
+
+    fn cmd_play(&mut self, args: &[&str]) {
+        if args.is_empty() {
+            self.print_error("Usage: PLAY file [fps|baud] [RAW]");
+            return;
+        }
+        let Some(path) = self.resolve_single_file(args[0]) else {
+            return;
+        };
+        let raw = args[1..].iter().any(|a| a.eq_ignore_ascii_case("RAW"));
+        let rate_args: Vec<&str> = args[1..]
+            .iter()
+            .copied()
+            .filter(|a| !a.eq_ignore_ascii_case("RAW"))
+            .collect();
+        let mut rate: Option<f64> = None;
+        if let Some(arg) = rate_args.first() {
+            let trimmed = arg.trim_end_matches(|c: char| {
+                matches!(c.to_ascii_lowercase(), 'b' | 'f' | 'p' | 's')
+            });
+            match trimmed.parse::<f64>() {
+                Ok(v) if v > 0.0 => rate = Some(v),
+                _ => {
+                    self.print_error(&format!("BAD RATE {arg}"));
+                    return;
+                }
+            }
+        }
+        let Ok(file_bytes) = fs::read(&path) else {
+            self.print_error("Read failed");
+            return;
+        };
+        let end = file_bytes
+            .iter()
+            .position(|&b| b == CTRL_Z)
+            .unwrap_or(file_bytes.len());
+        let stream = &file_bytes[..end];
+
+        let rate = rate.unwrap_or_else(|| {
+            if file_bytes.len() >= 128 {
+                let tail = &file_bytes[file_bytes.len() - 128..];
+                if tail.starts_with(b"SAUCE") && tail.get(94..96) == Some(&[1, 2]) {
+                    return 57600.0;
+                }
+            }
+            if count_ansi_frames(stream) >= 2 {
+                30.0
+            } else {
+                9600.0
+            }
+        });
+
+        let frames_mode = rate <= 240.0;
+        let segs: Vec<&[u8]> = if frames_mode {
+            split_ansi_frames(stream)
+        } else {
+            let step = ((rate / 10.0) * 0.02).max(1.0) as usize;
+            stream.chunks(step).collect()
+        };
+
+        let mut screen = if frames_mode || raw {
+            None
+        } else {
+            Some(AnsiScreen::new())
+        };
+
+        self.machine.console.write_bytes(b"\x1b[2J\x1b[H\x1b[?25l");
+        self.machine.console.flush();
+
+        let t0 = Instant::now();
+        let mut sent = 0usize;
+        for seg in segs {
+            if let Some(scr) = screen.as_mut() {
+                scr.feed(seg);
+                let out = scr.render();
+                if !out.is_empty() {
+                    self.machine.console.write_bytes(&out);
+                }
+            } else {
+                self.machine.console.write_bytes(seg);
+            }
+            self.machine.console.flush();
+            sent += if frames_mode { 1 } else { seg.len() };
+            let target_secs = if frames_mode {
+                sent as f64 / rate
+            } else {
+                (sent as f64 * 10.0) / rate
+            };
+            let elapsed = t0.elapsed().as_secs_f64();
+            if target_secs - elapsed > 0.002 {
+                std::thread::sleep(Duration::from_secs_f64(target_secs - elapsed));
+            }
+            if self.machine.console.has_input() {
+                let k = self.machine.console.read_byte();
+                if matches!(k, Some(0x71 | 0x51 | 0x1b | 0x03) | None) {
+                    break;
+                }
+            }
+        }
+
+        let tail = match screen {
+            Some(scr) => format!("\x1b[0m\x1b[?25h\x1b[{};1H\r\n", scr.rows() + 1),
+            None => "\x1b[0m\x1b[?25h\r\n".to_string(),
+        };
+        self.machine.console.write_bytes(tail.as_bytes());
         self.machine.console.flush();
     }
 
@@ -566,13 +683,18 @@ impl CpmShell {
                     return;
                 }
             };
-            self.machine.cpu.set_model(model);
+            self.machine.set_cpu_model(model);
         }
         let model = match self.machine.cpu.model() {
             CpuModel::Z80 => "Z80",
             CpuModel::Z180 => "Z180",
         };
         self.print_text(&format!("\r\nCPU: {model}"));
+        if self.machine.cpu.model() == CpuModel::Z180 {
+            if let Some(info) = self.machine.bus.z180_mmu_info() {
+                self.print_text(&format!("\r\n  {info}"));
+            }
+        }
     }
 
     fn cmd_timing(&mut self, args: &[&str]) {
@@ -659,12 +781,13 @@ impl CpmShell {
                 "PATH" => "PATH [list|NONE]  Search path for commands (default $0: A0:).",
                 "ALIAS" => "ALIAS name=text / UNALIAS name  Define command shortcuts (; chains commands).",
                 "USER" => "USER n  Switch user area 0..15 (or use B3: / 3: directly).",
-                "CPU" => "CPU [Z80|Z180]  Select the emulated instruction-set model.",
+                "CPU" => "CPU [Z80|Z180]  Select CPU model (Z180 includes MLT, TST, IN0/OUT0, OTIM/OTDM(R), SLP, and 1 MiB MMU).",
+                "PLAY" => "PLAY file [fps|baud] [RAW]  Stream an ANSI file/animation (stops at ^Z, q or Esc).",
                 "TIMING" => "TIMING [ON|OFF]  Enable or disable per-program timing summaries.",
                 "TIME" => "TIME  Show the most recent program timing summary (TIME ON|OFF is a compatibility switch).",
                 "SPEED" => "SPEED [MHz|FULL]  Throttle CPU to MHz or run at full host speed.",
                 "KEYMAP" => "KEYMAP [AUTO|WS|BBC|BBC3]  Cursor key encoding (Ctrl+] or F12 stops).",
-                _ => "Built-in: DIR ERA REN COPY TYPE USER PATH ALIAS UNALIAS CPU TIMING TIME SPEED KEYMAP HELP EXIT",
+                _ => "Built-in: DIR ERA REN COPY TYPE PLAY USER PATH ALIAS UNALIAS CPU TIMING TIME SPEED KEYMAP HELP EXIT",
             };
             self.print_text(&format!("\r\n{text}"));
             return;
@@ -675,10 +798,11 @@ impl CpmShell {
              \r\n  REN new=old      rename a file         TYPE file       show a text file\
              \r\n  COPY src [dst]   copy files (CP)       USER n          switch user area\
              \r\n  PATH [list]      command search path   ALIAS n=text    short names\
-             \r\n  CPU [Z80|Z180]   select CPU model      TIMING [ON|OFF] timing summaries\
+             \r\n  CPU [Z80|Z180]   select CPU + 1M MMU   TIMING [ON|OFF] timing summaries\
              \r\n  TIME             show last run timing   SPEED [MHz|FULL] throttle speed\
-             \r\n  KEYMAP [mode]    cursor key codes      B: / B3:        switch drive/user\
-             \r\n  HELP [topic]     this help (or ?)      EXIT            leave (BYE, QUIT)\
+             \r\n  KEYMAP [mode]    cursor key codes      PLAY file [fps] ANSI stream player\
+             \r\n  B: / B3:         switch drive/user     HELP [topic]    this help (or ?)\
+             \r\n  EXIT             leave (BYE, QUIT)\
              \r\nCtrl+] or F12 stops a running program immediately.",
         );
     }
@@ -781,4 +905,47 @@ fn same_path(a: &Path, b: &Path) -> bool {
         (Ok(ca), Ok(cb)) => ca == cb,
         _ => a == b,
     }
+}
+
+fn find_ansi_frame_starts(stream: &[u8]) -> Vec<usize> {
+    let mut cuts = Vec::new();
+    let mut i = 0;
+    while i < stream.len() {
+        if stream[i] == 0x0c {
+            cuts.push(i);
+            i += 1;
+        } else if stream[i..].starts_with(b"\x1b[H") {
+            cuts.push(i);
+            i += 3;
+        } else if stream[i..].starts_with(b"\x1b[1;1H") {
+            cuts.push(i);
+            i += 6;
+        } else {
+            i += 1;
+        }
+    }
+    cuts
+}
+
+fn count_ansi_frames(stream: &[u8]) -> usize {
+    find_ansi_frame_starts(stream).len()
+}
+
+fn split_ansi_frames(stream: &[u8]) -> Vec<&[u8]> {
+    if stream.is_empty() {
+        return Vec::new();
+    }
+    let cuts = find_ansi_frame_starts(stream);
+    let mut segs = Vec::with_capacity(cuts.len() + 1);
+    let mut start = 0;
+    for cut in cuts {
+        if cut > start {
+            segs.push(&stream[start..cut]);
+        }
+        start = cut;
+    }
+    if start < stream.len() {
+        segs.push(&stream[start..]);
+    }
+    segs
 }

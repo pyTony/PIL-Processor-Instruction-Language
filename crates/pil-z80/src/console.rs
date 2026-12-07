@@ -155,10 +155,13 @@ pub fn keymap_bytes(mode: KeymapMode, key: SpecialKey) -> &'static [u8] {
 
 pub trait CpmConsole {
     fn write_byte(&mut self, b: u8);
-    fn write_str(&mut self, s: &str) {
-        for &b in s.as_bytes() {
+    fn write_bytes(&mut self, bytes: &[u8]) {
+        for &b in bytes {
             self.write_byte(b);
         }
+    }
+    fn write_str(&mut self, s: &str) {
+        self.write_bytes(s.as_bytes());
     }
     fn flush(&mut self) {}
     fn has_input(&mut self) -> bool;

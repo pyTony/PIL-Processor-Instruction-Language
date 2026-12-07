@@ -8,7 +8,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use crate::bus::{FlatMemory, Z80Bus};
 use crate::console::{CpmConsole, MemoryConsole};
-use crate::cpu::Z80Cpu;
+use crate::cpu::{CpuModel, Z80Cpu};
 
 pub const TPA_START: u16 = 0x0100;
 pub const BDOS_BASE: u16 = 0xfd00;
@@ -77,6 +77,7 @@ pub struct CpmMachine {
     exm: u8,
     bls: u64,
     start_instant: Instant,
+    z180_warned: bool,
 }
 
 impl Default for CpmMachine {
@@ -108,9 +109,17 @@ impl CpmMachine {
             exm: 1,
             bls: 4096,
             start_instant: Instant::now(),
+            z180_warned: false,
         };
         m.init_vectors();
         m
+    }
+
+    /// Switch the emulated CPU model (`Z80` or `Z180`) and synchronize Z180 1 MiB MMU state.
+    pub fn set_cpu_model(&mut self, model: CpuModel) {
+        self.cpu.set_model(model);
+        self.bus.set_z180_mmu(model == CpuModel::Z180);
+        self.z180_warned = false;
     }
 
     pub fn output_bytes(&self) -> &[u8] {
@@ -316,6 +325,12 @@ impl CpmMachine {
             return Err("program does not fit in CP/M TPA".into());
         }
         self.cpu.reset();
+        self.z180_warned = false;
+        let z180 = self.cpu.model() == CpuModel::Z180;
+        if z180 && !self.bus.z180_mmu_enabled() {
+            self.bus.set_z180_mmu(true);
+        }
+        self.bus.reset_z180_mmu();
         self.open_files.clear();
         self.search_results.clear();
         self.dma = 0x0080;
@@ -514,6 +529,17 @@ impl CpmMachine {
                 }
             }
             self.cpu.step(&mut self.bus);
+            if !self.z180_warned && self.cpu.model() == CpuModel::Z80 {
+                if let Some((addr, op)) = self.cpu.first_z180_op {
+                    self.z180_warned = true;
+                    let imm = self.bus.read(addr.wrapping_add(2));
+                    let name = Z80Cpu::z180_ed_mnemonic(op, imm);
+                    let msg = format!(
+                        "\r\n[{addr:04X}: {name} is a Z180 instruction; this is a Z80. Run Z180 programs with --cpu z180 (or CPU Z180)]\r\n"
+                    );
+                    self.console.write_str(&msg);
+                }
+            }
             instructions += 1;
             if self.cpu.halted {
                 reason = StopReason::Halted;

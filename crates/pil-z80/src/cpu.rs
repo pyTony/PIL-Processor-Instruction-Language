@@ -134,6 +134,8 @@ pub struct Z80Cpu {
     pub nmi: bool,
     pub ei_delay: bool,
     pub tstates: u64,
+    /// First Z180-only ED instruction `(ed_pc, op)` seen while executing in Z80 mode.
+    pub first_z180_op: Option<(u16, u8)>,
 }
 
 impl Default for Z80Cpu {
@@ -165,6 +167,7 @@ impl Z80Cpu {
             nmi: false,
             ei_delay: false,
             tstates: 0,
+            first_z180_op: None,
         };
         cpu.reset();
         cpu
@@ -178,6 +181,55 @@ impl Z80Cpu {
     /// Change the instruction-set model without resetting registers or counters.
     pub fn set_model(&mut self, model: CpuModel) {
         self.model = model;
+        if model == CpuModel::Z180 {
+            self.first_z180_op = None;
+        }
+    }
+
+    /// Return whether an ED-prefixed second opcode byte is Z180-only (`IN0`/`OUT0`/`TST`/
+    /// `MLT`/`TSTIO`/`SLP`/`OTIM*`/`OTDM*`), matching `z80sim.py::Z180_ONLY_ED`.
+    pub fn is_z180_only_ed(op: u8) -> bool {
+        let z = op & 7;
+        (op < 0x40 && (z == 0 || z == 4 || (z == 1 && op != 0x31)))
+            || matches!(
+                op,
+                0x4c | 0x5c | 0x6c | 0x7c | 0x64 | 0x74 | 0x76 | 0x83 | 0x8b | 0x93 | 0x9b
+            )
+    }
+
+    /// Human-readable disassembly for a Z180-only ED opcode + optional immediate byte.
+    pub fn z180_ed_mnemonic(op: u8, imm: u8) -> String {
+        const REG8: [&str; 8] = ["B", "C", "D", "E", "H", "L", "(HL)", "A"];
+        let x = op >> 6;
+        let y = (op >> 3) & 7;
+        let z = op & 7;
+        if x == 0 && z == 0 {
+            return if y == 6 {
+                format!("IN0 ({imm:02X}h)")
+            } else {
+                format!("IN0 {},({imm:02X}h)", REG8[usize::from(y)])
+            };
+        }
+        if x == 0 && z == 1 && y != 6 {
+            return format!("OUT0 ({imm:02X}h),{}", REG8[usize::from(y)]);
+        }
+        if x == 0 && z == 4 {
+            return format!("TST {}", REG8[usize::from(y)]);
+        }
+        match op {
+            0x64 => format!("TST {imm:02X}h"),
+            0x74 => format!("TSTIO {imm:02X}h"),
+            0x4c => "MLT BC".to_string(),
+            0x5c => "MLT DE".to_string(),
+            0x6c => "MLT HL".to_string(),
+            0x7c => "MLT SP".to_string(),
+            0x76 => "SLP".to_string(),
+            0x83 => "OTIM".to_string(),
+            0x8b => "OTDM".to_string(),
+            0x93 => "OTIMR".to_string(),
+            0x9b => "OTDMR".to_string(),
+            _ => format!("ED {op:02X}"),
+        }
     }
 
     pub fn reset(&mut self) {
@@ -199,6 +251,7 @@ impl Z80Cpu {
         self.nmi = false;
         self.ei_delay = false;
         self.tstates = 0;
+        self.first_z180_op = None;
     }
 
     // --- Register accessors ---
@@ -1110,6 +1163,8 @@ impl Z80Cpu {
             if let Some(t) = self.step_ed_z180(bus, op) {
                 return t;
             }
+        } else if self.first_z180_op.is_none() && Self::is_z180_only_ed(op) {
+            self.first_z180_op = Some((self.pc.wrapping_sub(2), op));
         }
         let x = op >> 6;
         let y = (op >> 3) & 7;
