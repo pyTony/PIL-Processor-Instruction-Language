@@ -179,6 +179,7 @@ impl SoundBlaster{
             0xe0=>self.answer(!args[0]),
             0xe1=>{self.answer(2);self.answer(1);}, // Sound Blaster 2.01
             0xe4=>self.test_byte=args[0],
+            0xe7=>{}, // ESS AudioDrive identification probe; SB 2.01 does not answer
             0xe8=>self.answer(self.test_byte),
             0xf2=>self.raise(pic),
             _=>return Err(format!("Sound Blaster DSP command {command:02X}h is not modelled")),
@@ -328,6 +329,11 @@ mod tests{
         assert_eq!(read(&mut sb,&mut pic,&ram,0x22a),0xaa);
         write(&mut sb,&mut pic,&ram,0x22c,0xd1);write(&mut sb,&mut pic,&ram,0x22c,0xd8);
         assert_eq!(read(&mut sb,&mut pic,&ram,0x22a),0xff);
+        // ESS AudioDrive probe (E7h): SB 2.01 leaves the reply buffer empty.
+        write(&mut sb,&mut pic,&ram,0x22c,0xe7);
+        assert_eq!(read(&mut sb,&mut pic,&ram,0x22e),0);
+        write(&mut sb,&mut pic,&ram,0x22c,0xe1);
+        assert_eq!((read(&mut sb,&mut pic,&ram,0x22a),read(&mut sb,&mut pic,&ram,0x22a)),(2,1));
     }
     #[test]fn prince_of_persia_write_to_dsp_read_port_is_ignored(){
         let(mut sb,mut pic,ram)=(SoundBlaster::default(),Pair::default(),Ram::new(1<<20));
