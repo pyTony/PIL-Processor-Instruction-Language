@@ -96,6 +96,7 @@ impl Counter0{
     }
     pub fn count(&self,now:u64)->u16{
         if !self.running{return self.frozen;}
+        if self.mode==0{return u64::from(self.reload).wrapping_sub(now.saturating_sub(self.epoch))as u16;}
         let(epoch,reload,_)=self.view(now);
         let phase=now.saturating_sub(epoch)%u64::from(reload);
         let count=if self.mode==2{u64::from(reload)-phase}else{
@@ -103,21 +104,42 @@ impl Counter0{
             u64::from(reload&!1).saturating_sub(2*at)
         };count as u16
     }
-    pub fn interrupts(&self,now:u64)->u64{if self.running{let(epoch,reload,base)=self.view(now);base+now.saturating_sub(epoch)/u64::from(reload)}else{self.frozen_irqs}}
+    pub fn interrupts(&self,now:u64)->u64{
+        if !self.running{return self.frozen_irqs;}
+        if self.mode==0{return self.irq_base+u64::from(now.saturating_sub(self.epoch)>=u64::from(self.reload));}
+        let(epoch,reload,base)=self.view(now);base+now.saturating_sub(epoch)/u64::from(reload)
+    }
     pub fn command(&mut self,value:u8,now:u64)->Result<(),String>{
         if value>>6!=0{return Err("PIT channel 0 command selects another channel".into());}
         if value&0x30==0{if self.latch.is_none(){self.latch=Some((self.count(now),self.read_high));}return Ok(());}
         let mode=(value>>1&7)&3;
-        if value&1!=0||!matches!(value>>1&7,2|3|6|7){return Err(format!("PIT channel 0 command {value:02X}h: binary modes 2/3 only"));}
+        if value&1!=0||!matches!(value>>1&7,0|2|3|6|7){return Err(format!("PIT channel 0 command {value:02X}h: binary modes 0/2/3 only"));}
         self.settle(now);self.frozen=self.count(now);self.frozen_irqs=self.interrupts(now);self.running=false;self.next=None;
         self.mode=mode;self.access=value>>4&3;self.armed=true;self.low=None;self.read_high=false;self.latch=None;Ok(())
     }
     pub fn write(&mut self,value:u8,now:u64)->Result<(),String>{
         self.settle(now);
-        let raw=match self.access{1=>u16::from(value),2=>u16::from(value)<<8,_=>match self.low{None=>{self.low=Some(value);return Ok(())},Some(lo)=>u16::from_le_bytes([lo,value])}};
+        let raw=match self.access{
+            1=>u16::from(value),
+            2=>u16::from(value)<<8,
+            _=>match self.low{
+                None=>{
+                    if self.mode==0&&self.running{
+                        self.frozen=self.count(now);self.frozen_irqs=self.interrupts(now);self.running=false;
+                    }
+                    self.low=Some(value);return Ok(())
+                },
+                Some(lo)=>u16::from_le_bytes([lo,value]),
+            },
+        };
         let reload=if raw==0{65536}else{u32::from(raw)};
-        if reload<2{return Err("PIT modes 2/3 require a count of at least two (zero means 65536)".into());}
+        if self.mode!=0&&reload<2{return Err("PIT modes 2/3 require a count of at least two (zero means 65536)".into());}
         self.low=None;
+        if self.mode==0{
+            if self.running{self.frozen_irqs=self.interrupts(now);}
+            self.reload=reload;self.epoch=now.saturating_add(1);self.irq_base=self.frozen_irqs;self.running=true;self.armed=false;self.next=None;
+            return Ok(());
+        }
         if !self.armed{
             // A new count without a control word (a program speeding up its
             // timer for music): the 8254 loads it when the current
@@ -220,8 +242,18 @@ mod tests{
     }
     #[test]fn invalid_commands_and_counts_stop_without_mutation(){
         let mut p=start(0x34,20,0);
-        for cmd in [0x35,0x30,0x32,0x76,0xc2]{let old=p.clone();assert!(p.command(cmd,100).is_err());assert_eq!(p,old);}
+        for cmd in [0x31,0x35,0x32,0x76,0xc2]{let old=p.clone();assert!(p.command(cmd,100).is_err());assert_eq!(p,old);}
         p.command(0x34,100).unwrap();p.write(1,100).unwrap();let old=p.clone();assert!(p.write(0,100).is_err());assert_eq!(p,old);p.write(1,100).unwrap();assert_eq!(p.count(101),257);
+    }
+    #[test]fn mode_zero_fires_one_edge_at_terminal_count_and_reloads_immediately(){
+        let mut p=start(0x30,10,100);
+        assert_eq!(p.count(101),10);assert_eq!(p.count(110),1);assert_eq!(p.interrupts(110),0);
+        assert_eq!(p.count(111),0);assert_eq!(p.interrupts(111),1);
+        assert_eq!(p.count(112),0xffff);assert_eq!(p.interrupts(100_000),1);
+        // Live reload without a control word stops on the low byte and rearms on the high byte.
+        p.write(1,200).unwrap();assert_eq!(p.interrupts(250),1);
+        p.write(0,250).unwrap();assert_eq!(p.count(251),1);assert_eq!(p.interrupts(251),1);
+        assert_eq!(p.count(252),0);assert_eq!(p.interrupts(252),2);
     }
     #[test]fn live_reload_takes_effect_at_the_end_of_the_period(){
         // Mode 2, divisor 100 from clock 1: edges at 101, 201, 301...
