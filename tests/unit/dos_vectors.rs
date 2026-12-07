@@ -340,10 +340,12 @@ fn pit_channel0_latches_reads_and_reprograms_binary_modes(){
     // This 8253-compatible profile holds the previous count during programming.
     let r=run(load(&[0xb0,0x34,0xe6,0x43,0xb0,0x00,0xe6,0x40,0xe4,0x40,0xfa,0xf4],"half.com").unwrap(),20).unwrap();
     assert!(matches!(r.stop,Stop::Monitor(_)),"{:?}",r.stop);
-    // Mode 3 and a BCD or other-mode command: 36h is taken, 35h and 30h are not.
-    let r=run(load(&[0xb0,0x36,0xe6,0x43,0xb0,0x00,0xe6,0x40,0xe6,0x40,0xfa,0xf4],"m3.com").unwrap(),20).unwrap();
-    assert!(matches!(r.stop,Stop::Monitor(_)),"{:?}",r.stop);
-    for mode in [0x35,0x30]{let r=run(load(&[0xb0,mode,0xe6,0x43,0xfa,0xf4],"m.com").unwrap(),20).unwrap();assert!(matches!(r.stop,Stop::Service(_)),"{mode:02x}");}
+    // Modes 0 and 3 are taken; BCD (35h) and unmodelled modes (32h) are not.
+    for mode in [0x30,0x36]{
+        let r=run(load(&[0xb0,mode,0xe6,0x43,0xb0,0x00,0xe6,0x40,0xe6,0x40,0xfa,0xf4],"m.com").unwrap(),20).unwrap();
+        assert!(matches!(r.stop,Stop::Monitor(_)),"{mode:02x}: {:?}",r.stop);
+    }
+    for mode in [0x35,0x32]{let r=run(load(&[0xb0,mode,0xe6,0x43,0xfa,0xf4],"m.com").unwrap(),20).unwrap();assert!(matches!(r.stop,Stop::Service(_)),"{mode:02x}");}
 }
 fn dos(p:&mut Loaded,ax:u32,bx:u32,cx:u32,dx:u32)->Result<(u32,u32,u32,u32),String>{
     p.cpu.regs[0]=ax;p.cpu.regs[3]=bx;p.cpu.regs[1]=cx;p.cpu.regs[2]=dx;p.cpu.eflags=0x202;
