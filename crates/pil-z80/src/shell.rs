@@ -842,6 +842,11 @@ impl CpmShell {
         }
         let summary = self.machine.run(self.max_steps);
         self.last_summary = Some(summary.clone());
+        let shell_keymap = match self.keymode {
+            KeymapMode::Auto => KeymapMode::Ws,
+            other => other,
+        };
+        self.machine.console.set_keymap(shell_keymap);
         self.machine.select_drive(saved_drive);
         self.machine.set_user(saved_user);
 

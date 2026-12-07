@@ -167,52 +167,7 @@ pub trait CpmConsole {
     fn has_input(&mut self) -> bool;
     fn read_byte(&mut self) -> Option<u8>;
     fn read_line(&mut self, max_len: usize, echo: bool) -> Option<Vec<u8>> {
-        let mut buf = Vec::new();
-        loop {
-            let Some(ch) = self.read_byte() else {
-                return if buf.is_empty() { None } else { Some(buf) };
-            };
-            if self.take_quit() {
-                return None;
-            }
-            match ch {
-                0x0d | 0x0a => {
-                    if echo {
-                        self.write_byte(0x0d);
-                        self.write_byte(0x0a);
-                        self.flush();
-                    }
-                    return Some(buf);
-                }
-                0x08 | 0x7f => {
-                    if !buf.is_empty() {
-                        buf.pop();
-                        if echo {
-                            self.write_str("\x08 \x08");
-                            self.flush();
-                        }
-                    }
-                }
-                0x15 | 0x18 => {
-                    if echo {
-                        for _ in 0..buf.len() {
-                            self.write_str("\x08 \x08");
-                        }
-                        self.flush();
-                    }
-                    buf.clear();
-                }
-                _ => {
-                    if buf.len() < max_len && ch >= 0x20 {
-                        buf.push(ch);
-                        if echo {
-                            self.write_byte(ch);
-                            self.flush();
-                        }
-                    }
-                }
-            }
-        }
+        read_edited_line(self, max_len, echo, None)
     }
     fn set_mask(&mut self, mask: u8);
     fn mask(&self) -> u8;
@@ -320,5 +275,195 @@ impl CpmConsole for MemoryConsole {
 
     fn as_memory_mut(&mut self) -> Option<&mut MemoryConsole> {
         Some(self)
+    }
+}
+
+fn redraw_line_tail<C: CpmConsole + ?Sized>(con: &mut C, buf: &[u8], pos: usize, old_len: usize) {
+    con.write_bytes(&buf[pos..]);
+    let extra = old_len.saturating_sub(buf.len());
+    for _ in 0..extra {
+        con.write_byte(b' ');
+    }
+    for _ in 0..(buf.len() + extra).saturating_sub(pos) {
+        con.write_byte(0x08);
+    }
+    con.flush();
+}
+
+fn replace_edited_line<C: CpmConsole + ?Sized>(
+    con: &mut C,
+    buf: &mut Vec<u8>,
+    pos: &mut usize,
+    next: Vec<u8>,
+) {
+    for _ in 0..*pos {
+        con.write_byte(0x08);
+    }
+    let old = buf.len();
+    *buf = next;
+    con.write_bytes(buf);
+    let gap = old.saturating_sub(buf.len());
+    for _ in 0..gap {
+        con.write_byte(b' ');
+    }
+    for _ in 0..gap {
+        con.write_byte(0x08);
+    }
+    *pos = buf.len();
+    con.flush();
+}
+
+/// Interactive line editor supporting Left/Right (`^S`/`^D`), Home/End (`^QS`/`^QD` and `^A`),
+/// Delete (`^G`), Backspace, Clear (`^U`/`^X`), and optional Up/Down (`^E`/`^X`) history recall.
+pub fn read_edited_line<C: CpmConsole + ?Sized>(
+    con: &mut C,
+    max_len: usize,
+    echo: bool,
+    mut history: Option<&mut Vec<String>>,
+) -> Option<Vec<u8>> {
+    let mut buf: Vec<u8> = Vec::new();
+    let mut pos = 0usize;
+    let mut hist_idx = history.as_ref().map_or(0, |h| h.len());
+    loop {
+        let Some(ch) = con.read_byte() else {
+            return if buf.is_empty() { None } else { Some(buf) };
+        };
+        if con.take_quit() {
+            return None;
+        }
+        match ch {
+            0x0d | 0x0a => {
+                if echo {
+                    con.write_bytes(b"\r\n");
+                    con.flush();
+                }
+                if let Some(hist) = history.as_deref_mut() {
+                    let text: String = buf.iter().map(|&b| char::from(b)).collect();
+                    if !text.trim().is_empty() {
+                        hist.push(text);
+                    }
+                }
+                return Some(buf);
+            }
+            0x08 | 0x7f => {
+                if pos > 0 {
+                    let old = buf.len();
+                    pos -= 1;
+                    buf.remove(pos);
+                    if echo {
+                        con.write_byte(0x08);
+                        redraw_line_tail(con, &buf, pos, old);
+                    }
+                }
+            }
+            0x07 => {
+                if pos < buf.len() {
+                    let old = buf.len();
+                    buf.remove(pos);
+                    if echo {
+                        redraw_line_tail(con, &buf, pos, old);
+                    }
+                }
+            }
+            0x13 => {
+                if pos > 0 {
+                    pos -= 1;
+                    if echo {
+                        con.write_byte(0x08);
+                        con.flush();
+                    }
+                }
+            }
+            0x04 => {
+                if pos < buf.len() {
+                    let b = buf[pos];
+                    pos += 1;
+                    if echo {
+                        con.write_byte(b);
+                        con.flush();
+                    }
+                }
+            }
+            0x01 => {
+                if echo && pos > 0 {
+                    for _ in 0..pos {
+                        con.write_byte(0x08);
+                    }
+                    con.flush();
+                }
+                pos = 0;
+            }
+            0x11 => {
+                if let Some(k) = con.read_byte() {
+                    match k {
+                        0x13 | b's' | b'S' => {
+                            if echo && pos > 0 {
+                                for _ in 0..pos {
+                                    con.write_byte(0x08);
+                                }
+                                con.flush();
+                            }
+                            pos = 0;
+                        }
+                        0x04 | b'd' | b'D' => {
+                            if echo && pos < buf.len() {
+                                con.write_bytes(&buf[pos..]);
+                                con.flush();
+                            }
+                            pos = buf.len();
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            0x05 if echo => {
+                if let Some(hist) = history.as_deref() {
+                    if !hist.is_empty() && hist_idx > 0 {
+                        hist_idx -= 1;
+                        let slice = hist[hist_idx].as_bytes();
+                        let next = slice[..slice.len().min(max_len)].to_vec();
+                        replace_edited_line(con, &mut buf, &mut pos, next);
+                    }
+                }
+            }
+            0x18 if echo => {
+                if let Some(hist) = history.as_deref() {
+                    if hist_idx + 1 < hist.len() {
+                        hist_idx += 1;
+                        let slice = hist[hist_idx].as_bytes();
+                        let next = slice[..slice.len().min(max_len)].to_vec();
+                        replace_edited_line(con, &mut buf, &mut pos, next);
+                    } else {
+                        hist_idx = hist.len();
+                        replace_edited_line(con, &mut buf, &mut pos, Vec::new());
+                    }
+                } else {
+                    replace_edited_line(con, &mut buf, &mut pos, Vec::new());
+                }
+            }
+            0x15 | 0x18 => {
+                if echo {
+                    replace_edited_line(con, &mut buf, &mut pos, Vec::new());
+                } else {
+                    buf.clear();
+                    pos = 0;
+                }
+            }
+            _ => {
+                if buf.len() < max_len && ch >= 0x20 {
+                    let old = buf.len();
+                    buf.insert(pos, ch);
+                    pos += 1;
+                    if echo {
+                        con.write_byte(ch);
+                        if pos < buf.len() {
+                            redraw_line_tail(con, &buf, pos, old + 1);
+                        } else {
+                            con.flush();
+                        }
+                    }
+                }
+            }
+        }
     }
 }

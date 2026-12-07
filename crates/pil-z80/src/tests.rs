@@ -10,8 +10,8 @@ use pil_ir::{compile, RegView};
 use crate::ansi::AnsiScreen;
 use crate::bus::{FlatMemory, Z180_PHYS_SIZE, Z80Bus};
 use crate::console::{
-    keymap_bytes, map_input_char, translate_output_byte, BackspaceMode, Charset, KeymapMode,
-    MemoryConsole, SpecialKey,
+    keymap_bytes, map_input_char, read_edited_line, translate_output_byte, BackspaceMode, Charset,
+    CpmConsole, KeymapMode, MemoryConsole, SpecialKey,
 };
 use crate::cpm::{CpmMachine, StopReason, ALV_ADDR, DPB_ADDR};
 use crate::cpu::{CpuModel, Z80Cpu};
@@ -960,4 +960,26 @@ fn test_shell_play_frames_and_sauce_ansimation() {
     assert!(out3.contains("BAD RATE"), "got: {out3}");
 
     let _ = fs::remove_dir_all(dir);
+}
+
+#[test]
+fn test_console_line_editing_home_ctrl_a_and_history() {
+    let mut con = MemoryConsole::new();
+    let mut history = Vec::new();
+
+    // Home (\x11\x13) jumps to start, End (\x11\x04) jumps to end.
+    con.input.extend(b"bc\x11\x13a\x11\x04d\r");
+    let line1 = read_edited_line(&mut con, 64, true, Some(&mut history)).unwrap();
+    assert_eq!(line1, b"abcd");
+    assert_eq!(history, vec!["abcd"]);
+
+    // Ctrl-A (\x01) jumps to start; Left/Right/Delete edit in place.
+    con.input.extend(b"xyz\x01!\x04\x07\x13?\r");
+    let line2 = con.read_line(64, true).unwrap();
+    assert_eq!(line2, b"!?xz");
+
+    // Up arrow (\x05) recalls previous history entry.
+    con.input.extend(b"\x05!\r");
+    let line3 = read_edited_line(&mut con, 64, true, Some(&mut history)).unwrap();
+    assert_eq!(line3, b"abcd!");
 }
