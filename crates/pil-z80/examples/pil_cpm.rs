@@ -11,8 +11,8 @@ use crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifier
 use crossterm::terminal;
 
 use pil_z80::console::{
-    keymap_bytes, map_input_char, translate_output_byte, BackspaceMode, Charset, CpmConsole,
-    KeymapMode, SpecialKey,
+    keymap_bytes, map_input_char, read_edited_line, translate_output_byte, BackspaceMode, Charset,
+    CpmConsole, KeymapMode, SpecialKey,
 };
 use pil_z80::cpm::{CpmMachine, StopReason};
 use pil_z80::cpu::CpuModel;
@@ -115,7 +115,7 @@ impl HostConsole {
     }
 
     fn push_key_event(&mut self, ev: KeyEvent) {
-        if ev.kind != KeyEventKind::Press {
+        if ev.kind == KeyEventKind::Release {
             return;
         }
         let ctrl = ev.modifiers.contains(KeyModifiers::CONTROL);
@@ -123,8 +123,11 @@ impl HostConsole {
             KeyCode::F(12) => {
                 self.quit = true;
             }
-            KeyCode::Char(']') if ctrl => {
+            KeyCode::Char(']') | KeyCode::Char('\x1d') if ctrl => {
                 self.quit = true;
+            }
+            KeyCode::Char(c) if ('\x01'..='\x1a').contains(&c) => {
+                self.buf.push_back(c as u8);
             }
             KeyCode::Char(c) if ctrl => {
                 let lower = c.to_ascii_lowercase();
@@ -200,36 +203,6 @@ impl HostConsole {
                 !self.buf.is_empty()
             }
         }
-    }
-
-    fn redraw_line_tail(&mut self, buf: &[u8], pos: usize, old_len: usize) {
-        self.write_bytes(&buf[pos..]);
-        let extra = old_len.saturating_sub(buf.len());
-        for _ in 0..extra {
-            self.write_byte(b' ');
-        }
-        for _ in 0..(buf.len() + extra).saturating_sub(pos) {
-            self.write_byte(0x08);
-        }
-        self.flush();
-    }
-
-    fn replace_edited_line(&mut self, buf: &mut Vec<u8>, pos: &mut usize, next: Vec<u8>) {
-        for _ in 0..*pos {
-            self.write_byte(0x08);
-        }
-        let old = buf.len();
-        *buf = next;
-        self.write_bytes(buf);
-        let gap = old.saturating_sub(buf.len());
-        for _ in 0..gap {
-            self.write_byte(b' ');
-        }
-        for _ in 0..gap {
-            self.write_byte(0x08);
-        }
-        *pos = buf.len();
-        self.flush();
     }
 }
 
@@ -324,131 +297,12 @@ impl CpmConsole for HostConsole {
             }
         }
 
-        let mut buf: Vec<u8> = Vec::new();
-        let mut pos = 0usize;
-        let mut hist_idx = self.history.len();
+        let mut history = std::mem::take(&mut self.history);
         let saved_keymap = self.keymap;
-        loop {
-            let Some(ch) = self.read_byte() else {
-                return None;
-            };
-            if self.quit {
-                return None;
-            }
-            match ch {
-                0x0d | 0x0a => {
-                    if echo {
-                        self.write_str("\r\n");
-                        self.flush();
-                    }
-                    let text: String = buf.iter().map(|&b| char::from(b)).collect();
-                    if !text.trim().is_empty() {
-                        self.history.push(text);
-                    }
-                    self.keymap = saved_keymap;
-                    return Some(buf);
-                }
-                0x08 | 0x7f => {
-                    if pos > 0 {
-                        let old = buf.len();
-                        pos -= 1;
-                        buf.remove(pos);
-                        if echo {
-                            self.write_byte(0x08);
-                            self.redraw_line_tail(&buf, pos, old);
-                        }
-                    }
-                }
-                0x07 => {
-                    if pos < buf.len() {
-                        let old = buf.len();
-                        buf.remove(pos);
-                        if echo {
-                            self.redraw_line_tail(&buf, pos, old);
-                        }
-                    }
-                }
-                0x13 => {
-                    if pos > 0 {
-                        pos -= 1;
-                        if echo {
-                            self.write_byte(0x08);
-                            self.flush();
-                        }
-                    }
-                }
-                0x04 => {
-                    if pos < buf.len() {
-                        let b = buf[pos];
-                        pos += 1;
-                        if echo {
-                            self.write_byte(b);
-                            self.flush();
-                        }
-                    }
-                }
-                0x11 => {
-                    if let Some(k) = self.read_byte() {
-                        match k {
-                            0x13 | b's' | b'S' => {
-                                if echo {
-                                    for _ in 0..pos {
-                                        self.write_byte(0x08);
-                                    }
-                                    self.flush();
-                                }
-                                pos = 0;
-                            }
-                            0x04 | b'd' | b'D' => {
-                                if echo && pos < buf.len() {
-                                    self.write_bytes(&buf[pos..]);
-                                    self.flush();
-                                }
-                                pos = buf.len();
-                            }
-                            _ => {}
-                        }
-                    }
-                }
-                0x05 if echo && !self.history.is_empty() && hist_idx > 0 => {
-                    hist_idx -= 1;
-                    let slice = self.history[hist_idx].as_bytes();
-                    let next = slice[..slice.len().min(max_len)].to_vec();
-                    self.replace_edited_line(&mut buf, &mut pos, next);
-                }
-                0x18 if echo && hist_idx + 1 < self.history.len() => {
-                    hist_idx += 1;
-                    let slice = self.history[hist_idx].as_bytes();
-                    let next = slice[..slice.len().min(max_len)].to_vec();
-                    self.replace_edited_line(&mut buf, &mut pos, next);
-                }
-                0x15 | 0x18 => {
-                    if echo {
-                        self.replace_edited_line(&mut buf, &mut pos, Vec::new());
-                    } else {
-                        buf.clear();
-                        pos = 0;
-                    }
-                }
-                _ => {
-                    if buf.len() < max_len && ch >= 0x20 {
-                        let old = buf.len();
-                        buf.insert(pos, ch);
-                        if echo {
-                            self.write_byte(ch);
-                            pos += 1;
-                            if pos < buf.len() {
-                                self.redraw_line_tail(&buf, pos, old + 1);
-                            } else {
-                                self.flush();
-                            }
-                        } else {
-                            pos += 1;
-                        }
-                    }
-                }
-            }
-        }
+        let line = read_edited_line(self, max_len, echo, Some(&mut history));
+        self.history = history;
+        self.keymap = saved_keymap;
+        line
     }
 
     fn set_mask(&mut self, mask: u8) {

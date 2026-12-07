@@ -10,8 +10,8 @@ use pil_ir::{compile, RegView};
 use crate::ansi::AnsiScreen;
 use crate::bus::{FlatMemory, Z180_PHYS_SIZE, Z80Bus};
 use crate::console::{
-    keymap_bytes, map_input_char, translate_output_byte, BackspaceMode, Charset, KeymapMode,
-    MemoryConsole, SpecialKey,
+    keymap_bytes, map_input_char, read_edited_line, translate_output_byte, BackspaceMode, Charset,
+    CpmConsole, KeymapMode, MemoryConsole, SpecialKey,
 };
 use crate::cpm::{CpmMachine, StopReason, ALV_ADDR, DPB_ADDR};
 use crate::cpu::{CpuModel, Z80Cpu};
@@ -960,4 +960,48 @@ fn test_shell_play_frames_and_sauce_ansimation() {
     assert!(out3.contains("BAD RATE"), "got: {out3}");
 
     let _ = fs::remove_dir_all(dir);
+}
+
+#[test]
+fn test_console_line_editing_home_ctrl_a_and_history() {
+    let mut con = MemoryConsole::new();
+    let mut history = Vec::new();
+
+    // Home (\x11\x13) jumps to start, End (\x11\x04) jumps to end.
+    con.input.extend(b"bc\x11\x13a\x11\x04d\r");
+    let line1 = read_edited_line(&mut con, 64, true, Some(&mut history)).unwrap();
+    assert_eq!(line1, b"abcd");
+    assert_eq!(history, vec!["abcd"]);
+
+    // Ctrl-A (\x01) jumps to start; Left/Right/Delete edit in place.
+    con.input.extend(b"xyz\x01!\x04\x07\x13?\r");
+    let line2 = con.read_line(64, true).unwrap();
+    assert_eq!(line2, b"!?xz");
+
+    // Up arrow (\x05) recalls previous history entry.
+    con.input.extend(b"\x05!\r");
+    let line3 = read_edited_line(&mut con, 64, true, Some(&mut history)).unwrap();
+    assert_eq!(line3, b"abcd!");
+
+    // History navigation: Up -> last ("abcd!"), Up -> prev ("abcd"), Down -> last ("abcd!"),
+    // Down -> clears line (or restores unsaved input), then Up -> still brings last ("abcd!").
+    con.input.extend(b"\x05\x05\x18\x18\x05\r");
+    let line4 = read_edited_line(&mut con, 64, true, Some(&mut history)).unwrap();
+    assert_eq!(line4, b"abcd!");
+
+    // Typing unsaved text, browsing Up, then returning Down restores the unsaved text.
+    con.input.extend(b"draft\x05\x18!\r");
+    let line5 = read_edited_line(&mut con, 64, true, Some(&mut history)).unwrap();
+    assert_eq!(line5, b"draft!");
+}
+
+#[test]
+fn test_command_tail_and_default_fcbs_do_not_overlap() {
+    let mut m = CpmMachine::with_console(Box::new(MemoryConsole::new()));
+    m.load_program(&[0xc9], "foo.txt b:bar").unwrap();
+    let tail_len = usize::from(m.bus.mem[0x0080]);
+    assert_eq!(tail_len, b" FOO.TXT B:BAR".len());
+    assert_eq!(&m.bus.mem[0x0081..0x0081 + tail_len], b" FOO.TXT B:BAR");
+    assert_eq!(&m.bus.mem[0x005c..0x0068], b"\x00FOO     TXT");
+    assert_eq!(&m.bus.mem[0x006c..0x0078], b"\x02BAR        ");
 }

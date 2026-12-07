@@ -209,7 +209,10 @@ fn main() -> Result<(), String> {
                 total_steps += 1;
                 exit_code = Some(0);
             }
-            Operation::Input { next } | Operation::Output { next } => {
+            Operation::Input { next }
+            | Operation::Output { next }
+            | Operation::Cpuid { next }
+            | Operation::Rdtsc { next } => {
                 total_steps += 1;
                 cpu.eip = *next;
             }
