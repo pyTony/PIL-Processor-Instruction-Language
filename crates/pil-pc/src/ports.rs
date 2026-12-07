@@ -70,6 +70,9 @@ pub struct Speaker{
     kbc_write_cmd:bool,
     kbc_write_aux:bool,
     kbc_aux_expect:bool,
+    ps2_mouse_enabled:bool,
+    ps2_mouse_buttons:u8,
+    pub ps2_mouse_irq_signalled:bool,
     /// Counter for video status register 1 (port 3DAh/3BAh): toggles horizontal
     /// blanking and cycles vertical retrace so snow-check and sync loops advance.
     retrace:u32,
@@ -85,6 +88,27 @@ pub struct Speaker{
 impl Speaker{
     fn update_a20(&self,ram:&mut Ram){ram.set_a20_enabled(self.kbc_a20||self.fast_a20&2!=0);}
     pub fn bios_a20(&mut self,ram:&mut Ram,enabled:bool){self.kbc_a20=enabled;if !enabled{self.fast_a20&=!2;}self.update_a20(ram);}
+    pub fn ps2_mouse_active(&self)->bool{self.ps2_mouse_enabled}
+    pub fn ps2_mouse_irq_pending(&self)->bool{
+        !self.ps2_mouse_irq_signalled
+            &&(self.kbc_cmd_byte.unwrap_or(0x45)&0x02!=0)
+            &&self.kbc_reply.front().is_some_and(|&(_,aux)|aux)
+    }
+    /// Encode host relative motion and buttons (bit 0 left, 1 right, 2 middle)
+    /// into a standard 3-byte PS/2 mouse packet queued on the 8042 AUX buffer.
+    pub fn ps2_mouse_motion(&mut self,dx:i32,dy:i32,buttons:u16){
+        if !self.ps2_mouse_enabled||self.kbc_reply.len()>=64{return;}
+        let btns=(buttons&7)as u8;
+        if dx==0&&dy==0&&btns==self.ps2_mouse_buttons{return;}
+        self.ps2_mouse_buttons=btns;
+        // PS/2 Y is positive upward; host screen Y is positive downward.
+        let mx=dx.clamp(-127,127);
+        let my=(-dy).clamp(-127,127);
+        let status=0x08|btns|(if mx<0{0x10}else{0})|(if my<0{0x20}else{0});
+        self.kbc_reply.push_back((status,true));
+        self.kbc_reply.push_back(((mx as i8)as u8,true));
+        self.kbc_reply.push_back(((my as i8)as u8,true));
+    }
     /// Host PIT time is sampled once, then advances monotonically. Headless
     /// deterministic sessions keep it at zero unless a host clock is selected.
     pub fn pit_now(&mut self,clock:Option<i64>)->u64{
@@ -341,7 +365,10 @@ pub fn transfer<F:Firmware>(p:&mut Machine<F>,first:u8,port:u16,width:u8)->Resul
                     None=>u8::from(s.kbd.full()),
                 },
                 // A controller/aux reply first, else the keyboard's last scan code.
-                0x60=>match s.kbc_reply.pop_front(){Some((reply,_))=>reply,None=>s.kbd.read()},
+                0x60=>match s.kbc_reply.pop_front(){
+                    Some((reply,aux))=>{if aux{s.ps2_mouse_irq_signalled=false;}reply},
+                    None=>s.kbd.read(),
+                },
                 _=>s.fast_a20,
             };
             p.cpu.regs[0]=(p.cpu.regs[0]&!255)|u32::from(value);
@@ -379,11 +406,13 @@ pub fn transfer<F:Firmware>(p:&mut Machine<F>,first:u8,port:u16,width:u8)->Resul
                 0x60 if s.kbc_write_aux=>{
                     s.kbc_write_aux=false;
                     let replies:&[u8]=if s.kbc_aux_expect{s.kbc_aux_expect=false;&[0xfa]}else{match value{
-                        0xff=>&[0xfa,0xaa,0x00],
+                        0xff=>{s.ps2_mouse_enabled=false;s.ps2_mouse_buttons=0;&[0xfa,0xaa,0x00]},
                         0xf2=>&[0xfa,0x00],
                         0xe9=>&[0xfa,0x00,0x02,0x64],
                         0xf3|0xe8=>{s.kbc_aux_expect=true;&[0xfa]},
-                        0xe6|0xe7|0xea|0xf0|0xf4|0xf5|0xf6=>&[0xfa],
+                        0xf4=>{s.ps2_mouse_enabled=true;&[0xfa]},
+                        0xf5=>{s.ps2_mouse_enabled=false;&[0xfa]},
+                        0xe6|0xe7|0xea|0xf0|0xf6=>&[0xfa],
                         _=>&[0xfe],
                     }};
                     for &b in replies{s.kbc_reply.push_back((b,true));}

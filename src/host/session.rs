@@ -240,6 +240,7 @@ impl Session{
     pub(crate) fn serial_mouse(&mut self,dx:i32,dy:i32,buttons:u16)->Result<(),String>{
         let p=self.loaded.as_mut().ok_or("session state lost")?;
         if let Some(com1)=p.com1.as_mut(){com1.mouse_motion(dx,dy,buttons,&mut p.speaker.pic);}
+        p.speaker.ps2_mouse_motion(dx,dy,buttons);
         Ok(())
     }
     /// Ctrl+Break. The inner error is a refusal the frontend may show.
