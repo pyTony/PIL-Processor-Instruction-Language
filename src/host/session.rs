@@ -470,7 +470,7 @@ impl Session{
         let mut output=Vec::new();
         let(ok,text,quit)=match words.as_slice(){
             []|["snapshot"]=>(true,String::new(),false),
-            ["cpu",mode @ ("386"|"486dx")]=>{
+            ["cpu",mode] if crate::address::CpuModel::parse(mode).is_ok()=>{
                 if self.started{(false,"CPU selection requires a fresh session before the first run".into(),false)}
                 else{
                     let p=self.loaded.as_mut().ok_or("session state lost")?;
@@ -478,7 +478,7 @@ impl Session{
                     (true,format!("CPU: {}",p.image.cpu_model.name()),false)
                 }
             },
-            ["cpu",..]=>(false,"cpu requires 386 or 486dx".into(),false),
+            ["cpu",..]=>(false,"cpu requires 386, 486dx, 586 or 686".into(),false),
             ["fpu",mode @ ("none"|"80387")]=>{
                 if self.started{(false,"FPU selection requires a fresh session before the first run".into(),false)}
                 else{
