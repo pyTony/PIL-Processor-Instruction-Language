@@ -156,7 +156,8 @@ impl SoundBlaster{
                 let len=usize::from(u16::from_le_bytes([args[0],args[1]]))+1;
                 self.start(ram,len,false,self.now)?;
             },
-            0x1c=>self.start(ram,usize::from(self.block_length)+1,true,self.now)?,
+            0x1c|0x90=>self.start(ram,usize::from(self.block_length)+1,true,self.now)?,
+            0x91=>self.start(ram,usize::from(self.block_length)+1,false,self.now)?,
             0x20=>self.answer(0x80), // silent/unconnected ADC
             0x40=>{
                 self.rate=(1_000_000/(256-u32::from(args[0]))).clamp(4_000,44_100);
@@ -387,6 +388,19 @@ mod tests{
         assert!(!sb.take_pcm().is_empty());
         write(&mut sb,&mut pic,&ram,0x22c,0xda);
         sb.tick(Some(4000),&ram,&mut pic).unwrap();
+        assert!(sb.playback.is_none());
+        // SB 2.01 high-speed auto-init (90h) and single-cycle (91h) use the 48h block length.
+        write(&mut sb,&mut pic,&ram,0x22c,0x90);
+        assert!(!sb.take_pcm().is_empty());
+        sb.tick(Some(6000),&ram,&mut pic).unwrap();assert!(sb.pending_irq());
+        assert!(sb.playback.is_some());
+        write(&mut sb,&mut pic,&ram,0x226,1);write(&mut sb,&mut pic,&ram,0x226,0);
+        assert!(sb.playback.is_none());
+        write(&mut sb,&mut pic,&ram,0x22c,0xd1);
+        write(&mut sb,&mut pic,&ram,0x22c,0x48);write(&mut sb,&mut pic,&ram,0x22c,0);write(&mut sb,&mut pic,&ram,0x22c,0);
+        write(&mut sb,&mut pic,&ram,0x22c,0x91);
+        assert!(!sb.take_pcm().is_empty());
+        sb.tick(Some(8000),&ram,&mut pic).unwrap();
         assert!(sb.playback.is_none());
     }
     #[test]fn invalid_dma_mode_and_unknown_dsp_command_are_explicit(){
