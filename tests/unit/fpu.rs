@@ -1333,7 +1333,7 @@ fn f2xm1_unsupported_ranges_unmasked_precision_and_empty_stack_are_atomic(){
     for (value,control) in [
         (convert::from_i32(2),0x035f),
         (convert::from_i32(-2),0x035f),
-        (convert::from_i32(1),0x0b7f),
+        (convert::from_i32(1),0x017f),
         (convert::from_i32(1),0x035f),
     ]{
         let mut fpu=PresentFpu::default();
