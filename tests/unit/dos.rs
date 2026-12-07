@@ -2789,6 +2789,11 @@ fn attribute_controller_flip_flop_and_palette_reach_the_display_colours(){
  int10(&mut p,0x1001,0x0500,0,0);int10(&mut p,0x1008,0,0,0);assert_eq!((p.cpu.regs[3]>>8)&255,5);
  int10(&mut p,0x1010,0x002a,0x2030,0x1000);int10(&mut p,0x1015,0x002a,0,0);
  assert_eq!((p.cpu.regs[2]>>8&255,p.cpu.regs[1]&0xffff),(0x10,0x2030));
+ // VGA BIOS uses BL for individual DAC register 1010h/1015h and ignores nonzero BH.
+ int10(&mut p,0x1015,0x012a,0,0);
+ assert_eq!((p.cpu.regs[2]>>8&255,p.cpu.regs[1]&0xffff),(0x10,0x2030));
+ int10(&mut p,0x1010,0x022b,0x1122,0x3300);int10(&mut p,0x1015,0x032b,0,0);
+ assert_eq!((p.cpu.regs[2]>>8&255,p.cpu.regs[1]&0xffff),(0x33,0x1122));
  assert_eq!(p.vga.planar_rgb()[2],[64,129,194]);
  // Block write and read through ES:DX, 2 entries from 40h.
  p.selectors[SegmentRegister::Es.index()]=0x2000;

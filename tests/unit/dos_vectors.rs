@@ -424,6 +424,18 @@ fn borland_tdx_installation_check_preserves_state_when_debugger_is_absent(){
     assert_eq!(r.loaded.cpu.regs[0]&0xffff,0xfb43);
     assert_eq!(r.loaded.cpu.regs[3]&0xffff,0x0100,"must not report TDX installed");
 
+    // RBIL INT 2Fh/AX=FB42h, BX=0014h (DPMILOAD) and BX=1001h (RTM 1.0):
+    // an installed loader clears BX to 0; without one, state is preserved.
+    for bx in [0x0014u32,0x1001]{
+        let mut p=load(&[0xcd,0x2f],"rtm.com").unwrap();
+        p.cpu.regs[0]=0x7654_fb42;p.cpu.regs[3]=0xabcd_0000|bx;
+        p.cpu.regs[1]=0x12345678;p.cpu.regs[2]=0x87654321;p.cpu.eflags=0x203;
+        let old=p.cpu.clone();let old_ram=p.ram.clone();
+        assert_eq!(super::service(&mut p,0x2f,&mut Vec::new()).unwrap(),None,"{bx:04x}");
+        assert_eq!(p.cpu,old,"unclaimed multiplex check must preserve all registers and flags");
+        assert_eq!(p.ram,old_ram);
+    }
+
     // A different TDX/DPMILOAD subfunction is not silently accepted.
     for (ax,bx) in [(0xfb43,0x000f),(0xfb43,0x0101),(0xfb42,0x0100)]{
         let mut p=load(&[0xcd,0x2f],"unknown-borland.com").unwrap();

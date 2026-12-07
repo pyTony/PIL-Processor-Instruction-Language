@@ -138,15 +138,17 @@ pub fn palette<F>(p:&mut Machine<F>)->Result<(),String>{
         0x08=>{let v=p.vga.attr[17];set_bh(p,v);},
         0x09=>{let at=es_dx(p);let mut writes:Vec<_>=(0..16).map(|n|(at+n,MemWidth::Byte,u32::from(p.vga.attr[n as usize]))).collect();
             writes.push((at+16,MemWidth::Byte,u32::from(p.vga.attr[17])));commit(p,&writes)?;},
-        0x10=>{let n=(p.cpu.regs[3]&0xffff)as usize;if n>255{return Err("AH=10h AL=10h DAC register above FFh".into());}
-            let(r,g,b)=(((p.cpu.regs[2]>>8)&255)as u8,((p.cpu.regs[1]>>8)&255)as u8,(p.cpu.regs[1]&255)as u8);p.vga.set_dac(n,[r,g,b]);},
+        0x10=>{
+            // VGA BIOS writes BL to DAC write-index port 3C8h and ignores BH.
+            let(r,g,b)=(((p.cpu.regs[2]>>8)&255)as u8,((p.cpu.regs[1]>>8)&255)as u8,(p.cpu.regs[1]&255)as u8);p.vga.set_dac(bl,[r,g,b]);},
         0x12=>{let(first,count)=((p.cpu.regs[3]&0xffff)as usize,(p.cpu.regs[1]&0xffff)as usize);
             if first+count>256{return Err("AH=10h AL=12h DAC block runs past entry FFh".into());}
             let at=es_dx(p);let mut rgb=Vec::with_capacity(count);
             for n in 0..count{rgb.push([get8(p,at+3*n as u32)?,get8(p,at+3*n as u32+1)?,get8(p,at+3*n as u32+2)?]);}
             for(n,c)in rgb.into_iter().enumerate(){p.vga.set_dac(first+n,c);}},
-        0x15=>{let n=(p.cpu.regs[3]&0xffff)as usize;if n>255{return Err("AH=10h AL=15h DAC register above FFh".into());}
-            let[r,g,b]=p.vga.dac(n);p.cpu.regs[2]=(p.cpu.regs[2]&0xffff00ff)|u32::from(r)<<8;
+        0x15=>{
+            // VGA BIOS writes BL to DAC read-index port 3C7h and ignores BH.
+            let[r,g,b]=p.vga.dac(bl);p.cpu.regs[2]=(p.cpu.regs[2]&0xffff00ff)|u32::from(r)<<8;
             p.cpu.regs[1]=(p.cpu.regs[1]&0xffff0000)|u32::from(g)<<8|u32::from(b);},
         0x17=>{let(first,count)=((p.cpu.regs[3]&0xffff)as usize,(p.cpu.regs[1]&0xffff)as usize);
             if first+count>256{return Err("AH=10h AL=17h DAC block runs past entry FFh".into());}

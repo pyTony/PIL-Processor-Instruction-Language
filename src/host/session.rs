@@ -302,6 +302,7 @@ impl Session{
     }
     /// Read the text grid from a specific VRAM byte offset (used by VGA CRTC
     /// `LINE_COMPARE` split-screen, which resets the scanout address to 0).
+    #[cfg(any(windows,all(unix,feature="x11"),test))]
     pub(crate) fn screen_at_origin(&self,origin_override:u32,extra_col:bool,extra_row:bool)->Result<(Vec<u8>,usize,u32,u32,(u32,u32)),String>{
         let p=self.loaded.as_ref().ok_or("session state lost")?;
         Self::screen_from_margin(p,Some(origin_override),extra_col,extra_row)

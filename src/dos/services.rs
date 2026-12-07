@@ -297,6 +297,12 @@ fn dispatch_inner(p:&mut Loaded,vector:u8,out:&mut impl Output)->Result<Option<u
             // Do not claim the DPMILOAD/TDX protected-mode API is installed.
             Ok(None)
         },
+        (0x2f,_) if p.cpu.regs[0]&0xffff==0xfb42 && matches!(p.cpu.regs[3]&0xffff,0x0014|0x1001)=>{
+            // DPMILOAD / RTM 1.0 installation checks (RBIL INT 2F/AX=FB42h,
+            // BX=0014h and BX=1001h). An installed loader clears BX to 0; with no
+            // resident loader, the multiplex chain's IRET preserves BX nonzero.
+            Ok(None)
+        },
         (0x2f,0x43) if xms::multiplex(p)?=>Ok(None),
         (0x2f,_) if p.cpu.regs[0]&0xffff==0x4b02=>{
             // The default multiplex handler leaves the caller's state unchanged.
