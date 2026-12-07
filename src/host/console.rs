@@ -338,12 +338,15 @@ fn serial_mouse_range(p:&Loaded)->(i32,i32){
         _=>(640,200),
     }
 }
+fn relative_mouse_active(p:&Loaded)->bool{
+    p.booted&&(p.com1.as_ref().is_some_and(crate::pc::serial::Serial::mouse_active)||p.speaker.ps2_mouse_active())
+}
 fn serial_mouse_active(session:&Session)->bool{
-    session.machine().is_some_and(|p|p.booted&&(p.com1.as_ref().is_some_and(crate::pc::serial::Serial::mouse_active)||p.speaker.ps2_mouse_active()))
+    session.machine().is_some_and(relative_mouse_active)
 }
 #[cfg(any(windows,all(unix,feature="x11"),test))]
 fn guest_mouse_visible(p:&Loaded)->bool{
-    p.dos.mouse.view().visible||(p.booted&&(p.com1.as_ref().is_some_and(crate::pc::serial::Serial::mouse_active)||p.speaker.ps2_mouse_active()))
+    p.dos.mouse.view().visible||relative_mouse_active(p)
 }
 
 /// Options of `pil --dos-console`.
@@ -881,7 +884,7 @@ impl Front{
         self.host_pointer=HostPointer::Show;
         self.cpu_khz=None;
         #[cfg(any(windows,all(unix,feature="x11")))]
-        if let Some(w)=self.window.as_mut(){w.last=None;w.window.hide_pointer(false);}
+        if let Some(w)=self.window.as_mut(){w.last=None;w.window.hide_pointer(false);w.window.confine_pointer(false);}
         if let Some(t)=self.tty.as_ref(){let _=t.write("\x1b[0m\x1b[2J");}
     }
     /// Show a text page that is not a DOS session's (the setup screen):
@@ -952,6 +955,7 @@ impl Front{
                 let base=window_title(p.booted);
                 if let Some(ref note)=note{w.window.title(&format!("{base} - {note}"));}
                 w.window.hide_pointer(self.host_pointer.hides(guest_mouse_visible(p)));
+                w.window.confine_pointer(relative_mouse_active(p));
                 w.present(session,selection)?;
             }
         }
