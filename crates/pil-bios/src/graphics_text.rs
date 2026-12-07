@@ -56,7 +56,7 @@ impl Frame{
     }
     fn columns(&self)->u32{self.columns}
     fn planar(&self)->bool{self.plane_bytes!=0}
-    fn mask(&self)->u8{match self.mode{6=>1,0x13=>255,_ if self.planar()=>15,_=>3}}
+    fn mask(&self)->u8{match self.mode{6|0x11=>1,0x13=>255,_ if self.planar()=>15,_=>3}}
     /// Byte offset, bit shift and value mask of pixel (x, y).
     fn at(&self,x:u32,y:u32)->(usize,u32,u8){
         let bank=(y&1)*0x2000+(y/2)*80;

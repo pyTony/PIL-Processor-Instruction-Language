@@ -11,10 +11,14 @@ pub fn read<F>(p:&Machine<F>,at:u32)->Result<u32,String>{
     p.ram.load(at,MemWidth::Word).map_err(|e|format!("BIOS console read: {e:?}"))
 }
 
+fn text_base<F>(p:&Machine<F>)->u32{if read(p,0x463).ok()==Some(0x3b4){0xb0000}else{VIDEO}}
+
 fn commit<F>(p:&mut Machine<F>,writes:&[(u32,MemWidth,u32)])->Result<(),String>{
     for &(at,width,_) in writes{p.ram.check_write(at,width).map_err(|e|format!("BIOS console write: {e:?}"))?;}
     for &(at,width,value) in writes{p.ram.store(at,width,value).map_err(|e|format!("BIOS console write: {e:?}"))?;}
-    if writes.iter().any(|(at,_,_)|*at==0x449){p.vga.select_color();}
+    if writes.iter().any(|(at,_,_)|*at==0x449){
+        if read(p,0x463).ok()==Some(0x3b4){p.vga.select_mono();}else{p.vga.select_color();}
+    }
     if writes.iter().any(|(at,_,_)|matches!(*at,0x44e|0x450..=0x45f|0x460|0x462)){
         let start=read(p,0x44e)?/2;let page=byte(p,0x462)?&7;let cursor=read(p,0x450+page*2)?;
         let cols=read(p,0x44a)?.clamp(1,80);
@@ -124,7 +128,7 @@ pub fn video<F>(p:&mut Machine<F>,ah:u8)->Result<(),String>{
     let position=read(p,0x450+page*2)?;
     let(row,col)=(position>>8,position&255);
     if row>=25||col>=80{return Err("BIOS video cursor outside 80x25 profile".into());}
-    let first=row*80+col;let base=VIDEO+page*PAGE;
+    let first=row*80+col;let base=text_base(p)+page*PAGE;
     if ah==8{
         let value=read(p,base+first*2)?;
         p.cpu.regs[0]=(p.cpu.regs[0]&0xffff0000)|value;return Ok(());
@@ -155,7 +159,8 @@ pub fn cursor<F>(p:&Machine<F>,page:u32)->Result<(u32,u32),String>{
 }
 
 pub fn page_cells<F>(p:&Machine<F>,page:u32)->Result<Vec<u32>,String>{
-    (0..CELLS).map(|cell|read(p,VIDEO+page*PAGE+cell*2)).collect()
+    let base=text_base(p)+page*PAGE;
+    (0..CELLS).map(|cell|read(p,base+cell*2)).collect()
 }
 
 /// Move rows inside an inclusive window; vacated rows become blanks in `attr`.
@@ -174,9 +179,12 @@ pub fn scroll(cells:&mut [u32],window:(u32,u32,u32,u32),lines:u32,attr:u32,up:bo
 }
 
 pub fn window_writes(page:u32,cells:&[u32],window:(u32,u32,u32,u32))->Writes{
+    window_writes_at(VIDEO,page,cells,window)
+}
+fn window_writes_at(video_base:u32,page:u32,cells:&[u32],window:(u32,u32,u32,u32))->Writes{
     let(top,left,bottom,right)=window;
     (top..=bottom).flat_map(|row|(left..=right).map(move|col|row*COLS+col))
-        .map(|cell|(VIDEO+page*PAGE+cell*2,MemWidth::Word,cells[cell as usize])).collect()
+        .map(|cell|(video_base+page*PAGE+cell*2,MemWidth::Word,cells[cell as usize])).collect()
 }
 
 /// Teletype bytes onto a copy of `page`. Text mode keeps cell attributes; a
@@ -203,8 +211,9 @@ pub fn teletype_plan<F>(p:&Machine<F>,page:u32,bytes:&[u8],dos_tabs:bool)->Resul
             }
         }
     }
-    let base=VIDEO+page*PAGE;
-    let mut writes=if scrolled{window_writes(page,&cells,(0,0,ROWS-1,COLS-1))}
+    let video_base=text_base(p);
+    let base=video_base+page*PAGE;
+    let mut writes=if scrolled{window_writes_at(video_base,page,&cells,(0,0,ROWS-1,COLS-1))}
         else{dirty.into_iter().map(|cell|(base+cell as u32*2,MemWidth::Byte,cells[cell]&255)).collect()};
     writes.push((0x450+page*2,MemWidth::Word,(row<<8)|col));
     Ok(writes)
@@ -253,7 +262,7 @@ fn scroll_service<F>(p:&mut Machine<F>,up:bool)->Result<(),String>{
     if top>bottom||left>right{return Ok(());}
     let mut cells=page_cells(p,page)?;
     scroll(&mut cells,(top,left,bottom,right),p.cpu.regs[0]&255,(p.cpu.regs[3]>>8)&255,up);
-    commit(p,&window_writes(page,&cells,(top,left,bottom,right)))
+    commit(p,&window_writes_at(text_base(p),page,&cells,(top,left,bottom,right)))
 }
 
 fn set_mode<F>(p:&mut Machine<F>)->Result<(),String>{
@@ -275,7 +284,7 @@ pub(crate) fn set_mode_num<F>(p:&mut Machine<F>,mode:u32,keep:bool)->Result<(),S
         p.vga.vbe.clear_active(mode as u16);
         p.vga.mode_sets=p.vga.mode_sets.wrapping_add(1);program_display(p);
         p.vga.bios_cga_mode(mode);
-        if matches!(mode,0..=3){
+        if matches!(mode,0..=3|7){
             if let Some(planes)=p.ram.planar().cloned(){p.vga.graphics_vram=Some(planes);}
             p.ram.set_planar(None);
             p.vga.font=None;
@@ -314,22 +323,27 @@ fn set_other_mode<F>(p:&mut Machine<F>,al:u32)->Result<(),String>{
     }
     let mode=al&0x7f;
     // A VGA BIOS ignores a mode number it does not have (programs probe for
-    // vendor modes): the current mode and screen stay as they are. Modes it
-    // does define but this model lacks (0, 1, 7, 0Fh) still stop the run.
+    // vendor modes): the current mode and screen stay as they are. Mode 0Fh
+    // (EGA mono graphics) still stops the run.
     if !matches!(mode,0..=7|0x0d..=0x13){return Ok(());}
-    if !matches!(mode,0..=3){return Err(format!("BIOS video mode {mode:02x} is outside the VGA BIOS profile (00h-06h, 0Dh, 0Eh, 10h, 12h, 13h)"));}
+    if !matches!(mode,0..=3|7){return Err(format!("BIOS video mode {mode:02x} is outside the VGA BIOS profile (00h-07h, 0Dh, 0Eh, 10h-13h)"));}
+    let mono=mode==7;
     let cols=if mode<2{40}else{COLS};
     let page_size=if mode<2{0x800}else{PAGE};
     let cells=cols*ROWS;
     let cga_mode=if mode<2{0x28}else{0x29};
+    let video_base=if mono{0xb0000}else{VIDEO};
+    let crtc=if mono{0x3b4}else{0x3d4};
+    let cursor_shape=if mono{0x0b0c}else{0x0607};
     let mut writes=vec![(0x449,MemWidth::Byte,mode),(0x44a,MemWidth::Word,cols),(0x44c,MemWidth::Word,page_size),
-        (0x463,MemWidth::Word,0x3d4),(0x44e,MemWidth::Word,0),(0x460,MemWidth::Word,0x0607),(0x462,MemWidth::Byte,0),(0x484,MemWidth::Byte,ROWS-1),(0x465,MemWidth::Byte,cga_mode),(0x485,MemWidth::Word,16)];
+        (0x463,MemWidth::Word,crtc),(0x44e,MemWidth::Word,0),(0x460,MemWidth::Word,cursor_shape),(0x462,MemWidth::Byte,0),(0x484,MemWidth::Byte,ROWS-1),(0x465,MemWidth::Byte,cga_mode),(0x485,MemWidth::Word,16)];
     writes.extend((0..8).map(|page|(0x450+page*2,MemWidth::Word,0)));
     if al&0x80==0{
-        writes.extend((0..8).flat_map(|page|(0..cells).map(move|cell|(VIDEO+page*page_size+cell*2,MemWidth::Word,0x0720))));
+        writes.extend((0..8).flat_map(|page|(0..cells).map(move|cell|(video_base+page*page_size+cell*2,MemWidth::Word,0x0720))));
     }
     commit(p,&writes)?;
     p.vga.reset_text_mode(mode<2);
+    if mono{p.vga.select_mono();}
     Ok(())
 }
 

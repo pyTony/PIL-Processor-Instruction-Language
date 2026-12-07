@@ -2800,9 +2800,45 @@ fn attribute_controller_flip_flop_and_palette_reach_the_display_colours(){
  for(n,v)in [1u32,2,3,4,5,6].iter().enumerate(){p.ram.store(0x20000+n as u32,MemWidth::Byte,*v).unwrap();}
  int10(&mut p,0x1012,0x0040,2,0);assert_eq!((p.vga.dac(0x40),p.vga.dac(0x41)),([1,2,3],[4,5,6]));
  int10(&mut p,0x1017,0x0040,2,0x10);assert_eq!(&p.ram.bytes()[0x20010..0x20016],&[1,2,3,4,5,6]);
- p.cpu.regs[0]=0x1013;assert!(service(&mut p,0x10,&mut vec![]).is_err());
+ // Colour paging (AX=1013h/101Ah) and grey-scale summing (AX=101Bh).
+ int10(&mut p,0x1013,0x0100,0,0); // 16-colour paging mode (BL=0, BH=1)
+ int10(&mut p,0x1013,0x0501,0,0); // select page 5 (BL=1, BH=5)
+ int10(&mut p,0x101a,0,0,0);assert_eq!(p.cpu.regs[3]&0xffff,0x0501);
+ int10(&mut p,0x1013,0x0000,0,0); // 64-colour paging mode (BL=0, BH=0)
+ int10(&mut p,0x1013,0x0201,0,0); // select page 2 (BL=1, BH=2)
+ int10(&mut p,0x101a,0,0,0);assert_eq!(p.cpu.regs[3]&0xffff,0x0200);
+ // Grey-scale summing: 30%*63 + 59%*0 + 11%*0 = 18.9 -> 19.
+ int10(&mut p,0x1010,0x0050,0x0000,0x3f00);
+ int10(&mut p,0x101b,0x0050,1,0);
+ assert_eq!(p.vga.dac(0x50),[19,19,19]);
+ p.cpu.regs[0]=0x1014;assert!(service(&mut p,0x10,&mut vec![]).is_err());
  // 200-line modes use CGA colours: attribute 0Eh -> DAC 16h, yellow.
  let p=graphics_mode(0x0d);assert_eq!(p.vga.planar_rgb()[14],[0xff,0xff,0x55]);
+}
+#[test]
+fn vga_modes_00_01_07_and_11_render_and_update_bda(){
+ // Modes 00h and 01h: 40x25 text, doubled to 720x400 on desktop scanout.
+ for mode in [0x00u32,0x01]{
+  let mut p=load(&[0xf4],"m40.com").unwrap();
+  int10(&mut p,mode,0,0,0);
+  assert_eq!((p.ram.load(0x449,MemWidth::Byte).unwrap(),p.ram.load(0x44a,MemWidth::Word).unwrap()),(mode,40));
+  assert_eq!(super::desktop_vga_frame(&p).map(|(w,h,_)|(w,h)),Some((720,400)));
+ }
+ // Mode 07h: 80x25 monochrome text at B0000h with CRTC 3B4h.
+ let mut p=load(&[0xf4],"mono.com").unwrap();
+ int10(&mut p,0x0007,0,0,0);
+ assert_eq!((p.ram.load(0x449,MemWidth::Byte).unwrap(),p.ram.load(0x463,MemWidth::Word).unwrap()),(7,0x3b4));
+ int10(&mut p,0x0e4d,0,0,0); // teletype 'M'
+ assert_eq!(p.ram.load(0xb0000,MemWidth::Byte).unwrap(),u32::from(b'M'));
+ assert_eq!(super::desktop_vga_frame(&p).map(|(w,h,_)|(w,h)),Some((720,400)));
+ // Mode 11h: 640x480 2-colour VGA graphics at A0000h.
+ let mut p=graphics_mode(0x11);
+ assert_eq!((p.ram.load(0x449,MemWidth::Byte).unwrap(),p.ram.load(0x44c,MemWidth::Word).unwrap()),(0x11,0x9600));
+ int10(&mut p,0x0c01,0,3,2); // write pixel (3,2) = 1
+ int10(&mut p,0x0d00,0,3,2);assert_eq!(p.cpu.regs[0]&255,1);
+ let (w,h,pixels)=super::desktop_vga_frame(&p).unwrap();
+ assert_eq!((w,h),(640,480));
+ assert_eq!((pixels[0],pixels[2*640+3]),(0,0x00ff_ffff));
 }
 #[test]
 fn text_mode_starts_with_ega_palette_and_resets_after_mode13_dac_changes(){
