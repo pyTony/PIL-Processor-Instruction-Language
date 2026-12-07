@@ -22,7 +22,7 @@ pub(crate) fn open_mount_source(path:&str)->Result<Source,String>{
 }
 #[path="disk_set.rs"]
 mod disk_set;
-pub struct Session{loaded:Option<Loaded>,stop:Stop,steps:usize,started:bool,exceptions:Vec<ExceptionSite>,exception_count:usize,idle_hint:bool,native_video:bool,backend:Option<Box<dyn InstructionBackend>>,disk_sets:BTreeMap<u8,disk_set::DiskSet>,
+pub struct Session{loaded:Option<Loaded>,stop:Stop,steps:usize,started:bool,exceptions:Vec<ExceptionSite>,recent_exceptions:std::collections::VecDeque<ExceptionSite>,exception_count:usize,idle_hint:bool,native_video:bool,backend:Option<Box<dyn InstructionBackend>>,disk_sets:BTreeMap<u8,disk_set::DiskSet>,
     /// The guest's keyboard layout for pasted text in a booted machine.
     pub(crate) keymap:super::guest_keymap::Keymap}
 impl Session{
@@ -40,7 +40,7 @@ impl Session{
         self.loaded.as_mut().ok_or("session state lost")?.dos.drive.unmount(letter)?;
         self.disk_sets.remove(&letter);Ok(format!("{}: unmounted",char::from(letter)))
     }
-    pub fn new(loaded:Loaded)->Self{Self{loaded:Some(loaded),stop:Stop::Budget,steps:0,started:false,exceptions:Vec::new(),exception_count:0,idle_hint:false,native_video:false,backend:None,disk_sets:BTreeMap::new(),keymap:Default::default()}}
+    pub fn new(loaded:Loaded)->Self{Self{loaded:Some(loaded),stop:Stop::Budget,steps:0,started:false,exceptions:Vec::new(),recent_exceptions:std::collections::VecDeque::new(),exception_count:0,idle_hint:false,native_video:false,backend:None,disk_sets:BTreeMap::new(),keymap:Default::default()}}
     pub(crate) fn set_backend(&mut self,backend:Box<dyn InstructionBackend>){self.backend=Some(backend);}
     /// Install disk one only after the manifest and media have been checked.
     pub(crate) fn disk_set(&mut self,letter:u8,manifest:&Path)->Result<String,String>{
@@ -108,7 +108,13 @@ impl Session{
         let polls=probe.instructions.get("DOS INT16/AH01").copied().unwrap_or(0)+probe.instructions.get("DOS INT16/AH11").copied().unwrap_or(0);
         self.idle_hint=probe.completed>=1000&&polls.saturating_mul(200)>probe.completed&&probe.output.is_empty();
         self.exception_count+=probe.exception_count;
-        self.exceptions.extend(probe.exceptions.into_iter().take(64-self.exceptions.len()));
+        for site in probe.exceptions{
+            if site.vector!=14{
+                if self.recent_exceptions.len()>=16{self.recent_exceptions.pop_front();}
+                self.recent_exceptions.push_back(site.clone());
+            }
+            if self.exceptions.len()<64{self.exceptions.push(site);}
+        }
         self.steps+=probe.completed;self.stop=probe.stop;self.loaded=Some(probe.loaded);
         Ok(probe.output)
     }
@@ -128,7 +134,8 @@ impl Session{
         let p=self.loaded.as_mut().ok_or("session state lost")?;
         let started=!p.history.enabled();
         if started{p.history=history::History::new(32);}
-        Ok((super::live_diagnostics::capture(p,steps,host_pending,status),started))
+        let recent_exceptions:Vec<ExceptionSite>=self.recent_exceptions.iter().cloned().collect();
+        Ok((super::live_diagnostics::capture(p,steps,host_pending,status,&recent_exceptions),started))
     }
     /// Enable a bounded DOS dispatch ring without taking an initial snapshot.
     /// Native block execution can resume after the trace is disabled.

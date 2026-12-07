@@ -60,7 +60,7 @@ fn text_cells_hex(p:&Loaded,mode:Option<u32>)->Option<String>{
 /// One JSON object, with no embedded newlines, for the append-only log.
 /// The initial executable name belongs to the session; PSP and EXEC depth
 /// distinguish a running child from the original COMMAND.COM loader.
-pub(super) fn capture(p:&Loaded,steps:usize,host_pending:usize,status:&str)->String{
+pub(super) fn capture(p:&Loaded,steps:usize,host_pending:usize,status:&str,recent_exceptions:&[ExceptionSite])->String{
     let timestamp=SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_millis();
     let mode=bda(p,0x449,MemWidth::Byte).map(|n|n&0x7f);
     let graphics=p.vga.vbe.active.is_some()||mode.is_some_and(|n|!matches!(n,0..=3|7));
@@ -107,10 +107,15 @@ pub(super) fn capture(p:&Loaded,steps:usize,host_pending:usize,status:&str)->Str
     );
     let pc=history::Dispatch::capture(p).json();
     let recent=p.history.recent_json(16);
+    let exceptions_json=format!("[{}]",recent_exceptions.iter().map(|e|format!(
+        r#"{{"vector":{},"name":{},"location":"{:04X}:{:08X}","detail":{},"diagnostic":{}}}"#,
+        e.vector,stoplog::quote(crate::interrupt::name(e.vector)),e.cs,e.eip,
+        stoplog::quote(&e.detail),stoplog::quote(&e.diagnostic)
+    )).collect::<Vec<_>>().join(","));
     let program=stoplog::quote(&String::from_utf8_lossy(&p.dos.own_name));
     let active=current_program(p).map_or_else(||"null".into(),|s|stoplog::quote(&s));
     format!(
-        r#"{{"schema":1,"time_unix_ms":{timestamp},"status":{},"steps":{steps},"initial_executable":{program},"active_executable":{active},"current_psp":"{:04X}","exec_depth":{},"current_instruction":{pc},"history_enabled":{},"history_capacity":{},"recent_dispatches":{recent},"video":{video},"scanout_frame":{scanout_frame},"mode13_memory":{mode13_memory},"text_cells_first5_hex":{text_cells},"text_write_watch":{text_write_watch},"service_trace":{service_trace},"planar_trace":{planar_trace},"keyboard":{keyboard}}}"#,
+        r#"{{"schema":1,"time_unix_ms":{timestamp},"status":{},"steps":{steps},"initial_executable":{program},"active_executable":{active},"current_psp":"{:04X}","exec_depth":{},"current_instruction":{pc},"history_enabled":{},"history_capacity":{},"recent_dispatches":{recent},"recent_exceptions":{exceptions_json},"video":{video},"scanout_frame":{scanout_frame},"mode13_memory":{mode13_memory},"text_cells_first5_hex":{text_cells},"text_write_watch":{text_write_watch},"service_trace":{service_trace},"planar_trace":{planar_trace},"keyboard":{keyboard}}}"#,
         stoplog::quote(status),p.dos.psp,p.dos.exec.len(),p.history.enabled(),p.history.capacity()
     )
 }
@@ -143,7 +148,7 @@ mod tests{
         assert!(!started);
         assert!(second.contains(r#""recent_dispatches":[{"sequence":"#));
         assert!(second.contains(r#""steps":24"#));
-        let recent=second.split(r#""recent_dispatches":"#).nth(1).unwrap().split(r#","video":"#).next().unwrap();
+        let recent=second.split(r#""recent_dispatches":"#).nth(1).unwrap().split(r#","recent_exceptions":"#).next().unwrap();
         assert_eq!(recent.matches(r#""sequence":"#).count(),16);
         assert!(!second.contains('\n'));
         session.disable_live_trace().unwrap();
@@ -182,7 +187,7 @@ mod tests{
         let mut p=load(&[0xcd,0x20],"FRAME.COM").unwrap();
         p.ram.store(0x449,MemWidth::Byte,0x13).unwrap();
         p.ram.store(0xa0000,MemWidth::Byte,1).unwrap();
-        let snapshot=capture(&p,0,0,"running");
+        let snapshot=capture(&p,0,0,"running",&[]);
         assert!(snapshot.contains(r#""scanout_frame":{"width":320,"height":200,"non_black_pixels":1,"rgb_hash":""#),"{snapshot}");
         assert!(snapshot.contains(r#""mode13_memory":{"linear_nonzero_bytes":1,"linear_hash":""#),"{snapshot}");
     }
