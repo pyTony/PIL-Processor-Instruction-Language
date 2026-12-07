@@ -1,19 +1,20 @@
 use std::collections::HashMap;
 use std::fs;
 use std::process::Command;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use pil_ir::codegen::emit_rust;
 use pil_ir::exec::CoreState;
 use pil_ir::{compile, RegView};
 
-use crate::bus::{FlatMemory, Z80Bus};
+use crate::ansi::AnsiScreen;
+use crate::bus::{FlatMemory, Z180_PHYS_SIZE, Z80Bus};
 use crate::console::{
     keymap_bytes, map_input_char, translate_output_byte, BackspaceMode, Charset, KeymapMode,
     MemoryConsole, SpecialKey,
 };
 use crate::cpm::{CpmMachine, StopReason, ALV_ADDR, DPB_ADDR};
-use crate::cpu::Z80Cpu;
+use crate::cpu::{CpuModel, Z80Cpu};
 use crate::isa::*;
 use crate::shell::CpmShell;
 
@@ -757,4 +758,206 @@ fn z180_ed_instruction_subset() {
     z80.step(&mut bus);
     assert_eq!(z80.a(), 0xfe);
     assert_eq!(z80.bc(), 0x0304);
+}
+
+#[test]
+fn test_z180_mmu_banks_1mb() {
+    let mut cpu = Z80Cpu::with_model(CpuModel::Z180);
+    let mut bus = FlatMemory::with_z180_mmu();
+    assert_eq!(bus.z180_mmu_regs(), Some((0xf0, 0x00, 0x00)));
+    bus.mem[0x4000] = 0xaa;
+    // LD A,84h; OUT0 (3Ah),A; LD A,10h; OUT0 (39h),A; LD A,(4000h); LD B,A
+    // LD A,55h; LD (4000h),A; XOR A; OUT0 (39h),A; LD A,(4000h); HALT
+    let prog = [
+        0x3e, 0x84, 0xed, 0x39, 0x3a, 0x3e, 0x10, 0xed, 0x39, 0x39, 0x3a, 0x00, 0x40, 0x47,
+        0x3e, 0x55, 0x32, 0x00, 0x40, 0xaf, 0xed, 0x39, 0x39, 0x3a, 0x00, 0x40, 0x76,
+    ];
+    bus.load_at(0, &prog);
+    cpu.run_until_halt(&mut bus, 100);
+    assert_eq!(cpu.b(), 0x00);
+    assert_eq!(cpu.a(), 0xaa);
+    assert_eq!(bus.z180_physical().unwrap().len(), Z180_PHYS_SIZE);
+    assert_eq!(bus.z180_physical().unwrap()[0x14000], 0x55);
+    assert!(bus
+        .z180_mmu_info()
+        .unwrap()
+        .contains("bank 4000-7FFF=04000"));
+
+    // Standard Z80 OUT (C),r writes CBR=F0h; IN r,(C) reads it back.
+    bus.io_write(0x38, 0xf0);
+    assert_eq!(bus.io_read(0x38), 0xf0);
+    assert!(bus
+        .z180_mmu_info()
+        .unwrap()
+        .contains("common 1 8000-FFFF=F8000"));
+
+    // Resetting the MMU returns logical map to 0..64K while 1 MiB backing survives.
+    bus.reset_z180_mmu();
+    assert_eq!(bus.mem[0x4000], 0xaa);
+    assert_eq!(bus.z180_physical().unwrap()[0x14000], 0x55);
+}
+
+#[test]
+fn test_z180_mmu_ports_bypass_external_io() {
+    struct ProbeBus {
+        flat: FlatMemory,
+        ext_writes: Vec<u16>,
+    }
+    impl Z80Bus for ProbeBus {
+        fn read(&mut self, addr: u16) -> u8 {
+            self.flat.read(addr)
+        }
+        fn write(&mut self, addr: u16, val: u8) {
+            self.flat.write(addr, val);
+        }
+        fn io_read(&mut self, port: u16) -> u8 {
+            self.flat.try_mmu_io_read(port).unwrap_or(0x12)
+        }
+        fn io_write(&mut self, port: u16, val: u8) {
+            if !self.flat.try_mmu_io_write(port, val) {
+                self.ext_writes.push(port);
+            }
+        }
+    }
+
+    let mut bus = ProbeBus {
+        flat: FlatMemory::with_z180_mmu(),
+        ext_writes: Vec::new(),
+    };
+    bus.io_write(0x39, 1);
+    bus.io_write(0x3b, 2);
+    assert_eq!(bus.ext_writes, vec![0x3b]);
+    assert_eq!(bus.io_read(0x39), 1);
+    assert_eq!(bus.io_read(0x3b), 0x12);
+}
+
+#[test]
+fn test_z180_opcode_warns_once_on_z80_and_runs_on_z180() {
+    // LD B,3; LD C,5; LD HL,0304h; MLT BC; MLT HL; RET
+    let prog = [
+        0x06, 0x03, 0x0e, 0x05, 0x21, 0x04, 0x03, 0xed, 0x4c, 0xed, 0x6c, 0xc9,
+    ];
+
+    let mut m_z80 = CpmMachine::with_console(Box::new(MemoryConsole::new()));
+    m_z80.load_program(&prog, "").unwrap();
+    let sum_z80 = m_z80.run(1000);
+    assert_eq!(sum_z80.reason, StopReason::WarmBoot);
+    let out = String::from_utf8_lossy(m_z80.output_bytes()).to_string();
+    assert_eq!(out.matches("is a Z180 instruction").count(), 1);
+    assert!(out.contains("0107: MLT BC"), "got: {out}");
+
+    let mut m_z180 = CpmMachine::with_console(Box::new(MemoryConsole::new()));
+    m_z180.set_cpu_model(CpuModel::Z180);
+    m_z180.load_program(&prog, "").unwrap();
+    let sum_z180 = m_z180.run(1000);
+    assert_eq!(sum_z180.reason, StopReason::WarmBoot);
+    assert!(m_z180.output_bytes().is_empty());
+    assert_eq!(m_z180.cpu.bc(), 15);
+    assert_eq!(m_z180.cpu.hl(), 12);
+}
+
+#[test]
+fn test_shell_cpu_command_shows_mmu_info() {
+    let dir = std::env::temp_dir().join(format!(
+        "pil-z80-shell-cpu-{}-{}",
+        std::process::id(),
+        SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos()
+    ));
+    fs::create_dir_all(&dir).unwrap();
+    let mut machine = CpmMachine::with_console(Box::new(MemoryConsole::new()));
+    machine.mount_drive(0, &dir).unwrap();
+    let mut shell = CpmShell::new(machine);
+    shell.run_line("CPU Z180; CPU; CPU Z80");
+    let out = String::from_utf8_lossy(shell.machine.output_bytes()).to_string();
+    assert!(out.contains("CPU: Z180"), "got: {out}");
+    assert!(out.contains("CBAR=F0 BBR=00 CBR=00"), "got: {out}");
+    assert!(out.contains("CPU: Z80"), "got: {out}");
+    let _ = fs::remove_dir_all(dir);
+}
+
+#[test]
+fn test_ansi_screen_is_width_independent() {
+    let mut a = AnsiScreen::new();
+    let mut b = AnsiScreen::new();
+    let mut stream = Vec::new();
+    stream.extend_from_slice(b"\x1b[2J");
+    stream.extend_from_slice(&[0xdb; 85]);
+    stream.extend_from_slice(b"\x1b[3;5H\x1b[31mAB\x1b[0m\x1b[2C!\x1b[s\x1b[1;1HZ\x1b[u?");
+
+    // Feed in small chunks to verify ESC sequence buffering across boundaries.
+    for chunk in stream.chunks(3) {
+        a.feed(chunk);
+    }
+
+    assert_eq!(a.cell(0, 79).unwrap().0, 0xdb);
+    assert_eq!(a.cell(1, 4).unwrap().0, 0xdb);
+    assert_eq!(a.cell(2, 4), Some((b'A', "31")));
+    assert_eq!(a.cell(2, 5), Some((b'B', "31")));
+    assert_eq!(a.cell(2, 8), Some((b'!', "")));
+    assert_eq!(a.cell(0, 0).unwrap().0, b'Z');
+    assert_eq!(a.cell(2, 9), Some((b'?', "")));
+
+    let rendered = a.render();
+    let rendered_str = String::from_utf8_lossy(&rendered);
+    assert!(rendered_str.contains("\x1b[3;5H"), "got: {rendered_str}");
+    b.feed(&rendered);
+    for row in 0..a.rows() {
+        for col in 0..a.cols() {
+            if row == a.rows() - 1 && col == a.cols() - 1 {
+                continue;
+            }
+            assert_eq!(a.cell(row, col), b.cell(row, col));
+        }
+    }
+    assert!(a.render().is_empty());
+}
+
+#[test]
+fn test_shell_play_frames_and_sauce_ansimation() {
+    let dir = std::env::temp_dir().join(format!(
+        "pil-z80-play-{}-{}",
+        std::process::id(),
+        SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos()
+    ));
+    let u0 = dir.join("0");
+    fs::create_dir_all(&u0).unwrap();
+
+    fs::write(
+        u0.join("T.ANS"),
+        b"head\x1b[HAAA\x1b[HBBB\x1b[HCCC\x1aSAUCE00",
+    )
+    .unwrap();
+    let mut sauce = Vec::with_capacity(128);
+    sauce.extend_from_slice(b"SAUCE00");
+    sauce.extend_from_slice(&[b' '; 87]);
+    sauce.extend_from_slice(&[1, 2]);
+    sauce.extend_from_slice(&[0; 32]);
+    let mut ansim = vec![b'x'; 1200];
+    ansim.push(0x1a);
+    ansim.extend_from_slice(&sauce);
+    fs::write(u0.join("S.ANS"), &ansim).unwrap();
+
+    let mut machine = CpmMachine::with_console(Box::new(MemoryConsole::new()));
+    machine.mount_drive(0, &dir).unwrap();
+    let mut shell = CpmShell::new(machine);
+
+    shell.run_line("PLAY T.ANS 200");
+    let out1 = String::from_utf8_lossy(shell.machine.output_bytes()).to_string();
+    assert!(out1.contains("\x1b[HAAA"), "got: {out1}");
+    assert!(out1.contains("\x1b[HCCC"), "got: {out1}");
+    assert!(!out1.contains("SAUCE"), "got: {out1}");
+    assert!(out1.contains("\x1b[?25h"), "got: {out1}");
+
+    let t0 = Instant::now();
+    shell.run_line("PLAY S.ANS");
+    assert!(t0.elapsed().as_secs_f64() < 1.0);
+    let out2 = String::from_utf8_lossy(shell.machine.output_bytes()).to_string();
+    assert!(!out2.contains("SAUCE"));
+
+    shell.run_line("PLAY NOPE.ANS; PLAY T.ANS bad");
+    let out3 = String::from_utf8_lossy(shell.machine.output_bytes()).to_string();
+    assert!(out3.contains("NO FILE"), "got: {out3}");
+    assert!(out3.contains("BAD RATE"), "got: {out3}");
+
+    let _ = fs::remove_dir_all(dir);
 }
