@@ -417,6 +417,8 @@ impl Window{
         if s.hidden.swap(hidden,Ordering::AcqRel)==hidden{return;}
         s.apply_cursor();
     }
+    /// Pointer confinement is implemented on Win32; X11 keeps host pointer free.
+    pub(crate) fn confine_pointer(&self,_confined:bool){}
     /// Display a host popup over the window; IDs belong to the caller.
     pub(crate) fn popup(&self,groups:MenuGroups){
         if let Ok(g)=self.input.lock(){if let Some(tx)=g.as_ref(){let _=tx.send(Input::FocusLost);}}

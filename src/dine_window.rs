@@ -108,6 +108,8 @@ mod windows {
     type Handle=*mut c_void;
     const WM_CLOSE:u32=0x10;
     const WM_DESTROY:u32=0x02;
+    const WM_MOVE:u32=0x03;
+    const WM_SIZE:u32=0x05;
     const WM_PAINT:u32=0x0f;
     const WM_SETCURSOR:u32=0x20;
     const WM_INPUT:u32=0x00ff;
@@ -143,6 +145,11 @@ mod windows {
     static MOUSE_MAX_Y:AtomicU16=AtomicU16::new(199);
     /// Hide the host pointer over the client area (the guest draws its own).
     static HIDE_POINTER:AtomicBool=AtomicBool::new(false);
+    /// Whether the guest uses a relative hardware pointer (PS/2 or serial)
+    /// that needs the host cursor confined to the client area while captured.
+    static CONFINE_WANTED:AtomicBool=AtomicBool::new(false);
+    /// True while the host cursor is clipped to the client area.
+    static POINTER_CAPTURED:AtomicBool=AtomicBool::new(false);
     static RAW_RELATIVE:AtomicBool=AtomicBool::new(false);
     static SUPPRESS_RAW_INPUT:AtomicBool=AtomicBool::new(false);
     static WINDOW:AtomicIsize=AtomicIsize::new(0);
@@ -153,6 +160,7 @@ mod windows {
     static TITLE:OnceLock<Mutex<String>>=OnceLock::new();
     static HOST_MENU:OnceLock<Mutex<MenuGroups>>=OnceLock::new();
     const WM_HOST_MENU:u32=0x8001;
+    const WM_CONFINE_POINTER:u32=0x8002;
     const WM_KEYDOWN:u32=0x100;
     const WM_KEYUP:u32=0x101;
     const WM_SYSKEYUP:u32=0x105;
@@ -165,6 +173,8 @@ mod windows {
     const VK_SHIFT:i32=0x10;
     const VK_CONTROL:i32=0x11;
     const VK_MENU:i32=0x12;
+    const VK_LCONTROL:i32=0xA2;
+    const VK_LMENU:i32=0xA4;
     const VK_F4:usize=0x73;
 
     fn send(input:Input)->bool{
@@ -248,10 +258,13 @@ mod windows {
         fn GetWindowRect(window:Handle,area:*mut Rect)->i32;
         fn IsWindowVisible(window:Handle)->i32;
         fn GetKeyState(key:i32)->i16;
+        fn GetFocus()->Handle;
         fn SetFocus(window:Handle)->Handle;
         fn SetForegroundWindow(window:Handle)->i32;
         fn LoadCursorW(instance:Handle,name:usize)->Handle;
         fn SetCursor(cursor:Handle)->Handle;
+        fn ClipCursor(rect:*const Rect)->i32;
+        fn ClientToScreen(window:Handle,point:*mut Point)->i32;
         fn AdjustWindowRectEx(area:*mut Rect,style:u32,menu:i32,ex:u32)->i32;
         fn SystemParametersInfoW(action:u32,param:u32,data:*mut c_void,ini:u32)->i32;
         fn OpenClipboard(owner:Handle)->i32;
@@ -335,9 +348,58 @@ mod windows {
         Some(view(client.right-client.left,client.bottom-client.top,frame.width,frame.height))
     }
 
+    /// Update the window title bar from `TITLE`, adding the mouse-release hint
+    /// while the host pointer is confined to the client area.
+    unsafe fn apply_title(hwnd:Handle){
+        if hwnd.is_null(){return;}
+        let base=TITLE.get().and_then(|t|t.lock().ok().map(|t|t.clone()))
+            .unwrap_or_else(||"Dine VGA (keyboard in terminal)".into());
+        let text=if POINTER_CAPTURED.load(Ordering::Acquire){
+            format!("{base} - Left Ctrl+Alt releases mouse")
+        }else{base};
+        let wide:Vec<u16>=text.encode_utf16().chain(Some(0)).collect();
+        SetWindowTextW(hwnd,wide.as_ptr());
+    }
+
+    /// Confine or release the Windows host cursor inside the client area.
+    unsafe fn apply_clip(hwnd:Handle,capture:bool){
+        let want=capture
+            &&!hwnd.is_null()
+            &&CONFINE_WANTED.load(Ordering::Acquire)
+            &&!SUPPRESS_RAW_INPUT.load(Ordering::Acquire)
+            &&GetFocus()==hwnd;
+        if want{
+            let mut client=Rect::default();
+            if GetClientRect(hwnd,&mut client)!=0{
+                let mut tl=Point{x:client.left,y:client.top};
+                let mut br=Point{x:client.right,y:client.bottom};
+                if ClientToScreen(hwnd,&mut tl)!=0&&ClientToScreen(hwnd,&mut br)!=0&&br.x>tl.x&&br.y>tl.y{
+                    let screen=Rect{left:tl.x,top:tl.y,right:br.x,bottom:br.y};
+                    if ClipCursor(&screen)!=0{
+                        let changed=!POINTER_CAPTURED.swap(true,Ordering::AcqRel);
+                        if HIDE_POINTER.load(Ordering::Acquire){SetCursor(ptr::null_mut());}
+                        if changed{apply_title(hwnd);}
+                        return;
+                    }
+                }
+            }
+        }
+        let changed=POINTER_CAPTURED.swap(false,Ordering::AcqRel);
+        ClipCursor(ptr::null());
+        if changed{
+            SetCursor(LoadCursorW(ptr::null_mut(),32512));
+            apply_title(hwnd);
+        }
+    }
+
     unsafe extern "system" fn wndproc(hwnd:Handle,msg:u32,w:usize,l:isize)->isize{
         match msg{
+            WM_CONFINE_POINTER=>{
+                apply_clip(hwnd,w!=0);
+                0
+            },
             WM_HOST_MENU=>{
+                apply_clip(hwnd,false);
                 send(Input::FocusLost);
                 SUPPRESS_RAW_INPUT.store(true,Ordering::Release);
                 let menu=CreatePopupMenu();
@@ -400,6 +462,16 @@ mod windows {
                 0
             },
             WM_KEYDOWN|WM_SYSKEYDOWN|WM_KEYUP|WM_SYSKEYUP=>{
+                // Left Ctrl + Left Alt releases relative-mouse capture without
+                // interfering with AltGr (which uses Right Alt on European layouts).
+                if matches!(msg,WM_KEYDOWN|WM_SYSKEYDOWN)
+                    &&POINTER_CAPTURED.load(Ordering::Acquire)
+                    &&held(VK_LCONTROL)&&held(VK_LMENU)
+                {
+                    apply_clip(hwnd,false);
+                    send(Input::FocusLost);
+                    return 0;
+                }
                 // TranslateMessage retains layout/AltGr/dead-key text. Physical
                 // identity comes from lParam, never from a translated character.
                 let sent=send(Input::Physical{vk:w as u16,scan:((l>>16)&0x7f)as u8,extended:l&(1<<24)!=0,
@@ -407,16 +479,22 @@ mod windows {
                 if !sent||(matches!(msg,WM_SYSKEYDOWN|WM_SYSKEYUP)&&w==VK_F4){DefWindowProcW(hwnd,msg,w,l)}else{0}
             },
             WM_KILLFOCUS=>{
+                apply_clip(hwnd,false);
                 SUPPRESS_RAW_INPUT.store(false,Ordering::Release);
                 send(Input::FocusLost);
                 DefWindowProcW(hwnd,msg,w,l)
             },
             WM_ENTERSIZEMOVE=>{
+                apply_clip(hwnd,false);
                 SUPPRESS_RAW_INPUT.store(true,Ordering::Release);
                 DefWindowProcW(hwnd,msg,w,l)
             },
             WM_EXITSIZEMOVE=>{
                 SUPPRESS_RAW_INPUT.store(false,Ordering::Release);
+                DefWindowProcW(hwnd,msg,w,l)
+            },
+            WM_MOVE|WM_SIZE=>{
+                if POINTER_CAPTURED.load(Ordering::Acquire){apply_clip(hwnd,true);}
                 DefWindowProcW(hwnd,msg,w,l)
             },
             WM_DEADCHAR|WM_SYSDEADCHAR=>{send(Input::DeadKey);0},
@@ -431,7 +509,8 @@ mod windows {
                 if sent{0}else{DefWindowProcW(hwnd,msg,w,l)}
             },
             WM_INPUT=>{
-                if INPUT.get().is_some()&&!SUPPRESS_RAW_INPUT.load(Ordering::Acquire){
+                let confined_and_free=CONFINE_WANTED.load(Ordering::Acquire)&&!POINTER_CAPTURED.load(Ordering::Acquire);
+                if INPUT.get().is_some()&&!SUPPRESS_RAW_INPUT.load(Ordering::Acquire)&&!confined_and_free{
                     let mut buf=[0u64;8];
                     let mut size=std::mem::size_of_val(&buf) as u32;
                     let header_size=std::mem::size_of::<RawInputHeader>() as u32;
@@ -453,6 +532,17 @@ mod windows {
                 DefWindowProcW(hwnd,msg,w,l)
             },
             WM_MOUSEMOVE|WM_LBUTTONDOWN|WM_LBUTTONUP|WM_RBUTTONDOWN|WM_RBUTTONUP|WM_MBUTTONDOWN|WM_MBUTTONUP=>{
+                let shift=w&4!=0;
+                if CONFINE_WANTED.load(Ordering::Acquire)&&!POINTER_CAPTURED.load(Ordering::Acquire){
+                    // When relative-mouse capture has been released, clicking inside
+                    // the client area (without Shift) re-captures the pointer cleanly.
+                    if matches!(msg,WM_LBUTTONDOWN|WM_RBUTTONDOWN|WM_MBUTTONDOWN)&&!shift{
+                        SetFocus(hwnd);
+                        apply_clip(hwnd,true);
+                        return 0;
+                    }
+                    if !(matches!(msg,WM_RBUTTONDOWN)&&shift){return 0;}
+                }
                 let mut client=Rect::default();
                 if GetClientRect(hwnd,&mut client)==0{return 0;}
                 // The pointer relative to the picture, not to the borders around it.
@@ -490,16 +580,20 @@ mod windows {
             },
             WM_SETCURSOR=>{
                 if (l as usize&0xffff)==1 {
-                    let cursor=if HIDE_POINTER.load(Ordering::Acquire){ptr::null_mut()}else{LoadCursorW(ptr::null_mut(),32512)};
+                    let hide=HIDE_POINTER.load(Ordering::Acquire)
+                        &&(!CONFINE_WANTED.load(Ordering::Acquire)||POINTER_CAPTURED.load(Ordering::Acquire));
+                    let cursor=if hide{ptr::null_mut()}else{LoadCursorW(ptr::null_mut(),32512)};
                     SetCursor(cursor);
                     1
                 } else {
                     DefWindowProcW(hwnd,msg,w,l)
                 }
             },
-            WM_CLOSE=>{send(Input::FocusLost);DestroyWindow(hwnd);0},
+            WM_CLOSE=>{apply_clip(hwnd,false);send(Input::FocusLost);DestroyWindow(hwnd);0},
             WM_DESTROY=>{
                 debug_log("WM_DESTROY: VGA window closed");
+                apply_clip(hwnd,false);
+                CONFINE_WANTED.store(false,Ordering::Release);
                 RAW_RELATIVE.store(false,Ordering::Release);
                 SUPPRESS_RAW_INPUT.store(false,Ordering::Release);
                 CLOSED.store(true,Ordering::Release);
@@ -563,6 +657,8 @@ mod windows {
                 return;
             }
             debug_log(&format!("CreateWindowExW succeeded HWND={hwnd:p}"));
+            CONFINE_WANTED.store(false,Ordering::Release);
+            POINTER_CAPTURED.store(false,Ordering::Release);
             RAW_RELATIVE.store(false,Ordering::Release);
             SUPPRESS_RAW_INPUT.store(false,Ordering::Release);
             if interactive{
@@ -669,6 +765,15 @@ mod windows {
         /// Hide the host pointer over the client area, or show the arrow
         /// again. Takes effect at the pointer's next move over the window.
         pub(crate) fn hide_pointer(&self,hidden:bool){HIDE_POINTER.store(hidden,Ordering::Release);}
+        /// Confine the host pointer to the client area when a booted guest uses
+        /// a relative mouse (PS/2 or serial), so moves and clicks stay inside
+        /// the window until released with Left Ctrl+Alt or focus loss.
+        pub(crate) fn confine_pointer(&self,confined:bool){
+            let previous=CONFINE_WANTED.swap(confined,Ordering::AcqRel);
+            if previous==confined{return;}
+            let hwnd=WINDOW.load(Ordering::Acquire);
+            if hwnd!=0{unsafe{PostMessageW(hwnd as Handle,WM_CONFINE_POINTER,usize::from(confined),0);}}
+        }
         /// Display a host popup on the UI thread; IDs belong to the caller.
         pub(crate) fn popup(&self,groups:MenuGroups){
             if let Ok(mut slot)=HOST_MENU.get_or_init(||Mutex::new(Vec::new())).lock(){*slot=groups;}
@@ -678,9 +783,8 @@ mod windows {
         }
         pub(crate) fn title(&self,text:&str){
             if let Ok(mut slot)=TITLE.get_or_init(||Mutex::new(String::new())).lock(){*slot=text.into();}
-            let text:Vec<u16>=text.encode_utf16().chain(Some(0)).collect();
             let hwnd=WINDOW.load(Ordering::Acquire);
-            if hwnd!=0{unsafe{SetWindowTextW(hwnd as Handle,text.as_ptr());}}
+            if hwnd!=0{unsafe{apply_title(hwnd as Handle);}}
         }
         pub(crate) fn drain_mouse_events(&self)->Vec<(u16,u16,u16)>{
             let Some(queue)=MOUSE_EVENTS.get() else {return Vec::new();};
