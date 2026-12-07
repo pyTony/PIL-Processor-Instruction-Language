@@ -69,11 +69,12 @@ pub struct Speaker{
     kbc_cmd_byte:Option<u8>,
     kbc_write_cmd:bool,
     kbc_write_aux:bool,
+    kbc_aux_expect:bool,
     /// Counter for video status register 1 (port 3DAh/3BAh): toggles horizontal
     /// blanking and cycles vertical retrace so snow-check and sync loops advance.
     retrace:u32,
     ignored_out:std::collections::BTreeSet<u16>,
-    fast_a20:u8,kbc_a20:bool,kbc_write_output:bool,kbc_reply:Option<u8>,
+    fast_a20:u8,kbc_a20:bool,kbc_write_output:bool,kbc_reply:std::collections::VecDeque<(u8,bool)>,
     /// ISA Plug and Play: the register last selected through the address
     /// port 279h, and the read-data port software placed with register 00h
     /// (Set RD_DATA Port). No PnP card is fitted, so that port reads FFh.
@@ -334,10 +335,13 @@ pub fn transfer<F:Firmware>(p:&mut Machine<F>,first:u8,port:u16,width:u8)->Resul
         if input&&port==0x64{s.kbd.poll(irq_possible);}
         if input{
             let value=match port{
-                // Output full (a controller reply or a scan code); input always ready.
-                0x64=>u8::from(s.kbc_reply.is_some()||s.kbd.full()),
-                // A controller reply first, else the keyboard's last scan code.
-                0x60=>match s.kbc_reply.take(){Some(reply)=>reply,None=>s.kbd.read()},
+                // Output full (a controller/aux reply or a scan code); bit 5 = AUX data.
+                0x64=>match s.kbc_reply.front(){
+                    Some(&(_,aux))=>1|if aux{0x20}else{0},
+                    None=>u8::from(s.kbd.full()),
+                },
+                // A controller/aux reply first, else the keyboard's last scan code.
+                0x60=>match s.kbc_reply.pop_front(){Some((reply,_))=>reply,None=>s.kbd.read()},
                 _=>s.fast_a20,
             };
             p.cpu.regs[0]=(p.cpu.regs[0]&!255)|u32::from(value);
@@ -346,14 +350,14 @@ pub fn transfer<F:Firmware>(p:&mut Machine<F>,first:u8,port:u16,width:u8)->Resul
             match port{
                 0x92=>{if value&1!=0{return Err("system reset through port 92h is not modelled".into());}s.fast_a20=value;s.update_a20(&mut p.ram);},
                 0x64=>match value{
-                    0x20=>{s.kbc_reply=Some(s.kbc_cmd_byte.unwrap_or(0x45));},
+                    0x20=>{s.kbc_reply.push_back((s.kbc_cmd_byte.unwrap_or(0x45),false));},
                     0x60=>{s.kbc_write_cmd=true;s.kbc_write_output=false;s.kbc_write_aux=false;},
                     0xa7=>{let b=s.kbc_cmd_byte.unwrap_or(0x45)|0x20;s.kbc_cmd_byte=Some(b);},
                     0xa8=>{let b=s.kbc_cmd_byte.unwrap_or(0x45)&!0x20;s.kbc_cmd_byte=Some(b);},
-                    0xa9=>{s.kbc_reply=Some(0xff);},
-                    0xaa=>{s.kbc_reply=Some(0x55);},
-                    0xab=>{s.kbc_reply=Some(0x00);},
-                    0xd0=>{if s.kbc_reply.is_some(){return Err("keyboard-controller output buffer is already full".into());}s.kbc_reply=Some(1|u8::from(s.kbc_a20)<<1);},
+                    0xa9=>{s.kbc_reply.push_back((0x00,false));},
+                    0xaa=>{s.kbc_reply.push_back((0x55,false));},
+                    0xab=>{s.kbc_reply.push_back((0x00,false));},
+                    0xd0=>{if !s.kbc_reply.is_empty(){return Err("keyboard-controller output buffer is already full".into());}s.kbc_reply.push_back((1|u8::from(s.kbc_a20)<<1,false));},
                     0xd1=>{s.kbc_write_output=true;s.kbc_write_cmd=false;s.kbc_write_aux=false;},
                     0xd4=>{s.kbc_write_aux=true;s.kbc_write_output=false;s.kbc_write_cmd=false;},
                     // Disable and enable the keyboard interface (an OS
@@ -372,7 +376,18 @@ pub fn transfer<F:Firmware>(p:&mut Machine<F>,first:u8,port:u16,width:u8)->Resul
                     _=>return Err(format!("keyboard-controller command {value:02x}h is not modelled")),
                 },
                 0x60 if s.kbc_write_cmd=>{s.kbc_write_cmd=false;s.kbc_cmd_byte=Some(value);s.kbd.disabled=value&0x10!=0;},
-                0x60 if s.kbc_write_aux=>{s.kbc_write_aux=false;},
+                0x60 if s.kbc_write_aux=>{
+                    s.kbc_write_aux=false;
+                    let replies:&[u8]=if s.kbc_aux_expect{s.kbc_aux_expect=false;&[0xfa]}else{match value{
+                        0xff=>&[0xfa,0xaa,0x00],
+                        0xf2=>&[0xfa,0x00],
+                        0xe9=>&[0xfa,0x00,0x02,0x64],
+                        0xf3|0xe8=>{s.kbc_aux_expect=true;&[0xfa]},
+                        0xe6|0xe7|0xea|0xf0|0xf4|0xf5|0xf6=>&[0xfa],
+                        _=>&[0xfe],
+                    }};
+                    for &b in replies{s.kbc_reply.push_back((b,true));}
+                },
                 0x60 if s.kbc_write_output=>{if value&1==0{return Err("keyboard-controller CPU reset is not modelled".into());}s.kbc_write_output=false;s.kbc_a20=value&2!=0;s.update_a20(&mut p.ram);},
                 // Any other byte goes to the keyboard itself.
                 0x60=>s.kbd.command(value,announce),
