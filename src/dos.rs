@@ -1734,11 +1734,15 @@ fn run_with_backend_inner(mut p:Loaded,budget:usize,output:&mut impl crate::host
             Operation::Halt if p.cpu.eflags&0x200!=0=>{
                 // With IF=1 the timer interrupt ends HLT: one tick passes, then
                 // execution continues after it. Programs use this to idle.
-                // A program's own INT 08h handler takes that tick under the host clock.
+                // A program's own INT 08h handler (or protected-mode IDT) takes
+                // that tick under the host clock.
                 lazy.flush(&mut p.cpu.eflags,&mut p.cpu.undefined_flags);
-                let program_irq=!p.rom_mode&&p.clock_offset.is_some()&&vectors::answered(&p,p.speaker.pic.timer_vector())==Ok(false);
+                let protected=!p.image.real_mode&&!p.image.segment_state().v86();
+                let program_irq=!p.rom_mode&&p.clock_offset.is_some()
+                    &&(protected||vectors::answered(&p,p.speaker.pic.timer_vector())==Ok(false));
                 if !program_irq{p.timer_ticks=(p.timer_ticks+1)%TICKS_PER_DAY;}
-                p.cpu.eip=(p.cpu.eip+decoded.length)&0xffff;p.image.retired();
+                p.cpu.eip=if protected{p.cpu.eip.wrapping_add(decoded.length)}else{(p.cpu.eip+decoded.length)&0xffff};
+                p.image.retired();
                 if program_irq{if let Err(message)=services::halt_tick(&mut p){break Stop::Service(message);}}
                 completed+=1;execution_steps+=1;*instructions.entry("HLT (idle tick)".into()).or_insert(0)+=1;continue;
             },
