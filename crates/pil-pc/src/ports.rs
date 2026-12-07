@@ -63,6 +63,12 @@ pub struct Speaker{
     pit_clock:Option<(std::time::Instant,u64)>,
     /// The PIT clock at the last guest access to ports 40h-43h or 61h.
     pit_last_io:u64,
+    /// Monotonic time-stamp counter for i586 RDTSC (0F 31).
+    pub tsc:u64,
+    /// 8042 keyboard controller command byte (default 45h), and pending port 60h data state.
+    kbc_cmd_byte:Option<u8>,
+    kbc_write_cmd:bool,
+    kbc_write_aux:bool,
     /// Counter for video status register 1 (port 3DAh/3BAh): toggles horizontal
     /// blanking and cycles vertical retrace so snow-check and sync loops advance.
     retrace:u32,
@@ -340,8 +346,16 @@ pub fn transfer<F:Firmware>(p:&mut Machine<F>,first:u8,port:u16,width:u8)->Resul
             match port{
                 0x92=>{if value&1!=0{return Err("system reset through port 92h is not modelled".into());}s.fast_a20=value;s.update_a20(&mut p.ram);},
                 0x64=>match value{
+                    0x20=>{s.kbc_reply=Some(s.kbc_cmd_byte.unwrap_or(0x45));},
+                    0x60=>{s.kbc_write_cmd=true;s.kbc_write_output=false;s.kbc_write_aux=false;},
+                    0xa7=>{let b=s.kbc_cmd_byte.unwrap_or(0x45)|0x20;s.kbc_cmd_byte=Some(b);},
+                    0xa8=>{let b=s.kbc_cmd_byte.unwrap_or(0x45)&!0x20;s.kbc_cmd_byte=Some(b);},
+                    0xa9=>{s.kbc_reply=Some(0xff);},
+                    0xaa=>{s.kbc_reply=Some(0x55);},
+                    0xab=>{s.kbc_reply=Some(0x00);},
                     0xd0=>{if s.kbc_reply.is_some(){return Err("keyboard-controller output buffer is already full".into());}s.kbc_reply=Some(1|u8::from(s.kbc_a20)<<1);},
-                    0xd1=>s.kbc_write_output=true,
+                    0xd1=>{s.kbc_write_output=true;s.kbc_write_cmd=false;s.kbc_write_aux=false;},
+                    0xd4=>{s.kbc_write_aux=true;s.kbc_write_output=false;s.kbc_write_cmd=false;},
                     // Disable and enable the keyboard interface (an OS
                     // keyboard handler brackets its port 60h read so).
                     0xad=>s.kbd.disabled=true,
@@ -357,6 +371,8 @@ pub fn transfer<F:Firmware>(p:&mut Machine<F>,first:u8,port:u16,width:u8)->Resul
                     0xf0..=0xff=>{},
                     _=>return Err(format!("keyboard-controller command {value:02x}h is not modelled")),
                 },
+                0x60 if s.kbc_write_cmd=>{s.kbc_write_cmd=false;s.kbc_cmd_byte=Some(value);s.kbd.disabled=value&0x10!=0;},
+                0x60 if s.kbc_write_aux=>{s.kbc_write_aux=false;},
                 0x60 if s.kbc_write_output=>{if value&1==0{return Err("keyboard-controller CPU reset is not modelled".into());}s.kbc_write_output=false;s.kbc_a20=value&2!=0;s.update_a20(&mut p.ram);},
                 // Any other byte goes to the keyboard itself.
                 0x60=>s.kbd.command(value,announce),

@@ -143,6 +143,8 @@ impl DosDebug{
     super::super::guest::Operation::Interrupt{vector,..}=>format!("Instruction: {}\nOperation: INT {vector:02X}h (DOS/BIOS/IVT)",d.label),
     super::super::guest::Operation::Halt=>format!("Instruction: {}\nOperation: HLT",d.label),
     super::super::guest::Operation::Input{..}|super::super::guest::Operation::Output{..}=>format!("Instruction: {}\nOperation: port I/O",d.label),
+    super::super::guest::Operation::Cpuid{..}=>format!("Instruction: {}\nOperation: CPUID",d.label),
+    super::super::guest::Operation::Rdtsc{..}=>format!("Instruction: {}\nOperation: RDTSC",d.label),
    },
    Err(e)=>format!("Decode at {:04X}:{:04X}: {e:?}",p.selectors[1],p.cpu.eip),
   }
