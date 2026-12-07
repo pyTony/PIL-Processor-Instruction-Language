@@ -994,3 +994,14 @@ fn test_console_line_editing_home_ctrl_a_and_history() {
     let line5 = read_edited_line(&mut con, 64, true, Some(&mut history)).unwrap();
     assert_eq!(line5, b"draft!");
 }
+
+#[test]
+fn test_command_tail_and_default_fcbs_do_not_overlap() {
+    let mut m = CpmMachine::with_console(Box::new(MemoryConsole::new()));
+    m.load_program(&[0xc9], "foo.txt b:bar").unwrap();
+    let tail_len = usize::from(m.bus.mem[0x0080]);
+    assert_eq!(tail_len, b" FOO.TXT B:BAR".len());
+    assert_eq!(&m.bus.mem[0x0081..0x0081 + tail_len], b" FOO.TXT B:BAR");
+    assert_eq!(&m.bus.mem[0x005c..0x0068], b"\x00FOO     TXT");
+    assert_eq!(&m.bus.mem[0x006c..0x0078], b"\x02BAR        ");
+}

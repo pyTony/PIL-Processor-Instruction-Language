@@ -432,6 +432,7 @@ impl CpmMachine {
         let fcb2 = parts.next().unwrap_or("");
         self.write_parsed_fcb(0x005c, fcb1);
         self.write_parsed_fcb(0x006c, fcb2);
+        self.bus.mem[0x007c..0x0080].fill(0);
     }
 
     pub fn parse_fcb_bytes(spec: &str) -> [u8; 12] {
@@ -463,7 +464,7 @@ impl CpmMachine {
     }
 
     pub fn write_parsed_fcb(&mut self, addr: usize, spec: &str) {
-        self.bus.mem[addr..addr + 36].fill(0);
+        self.bus.mem[addr..addr + 16].fill(0);
         let parsed = Self::parse_fcb_bytes(spec);
         self.bus.mem[addr..addr + 12].copy_from_slice(&parsed);
     }
