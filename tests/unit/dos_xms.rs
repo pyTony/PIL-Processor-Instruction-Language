@@ -189,3 +189,22 @@ fn xms_entry_from_v86_mode_stops_and_removed_driver_is_not_answered(){
     assert!(trapped(&mut p).unwrap_err().contains("no XMS driver"));
     p.cpu.regs[0]=0x4300;assert!(!multiplex(&mut p).unwrap());assert_eq!(p.cpu.regs[0],0x4300);
 }
+
+#[test]
+fn xms3_exposes_extended_memory_above_16_mib(){
+    let mut p=fresh();
+    p.select_ram_mb(64).unwrap();
+    // 64 MiB less 1 MiB and 64 KiB HMA = 64448 KiB.
+    assert_eq!(x(&mut p,0x8800,0,0),(64448,0));
+    assert_eq!(p.cpu.regs[0],64448);
+    assert_eq!(p.cpu.regs[2],64448);
+    assert_eq!(p.cpu.regs[1],64*1024*1024-1);
+    // Allocate 32 MiB via 89h (EDX=32768) and verify base at 1 MiB + 64 KiB.
+    for(reg,value)in [(0,0x8900u32),(2,32768)]{p.cpu.regs[reg]=value;}
+    call(&mut p,0x89).unwrap();
+    assert_eq!(p.cpu.regs[0]&0xffff,1);
+    let h=dx(&p);
+    assert_eq!(x(&mut p,0x0c00,0,h).0,1);
+    let linear=(u32::from(dx(&p))<<16)|(p.cpu.regs[3]&0xffff);
+    assert_eq!(linear,0x11_0000);
+}

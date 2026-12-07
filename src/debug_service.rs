@@ -94,7 +94,7 @@ struct DosDebug{
 }
 impl DosDebug{
  fn open(path:&str)->Result<Self,String>{
-  let session=crate::dos::session::open(path,None,None,None,None,None)?;
+  let session=crate::dos::session::open(path,None,None,None,None,None,None)?;
   let name=std::path::Path::new(path).file_name().and_then(|s|s.to_str()).unwrap_or(path).to_string();
   let view=session.machine().map(|p|p.image.segments[1].base.wrapping_add(p.cpu.eip)).unwrap_or(0);
   Ok(Self{session,path:path.to_string(),name,breakpoints:BTreeSet::new(),view,pending_out:Vec::new()})

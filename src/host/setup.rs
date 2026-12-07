@@ -148,7 +148,7 @@ impl Setup{
             },
             Kind::Text=>match value{
                 Some(v)=>(v,true),
-                None=>(match f.key{"utc_offset"=>"(this computer's time zone)","speaker_volume"=>"(default: 5)","engine"=>"(newest build)",_=>"(not set)"}.to_string(),false),
+                None=>(match f.key{"ram"=>"(default: 16)","utc_offset"=>"(this computer's time zone)","speaker_volume"=>"(default: 5)","engine"=>"(newest build)",_=>"(not set)"}.to_string(),false),
             },
         }
     }
@@ -398,7 +398,7 @@ fn launch(path:&Path,window:bool,stop_log:&str,front:&mut Front,rx:&mpsc::Receiv
     let settings=dos_config::console_settings(Some(config))?;
     let fpu=settings.fpu.map(|on|if on{"80387"}else{"none"});
     let cpu=settings.cpu.map(|c|c.name());
-    let mut session=super::session::open(&program,None,args.as_deref(),Some(config),fpu,cpu)?;
+    let mut session=super::session::open(&program,None,args.as_deref(),Some(config),fpu,cpu,settings.ram_mb)?;
     #[cfg(windows)]
     crate::dine_display::debug_log(&format!("PILdos program and drives loaded in {:.1} ms",started.elapsed().as_secs_f64()*1000.0));
     #[cfg(not(windows))]

@@ -22,7 +22,7 @@ steps, about 11 s headless here.
   `--hd-image DISK` adds a fixed disk (drive 80h, `/dev/hda`)
   next to a `--boot` diskette.
 - `--boot-probe IMAGE [--hd] [--hd-image DISK] [--steps N] [--keys TEXT]
-  [--keys-after N] [--type STEPS:TEXT]... [--guest-keymap us|uk|fi]` runs
+  [--keys-after N] [--type STEPS:TEXT]... [--ram MB] [--guest-keymap us|uk|fi]` runs
   headless and prints the text screen and why the run stopped. `--keys` is typed when the program
   first waits for a key, or after `--keys-after` steps (default 5,000,000)
   for a loader that polls the keyboard. Each `--type` is typed once the run

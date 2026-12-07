@@ -100,3 +100,9 @@ fn mhz_option_validates_range_and_accepts_max(){
     for v in ["0.05","-1","1001","fast"]{assert!(cli(&args(v),false,"").unwrap_err().contains("0.1..1000"),"{v}");}
     assert!(cli(&["--mhz".to_string()],false,"").unwrap_err().contains("--mhz"));
 }
+#[test]
+fn ram_option_validates_bounds_and_missing_value(){
+    let args=|v:&str|vec!["--ram".to_string(),v.to_string()];
+    for v in ["0","1","2048","abc","64K"]{assert!(cli(&args(v),false,"").unwrap_err().contains("2..=1024 MiB"),"{v}");}
+    assert!(cli(&["--ram".to_string()],false,"").unwrap_err().contains("missing"));
+}
