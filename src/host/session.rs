@@ -318,7 +318,7 @@ impl Session{
         let frame_vblank=p.speaker.pit_peek().map(|now|crate::pc::ports::retrace_frame(now,p.vga.crtc()));
         let start=p.vga.visible_start(frame_vblank);
         let origin=origin_override.unwrap_or_else(||if p.booted||p.vga.start_override{u32::from(start)*2}else{page*word(0x44c).unwrap_or(0)});
-        let base=0xb8000;
+        let base=if word(0x463).unwrap_or(0x3d4)==0x3b4{0xb0000}else{0xb8000};
         let c = p.vga.crtc();
         let lines = (u32::from(c[0x12]) | ((u32::from(c[7]) & 0x02) << 7) | ((u32::from(c[7]) & 0x40) << 3)) + 1;
         let scan = u32::from(c[9] & 0x1f) + 1;

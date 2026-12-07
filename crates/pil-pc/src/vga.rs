@@ -115,6 +115,7 @@ impl Controllers{
         let(seq,gc)=match mode{
             4|5=>([3,9,3,0,2],[0,0,0,0,0,0x30,0x0f,0,0xff]),
             6=>([3,1,1,0,6],[0,0,0,0,0,0,0x0d,0,0xff]),
+            7=>([3,0,3,0,2],[0,0,0,0,0,0x10,0x0a,0,0xff]),
             0x13=>([3,1,0x0f,0,0x0e],[0,0,0,0,0,0x40,5,0x0f,0xff]),
             _=>([3,0,3,0,2],[0,0,0,0,0,0x10,0x0e,0,0xff]),
         };
@@ -237,6 +238,7 @@ impl Vga {
     pub fn color_io(&self)->bool{self.misc_output&1!=0}
     pub fn status_active(&self,port:u16)->bool{port==if self.color_io(){0x3da}else{0x3ba}}
     pub fn select_color(&mut self){self.misc_output|=1;}
+    pub fn select_mono(&mut self){self.misc_output&=!1;}
     /// CRTC registers 00h-18h.
     pub fn crtc(&self)->&[u8;25]{&self.regs}
     pub fn start(&self)->u16{u16::from_be_bytes([self.regs[12],self.regs[13]])}

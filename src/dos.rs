@@ -884,7 +884,7 @@ fn desktop_vbe_frame(p:&Loaded,vbe:pil_pc::vga::VbeMode)->Option<(usize,usize,Ve
 fn desktop_vga_raw(p:&Loaded)->Option<(usize,usize,Vec<u32>)>{
     if let Some(vbe)=p.vga.vbe.active{return desktop_vbe_frame(p,vbe);}
     let mode=u32::from(console::shown_mode(p).ok()?.mode);
-    if matches!(mode,2|3){return desktop_text_frame(p);}
+    if matches!(mode,0..=3|7){return desktop_text_frame(p);}
     if matches!(mode,4|5|6){return desktop_cga_frame(p,mode);}
     let color=|rgb:[u8;3]|u32::from(rgb[0])<<16|u32::from(rgb[1])<<8|u32::from(rgb[2]);
     if mode==0x13 {
@@ -940,7 +940,7 @@ fn desktop_vga_raw(p:&Loaded)->Option<(usize,usize,Vec<u32>)>{
 #[cfg(any(windows,unix,test))]
 fn desktop_text_frame(p:&Loaded)->Option<(usize,usize,Vec<u32>)>{
     let display=console::shown_mode(p).ok()?;
-    if !matches!(display.mode,2|3){return None;}
+    if !matches!(display.mode,0..=3|7){return None;}
     let columns=display.columns.clamp(1,80) as usize;
     let rows=usize::from(p.ram.load(0x484,MemWidth::Byte).ok()? as u8).saturating_add(1).clamp(1,60);
     let page_start=usize::from(p.ram.load(0x44e,MemWidth::Word).ok()? as u16)*2;
