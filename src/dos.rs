@@ -1746,6 +1746,29 @@ fn run_with_backend_inner(mut p:Loaded,budget:usize,output:&mut impl crate::host
                     Err(message)=>break Stop::Service(message),
                 }
             },
+            Operation::Cpuid{next}=>{
+                let next=if !p.image.real_mode&&!p.image.segment_state().v86(){*next}else{*next&0xffff};
+                match p.cpu.regs[0]{
+                    0=>{p.cpu.regs[0]=1;p.cpu.regs[3]=0x756e_6547;p.cpu.regs[2]=0x4965_6e69;p.cpu.regs[1]=0x6c65_746e;},
+                    1=>{p.cpu.regs[0]=0x0000_052c;p.cpu.regs[3]=0;p.cpu.regs[1]=0;p.cpu.regs[2]=0x0000_0010|u32::from(p.fpu.available());},
+                    _=>{p.cpu.regs[0]=0;p.cpu.regs[3]=0;p.cpu.regs[1]=0;p.cpu.regs[2]=0;},
+                }
+                p.cpu.eip=next;p.image.retired();completed+=1;execution_steps+=1;
+                *instructions.entry("CPUID".into()).or_insert(0)+=1;continue;
+            },
+            Operation::Rdtsc{next}=>{
+                let next=if !p.image.real_mode&&!p.image.segment_state().v86(){*next}else{*next&0xffff};
+                let tsc=if p.clock_offset.is_some(){
+                    let pit=p.speaker.pit_now(p.clock_offset);
+                    p.speaker.tsc.max(pit.saturating_mul(100)).wrapping_add(1)
+                }else{
+                    p.speaker.tsc.wrapping_add(1)
+                };
+                p.speaker.tsc=tsc;
+                p.cpu.regs[0]=tsc as u32;p.cpu.regs[2]=(tsc>>32)as u32;
+                p.cpu.eip=next;p.image.retired();completed+=1;execution_steps+=1;
+                *instructions.entry("RDTSC".into()).or_insert(0)+=1;continue;
+            },
             _=>break Stop::Monitor("monitor-port I/O is outside the DOS probe shim".into()),
         };
         // Elements a REP batch completed before its last one (or its fault).

@@ -47,6 +47,10 @@ pub enum Operation {
     /// INT n, INT3 or INTO (`overflow`): a software interrupt to `vector`
     /// that returns to `next`. Delivery belongs to the runner (interrupt.rs).
     Interrupt{vector:u8,overflow:bool,next:u32},
+    /// CPUID (0F A2) on i586+.
+    Cpuid{next:u32},
+    /// RDTSC (0F 31) on i586+.
+    Rdtsc{next:u32},
 }
 #[derive(Clone,Debug)]
 pub struct Decoded {pub label:String,pub length:u32,pub operation:Operation,
@@ -551,6 +555,10 @@ impl Image {
                     ("CLTS".into(),compile(include_str!("../../../isa/i386/clts.pil"),w))
                 }else if matches!(second,0x08|0x09)&&self.cpu_model.is_486(){
                     (if second==0x08{"INVD"}else{"WBINVD"}.into(),compile(include_str!("../../../isa/i486/invd.pil"),w))
+                }else if second==0x31&&self.cpu_model.is_586(){
+                    return Ok(Decoded{label:"RDTSC".into(),length:r.pos-eip,operation:Operation::Rdtsc{next:r.pos},native:Default::default()});
+                }else if second==0xa2&&self.cpu_model.is_586(){
+                    return Ok(Decoded{label:"CPUID".into(),length:r.pos-eip,operation:Operation::Cpuid{next:r.pos},native:Default::default()});
                 }else if (0xc8..=0xcf).contains(&second)&&self.cpu_model.is_486(){
                     dst=view((second&7)as usize,w);src=dst;
                     let text=if w==32{include_str!("../../../isa/i486/bswap.pil")}else{"const zero 16 0\nwrite dst zero\npreserve_flags all\nretire"};
