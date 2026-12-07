@@ -109,7 +109,7 @@ pub fn prepare<F>(dos:F,ram_bytes:usize,floppy:Option<(u8,Disk)>,fixed:Vec<Disk>
         history:pil_pc::history::History::from_env(),
         services_trace:pil_pc::history::ServiceTrace::default(),
         disks:Default::default(),booted:true,
-        fdc:Default::default(),ata:Default::default(),
+        fdc:Default::default(),ata:Default::default(),halted:false,
     };
     setup_boot(&mut p,floppy,fixed,drive)?;
     Ok(p)

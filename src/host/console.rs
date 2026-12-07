@@ -637,8 +637,9 @@ fn drive(session:&mut Session,front:&mut Front,rx:&mpsc::Receiver<Event>,sound:&
         }
         if let Some(p)=session.machine_mut(){if let Some(com1)=p.com1.as_mut(){com1.tx.clear();}}
         let (status,detail)=session.status();
+        let halted=session.machine().is_some_and(|p|p.halted);
         let waiting=status=="waiting_input";
-        if waiting||last_present.elapsed()>=FRAME{
+        if (waiting&&!halted)||last_present.elapsed()>=FRAME{
             front.present(session,note.take())?;
             last_present=Instant::now();
         }
@@ -651,9 +652,10 @@ fn drive(session:&mut Session,front:&mut Front,rx:&mpsc::Receiver<Event>,sound:&
             },
             "waiting_input"=>{
                 cpu_pacer.reset(Instant::now());
-                // Nothing to do until a key arrives (or the timer advances).
+                // Nothing to do until a key/mouse event arrives or the host timer advances.
                 if pending.is_empty(){
-                    if let Ok(event)=rx.recv_timeout(Duration::from_millis(10)){front.unpoll(event);}
+                    let wait_ms=if halted{2}else{10};
+                    if let Ok(event)=rx.recv_timeout(Duration::from_millis(wait_ms)){front.unpoll(event);}
                 }
             },
             "exit"=>{front.present(session,None)?;return Ok(format!("DOS program ended: {detail}"));},

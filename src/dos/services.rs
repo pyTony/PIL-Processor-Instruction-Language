@@ -452,7 +452,7 @@ fn dispatch_inner(p:&mut Loaded,vector:u8,out:&mut impl Output)->Result<Option<u
         _=>Err(format!("unimplemented DOS/BIOS service INT {vector:02x}, AH={:02x}",(p.cpu.regs[0]>>8)&255)),
     }
 }
-pub(super) use crate::bios::{bios_timer,halt_tick,timer_interrupt};
+pub(super) use crate::bios::{bios_timer,timer_interrupt};
 #[cfg(test)]
 pub(super) use crate::bios::timer_interrupt_at;
 #[allow(unused_imports)]

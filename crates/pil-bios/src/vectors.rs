@@ -131,7 +131,9 @@ pub fn reachable<F>(p:&Machine<F>,n:u8)->Result<bool,String>{Ok(!answered(p,n)?&
 pub fn deliver_timer<F>(p:&mut Machine<F>)->Result<(),String>{
     if !p.image.real_mode||p.cpu.eflags&0x20000!=0{return Err("timer hook outside real mode is not modelled".into());}
     target(p,0x1c)?;
-    deliver_to(p,SEGMENT,u32::from(TIMER_OFFSET),p.cpu.eip&0xffff)
+    deliver_to(p,SEGMENT,u32::from(TIMER_OFFSET),p.cpu.eip&0xffff)?;
+    p.halted=false;
+    Ok(())
 }
 /// A hardware interrupt (IRQ0 as INT 08h) between instructions: the frame
 /// returns to the current IP.
@@ -140,9 +142,12 @@ pub fn deliver_irq<F>(p:&mut Machine<F>,n:u8)->Result<(),String>{
         let event=pil_cpu::interrupt::Event{vector:n,error_code:None,return_eip:p.cpu.eip,software:false,cr2:None};
         pil_cpu::interrupt::deliver(&mut p.cpu,&mut p.image,&mut p.ram,event)?;
         p.selectors=p.image.selectors;
+        p.halted=false;
         return Ok(());
     }
-    deliver_at(p,n,p.cpu.eip&0xffff)
+    deliver_at(p,n,p.cpu.eip&0xffff)?;
+    p.halted=false;
+    Ok(())
 }
 /// Continue the BIOS INT 08h handler in its wrapper (INT 1Ch, EOI, IRET),
 /// which returns through the frame already on the stack.
