@@ -1,3 +1,13 @@
+# OPL2/SB 2.01 audio, PIT mode 0, VGA modes 07h/11h & DAC paging — 7 December 2026
+
+Audio, timer, VGA, and DOS compatibility updates on `dev` (`965373b`..`eccb4be`):
+- **Audio & timing:** OPL2 (AdLib) FM synthesis with unified SB/OPL2 mixing, overlapping SB DMA fix, SB 2.01 high-speed 8-bit DMA (`90h` auto-init, `91h` single-cycle), and `E7h` ESS AudioDrive probe ignored with empty reply buffer (`crates/pil-pc/src/soundblaster.rs`). PIT channel 0 binary mode 0 (`30h`, interrupt on terminal count) in `crates/pil-pc/src/pit.rs`.
+- **VGA display & BIOS:** Modes `00h`/`01h` (40×25 text) desktop scanout, mode `07h` (80×25 monochrome text at `B0000h`, CRTC `3B4h`, cursor `0B0Ch`), and mode `11h` (640×480 2-colour VGA graphics at `A0000h`, `9600h` regen, plane-0 enable, BIOS pixel and 8×16 text support). VGA `INT 10h AH=10h` DAC colour paging (`1013h`/`101Ah`), grey-scale summing (`101Bh`), and `BL`-indexed `1010h`/`1015h` (ignoring nonzero `BH`). CRTC horizontal/vertical pixel panning, `LINE_COMPARE` split-screen, and `3DAh` hblank width fix.
+- **Console, debugger & DOS multiplex:** `--mhz MHz|max` / `mhz = ...` CPU speed throttle and host-menu speed presets; `pil --debug-service --dos PROGRAM`; unclaimed `INT 2Fh` installation checks for `AX=FB42h` (`BX=0014h`/`1001h`) and `AX=4000h`/`4010h`.
+- **CI:** Updated `programs/dos/versions.sha256` (`MOUSETEST.COM`, `opl_test.asm`, `opl_test.com`) and gated `Session::screen_at_origin` for non-X11 Linux builds.
+
+Local Windows: `dos::tests` (233), `dos::vectors_tests` (38), `pil-bios` (6), `pil-pc` (43) pass; `cargo check --release --locked` 0 warnings; portable-path and program-specific checks pass.
+
 # A fixed disk for DOS programs, and disks over 504 MiB — 5 December 2026
 
 Tony: Speedsys 4.78 stopped at its disk tests because Dine's DOS mode had no

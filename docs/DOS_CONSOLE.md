@@ -87,7 +87,7 @@ as `--dos-session`: the same drives, `--config`, `--mount`, `--args`, `--fpu`
 and stop log. Nothing in it depends on which program runs.
 
 ```text
-pil --dos-console [--tty|--window] [--mouse] [--ansi] [--host-pointer auto|show|hide] [--speaker-volume 0..100] [--country 1|358]
+pil --dos-console [--tty|--window] [--mouse] [--ansi] [--mhz MHz|max] [--host-pointer auto|show|hide] [--speaker-volume 0..100] [--country 1|358]
                   [--utc-offset SECONDS] [--config FILE] [--mount HOST_FOLDER]
                   [--args COMMAND_LINE] [--fpu none|80387] [PROGRAM]
 ```

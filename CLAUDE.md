@@ -1,3 +1,10 @@
+# OPL2/SB 2.01 audio, PIT mode 0, VGA modes 07h/11h & DAC paging — 7 December 2026
+
+Audio, timer, VGA, and DOS compatibility updates on `dev` (`965373b`..`eccb4be`):
+- OPL2 (AdLib) FM synthesis with unified SB/OPL2 mixing, SB 2.01 high-speed DMA (`90h`/`91h`), `E7h` ESS probe ignored, and PIT channel 0 binary mode 0 (`30h`).
+- VGA modes `00h`/`01h` desktop scanout, mode `07h` (`B0000h`/CRTC `3B4h`), mode `11h` (640×480 2-colour), `INT 10h` DAC paging (`1013h`/`101Ah`), grey-scale summing (`101Bh`), `BL`-indexed `1010h`/`1015h`, and CRTC panning / `LINE_COMPARE` split-screen.
+- `--mhz MHz|max` CPU speed throttle, `pil --debug-service --dos`, and unclaimed `INT 2Fh` installation checks (`FB42h` `BX=0014h`/`1001h`, `4000h`/`4010h`).
+
 # A fixed disk for DOS programs, and disks over 504 MiB — 5 December 2026
 
 Tony: Speedsys 4.78 stopped at its disk tests because Dine's DOS mode had no
