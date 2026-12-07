@@ -1777,7 +1777,10 @@ fn run_with_backend_inner(mut p:Loaded,budget:usize,output:&mut impl crate::host
                 let next=if !p.image.real_mode&&!p.image.segment_state().v86(){*next}else{*next&0xffff};
                 match p.cpu.regs[0]{
                     0=>{p.cpu.regs[0]=1;p.cpu.regs[3]=0x756e_6547;p.cpu.regs[2]=0x4965_6e69;p.cpu.regs[1]=0x6c65_746e;},
-                    1=>{p.cpu.regs[0]=0x0000_052c;p.cpu.regs[3]=0;p.cpu.regs[1]=0;p.cpu.regs[2]=0x0000_0010|u32::from(p.fpu.available());},
+                    1=>{
+                        let (sig,cmov)=if p.image.cpu_model.is_686(){(0x0000_0611,1u32<<15)}else{(0x0000_052c,0)};
+                        p.cpu.regs[0]=sig;p.cpu.regs[3]=0;p.cpu.regs[1]=0;p.cpu.regs[2]=0x0000_0010|cmov|u32::from(p.fpu.available());
+                    },
                     _=>{p.cpu.regs[0]=0;p.cpu.regs[3]=0;p.cpu.regs[1]=0;p.cpu.regs[2]=0;},
                 }
                 p.cpu.eip=next;p.image.retired();completed+=1;execution_steps+=1;

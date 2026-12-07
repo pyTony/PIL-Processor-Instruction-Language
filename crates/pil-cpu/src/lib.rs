@@ -2191,6 +2191,7 @@ pub const SBB: &str = include_str!("../../../isa/i386/sbb.pil");
 pub const AND_DESC: &str = include_str!("../../../isa/i386/and.pil");
 pub const CONDITIONS: &str = include_str!("../../../isa/i386/conditions.pil");
 pub const SETCC: &str = include_str!("../../../isa/i386/setcc.pil");
+pub const CMOVCC: &str = include_str!("../../../isa/i686/cmovcc.pil");
 pub const LOAD_RAM: &str = include_str!("../../../isa/i386/load_ram.pil");
 pub const STORE_RAM: &str = include_str!("../../../isa/i386/store_ram.pil");
 pub const ADD_RAM: &str = include_str!("../../../isa/i386/add_ram.pil");
@@ -2275,6 +2276,11 @@ pub fn description(name: &str) -> R<String> {
         "store_ram"=>Some(STORE_RAM), "add_ram"=>Some(ADD_RAM), _ => None,
     };
     if let Some(text)=plain {return Ok(text.to_owned());}
+    if let Some(condition)=name.strip_prefix("cmov") {
+        if CONDITIONS_NAMES.contains(&condition) {
+            return Ok(format!("{}\n{}",CONDITIONS,CMOVCC.replace("$CONDITION", &format!("cond_{condition}"))));
+        }
+    }
     if let Some(condition)=name.strip_prefix("set") {
         if CONDITIONS_NAMES.contains(&condition) {
             return Ok(format!("{}\n{}",CONDITIONS,SETCC.replace("$CONDITION", &format!("cond_{condition}"))));

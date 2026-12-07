@@ -1,0 +1,8 @@
+# Combined with conditions.pil. CMOVcc (0F 40..4F, i686+) always reads the
+# source operand (including memory faults) and conditionally writes dst,
+# preserving all flags.
+require_width $W
+read val src $W
+write_if dst val $CONDITION
+preserve_flags all
+retire

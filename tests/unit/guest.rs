@@ -671,3 +671,44 @@ fn lock_is_accepted_only_on_read_modify_write_memory_destinations(){
         assert!(matches!(decode(&bytes),Err(GuestError::Decode(_))),"{bytes:02x?}");
     }
 }
+#[test]
+fn cmovcc_i686_moves_conditionally_and_requires_686_model(){
+    use super::super::Cpu;
+    use super::CpuModel;
+    // 0F 42 F0 = CMOVB SI,AX (16-bit) / 66 0F 42 F0 = CMOVB ESI,EAX (32-bit).
+    for model in [CpuModel::I386,CpuModel::I486Dx,CpuModel::I586]{
+        let (mut image,ram)=Image::load(&[0x0f,0x42,0xf0]).unwrap();
+        image.cpu_model=model;
+        assert!(matches!(image.decode(&ram,ENTRY),Err(GuestError::Decode(_))),"{model:?} must reject CMOVcc");
+    }
+    // 32-bit register CMOVB ESI,EAX: moves when CF=1, leaves ESI unchanged when CF=0, preserves flags.
+    for (cf,want_esi) in [(1u32,0x1122_3344u32),(0u32,0xdead_beefu32)]{
+        let (mut image,ram)=Image::load(&[0x66,0x0f,0x42,0xf0]).unwrap();
+        image.cpu_model=CpuModel::I686;
+        let d=image.decode(&ram,ENTRY).unwrap();
+        assert_eq!(d.label,"CMOVB ESI,EAX");
+        let mut c=Cpu{regs:[0x1122_3344,0,0,0,0,0,0xdead_beef,0],eflags:0x202|cf,undefined_flags:0,eip:ENTRY};
+        if let Operation::Pil{program,dst,src,flow,address:None}=d.operation{
+            super::super::execute_flow(&program,&mut c,dst,src,flow).unwrap();
+        }else{panic!();}
+        assert_eq!((c.regs[6],c.eflags,c.eip),(want_esi,0x202|cf,ENTRY+4));
+    }
+    // 32-bit memory CMOVE EAX,[0400h]: loads memory operand and writes when ZF=1; faults even when ZF=0.
+    let (mut image,mut ram)=Image::load(&[0x66,0x0f,0x44,0x06,0x00,0x04]).unwrap();
+    image.cpu_model=CpuModel::I686;
+    ram.store(0x500,MemWidth::Dword,0x5566_7788).unwrap();
+    let d=image.decode(&ram,ENTRY).unwrap();
+    let mut c=Cpu{regs:[0xaaaa_bbbb,0,0,0,0,0,0,0],eflags:0x242,undefined_flags:0,eip:ENTRY};
+    if let Operation::Pil{program,dst,src,flow,address:Some(a)}=d.operation.clone(){
+        super::super::execute_segmented(&program,&mut c,dst,src,flow,&mut ram,a).unwrap();
+    }else{panic!();}
+    assert_eq!((c.regs[0],c.eflags),(0x5566_7788,0x242));
+    // Fault on memory operand fires even when condition (ZF=1) is false.
+    image.segments[3].limit=0x3ff;
+    let d_fault=image.decode(&ram,ENTRY).unwrap();
+    let mut c_false=Cpu{regs:[0xaaaa_bbbb,0,0,0,0,0,0,0],eflags:0x202,undefined_flags:0,eip:ENTRY};
+    if let Operation::Pil{program,dst,src,flow,address:Some(a)}=d_fault.operation{
+        assert!(matches!(super::super::execute_segmented(&program,&mut c_false,dst,src,flow,&mut ram,a),Err(ExecError::GeneralProtection{..})));
+    }else{panic!();}
+    assert_eq!(c_false.regs[0],0xaaaa_bbbb);
+}

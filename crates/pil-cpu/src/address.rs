@@ -204,19 +204,22 @@ pub enum CpuModel {
     I386 = 0,
     I486Dx = 1,
     I586 = 2,
+    I686 = 3,
 }
 impl CpuModel {
-    pub fn is_486(self) -> bool { matches!(self, Self::I486Dx | Self::I586) }
-    pub fn is_586(self) -> bool { matches!(self, Self::I586) }
+    pub fn is_486(self) -> bool { matches!(self, Self::I486Dx | Self::I586 | Self::I686) }
+    pub fn is_586(self) -> bool { matches!(self, Self::I586 | Self::I686) }
+    pub fn is_686(self) -> bool { matches!(self, Self::I686) }
     pub fn name(self) -> &'static str {
-        match self { Self::I386 => "386", Self::I486Dx => "486dx", Self::I586 => "586" }
+        match self { Self::I386 => "386", Self::I486Dx => "486dx", Self::I586 => "586", Self::I686 => "686" }
     }
     pub fn parse(text: &str) -> Result<Self, String> {
         match text.to_ascii_lowercase().as_str() {
             "386" | "80386" | "i386" => Ok(Self::I386),
             "486dx" | "i486dx" | "80486dx" => Ok(Self::I486Dx),
             "586" | "i586" | "pentium" => Ok(Self::I586),
-            _ => Err(format!("invalid CPU model '{text}' (expected 386, 486dx or 586)")),
+            "686" | "i686" | "ppro" | "pentiumpro" => Ok(Self::I686),
+            _ => Err(format!("invalid CPU model '{text}' (expected 386, 486dx, 586 or 686)")),
         }
     }
 }

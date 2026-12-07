@@ -590,6 +590,19 @@ impl Image {
                     };
                     let text=include_str!("../../../isa/i486/cmpxchg.pil").replace("$LOAD_ACC",load_acc).replace("$LOAD_SRC",&load_src).replace("$LOAD_DEST",load_dest).replace("$COMMIT",commit);
                     (label,compile(&instantiate(text,w),w))
+                }else if (0x40..=0x4f).contains(&second)&&self.cpu_model.is_686(){
+                    let m=r.byte()?;
+                    dst=view(((m>>3)&7)as usize,w);src=view((m&7)as usize,w);
+                    let name=format!("cmov{}",CONDITIONS[(second&15)as usize]);
+                    let mut text=description(&name).map_err(GuestError::Decode)?;
+                    let source_label=if m>>6!=3{
+                        let effective=r.effective(m,addr32)?;
+                        address=Some(AddressContext{effective,override_segment,segments:self.segments});
+                        let label=operand_name(src,address);src=dst;
+                        text=text.replace("read val src $W","read_address source\nload val source $W");
+                        label
+                    }else{register_name(src).into()};
+                    (format!("{} {},{}",name.to_ascii_uppercase(),register_name(dst),source_label),compile(&instantiate(text,w),w))
                 }else if (0x80..=0x8f).contains(&second){
                     disp_bits=w;let raw=r.unsigned(w)?;disp=if w==16{raw as i16 as i32}else{raw as i32};
                     let name=format!("j{}",CONDITIONS[(second&15) as usize]);
