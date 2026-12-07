@@ -400,7 +400,7 @@ fn code_page_remote_drive_dr_dos_and_date_checks_answer_as_dos_6_22(){
 #[test]
 fn multiplex_checks_for_4dos_windows_mscdex_and_append_leave_registers(){
     let mut p=load(&[0xcd,0x20],"m.com").unwrap();
-    for ax in [0x4680u32,0x168f,0x1500,0x150b,0x9900,0xb706,0xd44d,0xd44e]{
+    for ax in [0x4000u32,0x4010,0x4680,0x168f,0x1500,0x150b,0x9900,0xb706,0xd44d,0xd44e]{
         p.cpu.regs[0]=ax;p.cpu.regs[3]=0x8d;p.cpu.regs[1]=3;let cpu=p.cpu.clone();
         assert_eq!(super::service(&mut p,0x2f,&mut Vec::new()).unwrap(),None);assert_eq!(p.cpu,cpu,"{ax:04x}");
     }
