@@ -93,7 +93,7 @@ impl HostConsole {
             charset,
             backspace,
             keymap: KeymapMode::Ws,
-            mask: if charset == Charset::Cp437 { 0xff } else { 0x7f },
+            mask: if charset == Charset::Fi { 0x7f } else { 0xff },
             esc_state: 0,
             buf: VecDeque::new(),
             pipe_eof: false,
@@ -118,7 +118,8 @@ impl HostConsole {
         if ev.kind == KeyEventKind::Release {
             return;
         }
-        let ctrl = ev.modifiers.contains(KeyModifiers::CONTROL);
+        let ctrl = ev.modifiers.contains(KeyModifiers::CONTROL)
+            && !ev.modifiers.contains(KeyModifiers::ALT);
         match ev.code {
             KeyCode::F(12) => {
                 self.quit = true;
@@ -313,6 +314,15 @@ impl CpmConsole for HostConsole {
         self.mask
     }
 
+    fn charset(&self) -> Charset {
+        self.charset
+    }
+
+    fn set_charset(&mut self, charset: Charset) {
+        self.charset = charset;
+        self.mask = if charset == Charset::Fi { 0x7f } else { 0xff };
+    }
+
     fn set_keymap(&mut self, mode: KeymapMode) {
         self.keymap = mode;
     }
@@ -427,11 +437,12 @@ fn main() -> Result<(), String> {
                 drive_mounts.push(parse_drive_arg(&spec)?);
             }
             "--charset" | "-charset" => {
-                let val = args.next().ok_or("--charset needs fi or cp437")?;
-                charset = match val.as_str() {
+                let val = args.next().ok_or("--charset needs ascii, fi, or cp437")?;
+                charset = match val.to_ascii_lowercase().as_str() {
+                    "ascii" => Charset::Ascii,
                     "fi" => Charset::Fi,
                     "cp437" => Charset::Cp437,
-                    _ => return Err("unknown --charset (expected fi or cp437)".into()),
+                    _ => return Err("unknown --charset (expected ascii, fi, or cp437)".into()),
                 };
             }
             "--backspace" | "-backspace" => {
