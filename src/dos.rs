@@ -1185,7 +1185,7 @@ fn run_with_backend_inner(mut p:Loaded,budget:usize,output:&mut impl crate::host
     // Between runs RAM is in host view (see Ram::host_access); the CPU's
     // paging comes back here.
     p.ram.set_paging(p.image.segment_state().ram_paging());
-    let(mut completed,mut pil_steps,mut dos_calls)=(0,0,0);let mut execution_steps=0;let mut instructions=BTreeMap::new();let mut native_block_count=0usize;
+    let(mut completed,mut pil_steps,mut dos_calls)=(0,0,0);let mut execution_steps=0;let mut next_timer_check=0usize;let mut instructions=BTreeMap::new();let mut native_block_count=0usize;
     let mut exceptions=Vec::new();let mut exception_count=0;
     let mut lazy=super::LazyFlags::None;
 
@@ -1237,7 +1237,8 @@ fn run_with_backend_inner(mut p:Loaded,budget:usize,output:&mut impl crate::host
         }
         // The host clock is checked every 256 steps (about 0.1 ms of work here),
         // or immediately while the CPU is halted waiting for an interrupt.
-        if execution_steps%256==0||p.halted{
+        if execution_steps>=next_timer_check||p.halted{
+            next_timer_check=execution_steps+256;
             // An asynchronous hook observes the flags of the interrupted instruction.
             lazy.flush(&mut p.cpu.eflags,&mut p.cpu.undefined_flags);
             if let Err(message)=services::timer_interrupt(&mut p){break Stop::Service(message);}
@@ -1741,7 +1742,8 @@ fn run_with_backend_inner(mut p:Loaded,budget:usize,output:&mut impl crate::host
                             let src_ok=!is_movs||src_seg.is_some_and(|s|matches!(machine.segments[s].access,
                                 crate::address::SegmentAccess::Data{expand_down:false,..}|crate::address::SegmentAccess::Code{readable:true,..}));
                             if es_ok&&src_ok{
-                                while repeated_elements<limit&&p.cpu.regs[1]>1{
+                                let bulk_limit=(budget-execution_steps-1).min(16_384);
+                                while repeated_elements<bulk_limit&&p.cpu.regs[1]>1{
                                     let ecx=p.cpu.regs[1];
                                     let edi=p.cpu.regs[7];
                                     let es_lim=(u64::from(es.limit)+1).saturating_sub(u64::from(edi));
@@ -1749,7 +1751,7 @@ fn run_with_backend_inner(mut p:Loaded,budget:usize,output:&mut impl crate::host
                                     let dst_no_wrap=0x1_0000_0000u64-u64::from(dst_lin);
                                     let mut avail=(es_lim.min(dst_no_wrap)/(eb as u64))
                                         .min(u64::from(ecx-1))
-                                        .min((limit-repeated_elements)as u64) as usize;
+                                        .min((bulk_limit-repeated_elements)as u64) as usize;
                                     let done=if is_movs{
                                         let sc=machine.segments[src_seg.unwrap()];
                                         let esi=p.cpu.regs[6];
