@@ -51,6 +51,10 @@ struct TcpFlow {
     sent_base: u32,
     sent_buf: VecDeque<u8>,
     dup_acks: u8,
+    /// True after guest has sent FIN (half-close); host -> guest data may still flow.
+    guest_fin: bool,
+    /// True after we have sent FIN to the guest (host EOF).
+    our_fin: bool,
     last_ack_or_tx: Instant,
     last_used: Instant,
 }
@@ -226,6 +230,21 @@ impl NatStack {
                     }
                 }
             }
+            // Retransmission timeout (RTO) applies in both Established and Closing
+            // states while unacknowledged host -> guest bytes remain in sent_buf.
+            if matches!(flow.state, TcpState::Established(_) | TcpState::Closing)
+                && !flow.sent_buf.is_empty()
+                && self.rx_queue.len() + tcp_events.len() < 4
+                && now.saturating_duration_since(flow.last_ack_or_tx) >= Duration::from_secs(1)
+            {
+                let n = flow.sent_buf.len().min(TCP_MSS);
+                let seg: Vec<u8> = flow.sent_buf.iter().take(n).copied().collect();
+                flow.last_ack_or_tx = now;
+                flow.last_used = now;
+                nat_log(&format!("TCP RTO retransmit :{} seq={} len={n}", key.1, flow.sent_base));
+                tcp_events.push((key, 0x18, flow.sent_base, flow.guest_next_seq, seg));
+                continue;
+            }
             if let TcpState::Established(ref mut stream) = flow.state {
                 // Flush any buffered guest -> host bytes.
                 while !flow.tx_buf.is_empty() {
@@ -249,20 +268,8 @@ impl NatStack {
                 if dead_keys.last() == Some(&key) {
                     continue;
                 }
-                // Retransmission timeout (RTO): if unacknowledged bytes have not
-                // advanced for 1 second, retransmit the earliest unacked segment
-                // so a dropped packet or lost window update never stalls the flow.
-                if !flow.sent_buf.is_empty()
-                    && self.rx_queue.len() + tcp_events.len() < 4
-                    && now.saturating_duration_since(flow.last_ack_or_tx) >= Duration::from_secs(1)
-                {
-                    let n = flow.sent_buf.len().min(TCP_MSS);
-                    let seg: Vec<u8> = flow.sent_buf.iter().take(n).copied().collect();
-                    flow.last_ack_or_tx = now;
-                    flow.last_used = now;
-                    nat_log(&format!("TCP RTO retransmit :{} seq={} len={n}", key.1, flow.sent_base));
-                    tcp_events.push((key, 0x18, flow.sent_base, flow.guest_next_seq, seg));
-                    continue;
+                if flow.guest_fin && flow.tx_buf.is_empty() {
+                    let _ = stream.shutdown(std::net::Shutdown::Write);
                 }
                 // Read host -> guest bytes with backpressure: never read ahead when
                 // rx_queue already has frames waiting for the guest's RX ring, so no
@@ -288,6 +295,7 @@ impl NatStack {
                             nat_log(&format!("TCP host EOF :{} seq={}", key.1, flow.our_seq));
                             let seq = flow.our_seq;
                             flow.our_seq = flow.our_seq.wrapping_add(1);
+                            flow.our_fin = true;
                             flow.state = TcpState::Closing;
                             tcp_events.push((key, 0x11, seq, flow.guest_next_seq, Vec::new())); // FIN+ACK
                             break;
@@ -573,9 +581,14 @@ impl NatStack {
             return;
         }
         if flags & 0x02 != 0 && flags & 0x10 == 0 {
-            // Ignore retransmitted SYN while a connection is already in progress.
-            if self.tcp_flows.contains_key(&key) {
-                return;
+            // Allow immediate port reuse if the previous flow already finished closing;
+            // ignore retransmitted SYN while a connection is active or connecting.
+            if let Some(existing) = self.tcp_flows.get(&key) {
+                if existing.our_fin && existing.guest_fin {
+                    self.tcp_flows.remove(&key);
+                } else {
+                    return;
+                }
             }
             // SYN (new connection)
             nat_log(&format!("TCP SYN {src_ip:?}:{src_port} -> {dst_ip:?}:{dst_port}"));
@@ -605,6 +618,8 @@ impl NatStack {
                 sent_base: self.isn_seed,
                 sent_buf: VecDeque::new(),
                 dup_acks: 0,
+                guest_fin: false,
+                our_fin: false,
                 last_ack_or_tx: now,
                 last_used: now,
             });
@@ -626,6 +641,11 @@ impl NatStack {
             let advance = ack.wrapping_sub(flow.sent_base) as usize;
             if advance > 0 && advance <= flow.sent_buf.len() {
                 flow.sent_buf.drain(..advance);
+                flow.sent_base = ack;
+                flow.guest_ack = ack;
+                flow.dup_acks = 0;
+                flow.last_ack_or_tx = now;
+            } else if flow.our_fin && flow.sent_buf.is_empty() && ack == flow.our_seq {
                 flow.sent_base = ack;
                 flow.guest_ack = ack;
                 flow.dup_acks = 0;
@@ -657,26 +677,28 @@ impl NatStack {
             }
             need_ack = true;
         }
-        let mut send_fin = false;
-        if flags & 0x01 != 0 {
-            // Guest FIN
+        if flags & 0x01 != 0 && !flow.guest_fin && seq.wrapping_add(payload.len() as u32) == flow.guest_next_seq {
+            // Guest FIN (half-close): ACK the FIN and shut down our write half
+            // to the host, but keep the flow Established so host -> guest data
+            // can still finish streaming until host EOF.
+            flow.guest_fin = true;
             flow.guest_next_seq = flow.guest_next_seq.wrapping_add(1);
             need_ack = true;
             if let TcpState::Established(ref stream) = flow.state {
-                let _ = stream.shutdown(std::net::Shutdown::Write);
-                send_fin = true;
+                if flow.tx_buf.is_empty() {
+                    let _ = stream.shutdown(std::net::Shutdown::Write);
+                }
             }
-            flow.state = TcpState::Closing;
         }
+        let done = flow.our_fin && flow.guest_fin && flow.sent_buf.is_empty() && flow.guest_ack == flow.our_seq;
         let (our_seq, guest_next) = (flow.our_seq, flow.guest_next_seq);
-        if send_fin {
-            flow.our_seq = flow.our_seq.wrapping_add(1);
-            self.send_tcp(dst_ip, dst_port, src_ip, src_port, our_seq, guest_next, 0x11, &[]);
-            self.tcp_flows.remove(&key);
-        } else if let Some((rseq, seg)) = retransmit {
+        if let Some((rseq, seg)) = retransmit {
             self.send_tcp(dst_ip, dst_port, src_ip, src_port, rseq, guest_next, 0x18, &seg);
         } else if need_ack {
             self.send_tcp(dst_ip, dst_port, src_ip, src_port, our_seq, guest_next, 0x10, &[]);
+        }
+        if done {
+            self.tcp_flows.remove(&key);
         }
         if flush_now {
             self.poll_skip = 0;
