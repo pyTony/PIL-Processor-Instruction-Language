@@ -1,0 +1,196 @@
+"""Create Windows (.lnk) and Linux/X11 (.desktop) shortcuts for booting OS images in PIL.
+
+Uses the general PILboot.vbs (Windows) and tools/PILboot.sh (Linux/X11) launchers,
+which start `pil --dos-console --window --boot <image> --cpu <cpu> --ram <mb> [--net]`.
+
+Usage:
+  python tools/make_os_shortcuts.py              # create KolibriOS + Linux shortcuts
+  python tools/make_os_shortcuts.py --kolibri    # KolibriOS shortcut only
+  python tools/make_os_shortcuts.py --linux      # Linux ISO shortcut only
+  python tools/make_os_shortcuts.py --name "PIL Custom" --image images/foo.iso --ram 512 --net
+"""
+import argparse
+import os
+from pathlib import Path
+import subprocess
+import sys
+
+ROOT = Path(__file__).resolve().parent.parent
+PNG = ROOT / "tools/PILdos.png"
+ICO = ROOT / "PILdos.ico"
+
+
+def find_engine():
+    executable = "pil.exe" if sys.platform == "win32" else "pil"
+    explicit = os.environ.get("PILDOS_ENGINE")
+    candidates = [Path(explicit).expanduser()] if explicit else [
+        folder / executable for folder in (ROOT, ROOT / "target/release", ROOT / "target/debug")
+    ]
+    for path in candidates:
+        if path.is_file():
+            return path
+    raise SystemExit(
+        f"No PIL engine in {ROOT}.\nRun `cargo build --release --locked` first, then rerun this script."
+    )
+
+
+def find_image(env_var, patterns):
+    explicit = os.environ.get(env_var)
+    if explicit:
+        p = Path(explicit).expanduser()
+        if not p.is_absolute():
+            p = ROOT / p
+        return p if p.is_file() else None
+    images_dir = ROOT / "images"
+    if not images_dir.is_dir():
+        return None
+    for pat in patterns:
+        matches = sorted(images_dir.glob(pat))
+        if matches:
+            return matches[-1]
+    return None
+
+
+def ps_quote(value):
+    return "'" + str(value).replace("'", "''") + "'"
+
+
+def desktop_quote(value):
+    text = str(value)
+    for ch in ("\\", '"', "`", "$"):
+        text = text.replace(ch, "\\" + ch)
+    return '"' + text + '"'
+
+
+def desktop_folder(home):
+    try:
+        out = subprocess.run(
+            ["xdg-user-dir", "DESKTOP"], capture_output=True, text=True, check=True
+        ).stdout.strip()
+        folder = Path(out)
+        if out and folder != home and folder.is_dir():
+            return folder
+    except (OSError, subprocess.CalledProcessError):
+        pass
+    folder = home / "Desktop"
+    return folder if folder.is_dir() else None
+
+
+def write_executable(path, text):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+    path.chmod(0o755)
+    print(f"Wrote {path}")
+
+
+def create_windows_shortcut(name, description, boot_args):
+    launcher = ROOT / "PILboot.vbs"
+    if not launcher.is_file():
+        raise SystemExit(f"Missing launcher: {launcher}")
+    args_str = " ".join(
+        f'"{a}"' if " " in str(a) else str(a) for a in boot_args
+    )
+    icon_loc = f"{ICO},0" if ICO.is_file() else ""
+    script = f"""
+$desktop = [Environment]::GetFolderPath('Desktop')
+$shell = New-Object -ComObject WScript.Shell
+$link = $shell.CreateShortcut((Join-Path $desktop {ps_quote(name + '.lnk')}))
+$link.TargetPath = {ps_quote(launcher)}
+$link.Arguments = {ps_quote(args_str)}
+$link.WorkingDirectory = {ps_quote(ROOT)}
+if ({ps_quote(icon_loc)} -ne '') {{ $link.IconLocation = {ps_quote(icon_loc)} }}
+$link.Description = {ps_quote(description)}
+$link.Save()
+"""
+    subprocess.run(["powershell.exe", "-NoProfile", "-Command", script], check=True)
+    print(f"Created Windows Desktop shortcut: {name}.lnk\n  Args: {args_str}")
+
+
+def create_unix_shortcut(slug, name, description, boot_args):
+    launcher = ROOT / "tools/PILboot.sh"
+    if not launcher.is_file():
+        raise SystemExit(f"Missing launcher: {launcher}")
+    launcher.chmod(0o755)
+    exec_line = " ".join(desktop_quote(a) for a in [launcher, *boot_args])
+    entry = "\n".join([
+        "[Desktop Entry]",
+        "Type=Application",
+        f"Name={name}",
+        f"Comment={description}",
+        f"Exec={exec_line}",
+        f"Path={ROOT}",
+        f"Icon={PNG}",
+        "Terminal=false",
+        "Categories=System;Emulator;",
+        "",
+    ])
+    home = Path.home()
+    write_executable(home / f".local/share/applications/{slug}.desktop", entry)
+    folder = desktop_folder(home)
+    if folder:
+        write_executable(folder / f"{slug}.desktop", entry)
+    print(f"Created X11 desktop shortcut: {name} ({slug}.desktop)")
+
+
+def make_shortcut(slug, name, description, image, cpu, ram, net):
+    rel_image = os.path.relpath(image, ROOT).replace("\\", "/") if image.is_relative_to(ROOT) else str(image)
+    boot_args = ["--boot", rel_image, "--cpu", cpu, "--ram", str(ram)]
+    if net:
+        boot_args.append("--net")
+    if sys.platform == "win32":
+        create_windows_shortcut(name, description, boot_args)
+    else:
+        create_unix_shortcut(slug, name, description, boot_args)
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Create Windows/X11 shortcuts for booting OS images in PIL.")
+    parser.add_argument("--kolibri", action="store_true", help="Create the KolibriOS shortcut")
+    parser.add_argument("--linux", action="store_true", help="Create the Linux ISO shortcut")
+    parser.add_argument("--name", help="Custom shortcut display name")
+    parser.add_argument("--image", help="Custom boot image path (floppy, disk, or ISO)")
+    parser.add_argument("--cpu", default="686", help="CPU profile (default: 686)")
+    parser.add_argument("--ram", type=int, default=128, help="RAM in MiB for custom shortcut (default: 128)")
+    parser.add_argument("--no-net", action="store_true", help="Disable virtual RTL8139 NAT networking")
+    args = parser.parse_args()
+
+    find_engine()
+    net = not args.no_net
+
+    if args.image:
+        img = Path(args.image).expanduser()
+        if not img.is_absolute():
+            img = ROOT / img
+        if not img.is_file():
+            raise SystemExit(f"Image not found: {img}")
+        name = args.name or f"PIL {img.stem}"
+        slug = "pil-" + "".join(c.lower() if c.isalnum() else "-" for c in name).strip("-")
+        make_shortcut(slug, name, f"Boot {img.name} in PIL", img, args.cpu, args.ram, net)
+        return
+
+    want_kolibri = args.kolibri or not args.linux
+    want_linux = args.linux or not args.kolibri
+    created = 0
+
+    if want_kolibri:
+        img = find_image("PIL_KOLIBRI_IMAGE", ["kolibrios*.img", "*kolibri*.img"])
+        if img:
+            make_shortcut("pil-kolibri", "PIL KolibriOS", "Boot KolibriOS in PIL (i686, 128 MB, NAT)", img, "686", 128, net)
+            created += 1
+        elif args.kolibri:
+            raise SystemExit("No KolibriOS image found in images/ (set PIL_KOLIBRI_IMAGE or pass --image).")
+
+    if want_linux:
+        img = find_image("PIL_LINUX_IMAGE", ["*Core*.iso", "*core*.iso", "*.iso"])
+        if img:
+            make_shortcut("pil-linux", "PIL Linux", "Boot Linux ISO in PIL (i686, 768 MB, NAT)", img, "686", 768, net)
+            created += 1
+        elif args.linux:
+            raise SystemExit("No Linux ISO image found in images/ (set PIL_LINUX_IMAGE or pass --image).")
+
+    if created == 0:
+        raise SystemExit("No matching OS images found in images/. Pass --image PATH to create a custom shortcut.")
+
+
+if __name__ == "__main__":
+    main()
