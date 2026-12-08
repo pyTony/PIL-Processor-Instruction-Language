@@ -40,6 +40,10 @@ impl SvgaVram {
         &self.vram
     }
 
+    pub fn bytes_mut(&mut self) -> &mut [u8] {
+        &mut self.vram
+    }
+
     pub fn bank(&self) -> u16 {
         self.bank
     }

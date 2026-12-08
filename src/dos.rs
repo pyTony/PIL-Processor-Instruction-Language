@@ -1726,6 +1726,51 @@ fn run_with_backend_inner(mut p:Loaded,budget:usize,output:&mut impl crate::host
                 // the loop looks at; a fault ends the batch where it was.
                 if program.partial&&result.is_ok()&&p.cpu.eip==old_ip&&!shadowed&&!p.rom_mode&&!history_enabled&&!watched{
                     let limit=(budget-execution_steps-1).min(255-execution_steps%256);
+                    if backend.is_none()&&mode==crate::precompiled::Mode::On&&p.cpu.eflags&0x400==0
+                        &&matches!(program.tokens.first(),Some(crate::Token::ReadGpr(_,1,32)))
+                    {
+                        let kind=match decoded.label.as_str(){
+                            "REP STOSB"=>Some((false,1usize)),"REP STOSW"=>Some((false,2)),"REP STOSD"=>Some((false,4)),
+                            "REP MOVSB"=>Some((true,1)),"REP MOVSW"=>Some((true,2)),"REP MOVSD"=>Some((true,4)),
+                            _=>None,
+                        };
+                        if let Some((is_movs,eb))=kind{
+                            let es=machine.segments[0];
+                            let es_ok=matches!(es.access,crate::address::SegmentAccess::Data{writable:true,expand_down:false,..});
+                            let src_seg=if is_movs{program.tokens.iter().find_map(|t|match t{crate::Token::LoadSegment(_,_,_,seg)=>Some(*seg),_=>None})}else{None};
+                            let src_ok=!is_movs||src_seg.is_some_and(|s|matches!(machine.segments[s].access,
+                                crate::address::SegmentAccess::Data{expand_down:false,..}|crate::address::SegmentAccess::Code{readable:true,..}));
+                            if es_ok&&src_ok{
+                                while repeated_elements<limit&&p.cpu.regs[1]>1{
+                                    let ecx=p.cpu.regs[1];
+                                    let edi=p.cpu.regs[7];
+                                    let es_lim=(u64::from(es.limit)+1).saturating_sub(u64::from(edi));
+                                    let Some(dst_lin)=es.base.checked_add(edi) else{break;};
+                                    let dst_no_wrap=0x1_0000_0000u64-u64::from(dst_lin);
+                                    let mut avail=(es_lim.min(dst_no_wrap)/(eb as u64))
+                                        .min(u64::from(ecx-1))
+                                        .min((limit-repeated_elements)as u64) as usize;
+                                    let done=if is_movs{
+                                        let sc=machine.segments[src_seg.unwrap()];
+                                        let esi=p.cpu.regs[6];
+                                        let s_lim=(u64::from(sc.limit)+1).saturating_sub(u64::from(esi));
+                                        let Some(src_lin)=sc.base.checked_add(esi) else{break;};
+                                        let src_no_wrap=0x1_0000_0000u64-u64::from(src_lin);
+                                        avail=avail.min((s_lim.min(src_no_wrap)/(eb as u64))as usize);
+                                        p.ram.bulk_movs(dst_lin,src_lin,eb,avail)
+                                    }else{
+                                        p.ram.bulk_stos(dst_lin,eb,p.cpu.regs[0],avail)
+                                    };
+                                    if done==0{break;}
+                                    let delta=(done*eb)as u32;
+                                    p.cpu.regs[1]=ecx.wrapping_sub(done as u32);
+                                    p.cpu.regs[7]=edi.wrapping_add(delta);
+                                    if is_movs{p.cpu.regs[6]=p.cpu.regs[6].wrapping_add(delta);}
+                                    repeated_elements+=done;
+                                }
+                            }
+                        }
+                    }
                     while repeated_elements<limit{
                         let r=element!();
                         if r.is_err(){result=r;break;}

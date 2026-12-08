@@ -667,15 +667,45 @@ impl Ram {
         }
     }
     pub fn load(&self,address:u32,width:MemWidth)->Result<u32,AccessFault> {
-        let bytes=width.bytes()as usize;self.check_bus(address,bytes,false)?;
-        let mut value=0u32;
+        let bytes=width.bytes()as usize;
         if self.paging.get().is_some(){
+            // Same-page fast path: one TLB lookup instead of 2*bytes lookups.
+            if self.a20_enabled&&(address&0xfff)+bytes as u32<=0x1000{
+                let bus=self.locate(address,false)?;
+                if let Some(off)=self.svga_lfb_span(bus,bytes){
+                    let v=&self.svga.as_deref().unwrap().bytes()[off..off+bytes];
+                    return Ok(match width{
+                        MemWidth::Byte=>u32::from(v[0]),
+                        MemWidth::Word=>u32::from(u16::from_le_bytes([v[0],v[1]])),
+                        MemWidth::Dword=>u32::from_le_bytes([v[0],v[1],v[2],v[3]]),
+                    });
+                }
+                let index=bus as usize;
+                if let Some(end)=index.checked_add(bytes){
+                    if end<=self.data.len()
+                        &&self.planar.is_none()
+                        &&!self.svga_banked()
+                        &&self.marks.borrow().is_empty()
+                    {
+                        let s=&self.data[index..end];
+                        return Ok(match width{
+                            MemWidth::Byte=>u32::from(s[0]),
+                            MemWidth::Word=>u32::from(u16::from_le_bytes([s[0],s[1]])),
+                            MemWidth::Dword=>u32::from_le_bytes([s[0],s[1],s[2],s[3]]),
+                        });
+                    }
+                }
+            }
+            self.check_bus(address,bytes,false)?;
+            let mut value=0u32;
             for shift in 0..bytes{
                 let bus=self.locate(address+shift as u32,false)?;
                 value|=u32::from(self.load_bus_byte(bus,true))<<(shift*8);
             }
             return Ok(value);
         }
+        self.check_bus(address,bytes,false)?;
+        let mut value=0u32;
         if let Some(offset)=self.alias(address,bytes){
             let p=self.planar.as_deref().unwrap();let ps=p.plane_size();
             for shift in 0..bytes{let at=offset+shift;value|=u32::from(p.peek(at/ps,at%ps))<<(shift*8);}
@@ -705,16 +735,57 @@ impl Ram {
         Ok(value)
     }
     pub fn store(&mut self,address:u32,width:MemWidth,value:u32)->Result<(),AccessFault> {
-        self.settle();
-        let bytes=width.bytes()as usize;self.check_bus(address,bytes,true)?;
+        if !self.marks.get_mut().is_empty(){self.settle();}
+        let bytes=width.bytes()as usize;
         if self.paging.get().is_some(){
+            // Same-page fast path: one TLB lookup and one slice write for ordinary
+            // RAM or SVGA LFB.
+            if self.a20_enabled&&(address&0xfff)+bytes as u32<=0x1000{
+                let bus=self.locate(address,true)?;
+                if let Some(off)=self.svga_lfb_span(bus,bytes){
+                    if self.video_watch.is_none(){
+                        let v=&mut self.svga.as_deref_mut().unwrap().bytes_mut()[off..off+bytes];
+                        match width{
+                            MemWidth::Byte=>v[0]=value as u8,
+                            MemWidth::Word=>v.copy_from_slice(&(value as u16).to_le_bytes()),
+                            MemWidth::Dword=>v.copy_from_slice(&value.to_le_bytes()),
+                        }
+                        if !self.marks.get_mut().is_empty(){self.settle();}
+                        return Ok(());
+                    }
+                }
+                let index=bus as usize;
+                if let Some(end)=index.checked_add(bytes){
+                    if end<=self.data.len()
+                        &&self.planar.is_none()
+                        &&!self.svga_banked()
+                        &&self.text_watch.is_none()
+                        &&self.video_watch.is_none()
+                        &&self.readonly.iter().all(|r|end<=r.start||index>=r.end)
+                        &&(index>=0x10_0000||self.rom.iter().all(|r|end<=r.start||index>=r.end))
+                    {
+                        let s=&mut self.data[index..end];
+                        match width{
+                            MemWidth::Byte=>s[0]=value as u8,
+                            MemWidth::Word=>s.copy_from_slice(&(value as u16).to_le_bytes()),
+                            MemWidth::Dword=>s.copy_from_slice(&value.to_le_bytes()),
+                        }
+                        self.code_watch.write(index,bytes);
+                        self.table_write(index);
+                        if !self.marks.get_mut().is_empty(){self.settle();}
+                        return Ok(());
+                    }
+                }
+            }
+            self.check_bus(address,bytes,true)?;
             for shift in 0..bytes{
                 let bus=self.locate(address+shift as u32,true)?;
                 self.store_bus_byte(bus,(value>>(shift*8)) as u8,true);
             }
-            self.settle();
+            if !self.marks.get_mut().is_empty(){self.settle();}
             return Ok(());
         }
+        self.check_bus(address,bytes,true)?;
         if let Some(offset)=self.alias(address,bytes){
             if self.video_watch.is_some(){for shift in 0..bytes{self.note_video_write(0xa0000+(offset+shift)%super::vga_planar::PLANE,None);}}
             let p=self.planar.as_deref_mut().unwrap();let ps=p.plane_size();
@@ -726,6 +797,111 @@ impl Ram {
             self.store_bus_byte(bus,(value>>(shift*8)) as u8,true);
         }
         Ok(())
+    }
+    /// Bulk forward `REP STOS` within a single 4 KiB page (ordinary RAM or SVGA LFB).
+    /// Returns the number of elements stored (0 if the caller should fall back to
+    /// element-by-element execution for faults, watches, ROM/readonly, or page edges).
+    pub fn bulk_stos(&mut self,dst_linear:u32,elem_bytes:usize,value:u32,max_count:usize)->usize{
+        if max_count==0||!self.a20_enabled||self.planar.is_some()||self.svga_banked()
+            ||self.text_watch.is_some()||self.video_watch.is_some()
+        {
+            return 0;
+        }
+        let page_rem=0x1000usize-(dst_linear as usize&0xfff);
+        let count=(page_rem/elem_bytes).min(max_count);
+        if count==0{return 0;}
+        let n_bytes=count*elem_bytes;
+        if !self.marks.get_mut().is_empty(){self.settle();}
+        let Ok(bus)=self.locate(dst_linear,true) else{return 0;};
+        let fill=|slice:&mut [u8]|match elem_bytes{
+            1=>slice.fill(value as u8),
+            2=>{let b=(value as u16).to_le_bytes();for c in slice.chunks_exact_mut(2){c.copy_from_slice(&b);}},
+            _=>{let b=value.to_le_bytes();for c in slice.chunks_exact_mut(4){c.copy_from_slice(&b);}},
+        };
+        if let Some(off)=self.svga_lfb_span(bus,n_bytes){
+            fill(&mut self.svga.as_deref_mut().unwrap().bytes_mut()[off..off+n_bytes]);
+            if !self.marks.get_mut().is_empty(){self.settle();}
+            return count;
+        }
+        let index=bus as usize;
+        let Some(end)=index.checked_add(n_bytes) else{return 0;};
+        if end>self.data.len()
+            ||self.readonly.iter().any(|r|index<r.end&&end>r.start)
+            ||(index<0x10_0000&&self.rom.iter().any(|r|index<r.end&&end>r.start))
+        {
+            return 0;
+        }
+        fill(&mut self.data[index..end]);
+        self.code_watch.write(index,n_bytes);
+        self.table_write(index);
+        if !self.marks.get_mut().is_empty(){self.settle();}
+        count
+    }
+    /// Bulk forward `REP MOVS` within a single 4 KiB page on both source and destination
+    /// (ordinary RAM and/or SVGA LFB). Returns the number of elements copied (0 to fall back).
+    pub fn bulk_movs(&mut self,dst_linear:u32,src_linear:u32,elem_bytes:usize,max_count:usize)->usize{
+        if max_count==0||!self.a20_enabled||self.planar.is_some()||self.svga_banked()
+            ||self.text_watch.is_some()||self.video_watch.is_some()
+        {
+            return 0;
+        }
+        let dst_rem=0x1000usize-(dst_linear as usize&0xfff);
+        let src_rem=0x1000usize-(src_linear as usize&0xfff);
+        let count=(dst_rem.min(src_rem)/elem_bytes).min(max_count);
+        if count==0{return 0;}
+        let n_bytes=count*elem_bytes;
+        if !self.marks.get_mut().is_empty(){self.settle();}
+        let Ok(src_bus)=self.locate(src_linear,false) else{return 0;};
+        let Ok(dst_bus)=self.locate(dst_linear,true) else{return 0;};
+        if !self.marks.get_mut().is_empty(){self.settle();}
+        let src_lfb=self.svga_lfb_span(src_bus,n_bytes);
+        let dst_lfb=self.svga_lfb_span(dst_bus,n_bytes);
+        match (src_lfb,dst_lfb){
+            (None,Some(doff))=>{
+                let si=src_bus as usize;
+                let Some(se)=si.checked_add(n_bytes) else{return 0;};
+                if se>self.data.len(){return 0;}
+                let vram=self.svga.as_deref_mut().unwrap().bytes_mut();
+                vram[doff..doff+n_bytes].copy_from_slice(&self.data[si..se]);
+                count
+            },
+            (Some(soff),None)=>{
+                let di=dst_bus as usize;
+                let Some(de)=di.checked_add(n_bytes) else{return 0;};
+                if de>self.data.len()
+                    ||self.readonly.iter().any(|r|di<r.end&&de>r.start)
+                    ||(di<0x10_0000&&self.rom.iter().any(|r|di<r.end&&de>r.start))
+                {
+                    return 0;
+                }
+                let vram=self.svga.as_deref().unwrap().bytes();
+                self.data[di..de].copy_from_slice(&vram[soff..soff+n_bytes]);
+                self.code_watch.write(di,n_bytes);
+                self.table_write(di);
+                count
+            },
+            (Some(soff),Some(doff))=>{
+                if soff<doff+n_bytes&&doff<soff+n_bytes{return 0;}
+                self.svga.as_deref_mut().unwrap().bytes_mut().copy_within(soff..soff+n_bytes,doff);
+                count
+            },
+            (None,None)=>{
+                let (si,di)=(src_bus as usize,dst_bus as usize);
+                let (Some(se),Some(de))=(si.checked_add(n_bytes),di.checked_add(n_bytes)) else{return 0;};
+                if se>self.data.len()||de>self.data.len()
+                    ||self.readonly.iter().any(|r|di<r.end&&de>r.start)
+                    ||(di<0x10_0000&&self.rom.iter().any(|r|di<r.end&&de>r.start))
+                {
+                    return 0;
+                }
+                // Overlapping forward copy where dst > src has element-wise semantics.
+                if di>si&&di<se{return 0;}
+                self.data.copy_within(si..se,di);
+                self.code_watch.write(di,n_bytes);
+                self.table_write(di);
+                count
+            },
+        }
     }
     // Debugger bulk writes have the same full-range permission check.
     pub fn write_bytes(&mut self,address:u32,data:&[u8])->Result<(),AccessFault> {
