@@ -83,6 +83,7 @@ pub(crate) fn cli(args:&[String],text_alias:bool,log_path:&str)->Result<i32,Stri
     let(mut config,mut mount,mut tail,mut fpu,mut cpu,mut ram_mb,mut program)=(None,None,None,None,None,None,None);
     let mut options=host_console::Options{window:cfg!(windows)&&!text_alias,mouse:false,ansi:false,country:None,utc_offset:None,host_pointer:Default::default(),speaker_volume:host_console::speaker::DEFAULT_VOLUME,rtc_year:None,guest_keymap:None,cpu_khz:None};
     let mut plain=false;
+    let mut net=false;
     let mut boot:Option<(String,u8)>=None;
     let mut hard_disk:Option<String>=None;
     let mut folder:Option<String>=None;
@@ -94,7 +95,7 @@ pub(crate) fn cli(args:&[String],text_alias:bool,log_path:&str)->Result<i32,Stri
     while at<args.len(){
         match args[at].as_str(){
             "--tty"|"--rust-graphics"=>options.window=false,"--window"=>options.window=true,"--plain"=>{plain=true;options.window=false;},
-            "--ansi"=>options.ansi=true,"--mouse"=>options.mouse=true,
+            "--ansi"=>options.ansi=true,"--mouse"=>options.mouse=true,"--net"=>net=true,
             "--host-pointer"=>{
                 let value=args.get(at+1).ok_or("missing DOS console option value")?;
                 host_pointer=Some(crate::dos_config::HostPointer::parse(value).ok_or("--host-pointer takes auto, show or hide")?);at+=1;
@@ -156,6 +157,7 @@ pub(crate) fn cli(args:&[String],text_alias:bool,log_path:&str)->Result<i32,Stri
             if let Some(mode)=fpu{
                 match mode{"none"=>machine.select_fpu(false)?,"80387"=>machine.select_fpu(true)?,_=>return Err("FPU must be none or 80387".into())}
             }
+            if net{machine.nic=Some(crate::pc::rtl8139::Rtl8139::new(true));}
             let mut session=dos::session::Session::new(machine);
             if !floppies.is_empty(){
                 if drive!=0{return Err("--floppy changes the diskette a --boot started from".into());}
@@ -181,6 +183,7 @@ pub(crate) fn cli(args:&[String],text_alias:bool,log_path:&str)->Result<i32,Stri
     // A fixed disk for the program's own INT 13h and ATA probes; DOS keeps
     // its mounted drives.
     if let Some(disk)=&hard_disk{session.attach_fixed_disk(crate::pc::disks::Disk::fixed_file(std::path::Path::new(disk))?)?;}
+    if net{if let Some(m)=session.machine_mut(){m.nic=Some(crate::pc::rtl8139::Rtl8139::new(true));}}
     let result=run(&mut session,&options,plain);
     session.log_stop(&mut dos::stoplog::Logger::new(log_path,path));
     result

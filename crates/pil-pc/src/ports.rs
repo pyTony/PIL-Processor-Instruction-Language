@@ -202,17 +202,45 @@ pub fn io<F:Firmware>(p:&mut Machine<F>)->Result<Option<u32>,String>{
 /// size in bytes.  The caller handles its own guest instruction retirement.
 pub fn transfer<F:Firmware>(p:&mut Machine<F>,first:u8,port:u16,width:u8)->Result<(),String>{
     let input=first&2==0;
-    // PCI configuration ports (0CF8h..0CFFh, mechanism #1/#2): no PCI host
-    // bridge is present on this ISA/VLB profile, so reads float high and
-    // writes are ignored across byte, word, and dword widths.
+    // PCI configuration ports (0CF8h..0CFFh, mechanism #1): answered by the
+    // PCI bus when a PCI device (such as RTL8139 via --net) is attached;
+    // otherwise reads float high and writes are ignored.
     if matches!(port,0x0cf8..=0x0cff){
-        if input{
+        if let Some(nic)=p.nic.as_mut(){
+            if input{
+                let v=nic.pci_read(port,width);
+                match width{
+                    1=>p.cpu.regs[0]=(p.cpu.regs[0]&!0xff)|(v&0xff),
+                    2=>p.cpu.regs[0]=(p.cpu.regs[0]&!0xffff)|(v&0xffff),
+                    _=>p.cpu.regs[0]=v,
+                }
+            }else{
+                nic.pci_write(port,width,p.cpu.regs[0]);
+            }
+        }else if input{
             match width{
                 1=>p.cpu.regs[0]|=0xff,
                 2=>p.cpu.regs[0]|=0xffff,
                 _=>p.cpu.regs[0]=0xffff_ffff,
             }
         }
+        return Ok(());
+    }
+    // PCI RTL8139 Ethernet NIC I/O BAR (byte, word, and dword access).
+    if p.nic.as_ref().is_some_and(|n|n.handles_io(port)){
+        let mut nic=p.nic.take().unwrap();
+        if input{
+            let v=nic.io_read(port,width);
+            match width{
+                1=>p.cpu.regs[0]=(p.cpu.regs[0]&!0xff)|(v&0xff),
+                2=>p.cpu.regs[0]=(p.cpu.regs[0]&!0xffff)|(v&0xffff),
+                _=>p.cpu.regs[0]=v,
+            }
+        }else{
+            nic.io_write(port,width,p.cpu.regs[0],&mut p.ram);
+            nic.tick(&mut p.ram);
+        }
+        p.nic=Some(nic);
         return Ok(());
     }
     if width==4{return Err(format!("dword I/O at port {port:04x}h is not modelled in Dine"));}

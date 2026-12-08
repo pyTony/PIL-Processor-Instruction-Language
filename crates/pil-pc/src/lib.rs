@@ -18,6 +18,8 @@ pub mod serial;
 pub mod keyboard;
 pub mod history;
 pub mod opl2;
+pub mod net_nat;
+pub mod rtl8139;
 
 /// The machine, with `dos` holding the state of what runs on it: Dine's DOS
 /// (the pil crate's `dos::Loaded` is `Machine<Dos>`). Code in this module never looks
@@ -69,6 +71,8 @@ pub struct Machine<F>{
     pub ata:ata::Ata,
     /// True after HLT with IF=1 under the host clock until a hardware IRQ wakes the CPU.
     pub halted:bool,
+    /// Optional PCI RTL8139 Ethernet NIC backed by user-mode NAT (`--net`).
+    pub nic:Option<rtl8139::Rtl8139>,
 }
 impl<F:Clone> Clone for Machine<F>{
     /// A copy starts with an empty decode cache and no blocks.
@@ -78,7 +82,7 @@ impl<F:Clone> Clone for Machine<F>{
         timer_ticks:self.timer_ticks,timer_tick_adjust:self.timer_tick_adjust,
         speaker:self.speaker.clone(),sb:self.sb.clone(),clock_offset:self.clock_offset,
         cmos_index:self.cmos_index,cmos_shutdown:self.cmos_shutdown,rtc:self.rtc.clone(),com1:self.com1.clone(),
-        cache:crate::cache::DecodeCache::default(),rom_mode:self.rom_mode,fpu:self.fpu.clone(),vga:self.vga.clone(),blocks:Default::default(),history:self.history.clone(),services_trace:self.services_trace.clone(),disks:self.disks.clone(),booted:self.booted,fdc:self.fdc.clone(),ata:self.ata.clone(),halted:self.halted}}
+        cache:crate::cache::DecodeCache::default(),rom_mode:self.rom_mode,fpu:self.fpu.clone(),vga:self.vga.clone(),blocks:Default::default(),history:self.history.clone(),services_trace:self.services_trace.clone(),disks:self.disks.clone(),booted:self.booted,fdc:self.fdc.clone(),ata:self.ata.clone(),halted:self.halted,nic:self.nic.clone()}}
 }
 impl<F> std::fmt::Debug for Machine<F>{
     fn fmt(&self,f:&mut std::fmt::Formatter<'_>)->std::fmt::Result{f.write_str("Loaded{..}")}

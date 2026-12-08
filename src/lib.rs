@@ -81,7 +81,7 @@ DOS and ROM:
   --dos-media SHELL_PROGRAM [IMAGE_OR_DISK_SET]  Native Windows media browser
       Interactive JSON service; PROGRAM can be IMAGE.img::INNER_PATH.
   --dos-text [--plain] [OPTIONS] [PROGRAM]  Rust terminal; config startup if omitted
-  --dos-console [--tty|--window] [--mouse] [--ansi] [--mhz MHz|max] [--host-pointer auto|show|hide] [--ram MB] [OPTIONS] [PROGRAM]
+  --dos-console [--tty|--window] [--mouse] [--ansi] [--net] [--mhz MHz|max] [--host-pointer auto|show|hide] [--ram MB] [OPTIONS] [PROGRAM]
       DOS session with its own keyboard and screen: the host terminal
       (--tty, default except on Windows) or a window (--window: Win32 on
       Windows; on Linux and Termux:X11 an X11 window, in a build made with
