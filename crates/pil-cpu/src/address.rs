@@ -241,6 +241,8 @@ pub struct SegmentState {
     pub cpu_model:CpuModel,
     /// Upper 16 bits of CR0 on 486+ (WP=bit 0, AM=bit 2, NW=bit 13, CD=bit 14; PG lives in `paging`).
     pub cr0_hi:u16,
+    /// CR4 control register on 586+ (VME/PVI/TSD/DE/PSE/PAE/MCE/PGE/PCE/OSFXSR/OSXMMEXCPT).
+    pub cr4:u32,
 }
 /// DR0-DR3, DR6 and DR7 after reset (Intel SDM vol. 3 table 9-1; the 386
 /// manual gives no values).
@@ -263,7 +265,7 @@ impl SegmentState {
     /// code stamps, so a task switch or a page fault keeps what was decoded.
     pub fn same_code_context(&self,other:&Self)->bool{
         self.segments==other.segments&&self.selectors==other.selectors
-            &&self.msw==other.msw&&self.real_mode==other.real_mode&&self.paging==other.paging&&self.flag_checkpoint==other.flag_checkpoint&&self.cpu_model==other.cpu_model&&self.cr0_hi==other.cr0_hi
+            &&self.msw==other.msw&&self.real_mode==other.real_mode&&self.paging==other.paging&&self.flag_checkpoint==other.flag_checkpoint&&self.cpu_model==other.cpu_model&&self.cr0_hi==other.cr0_hi&&self.cr4==other.cr4
     }
 }
 impl SegmentState {
@@ -289,7 +291,7 @@ impl SegmentState {
     pub fn read_control(&self,register:usize,flags:u32,eip:u32)->Result<u32,ExecError>{
         if flags&0x20000!=0{return Err(ExecError::GeneralProtection{eip,error_code:0});}
         if self.cpl()!=0{return Err(ExecError::GeneralProtection{eip,error_code:0});}
-        match register{0=>Ok(self.cr0()),2=>Ok(self.controls[0]),3=>Ok(self.controls[1]),8..=15=>Ok(self.debug[debug_index(register-8)]),_=>Err(ExecError::InvalidContext)}
+        match register{0=>Ok(self.cr0()),2=>Ok(self.controls[0]),3=>Ok(self.controls[1]),4 if self.cpu_model.is_586()=>Ok(self.cr4),8..=15=>Ok(self.debug[debug_index(register-8)]),_=>Err(ExecError::InvalidContext)}
     }
     pub fn validate_control(&self,register:usize,value:u32,flags:u32,eip:u32)->Result<(),ExecError>{
         self.read_control(register,flags,eip)?;
@@ -307,13 +309,19 @@ impl SegmentState {
             let allowed_low=if self.cpu_model.is_486(){0x018}else{0};
             if value&(0xfff&!allowed_low)!=0{return Err(ExecError::UnsupportedControl{eip,register:3,value});}
         }
+        if register==4{
+            // Reserved CR4 bits above bit 10 raise #GP(0) on Pentium/P6; PAE
+            // (bit 5) is not advertised in CPUID and is refused if enabled.
+            if value&!0x0000_07ff!=0{return Err(ExecError::GeneralProtection{eip,error_code:0});}
+            if value&0x0000_0020!=0{return Err(ExecError::UnsupportedControl{eip,register:4,value});}
+        }
         // Registers 8-15 are DR0-DR7. DR7 with a breakpoint enabled (L0-G3)
         // or general detect (GD) is not modelled, so it stops instead of
         // being stored and never firing.
         if register>=8&&debug_index(register-8)==5&&value&0x20ff!=0{return Err(ExecError::UnsupportedControl{eip,register:register as u8,value});}
         Ok(())
     }
-    pub fn commit_control(&mut self,register:usize,value:u32){match register{0=>{self.msw=value as u16;self.cr0_hi=((value>>16)as u16)&0x6005;self.real_mode=value&1==0;self.paging=value>>31!=0;},2=>self.controls[0]=value,3=>self.controls[1]=value,8..=15=>self.debug[debug_index(register-8)]=value,_=>unreachable!()}}
+    pub fn commit_control(&mut self,register:usize,value:u32){match register{0=>{self.msw=value as u16;self.cr0_hi=((value>>16)as u16)&0x6005;self.real_mode=value&1==0;self.paging=value>>31!=0;},2=>self.controls[0]=value,3=>self.controls[1]=value,4=>self.cr4=value,8..=15=>self.debug[debug_index(register-8)]=value,_=>unreachable!()}}
     /// The RAM paging state these registers select: CR3's directory and
     /// CPL 3 for user-level accesses, while CR0.PG is set.
     pub fn ram_paging(&self)->Option<super::memory::Paging>{

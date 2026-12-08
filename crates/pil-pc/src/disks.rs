@@ -1,14 +1,54 @@
 //! Disk images attached to the machine as drive media: the diskettes the
 //! diskette controller reads and the fixed disks behind the AT controller.
 //! The BIOS (INT 13h, bios/disk.rs) reads the same images.
+/// El Torito no-emulation boot entry parsed from an ISO 9660 boot catalog.
+#[derive(Clone,Copy,Debug,PartialEq,Eq)]
+pub struct ElTorito{pub load_lba:u32,pub sector_count:u16,pub load_segment:u16,pub media_type:u8}
+
 #[derive(Clone,Debug)]
 pub struct Disk{pub data:Vec<u8>,pub cylinders:u32,pub heads:u32,pub sectors:u32,
+    /// Bytes per sector (512 for floppy/fixed disks, 2048 for ISO 9660 CD-ROMs).
+    pub sector_size:u32,
+    /// Present when this disk is a bootable El Torito CD-ROM image.
+    pub el_torito:Option<ElTorito>,
     /// The file a fixed disk came from: written sectors go back to it.
     pub file:Option<std::path::PathBuf>,
     /// That file, opened for writing at the first write and kept open (a
     /// copy of the machine shares it).
     pub handle:Option<std::sync::Arc<std::sync::Mutex<std::fs::File>>>}
 impl Disk{
+    /// True when `data` carries an ISO 9660 Primary Volume Descriptor (`CD001`) at LBA 16.
+    pub fn is_iso(data:&[u8])->bool{
+        data.len()>=18*2048&&&data[16*2048+1..16*2048+6]==b"CD001"
+    }
+    /// A bootable El Torito no-emulation CD-ROM image (2048-byte sectors, BIOS drive E0h).
+    pub fn cdrom(data:Vec<u8>)->Result<Self,String>{
+        if !Self::is_iso(&data){return Err("image is not an ISO 9660 CD-ROM".into());}
+        let br=&data[17*2048..18*2048];
+        if br[0]!=0||&br[1..6]!=b"CD001"||&br[7..30]!=b"EL TORITO SPECIFICATION"{
+            return Err("ISO 9660 image has no El Torito boot record at LBA 17".into());
+        }
+        let cat_lba=u32::from_le_bytes([br[71],br[72],br[73],br[74]]) as usize;
+        let cat_off=cat_lba.checked_mul(2048).ok_or("El Torito catalog LBA overflow")?;
+        let cat=data.get(cat_off..cat_off+64).ok_or("El Torito boot catalog outside image")?;
+        if cat[0]!=1||cat[30]!=0x55||cat[31]!=0xaa{return Err("invalid El Torito validation entry".into());}
+        if cat[32]!=0x88{return Err("El Torito initial entry is not bootable".into());}
+        let media_type=cat[33]&0x0f;
+        if media_type!=0{return Err(format!("El Torito media type {media_type} is not supported (no-emulation only)"));}
+        let load_segment=u16::from_le_bytes([cat[34],cat[35]]);
+        let sector_count=u16::from_le_bytes([cat[38],cat[39]]);
+        let load_lba=u32::from_le_bytes([cat[40],cat[41],cat[42],cat[43]]);
+        let boot_start=(load_lba as usize).checked_mul(2048).ok_or("El Torito load LBA overflow")?;
+        let boot_bytes=usize::from(sector_count.max(1))*512;
+        if boot_start.checked_add(boot_bytes).is_none_or(|end|end>data.len()){
+            return Err("El Torito boot image extends past end of ISO".into());
+        }
+        Ok(Self{
+            data,cylinders:1,heads:1,sectors:1,sector_size:2048,
+            el_torito:Some(ElTorito{load_lba,sector_count,load_segment,media_type}),
+            file:None,handle:None,
+        })
+    }
     /// A floppy image, its geometry from its size (the PC formats).
     pub fn floppy(data:Vec<u8>)->Result<Self,String>{
         let (cylinders,heads,sectors)=match data.len(){
@@ -16,7 +56,7 @@ impl Disk{
             737_280=>(80,2,9),1_228_800=>(80,2,15),1_474_560=>(80,2,18),2_949_120=>(80,2,36),
             n=>return Err(format!("{n} bytes is not a PC floppy image size (160K-2.88M)")),
         };
-        Ok(Self{data,cylinders,heads,sectors,file:None,handle:None})
+        Ok(Self{data,cylinders,heads,sectors,sector_size:512,el_torito:None,file:None,handle:None})
     }
     /// A fixed-disk image: 16 heads and 63 sectors per track (what the AT
     /// controller's CHS addressing reaches) and as many whole cylinders as
@@ -26,7 +66,7 @@ impl Disk{
     pub fn fixed(data:Vec<u8>)->Result<Self,String>{
         let cylinders=(data.len()/(16*63*512)) as u32;
         if cylinders==0||cylinders>16383{return Err(format!("{} bytes is not a fixed-disk image of 1-16383 cylinders (16 heads, 63 sectors)",data.len()));}
-        Ok(Self{data,cylinders,heads:16,sectors:63,file:None,handle:None})
+        Ok(Self{data,cylinders,heads:16,sectors:63,sector_size:512,el_torito:None,file:None,handle:None})
     }
     /// A fixed disk from a file, written back to it sector by sector.
     pub fn fixed_file(path:&std::path::Path)->Result<Self,String>{
@@ -70,30 +110,31 @@ impl Disk{
         (cylinder<cylinders&&head<heads&&(1..=sectors).contains(&sector))
             .then(||(cylinder*heads+head)*sectors+sector-1)
     }
-    pub fn total(&self)->u32{(self.data.len()/512) as u32}
+    pub fn total(&self)->u32{(self.data.len()/(self.sector_size as usize)) as u32}
 }
 
 /// The BIOS drives: floppies 00h and 01h, fixed disks 80h and 81h (the
-/// master and slave on the AT controller).
+/// master and slave on the AT controller), and El Torito CD-ROM E0h.
 #[derive(Clone,Debug,Default)]
-pub struct Disks{pub floppy:[Option<Disk>;2],pub fixed:[Option<Disk>;2],
+pub struct Disks{pub floppy:[Option<Disk>;2],pub fixed:[Option<Disk>;2],pub cdrom:Option<Disk>,
     /// Each diskette drive's change line: set when another disk goes in,
     /// cleared by a step of the head (a seek or recalibrate) or by the
     /// BIOS's change check.
     pub changed:[bool;2]}
 impl Disks{
-    pub fn is_empty(&self)->bool{self.floppy.iter().all(Option::is_none)&&self.fixed.iter().all(Option::is_none)}
+    pub fn is_empty(&self)->bool{self.floppy.iter().all(Option::is_none)&&self.fixed.iter().all(Option::is_none)&&self.cdrom.is_none()}
     pub fn attach(&mut self,drive:u8,disk:Disk)->Result<(),String>{
         match drive{
             0|1=>self.floppy[usize::from(drive)]=Some(disk),0x80=>self.fixed[0]=Some(disk),
             0x81 if self.fixed[0].is_some()=>self.fixed[1]=Some(disk),
             0x81=>return Err("fixed disk 81h needs a disk 80h".into()),
-            _=>return Err(format!("BIOS drive {drive:02x}h: only 00h, 01h, 80h and 81h")),
+            0xe0=>self.cdrom=Some(disk),
+            _=>return Err(format!("BIOS drive {drive:02x}h: only 00h, 01h, 80h, 81h and E0h")),
         }
         Ok(())
     }
-    pub fn get(&self,drive:u8)->Option<&Disk>{match drive{0|1=>self.floppy[usize::from(drive)].as_ref(),0x80|0x81=>self.fixed[usize::from(drive&1)].as_ref(),_=>None}}
-    pub fn get_mut(&mut self,drive:u8)->Option<&mut Disk>{match drive{0|1=>self.floppy[usize::from(drive)].as_mut(),0x80|0x81=>self.fixed[usize::from(drive&1)].as_mut(),_=>None}}
+    pub fn get(&self,drive:u8)->Option<&Disk>{match drive{0|1=>self.floppy[usize::from(drive)].as_ref(),0x80|0x81=>self.fixed[usize::from(drive&1)].as_ref(),0xe0=>self.cdrom.as_ref(),_=>None}}
+    pub fn get_mut(&mut self,drive:u8)->Option<&mut Disk>{match drive{0|1=>self.floppy[usize::from(drive)].as_mut(),0x80|0x81=>self.fixed[usize::from(drive&1)].as_mut(),0xe0=>self.cdrom.as_mut(),_=>None}}
     /// Put another diskette of the same format into drive 00h or 01h (the
     /// drive type in CMOS stays). Its change line goes active.
     pub fn change_floppy(&mut self,drive:u8,disk:Disk)->Result<(),String>{

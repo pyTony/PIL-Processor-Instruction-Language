@@ -38,6 +38,14 @@ pub(crate) fn boot_command(image:&str,drive:u8,hard_disk:Option<&str>,folder:Opt
     if fixed.len()>2{return Err("the AT controller takes two fixed disks (the boot disk, --hd-image, --hd-folder)".into());}
     if drive==0x80{return boot_with_hard_disks(None,&fixed,0x80);}
     let bytes=std::fs::read(image).map_err(|e|format!("{image}: {e}"))?;
+    if disks::Disk::is_iso(&bytes){
+        let cd=disks::Disk::cdrom(bytes)?;
+        let fixed_disks=fixed.iter().map(|d|disks::Disk::fixed_file(d)).collect::<Result<Vec<_>,_>>()?;
+        let mut p=load(&[0xf4],"BOOT")?;
+        p.select_xms(false)?;
+        crate::bios::boot::setup_boot_with_cdrom(&mut p,None,fixed_disks,Some(cd),0xe0)?;
+        return Ok(p);
+    }
     if fixed.is_empty(){boot(&bytes,0)}else{boot_with_hard_disks(Some(&bytes),&fixed,0)}
 }
 fn start(floppy:Option<(u8,disks::Disk)>,fixed:Vec<disks::Disk>,drive:u8)->Result<Loaded,String>{
@@ -97,6 +105,15 @@ pub fn probe(mut p:Loaded,steps:usize,keys:&str,keys_after:usize,typed_at:&[(usi
     for line in screen_lines(p){report.push_str(&line);report.push('\n');}
     let cs=p.selectors[SegmentRegister::Cs.index()];
     writeln!(report,"-- stop: {}; CS:EIP={cs:04x}:{:08x}; {} mode; at most {done} steps",reason.trim(),p.cpu.eip,if p.image.real_mode{"real"}else{"protected"}).unwrap();
+    if let Some(serial)=p.com1.as_ref().filter(|s|!s.tx.is_empty()){
+        writeln!(report,"-- serial COM1 ({} bytes):\n{}",serial.tx.len(),String::from_utf8_lossy(&serial.tx)).unwrap();
+    }
+    if std::env::var_os("PIL_PROBE_DIAG").is_some(){
+        writeln!(report,"-- regs: {:08x?}",p.cpu.regs).unwrap();
+    }
+    for site in session.drain_new_ud(){
+        writeln!(report,"-- exception: {} ({:04x}:{:08x}) {} [{}]",crate::interrupt::name(site.vector),site.cs,site.eip,site.detail,site.diagnostic).unwrap();
+    }
     Ok(report)
 }
 

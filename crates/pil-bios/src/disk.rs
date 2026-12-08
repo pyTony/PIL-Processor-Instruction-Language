@@ -141,11 +141,15 @@ pub fn int13<F>(p:&mut Machine<F>)->Result<Option<u8>,String>{
             if ah==0x18{p.cpu.regs[7]=(p.cpu.regs[7]&!0xffff)|u32::from(DPT_OFFSET);load_es(p,DPT_SEGMENT);}
             finish(p,drive,if present{0}else{missing})?;
         },
-        // Extensions (EDD) for fixed disks: installation check, LBA read and
-        // write through a disk address packet at DS:SI, drive parameters.
+        // Extensions (EDD) for fixed disks and El Torito CD-ROMs: installation
+        // check, LBA read/write through a disk address packet at DS:SI, drive
+        // parameters, and El Torito Get Status (AH=4Bh AL=01h).
         0x41 if drive&0x80!=0&&present&&p.cpu.regs[3]&0xffff==0x55aa=>{
-            p.cpu.regs[3]=(p.cpu.regs[3]&!0xffff)|0xaa55;p.cpu.regs[1]=(p.cpu.regs[1]&!0xffff)|1;
-            p.cpu.regs[0]=(p.cpu.regs[0]&!0xff00)|0x2100;p.cpu.eflags&=!1;p.cpu.undefined_flags&=!1;
+            let is_cd=drive==0xe0;
+            p.cpu.regs[3]=(p.cpu.regs[3]&!0xffff)|0xaa55;
+            p.cpu.regs[1]=(p.cpu.regs[1]&!0xffff)|if is_cd{7}else{1};
+            p.cpu.regs[0]=(p.cpu.regs[0]&!0xff00)|if is_cd{0x3000}else{0x2100};
+            p.cpu.eflags&=!1;p.cpu.undefined_flags&=!1;
         },
         0x42|0x43|0x48 if drive&0x80!=0&&present=>{
             let ds=u32::from(p.selectors[SegmentRegister::Ds.index()]);
@@ -157,24 +161,43 @@ pub fn int13<F>(p:&mut Machine<F>)->Result<Option<u8>,String>{
                 let mut out=Vec::with_capacity(0x1a);
                 out.extend_from_slice(&0x1au16.to_le_bytes());out.extend_from_slice(&2u16.to_le_bytes());
                 for v in [c,h,s]{out.extend_from_slice(&v.to_le_bytes());}
-                out.extend_from_slice(&u64::from(disk.total()).to_le_bytes());out.extend_from_slice(&512u16.to_le_bytes());
+                out.extend_from_slice(&u64::from(disk.total()).to_le_bytes());
+                out.extend_from_slice(&(disk.sector_size as u16).to_le_bytes());
                 p.ram.write_bytes(packet,&out).map_err(|e|format!("INT 13h drive parameters at {packet:05x}h: {e:?}"))?;
                 finish(p,drive,0)?;return Ok(None);
             }
+            if ah==0x43&&drive==0xe0{finish(p,drive,0x03)?;return Ok(None);}
             if rd(p,0,MemWidth::Byte)?<0x10{finish(p,drive,0x01)?;return Ok(None);}
             let count=rd(p,2,MemWidth::Word)?;
             let buffer=(rd(p,6,MemWidth::Word)?<<4)+rd(p,4,MemWidth::Word)?;
             let first=u64::from(rd(p,8,MemWidth::Dword)?)|u64::from(rd(p,12,MemWidth::Dword)?)<<32;
-            let total=u64::from(p.disks.get(drive).unwrap().total());
+            let disk=p.disks.get(drive).unwrap();
+            let sec=disk.sector_size as usize;
+            let total=u64::from(disk.total());
             if count==0||first+u64::from(count)>total{finish(p,drive,0x04)?;return Ok(None);}
             let first=first as u32;let count=u32::from(count);
             if ah==0x42{
-                let bytes=p.disks.get(drive).unwrap().data[first as usize*512..(first+count) as usize*512].to_vec();
+                let bytes=disk.data[first as usize*sec..(first+count) as usize*sec].to_vec();
                 p.ram.write_bytes(buffer,&bytes).map_err(|e|format!("INT 13h read into {buffer:05x}h: {e:?}"))?;
             }else{
                 let bytes:Vec<u8>=(0..count*512).map(|i|p.ram.load(buffer+i,MemWidth::Byte).map(|b|b as u8)).collect::<Result<_,_>>().map_err(|e|format!("INT 13h write from {buffer:05x}h: {e:?}"))?;
                 p.disks.get_mut(drive).unwrap().write(first,&bytes)?;
             }
+            finish(p,drive,0)?;
+        },
+        0x4b if al==0x01=>{
+            let Some(disk)=p.disks.get(0xe0)else{finish(p,drive,0x01)?;return Ok(None);};
+            let Some(et)=disk.el_torito else{finish(p,drive,0x01)?;return Ok(None);};
+            let ds=u32::from(p.selectors[SegmentRegister::Ds.index()]);
+            let packet=(ds<<4)+(p.cpu.regs[6]&0xffff);
+            let mut out=[0u8;0x13];
+            out[0]=0x13;
+            out[1]=et.media_type;
+            out[2]=0xe0;
+            out[4..8].copy_from_slice(&et.load_lba.to_le_bytes());
+            out[12..14].copy_from_slice(&et.load_segment.to_le_bytes());
+            out[14..16].copy_from_slice(&et.sector_count.to_le_bytes());
+            p.ram.write_bytes(packet,&out).map_err(|e|format!("INT 13h AH=4Bh packet at {packet:05x}h: {e:?}"))?;
             finish(p,drive,0)?;
         },
         // Recalibrate, ready test, seek, controller diagnostics: nothing to wait for.
@@ -189,10 +212,31 @@ fn load_es<F>(p:&mut Machine<F>,selector:u16){
     p.image.segments[es]=p.image.segments[es].real_mode_reload(selector);
 }
 
-/// Read the boot drive's first sector to 0000:7C00 and start there, with
-/// DL the drive, CS=DS=ES=SS=0, SP=7C00h and interrupts on, as the AT BIOS
-/// leaves the machine after POST.
+/// Read the boot drive's first sector (or El Torito no-emulation boot image)
+/// to 0000:7C00 and start there, with DL the drive, CS=DS=ES=SS=0, SP=7C00h
+/// and interrupts on, as the AT BIOS leaves the machine after POST.
 pub fn load_boot_sector<F>(p:&mut Machine<F>,drive:u8)->Result<(),String>{
+    if drive==0xe0{
+        let disk=p.disks.get(0xe0).ok_or("no CD-ROM attached at drive E0h")?;
+        let et=disk.el_torito.ok_or("CD-ROM has no El Torito boot record")?;
+        let seg=if et.load_segment==0{0x07c0}else{et.load_segment};
+        let addr=u32::from(seg)<<4;
+        let count=usize::from(et.sector_count.max(1))*512;
+        let start=et.load_lba as usize*2048;
+        let bytes=disk.data[start..start+count].to_vec();
+        p.ram.write_bytes(addr,&bytes).map_err(|e|format!("El Torito boot image: {e:?}"))?;
+        for i in 0..6{p.selectors[i]=0;p.image.selectors[i]=0;p.image.segments[i]=SegmentCache::real_mode(0);}
+        if seg!=0x07c0{
+            let cs=SegmentRegister::Cs.index();
+            p.selectors[cs]=seg;p.image.selectors[cs]=seg;p.image.segments[cs]=SegmentCache::real_mode(seg);
+            p.cpu.eip=0;
+        }else{
+            p.cpu.eip=0x7c00;
+        }
+        p.cpu.regs=[0;8];p.cpu.regs[2]=u32::from(drive);p.cpu.regs[4]=0x7c00;
+        p.cpu.eflags=0x202;p.cpu.undefined_flags=0;
+        return Ok(());
+    }
     let sector=p.disks.sector(drive,0).ok_or("boot drive has no sector 0")?.to_vec();
     p.ram.write_bytes(0x7c00,&sector).map_err(|e|format!("boot sector: {e:?}"))?;
     for i in 0..6{p.selectors[i]=0;p.image.selectors[i]=0;p.image.segments[i]=SegmentCache::real_mode(0);}
@@ -204,8 +248,8 @@ pub fn load_boot_sector<F>(p:&mut Machine<F>,drive:u8)->Result<(),String>{
 /// to the loop like any other, which steps over the two bytes of an INT
 /// instruction, so CS:IP is left two bytes before 0000:7C00.
 pub fn bootstrap<F>(p:&mut Machine<F>)->Result<Option<u8>,String>{
-    let drive=if p.disks.get(0).is_some(){0}else{0x80};
+    let drive=if p.disks.get(0xe0).is_some(){0xe0}else if p.disks.get(0).is_some(){0}else{0x80};
     load_boot_sector(p,drive)?;
-    p.cpu.eip=0x7bfe;
+    p.cpu.eip=p.cpu.eip.wrapping_sub(2);
     Ok(None)
 }
