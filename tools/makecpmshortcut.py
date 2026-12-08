@@ -15,8 +15,8 @@ import sys
 
 root = Path(__file__).resolve().parent.parent
 disk_root = root / "cpm_disks"
-icon = root / "PILdos.ico"
-png = root / "tools" / "PILdos.png"
+icon = root / "PILcpm.ico"
+png = root / "tools" / "PILcpm.png"
 
 
 def executable_candidates():
@@ -50,6 +50,25 @@ def powershell_quote(value):
 
 def windows():
     engine = next(path for path in executable_candidates() if path.is_file())
+    chosen_icon = icon
+    if not chosen_icon.is_file() and png.is_file():
+        try:
+            from PIL import Image
+
+            logo = Image.open(png).convert("RGBA")
+            logo.thumbnail((256, 256), Image.Resampling.LANCZOS)
+            canvas = Image.new("RGBA", (256, 256))
+            canvas.alpha_composite(
+                logo, ((256 - logo.width) // 2, (256 - logo.height) // 2)
+            )
+            canvas.save(
+                chosen_icon, format="ICO",
+                sizes=[(n, n) for n in (16, 24, 32, 48, 64, 128, 256)],
+            )
+        except ImportError:
+            fallback = root / "PILdos.ico"
+            if fallback.is_file():
+                chosen_icon = fallback
     desktop = (
         "$desktop = [Environment]::GetFolderPath('Desktop')\n"
         "$shell = New-Object -ComObject WScript.Shell\n"
@@ -57,7 +76,7 @@ def windows():
         f"$link.TargetPath = {powershell_quote(engine)}\n"
         f"$link.Arguments = {powershell_quote('--disk "' + str(disk_root) + '"')}\n"
         f"$link.WorkingDirectory = {powershell_quote(root)}\n"
-        f"$link.IconLocation = {powershell_quote(str(icon) + ',0')}\n"
+        f"$link.IconLocation = {powershell_quote(str(chosen_icon) + ',0')}\n"
         "$link.Description = 'PIL CP/M 2.2'\n"
         "$link.Save()"
     )

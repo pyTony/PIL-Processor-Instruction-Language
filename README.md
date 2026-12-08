@@ -1,5 +1,9 @@
 # PIL development branch
 
+| <img src="tools/PILdos.png" width="72" alt="PIL DOS logo"> | <img src="tools/PILcpm.png" width="72" alt="PIL CP/M logo"> | <img src="tools/PILkolibri.png" width="72" alt="PIL KolibriOS logo"> | <img src="tools/PILlinux.png" width="72" alt="PIL Linux logo"> |
+| :---: | :---: | :---: | :---: |
+| **PIL DOS** | **PIL CP/M** | **PIL KolibriOS** | **PIL Linux** |
+
 PIL = Processor Instruction Language, the project's architecture description language (ADL) for x86.
 
 ## Current development status: 0.38.0-alpha.1
