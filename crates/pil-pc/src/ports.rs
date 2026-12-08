@@ -69,6 +69,8 @@ pub struct Speaker{
     kbc_cmd_byte:Option<u8>,
     kbc_write_cmd:bool,
     kbc_write_aux:bool,
+    kbc_write_kbd_out:bool,
+    kbc_write_aux_out:bool,
     kbc_aux_expect:bool,
     ps2_mouse_enabled:bool,
     ps2_mouse_buttons:u8,
@@ -411,15 +413,18 @@ pub fn transfer<F:Firmware>(p:&mut Machine<F>,first:u8,port:u16,width:u8)->Resul
                 0x92=>{if value&1!=0{return Err("system reset through port 92h is not modelled".into());}s.fast_a20=value;s.update_a20(&mut p.ram);},
                 0x64=>match value{
                     0x20=>{s.kbc_reply.push_back((s.kbc_cmd_byte.unwrap_or(0x45),false));},
-                    0x60=>{s.kbc_write_cmd=true;s.kbc_write_output=false;s.kbc_write_aux=false;},
+                    0x60=>{s.kbc_write_cmd=true;s.kbc_write_output=false;s.kbc_write_aux=false;s.kbc_write_kbd_out=false;s.kbc_write_aux_out=false;},
                     0xa7=>{let b=s.kbc_cmd_byte.unwrap_or(0x45)|0x20;s.kbc_cmd_byte=Some(b);},
                     0xa8=>{let b=s.kbc_cmd_byte.unwrap_or(0x45)&!0x20;s.kbc_cmd_byte=Some(b);},
                     0xa9=>{s.kbc_reply.push_back((0x00,false));},
                     0xaa=>{s.kbc_reply.push_back((0x55,false));},
                     0xab=>{s.kbc_reply.push_back((0x00,false));},
+                    0xc0=>{s.kbc_reply.push_back((0x00,false));},
                     0xd0=>{if !s.kbc_reply.is_empty(){return Err("keyboard-controller output buffer is already full".into());}s.kbc_reply.push_back((1|u8::from(s.kbc_a20)<<1,false));},
-                    0xd1=>{s.kbc_write_output=true;s.kbc_write_cmd=false;s.kbc_write_aux=false;},
-                    0xd4=>{s.kbc_write_aux=true;s.kbc_write_output=false;s.kbc_write_cmd=false;},
+                    0xd1=>{s.kbc_write_output=true;s.kbc_write_cmd=false;s.kbc_write_aux=false;s.kbc_write_kbd_out=false;s.kbc_write_aux_out=false;},
+                    0xd2=>{s.kbc_write_kbd_out=true;s.kbc_write_aux_out=false;s.kbc_write_output=false;s.kbc_write_cmd=false;s.kbc_write_aux=false;},
+                    0xd3=>{s.kbc_write_aux_out=true;s.kbc_write_kbd_out=false;s.kbc_write_output=false;s.kbc_write_cmd=false;s.kbc_write_aux=false;},
+                    0xd4=>{s.kbc_write_aux=true;s.kbc_write_output=false;s.kbc_write_cmd=false;s.kbc_write_kbd_out=false;s.kbc_write_aux_out=false;},
                     // Disable and enable the keyboard interface (an OS
                     // keyboard handler brackets its port 60h read so).
                     0xad=>s.kbd.disabled=true,
@@ -436,6 +441,8 @@ pub fn transfer<F:Firmware>(p:&mut Machine<F>,first:u8,port:u16,width:u8)->Resul
                     _=>return Err(format!("keyboard-controller command {value:02x}h is not modelled")),
                 },
                 0x60 if s.kbc_write_cmd=>{s.kbc_write_cmd=false;s.kbc_cmd_byte=Some(value);s.kbd.disabled=value&0x10!=0;},
+                0x60 if s.kbc_write_kbd_out=>{s.kbc_write_kbd_out=false;s.kbc_reply.push_back((value,false));},
+                0x60 if s.kbc_write_aux_out=>{s.kbc_write_aux_out=false;s.kbc_reply.push_back((value,true));},
                 0x60 if s.kbc_write_aux=>{
                     s.kbc_write_aux=false;
                     let replies:&[u8]=if s.kbc_aux_expect{s.kbc_aux_expect=false;&[0xfa]}else{match value{
