@@ -39,6 +39,9 @@ impl Fpu {
     pub fn state(&self) -> Option<&X87State> {
         match self { Self::Absent(_) => None, Self::Present(fpu) => Some(&fpu.state) }
     }
+    pub fn state_mut(&mut self) -> Option<&mut X87State> {
+        match self { Self::Absent(_) => None, Self::Present(fpu) => Some(&mut fpu.state) }
+    }
     pub fn available(&self) -> bool { matches!(self, Self::Present(_)) }
     pub fn name(&self) -> &'static str {
         match self {
