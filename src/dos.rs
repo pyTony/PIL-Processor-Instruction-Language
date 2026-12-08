@@ -1247,7 +1247,7 @@ fn run_with_backend_inner(mut p:Loaded,budget:usize,output:&mut impl crate::host
             let now=p.clock_offset.map(|_|p.speaker.pit_now(p.clock_offset));
             if let Err(message)=p.sb.tick(now,&p.ram,&mut p.speaker.pic){break Stop::Service(message);}
             if let Some(mut nic)=p.nic.take(){
-                nic.tick(&mut p.ram);
+                nic.tick(&mut p.ram,p.halted);
                 p.nic=Some(nic);
             }
         }

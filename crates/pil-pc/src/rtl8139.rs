@@ -110,10 +110,17 @@ impl Rtl8139 {
         self.irq_signalled = true;
     }
 
-    fn refresh_irq(&mut self) {
-        if !self.irq_active() {
+    fn raise_isr(&mut self, bits: u16) {
+        self.isr |= bits;
+        if (self.isr & self.imr) != 0 {
             self.irq_signalled = false;
         }
+    }
+
+    fn refresh_irq(&mut self) {
+        // PCI interrupts are level-triggered: whenever ISR/IMR is written,
+        // allow a new IRQ edge if any unmasked status bits remain active.
+        self.irq_signalled = false;
     }
 
     fn rx_ring_size(&self) -> usize {
@@ -131,8 +138,8 @@ impl Rtl8139 {
     }
 
     /// Poll host sockets and DMA-deliver any pending RX frames into guest RAM.
-    pub fn tick(&mut self, ram: &mut Ram) {
-        self.nat.poll();
+    pub fn tick(&mut self, ram: &mut Ram, force_poll: bool) {
+        self.nat.poll(force_poll);
         if self.cr & 0x08 == 0 || self.rbstart == 0 {
             return;
         }
@@ -147,8 +154,8 @@ impl Rtl8139 {
             let cbr = self.cbr as usize % ring_size;
             let used = (cbr + ring_size - capr_next) % ring_size;
             if used + total_aligned + 16 >= ring_size {
-                // Ring full: put back? Drop and flag RX overflow (RXOVW).
-                self.isr |= 0x0010;
+                // Ring full: flag RX overflow (RXOVW).
+                self.raise_isr(0x0010);
                 break;
             }
             let mut status: u16 = 0x0001; // ROK
@@ -176,7 +183,7 @@ impl Rtl8139 {
                 }
             });
             self.cbr = ((cbr + total_aligned) % ring_size) as u16;
-            self.isr |= 0x0001; // ROK
+            self.raise_isr(0x0001); // ROK
             delivered += 1;
         }
     }
@@ -350,7 +357,7 @@ impl Rtl8139 {
                     });
                     self.nat.tx_frame(&frame);
                     self.tsd[idx] = (value & 0x1fff) | 0xa000; // OWN=1 | TOK=1
-                    self.isr |= 0x0004; // TOK
+                    self.raise_isr(0x0004); // TOK
                 }
             }
             (0x20..=0x2f, 4) => {
@@ -487,7 +494,7 @@ mod tests {
         // Trigger TX descriptor 0.
         nic.io_write(base + 0x20, 4, 0x20000, &mut ram);
         nic.io_write(base + 0x10, 4, arp.len() as u32, &mut ram);
-        nic.tick(&mut ram);
+        nic.tick(&mut ram, true);
 
         // Both TOK and ROK should be set and IRQ pending.
         let isr = nic.io_read(base + 0x3e, 2);
@@ -498,5 +505,14 @@ mod tests {
         assert_eq!(rx_status & 0x0001, 1); // ROK
         assert_eq!(&ram.bytes()[0x10004 + 6..0x10004 + 12], &GATEWAY_MAC);
         assert_eq!(&ram.bytes()[0x10004 + 20..0x10004 + 22], &2u16.to_be_bytes()); // ARP reply
+
+        // Clearing only TOK while ROK remains set must re-assert IRQ11 (level-triggered PCI IRQ).
+        nic.mark_irq_signalled();
+        assert!(!nic.irq_pending());
+        nic.io_write(base + 0x3e, 2, 0x0004, &mut ram); // clear TOK only
+        assert_eq!(nic.io_read(base + 0x3e, 2) & 0x0005, 0x0001);
+        assert!(nic.irq_pending());
+        nic.io_write(base + 0x3e, 2, 0x0001, &mut ram); // clear ROK
+        assert!(!nic.irq_pending());
     }
 }

@@ -57,6 +57,8 @@ pub struct NatStack {
     isn_seed: u32,
     udp_flows: HashMap<FlowKey, UdpFlow>,
     tcp_flows: HashMap<FlowKey, TcpFlow>,
+    last_poll: Instant,
+    poll_skip: u8,
     /// Allow external host sockets (`true` in `--net`, `false` in offline unit tests).
     allow_host_io: bool,
 }
@@ -87,6 +89,8 @@ impl NatStack {
             isn_seed: 0x1020_3040,
             udp_flows: HashMap::new(),
             tcp_flows: HashMap::new(),
+            last_poll: Instant::now(),
+            poll_skip: 0,
             allow_host_io,
         }
     }
@@ -118,11 +122,28 @@ impl NatStack {
     }
 
     /// Poll non-blocking host UDP and TCP sockets and enqueue reply Ethernet frames.
-    pub fn poll(&mut self) {
-        if !self.allow_host_io {
+    pub fn poll(&mut self, force: bool) {
+        if !self.allow_host_io || (self.udp_flows.is_empty() && self.tcp_flows.is_empty()) {
             return;
         }
-        let now = Instant::now();
+        // Poll host OS sockets at most once per ~1 ms while busy so active
+        // downloads do not issue tens of thousands of Win32 recv() syscalls/s.
+        if !force {
+            if self.poll_skip > 0 {
+                self.poll_skip -= 1;
+                return;
+            }
+            self.poll_skip = 31;
+            let now = Instant::now();
+            if now.saturating_duration_since(self.last_poll) < Duration::from_millis(1) {
+                return;
+            }
+            self.last_poll = now;
+        } else {
+            self.poll_skip = 0;
+            self.last_poll = Instant::now();
+        }
+        let now = self.last_poll;
         // 1. Poll UDP sockets.
         let mut udp_replies = Vec::new();
         let mut buf = [0u8; 2048];
@@ -203,8 +224,8 @@ impl NatStack {
                 if dead_keys.last() == Some(&key) {
                     continue;
                 }
-                // Read host -> guest bytes (bounded by guest receive window and 4 packets/poll).
-                for _ in 0..4 {
+                // Read host -> guest bytes (bounded by guest receive window and 8 packets/poll).
+                for _ in 0..8 {
                     let in_flight = flow.our_seq.wrapping_sub(flow.guest_ack);
                     let wnd = u32::from(flow.guest_wnd).saturating_sub(in_flight);
                     let max_read = (wnd as usize).min(TCP_MSS);
@@ -244,7 +265,7 @@ impl NatStack {
     }
 
     fn push_eth(&mut self, dst_mac: [u8; 6], ethertype: u16, payload: &[u8]) {
-        if self.rx_queue.len() >= 128 {
+        if self.rx_queue.len() >= 256 {
             return;
         }
         let len = (14 + payload.len()).max(60);
