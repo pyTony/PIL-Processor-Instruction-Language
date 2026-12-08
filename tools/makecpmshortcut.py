@@ -8,13 +8,14 @@ Windows creates "PIL CP-M.lnk" on the Desktop. Linux creates a desktop-menu
 entry and, when available, a Desktop entry. Termux also gets a Termux:Widget
 shortcut. Rerun after moving the checkout to refresh absolute paths.
 """
+import argparse
 import os
 from pathlib import Path
 import subprocess
 import sys
 
 root = Path(__file__).resolve().parent.parent
-disk_root = root / "cpm_disks"
+default_disk_root = root / "cpm_disks"
 icon = root / "PILdos.ico"
 png = root / "tools" / "PILdos.png"
 
@@ -33,7 +34,15 @@ def executable_candidates():
     ]
 
 
-def validate_setup():
+def resolve_disk_root(explicit):
+    raw = explicit or os.environ.get("PIL_CPM_DISK")
+    if not raw:
+        return default_disk_root
+    path = Path(raw).expanduser()
+    return path if path.is_absolute() else (root / path)
+
+
+def validate_setup(disk_root):
     engines = executable_candidates()
     if not any(path.is_file() for path in engines):
         raise SystemExit(
@@ -41,21 +50,26 @@ def validate_setup():
             "Build it with: cargo build --release -p pil-z80 --example pil_cpm\n"
             "Or set PIL_CPM_ENGINE to an existing executable."
         )
-    disk_root.joinpath("A", "0").mkdir(parents=True, exist_ok=True)
+    if not disk_root.is_dir():
+        disk_root.joinpath("A", "0").mkdir(parents=True, exist_ok=True)
 
 
 def powershell_quote(value):
     return "'" + str(value).replace("'", "''") + "'"
 
 
-def windows():
+def windows(disk_root, charset):
     engine = next(path for path in executable_candidates() if path.is_file())
+    args_list = [f'--disk "{disk_root}"']
+    if charset:
+        args_list.append(f"--charset {charset}")
+    args_str = " ".join(args_list)
     desktop = (
         "$desktop = [Environment]::GetFolderPath('Desktop')\n"
         "$shell = New-Object -ComObject WScript.Shell\n"
         "$link = $shell.CreateShortcut((Join-Path $desktop 'PIL CP-M.lnk'))\n"
         f"$link.TargetPath = {powershell_quote(engine)}\n"
-        f"$link.Arguments = {powershell_quote('--disk "' + str(disk_root) + '"')}\n"
+        f"$link.Arguments = {powershell_quote(args_str)}\n"
         f"$link.WorkingDirectory = {powershell_quote(root)}\n"
         f"$link.IconLocation = {powershell_quote(str(icon) + ',0')}\n"
         "$link.Description = 'PIL CP/M 2.2'\n"
@@ -99,11 +113,12 @@ def write_executable(path, content):
     print(f"Wrote {path}")
 
 
-def unix():
+def unix(disk_root, charset):
     engine = next(path for path in executable_candidates() if path.is_file())
     home = Path.home()
     termux = "TERMUX_VERSION" in os.environ or "com.termux" in os.environ.get("PREFIX", "")
-    exec_line = f"{desktop_quote(engine)} --disk {desktop_quote(disk_root)}"
+    extra = f" --charset {charset}" if charset else ""
+    exec_line = f"{desktop_quote(engine)} --disk {desktop_quote(disk_root)}{extra}"
     entry = "\n".join([
         "[Desktop Entry]",
         "Type=Application",
@@ -126,16 +141,27 @@ def unix():
             "#!/data/data/com.termux/files/usr/bin/sh",
             "# PIL CP/M 2.2 for Termux:Widget.",
             f"cd {desktop_quote(root)}",
-            f"exec {desktop_quote(engine)} --disk {desktop_quote(disk_root)}",
+            f"exec {desktop_quote(engine)} --disk {desktop_quote(disk_root)}{extra}",
             "",
         ])
         write_executable(home / ".shortcuts" / "PIL CP-M", widget)
     print(f"Created PIL CP/M shortcut.\nTarget: {engine}\nDisk: {disk_root}")
 
 
+def parse_args(argv):
+    ap = argparse.ArgumentParser(description="Create a PIL CP/M desktop/menu shortcut.")
+    ap.add_argument("--disk", help="CP/M disk root directory (default: cpm_disks or PIL_CPM_DISK)")
+    ap.add_argument("--charset", choices=["ascii", "fi", "cp437"],
+                    default=os.environ.get("PIL_CPM_CHARSET") or None,
+                    help="Console charset flag to pass to pil_cpm")
+    return ap.parse_args(argv)
+
+
 if __name__ == "__main__":
-    validate_setup()
+    ns = parse_args(sys.argv[1:])
+    disk_root = resolve_disk_root(ns.disk)
+    validate_setup(disk_root)
     if sys.platform == "win32":
-        windows()
+        windows(disk_root, ns.charset)
     else:
-        unix()
+        unix(disk_root, ns.charset)

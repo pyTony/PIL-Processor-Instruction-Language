@@ -1005,3 +1005,39 @@ fn test_command_tail_and_default_fcbs_do_not_overlap() {
     assert_eq!(&m.bus.mem[0x005c..0x0068], b"\x00FOO     TXT");
     assert_eq!(&m.bus.mem[0x006c..0x0078], b"\x02BAR        ");
 }
+
+#[test]
+fn test_nordic_letters_in_default_ascii_fi_and_cp437_charsets() {
+    // Default Ascii mode keeps 8-bit clean output so typed/printed öäåÄÖÅ stay intact.
+    let mut con = MemoryConsole::new();
+    con.write_str("öäåÄÖÅ");
+    assert_eq!(con.translated_output(), "öäåÄÖÅ");
+    assert_eq!(map_input_char('ä', Charset::Ascii), 0xe4);
+    assert_eq!(map_input_char('ö', Charset::Ascii), 0xf6);
+    assert_eq!(map_input_char('å', Charset::Ascii), 0xe5);
+
+    // Line editing echoes 8-bit öäåÄÖÅ cleanly under default Charset::Ascii.
+    let mut edit_con = MemoryConsole::new();
+    edit_con.input.extend([0xf6, 0xe4, 0xe5, b'\r']);
+    let edited = edit_con.read_line(64, true).unwrap();
+    assert_eq!(edited, [0xf6, 0xe4, 0xe5]);
+    assert_eq!(edit_con.translated_output(), "öäå\r\n");
+
+    // CP437 translates öäåÄÖÅ to CP437 codepoints and back.
+    assert_eq!(map_input_char('ä', Charset::Cp437), 0x84);
+    assert_eq!(map_input_char('ö', Charset::Cp437), 0x94);
+    assert_eq!(map_input_char('å', Charset::Cp437), 0x86);
+    let mut cp_con = MemoryConsole::new();
+    cp_con.set_charset(Charset::Cp437);
+    cp_con.write_str("öäåÄÖÅ");
+    assert_eq!(cp_con.translated_output(), "öäåÄÖÅ");
+
+    // Shell CHARSET command switches live between Ascii, Fi, and Cp437.
+    let machine = CpmMachine::with_console(Box::new(MemoryConsole::new()));
+    let mut shell = CpmShell::new(machine);
+    shell.run_line("CHARSET; CHARSET FI; CHARSET CP437; CHARSET ASCII");
+    let out = shell.machine.console.as_memory().unwrap().translated_output();
+    assert!(out.contains("Charset: Ascii"), "got: {out}");
+    assert!(out.contains("Charset: Fi"), "got: {out}");
+    assert!(out.contains("Charset: Cp437"), "got: {out}");
+}

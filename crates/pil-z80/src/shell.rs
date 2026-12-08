@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use crate::ansi::AnsiScreen;
-use crate::console::KeymapMode;
+use crate::console::{Charset, KeymapMode};
 use crate::cpm::{find_case_insensitive, parse_path_entry, CpmMachine, CpmRunSummary, StopReason};
 use crate::cpu::CpuModel;
 
@@ -243,6 +243,7 @@ impl CpmShell {
             "TIME" => self.cmd_time(args),
             "SPEED" => self.cmd_speed(args.first().copied()),
             "KEYMAP" => self.cmd_keymap(args.first().copied()),
+            "CHARSET" => self.cmd_charset(args.first().copied()),
             _ => self.run_transient(words[0], args),
         }
         true
@@ -772,6 +773,23 @@ impl CpmShell {
         self.print_text(&msg);
     }
 
+    fn cmd_charset(&mut self, arg: Option<&str>) {
+        if let Some(a) = arg {
+            let cs = match a.to_ascii_lowercase().as_str() {
+                "ascii" | "8bit" | "latin1" => Charset::Ascii,
+                "fi" | "iso646" => Charset::Fi,
+                "cp437" | "437" => Charset::Cp437,
+                _ => {
+                    self.print_error("Usage: CHARSET [ASCII|FI|CP437]");
+                    return;
+                }
+            };
+            self.machine.console.set_charset(cs);
+        }
+        let msg = format!("\r\nCharset: {:?}", self.machine.console.charset());
+        self.print_text(&msg);
+    }
+
     fn cmd_help(&mut self, topic: Option<&str>) {
         if let Some(t) = topic {
             let up = t.to_ascii_uppercase();
@@ -787,7 +805,8 @@ impl CpmShell {
                 "TIME" => "TIME  Show the most recent program timing summary (TIME ON|OFF is a compatibility switch).",
                 "SPEED" => "SPEED [MHz|FULL]  Throttle CPU to MHz or run at full host speed.",
                 "KEYMAP" => "KEYMAP [AUTO|WS|BBC|BBC3]  Cursor key encoding (Ctrl+] or F12 stops).",
-                _ => "Built-in: DIR ERA REN COPY TYPE PLAY USER PATH ALIAS UNALIAS CPU TIMING TIME SPEED KEYMAP HELP EXIT",
+                "CHARSET" => "CHARSET [ASCII|FI|CP437]  Console character set (ASCII preserves 8-bit öäå; FI uses 7-bit ISO 646-FI).",
+                _ => "Built-in: DIR ERA REN COPY TYPE PLAY USER PATH ALIAS UNALIAS CPU TIMING TIME SPEED KEYMAP CHARSET HELP EXIT",
             };
             self.print_text(&format!("\r\n{text}"));
             return;
@@ -800,9 +819,9 @@ impl CpmShell {
              \r\n  PATH [list]      command search path   ALIAS n=text    short names\
              \r\n  CPU [Z80|Z180]   select CPU + 1M MMU   TIMING [ON|OFF] timing summaries\
              \r\n  TIME             show last run timing   SPEED [MHz|FULL] throttle speed\
-             \r\n  KEYMAP [mode]    cursor key codes      PLAY file [fps] ANSI stream player\
-             \r\n  B: / B3:         switch drive/user     HELP [topic]    this help (or ?)\
-             \r\n  EXIT             leave (BYE, QUIT)\
+             \r\n  KEYMAP [mode]    cursor key codes      CHARSET [mode]  console charset\
+             \r\n  PLAY file [fps]  ANSI stream player    B: / B3:        switch drive/user\
+             \r\n  HELP [topic]     this help (or ?)      EXIT            leave (BYE, QUIT)\
              \r\nCtrl+] or F12 stops a running program immediately.",
         );
     }
