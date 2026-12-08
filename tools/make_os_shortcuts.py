@@ -123,6 +123,8 @@ $link.Description = {ps_quote(description)}
 $link.Save()
 """
     subprocess.run(["powershell.exe", "-NoProfile", "-Command", script], check=True)
+    import ctypes
+    ctypes.windll.shell32.SHChangeNotify(0x08000000, 0x0000, None, None)
     print(f"Created Windows Desktop shortcut: {name}.lnk\n  Args: {args_str}")
 
 

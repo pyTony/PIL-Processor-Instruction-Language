@@ -84,6 +84,8 @@ def windows():
         ["powershell.exe", "-NoProfile", "-Command", desktop],
         check=True,
     )
+    import ctypes
+    ctypes.windll.shell32.SHChangeNotify(0x08000000, 0x0000, None, None)
     print(f"Created PIL CP-M Desktop shortcut.\nTarget: {engine}\nDisk: {disk_root}")
 
 
