@@ -131,7 +131,11 @@ impl Rtl8139 {
     }
 
     fn rx_ring_size(&self) -> usize {
-        match (self.rcr >> 11) & 3 {
+        self.rx_ring_size_for(self.rcr)
+    }
+
+    fn rx_ring_size_for(&self, rcr: u32) -> usize {
+        match (rcr >> 11) & 3 {
             0 => 8 * 1024,
             1 => 16 * 1024,
             2 => 32 * 1024,
@@ -151,7 +155,10 @@ impl Rtl8139 {
             return;
         }
         let ring_size = self.rx_ring_size();
-        let wrap_linear = self.rcr & 0x80 != 0;
+        // Per the RTL8139D specification, RCR.WRAP (bit 7) only permits linear
+        // overflow past the end of 8K/16K/32K rings; a 64K ring (RBLEN=11)
+        // always wraps modulo 65536.
+        let wrap_linear = (self.rcr & 0x80 != 0) && ring_size < 64 * 1024;
         let mut delivered = 0;
         while delivered < 8 {
             let Some(next_len) = self.nat.peek_rx().map(<[u8]>::len) else { break; };
@@ -399,7 +406,10 @@ impl Rtl8139 {
                 self.refresh_irq();
             }
             (0x40, 4) => self.tcr = (value & !0x7c80_0000) | 0x7400_0000,
-            (0x44, 4) => self.rcr = value,
+            (0x44, 4) => {
+                net_log(&format!("RCR write {value:08x} (ring={}K wrap={})", self.rx_ring_size_for(value) / 1024, (value >> 7) & 1));
+                self.rcr = value;
+            }
             (0x50, 1) => self.cfg9346 = value as u8,
             (0x52, 1) => self.config1 = value as u8,
             (0x62, 2) => self.bmcr = (value as u16) & !0x8000,
@@ -526,5 +536,46 @@ mod tests {
         assert!(nic.irq_pending());
         nic.io_write(base + 0x3e, 2, 0x0001, &mut ram); // clear ROK
         assert!(!nic.irq_pending());
+    }
+
+    #[test]
+    fn rtl8139_64k_ring_wraps_modulo_65536_even_when_rcr_wrap_bit_set() {
+        let mut nic = Rtl8139::new(false);
+        let mut ram = Ram::new(256 * 1024);
+        let base = nic.io_base();
+        let rb = 0x10000u32;
+        nic.io_write(base + 0x37, 1, 0x10, &mut ram); // reset
+        nic.io_write(base + 0x30, 4, rb, &mut ram);
+        nic.io_write(base + 0x44, 4, 0x0000_ffbe, &mut ram); // 64K ring (RBLEN=3) + WRAP=1
+        nic.io_write(base + 0x37, 1, 0x0c, &mut ram); // TE | RE
+
+        // Position CBR near the end of the 64K ring so the next 68-byte DMA
+        // frame crosses the 65536-byte boundary.
+        nic.cbr = 0xffe0;
+        nic.capr = 0xffd0;
+        // Inject a 60-byte ARP reply via an ARP request TX.
+        let mut arp = [0u8; 42];
+        arp[0..6].copy_from_slice(&[0xff; 6]);
+        arp[6..12].copy_from_slice(&GUEST_MAC);
+        arp[12..14].copy_from_slice(&0x0806u16.to_be_bytes());
+        arp[14..16].copy_from_slice(&1u16.to_be_bytes());
+        arp[16..18].copy_from_slice(&0x0800u16.to_be_bytes());
+        arp[18] = 6;
+        arp[19] = 4;
+        arp[20..22].copy_from_slice(&1u16.to_be_bytes());
+        arp[22..28].copy_from_slice(&GUEST_MAC);
+        arp[28..32].copy_from_slice(&GUEST_IP);
+        arp[38..42].copy_from_slice(&GATEWAY_IP);
+        ram.write_bytes(0x30000, &arp).unwrap();
+        nic.io_write(base + 0x20, 4, 0x30000, &mut ram);
+        nic.io_write(base + 0x10, 4, arp.len() as u32, &mut ram);
+        nic.tick(&mut ram, true);
+
+        // Header sits at rb + 0xffe0; frame byte 28 (ARP SPA[0] = GATEWAY_IP[0],
+        // DMA offset 32) must wrap to rb + 0x0000 rather than overflowing to rb + 0x10000.
+        assert_eq!(ram.load(rb + 0xffe0, MemWidth::Word).unwrap() as u16 & 1, 1);
+        assert_eq!(ram.bytes()[rb as usize], GATEWAY_IP[0]);
+        assert_eq!(ram.bytes()[(rb + 0x10000) as usize], 0);
+        assert_eq!(nic.io_read(base + 0x3a, 2), 0x0024); // (0xffe0 + 68) & 0xffff
     }
 }

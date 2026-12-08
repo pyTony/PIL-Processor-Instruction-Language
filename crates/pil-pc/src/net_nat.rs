@@ -47,6 +47,10 @@ struct TcpFlow {
     guest_wnd: u16,
     /// Pending bytes to write to host TcpStream if WouldBlock.
     tx_buf: VecDeque<u8>,
+    /// Unacknowledged host -> guest bytes starting at `sent_base` for fast retransmit.
+    sent_base: u32,
+    sent_buf: VecDeque<u8>,
+    dup_acks: u8,
     last_used: Instant,
 }
 
@@ -183,6 +187,7 @@ impl NatStack {
         let mut rbuf = [0u8; TCP_MSS];
         for (&key, flow) in &mut self.tcp_flows {
             if now.saturating_duration_since(flow.last_used) > Duration::from_secs(120) {
+                nat_log(&format!("TCP timeout :{} -> {:?}:{}", key.1, key.2, key.3));
                 dead_keys.push(key);
                 continue;
             }
@@ -193,7 +198,11 @@ impl NatStack {
                         let _ = stream.set_nodelay(true);
                         Some(Ok(stream))
                     }
-                    Ok(Err(_)) | Err(mpsc::TryRecvError::Disconnected) => Some(Err(())),
+                    Ok(Err(e)) => {
+                        nat_log(&format!("TCP connect err :{} -> {:?}:{}: {e}", key.1, key.2, key.3));
+                        Some(Err(()))
+                    }
+                    Err(mpsc::TryRecvError::Disconnected) => Some(Err(())),
                     Err(mpsc::TryRecvError::Empty) => None,
                 },
                 _ => None,
@@ -205,6 +214,8 @@ impl NatStack {
                         flow.last_used = now;
                         let seq = flow.our_seq;
                         flow.our_seq = flow.our_seq.wrapping_add(1);
+                        flow.sent_base = flow.our_seq;
+                        nat_log(&format!("TCP SYN+ACK :{} seq={seq} ack={}", key.1, flow.guest_next_seq));
                         tcp_events.push((key, 0x12, seq, flow.guest_next_seq, Vec::new())); // SYN+ACK
                     }
                     Err(()) => {
@@ -221,11 +232,13 @@ impl NatStack {
                     match stream.write(a) {
                         Ok(0) => break,
                         Ok(n) => {
+                            nat_log(&format!("TCP host write :{} {n}B", key.1));
                             flow.tx_buf.drain(..n);
                             flow.last_used = now;
                         }
                         Err(ref e) if e.kind() == ErrorKind::WouldBlock => break,
-                        Err(_) => {
+                        Err(e) => {
+                            nat_log(&format!("TCP host write err :{}: {e}", key.1));
                             tcp_events.push((key, 0x14, flow.our_seq, flow.guest_next_seq, Vec::new()));
                             dead_keys.push(key);
                             break;
@@ -238,7 +251,7 @@ impl NatStack {
                 // Read host -> guest bytes with backpressure: never read ahead when
                 // rx_queue already has frames waiting for the guest's RX ring, so no
                 // TCP segment is ever dropped.
-                let mut rx_budget = 4usize.saturating_sub(self.rx_queue.len() + tcp_events.len());
+                let mut rx_budget = 8usize.saturating_sub(self.rx_queue.len() + tcp_events.len());
                 while rx_budget > 0 {
                     let in_flight = flow.our_seq.wrapping_sub(flow.guest_ack);
                     let wnd = u32::from(flow.guest_wnd).saturating_sub(in_flight);
@@ -248,6 +261,7 @@ impl NatStack {
                     }
                     match stream.read(&mut rbuf[..max_read]) {
                         Ok(0) => {
+                            nat_log(&format!("TCP host EOF :{} seq={}", key.1, flow.our_seq));
                             let seq = flow.our_seq;
                             flow.our_seq = flow.our_seq.wrapping_add(1);
                             flow.state = TcpState::Closing;
@@ -258,11 +272,14 @@ impl NatStack {
                             flow.last_used = now;
                             let seq = flow.our_seq;
                             flow.our_seq = flow.our_seq.wrapping_add(n as u32);
+                            flow.sent_buf.extend(&rbuf[..n]);
+                            nat_log(&format!("TCP RX :{} seq={seq} ack={} len={n} wnd={} inf={}", key.1, flow.guest_next_seq, flow.guest_wnd, flow.our_seq.wrapping_sub(flow.guest_ack)));
                             tcp_events.push((key, 0x18, seq, flow.guest_next_seq, rbuf[..n].to_vec())); // PSH+ACK
                             rx_budget -= 1;
                         }
                         Err(ref e) if e.kind() == ErrorKind::WouldBlock => break,
-                        Err(_) => {
+                        Err(e) => {
+                            nat_log(&format!("TCP host read err :{}: {e}", key.1));
                             tcp_events.push((key, 0x14, flow.our_seq, flow.guest_next_seq, Vec::new()));
                             dead_keys.push(key);
                             break;
@@ -558,27 +575,52 @@ impl NatStack {
                 guest_ack: self.isn_seed,
                 guest_wnd: wnd.max(1460),
                 tx_buf: VecDeque::new(),
+                sent_base: self.isn_seed,
+                sent_buf: VecDeque::new(),
+                dup_acks: 0,
                 last_used: now,
             });
             return;
         }
 
         let Some(flow) = self.tcp_flows.get_mut(&key) else {
+            nat_log(&format!("TCP TX unknown :{src_port} f={flags:02x} seq={seq} ack={ack} len={}", payload.len()));
             if flags & 0x04 == 0 {
                 self.send_tcp(dst_ip, dst_port, src_ip, src_port, ack, seq.wrapping_add(payload.len() as u32), 0x04, &[]);
             }
             return;
         };
+        nat_log(&format!("TCP TX :{src_port} f={flags:02x} seq={seq} ack={ack} wnd={wnd} len={} (our_seq={})", payload.len(), flow.our_seq));
         flow.last_used = now;
+        let mut retransmit: Option<(u32, Vec<u8>)> = None;
         if flags & 0x10 != 0 {
+            let advance = ack.wrapping_sub(flow.sent_base) as usize;
+            if advance > 0 && advance <= flow.sent_buf.len() {
+                flow.sent_buf.drain(..advance);
+                flow.sent_base = ack;
+                flow.dup_acks = 0;
+            } else if ack == flow.sent_base && !flow.sent_buf.is_empty() && payload.is_empty() {
+                flow.dup_acks = flow.dup_acks.saturating_add(1);
+                if flow.dup_acks == 3 {
+                    let n = flow.sent_buf.len().min(TCP_MSS);
+                    let seg: Vec<u8> = flow.sent_buf.iter().take(n).copied().collect();
+                    nat_log(&format!("TCP fast-retransmit :{src_port} seq={} len={n}", flow.sent_base));
+                    retransmit = Some((flow.sent_base, seg));
+                    flow.dup_acks = 0;
+                }
+            }
             flow.guest_ack = ack;
         }
         flow.guest_wnd = wnd;
 
         let mut need_ack = false;
-        if !payload.is_empty() && seq == flow.guest_next_seq {
-            flow.guest_next_seq = flow.guest_next_seq.wrapping_add(payload.len() as u32);
-            flow.tx_buf.extend(payload);
+        let mut flush_now = false;
+        if !payload.is_empty() {
+            if seq == flow.guest_next_seq {
+                flow.guest_next_seq = flow.guest_next_seq.wrapping_add(payload.len() as u32);
+                flow.tx_buf.extend(payload);
+                flush_now = true;
+            }
             need_ack = true;
         }
         let mut send_fin = false;
@@ -597,8 +639,13 @@ impl NatStack {
             flow.our_seq = flow.our_seq.wrapping_add(1);
             self.send_tcp(dst_ip, dst_port, src_ip, src_port, our_seq, guest_next, 0x11, &[]);
             self.tcp_flows.remove(&key);
+        } else if let Some((rseq, seg)) = retransmit {
+            self.send_tcp(dst_ip, dst_port, src_ip, src_port, rseq, guest_next, 0x18, &seg);
         } else if need_ack {
             self.send_tcp(dst_ip, dst_port, src_ip, src_port, our_seq, guest_next, 0x10, &[]);
+        }
+        if flush_now {
+            self.poll_skip = 0;
         }
     }
 
