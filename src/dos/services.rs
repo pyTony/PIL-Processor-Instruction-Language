@@ -157,6 +157,19 @@ fn dispatch_inner(p:&mut Loaded,vector:u8,out:&mut impl Output)->Result<Option<u
             p.cpu.regs[3]=(p.cpu.regs[3]&0xffff0000)|u32::from(if ah==0x34{INDOS}else{SYSVARS});
             Ok(None)
         },
+        (0x21,0x5d) if (p.cpu.regs[0]&0xff)==0x06=>{
+            // DOS 3.1+ Get Address of Swappable Data Area (SDA): DS:SI -> CritErr
+            // (+00h), InDOS (+01h), current PSP (+10h); CX/DX = swappable size.
+            let sda_base=u32::from(DOSDATA)*16;
+            p.ram.store(sda_base+0x10,MemWidth::Word,u32::from(p.dos.psp)).map_err(|e|format!("DOS SDA PSP write: {e:?}"))?;
+            let ds=SegmentRegister::Ds.index();
+            p.selectors[ds]=DOSDATA;p.image.selectors[ds]=DOSDATA;p.image.segments[ds]=p.image.segments[ds].real_mode_reload(DOSDATA);
+            p.cpu.regs[6]&=0xffff0000; // SI = 0000h
+            p.cpu.regs[1]=(p.cpu.regs[1]&0xffff0000)|0x0018; // CX = swappable size (clear of SYSVARS at 0024h)
+            p.cpu.regs[2]=(p.cpu.regs[2]&0xffff0000)|0x0018; // DX = always-swappable size
+            p.cpu.eflags&=!1;p.cpu.undefined_flags&=!1;
+            Ok(None)
+        },
         (0x21,0x59)=>{
             if p.cpu.regs[3]&0xffff!=0{return Err("DOS extended error AH59 requires BX=0000h".into());}
             // Match DOSBox-X's conservative classification: file/path-not-found
@@ -257,7 +270,7 @@ fn dispatch_inner(p:&mut Loaded,vector:u8,out:&mut impl Output)->Result<Option<u
             let at=u32::from(segment)*16;
             let signature=p.ram.load(at,MemWidth::Word).map_err(|e|format!("DOS PSP read: {e:?}"))?;
             if signature!=0x20cd{return Err(format!("DOS set PSP to {segment:04x}h, which holds no PSP, is not modelled"));}
-            p.dos.psp=segment;
+            set_psp(p,segment)?;
             let mut handles=0u32;
             for h in 0..20u16{
                 if let Ok(addr)=jft(p,h){
@@ -308,7 +321,7 @@ fn dispatch_inner(p:&mut Loaded,vector:u8,out:&mut impl Output)->Result<Option<u
             // The default multiplex handler leaves the caller's state unchanged.
             Ok(None)
         },
-        (0x2f,_) if matches!(p.cpu.regs[0]&0xffff,0x0100|0x0600|0x1000|0x1100|0x1500|0x150b|0x1600|0x160a|0x1680..=0x168f|0x1700..=0x17ff|0x1a00|0x4000|0x4010|0x4300|0x4680|0x4a10|0x4a11|0x4a33|0x9900|0xae00|0xb700|0xb706|0xb707|0xb710|0xb800|0xd44d|0xd44e|0xd44f|0xd701)=>{
+        (0x2f,_) if matches!(p.cpu.regs[0]&0xffff,0x0100|0x0600|0x1000|0x1100|0x1500|0x150b|0x1600|0x160a|0x1680..=0x168f|0x1700..=0x17ff|0x1a00|0x4000|0x4010|0x4300|0x4680|0x4a10|0x4a11|0x4a33|0x7a00|0x9900|0xae00|0xb700|0xb706|0xb707|0xb710|0xb800|0xd44d|0xd44e|0xd44f|0xd701)=>{
             // Nothing hooks the multiplex chain, so these installation checks
             // reach the kernel default, which returns AX unchanged (FreeDOS
             // int2f.asm; RBIL): no PRINT, ASSIGN, APPEND, redirector, Windows, DPMI host, OS/2 (4000h/4010h), ANSI.SYS (unless loaded) or
