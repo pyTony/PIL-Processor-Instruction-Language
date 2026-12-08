@@ -850,3 +850,91 @@ fn window_raw_mouse_events_map_and_feed_session_deltas(){
     crate::dos::service(p,0x33,&mut Vec::new()).unwrap();
     assert_eq!((p.cpu.regs[1] as i16,p.cpu.regs[2] as i16),(-20,12));
 }
+
+#[test]
+fn numlock_strips_win32_extended_flag_and_maps_host_toggle_state(){
+    let mut keys=host_keys::WindowKeys::default();
+    assert_eq!(keys.input(physical(0x90,0x45,true,true,NONE)),[native(0x45,false,true,None)]);
+    assert_eq!(keys.input(physical(0x90,0x45,true,false,NONE)),[native(0x45,false,false,None)]);
+    assert!(keys.input(Input::FocusLost).is_empty());
+
+    assert_eq!(keys.input(physical(0x90,0x45,true,true,NONE)),[native(0x45,false,true,None)]);
+    assert_eq!(keys.input(Input::FocusLost),[native(0x45,false,false,None)]);
+
+    assert_eq!(window_event(Input::NumLock(true)),Some(Event::HostNumLock(true)));
+    assert_eq!(window_event(Input::NumLock(false)),Some(Event::HostNumLock(false)));
+    assert_eq!(keys.input(Input::NumLock(true)),[Event::HostNumLock(true)]);
+
+    assert!(keys.input(physical(0x31,0x02,false,true,NONE)).is_empty());
+    assert_eq!(keys.input(text(0x02,'1',NONE)),[native(0x02,false,true,Some((Key::Char('1'),NONE)))]);
+    assert_eq!(keys.input(physical(0x31,0x02,false,false,NONE)),[native(0x02,false,false,None)]);
+
+    assert!(keys.input(physical(0x61,0x4f,false,true,NONE)).is_empty());
+    assert_eq!(keys.input(text(0x4f,'1',NONE)),[native(0x4f,false,true,Some((Key::Char('1'),NONE)))]);
+    assert_eq!(keys.input(physical(0x61,0x4f,false,false,NONE)),[native(0x4f,false,false,None)]);
+}
+
+#[test]
+fn numlock_sync_aligns_hooked_guest_leds_with_host_numlock_and_respects_cooldown(){
+    // Unhooked DOS never receives synthetic 45h/C5h toggles.
+    let mut unhooked=Session::new(crate::dos::load(&[0xfb,0xeb,0xfe],"unhooked.com").unwrap());
+    let mut sync=NumLockSync::default();
+    let t0=Instant::now();
+    sync.note_host(true);
+    assert!(!sync.sync(&mut unhooked,t0).unwrap());
+    assert!(!unhooked.machine().unwrap().speaker.kbd.pending());
+
+    // Original INT 09h recorder at 0140h (stores scan bytes at 0212h+, count at 0211h).
+    let mut code=vec![0x90;0x70];
+    let main=[
+        0xb8,0x09,0x35,0xcd,0x21,0x89,0x1e,0x00,0x02,0x8c,0x06,0x02,0x02,
+        0xba,0x40,0x01,0xb8,0x09,0x25,0xcd,0x21,0xfb,0xeb,0xfe,
+    ];
+    let handler=[
+        0x50,0x53,0xe4,0x60,0x2e,0x8a,0x1e,0x11,0x02,0x32,0xff,0x2e,0x88,0x87,0x12,0x02,
+        0x2e,0xfe,0x06,0x11,0x02,0xb0,0x20,0xe6,0x20,0x5b,0x58,0xcf,
+    ];
+    code[..main.len()].copy_from_slice(&main);
+    code[0x40..0x40+handler.len()].copy_from_slice(&handler);
+    let mut session=Session::new(crate::dos::load(&code,"sync.com").unwrap());
+    session.run(60).unwrap();
+
+    // Hooked guest with leds == None (never issued EDh): never injects 45h.
+    assert!(!sync.sync(&mut session,t0).unwrap());
+    assert!(!session.machine().unwrap().speaker.kbd.pending());
+
+    // Guest sends EDh 00h (NumLock OFF) -> mismatch with host ON injects 45h/C5h and holds keypad.
+    {
+        let kbd=&mut session.machine_mut().unwrap().speaker.kbd;
+        kbd.command(0xed,false);assert_eq!(kbd.read(),0xfa);
+        kbd.command(0x00,false);assert_eq!(kbd.read(),0xfa);
+    }
+    assert!(sync.sync(&mut session,t0).unwrap());
+    assert!(NumLockSync::is_keypad(&PendingKey::Native{scan:0x4f,extended:false,down:true,word:Some(0x4f31)}));
+    assert!(!NumLockSync::is_keypad(&PendingKey::Native{scan:0x1e,extended:false,down:true,word:Some(0x1e61)}));
+    session.run(400).unwrap();
+    let p=session.machine().unwrap();
+    let base=u32::from(p.selectors[3])*16;
+    assert_eq!(p.ram.load(base+0x211,MemWidth::Byte).unwrap(),2);
+    assert_eq!((p.ram.load(base+0x212,MemWidth::Byte).unwrap(),p.ram.load(base+0x213,MemWidth::Byte).unwrap()),(0x45,0xc5));
+
+    // Past the 50 ms hold, if the guest ignored 45h (leds still 0), sync must not spam another toggle.
+    assert!(!sync.sync(&mut session,t0+Duration::from_millis(60)).unwrap());
+    assert!(!session.machine().unwrap().speaker.kbd.pending());
+
+    // Guest updates LEDs to NumLock ON (02h): sync becomes idle.
+    {
+        let kbd=&mut session.machine_mut().unwrap().speaker.kbd;
+        kbd.command(0xed,false);assert_eq!(kbd.read(),0xfa);
+        kbd.command(0x02,false);assert_eq!(kbd.read(),0xfa);
+    }
+    assert!(!sync.sync(&mut session,t0+Duration::from_millis(70)).unwrap());
+
+    // User presses NumLock: 250 ms cooldown suppresses immediate counter-toggle.
+    let t1=t0+Duration::from_millis(100);
+    sync.note_user_numlock(t1);
+    sync.note_host(false);
+    assert!(!sync.sync(&mut session,t1+Duration::from_millis(100)).unwrap());
+    assert!(!session.machine().unwrap().speaker.kbd.pending());
+    assert!(sync.sync(&mut session,t1+Duration::from_millis(300)).unwrap());
+}

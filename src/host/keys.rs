@@ -32,6 +32,9 @@ impl WindowKeys{
         match input{
             Input::Physical{vk,scan,extended,down,repeat,shift,ctrl,alt}=>{
                 self.flush(&mut out);
+                // Win32 sets KF_EXTENDED (bit 24) on VK_NUMLOCK (0x90, scan 0x45),
+                // whereas PC/AT Set 1 NumLock is non-extended 45h/C5h.
+                let extended=extended&&vk!=0x90;
                 let id=(scan,extended);
                 if !down{
                     self.alt_letters.retain(|k|*k!=id);

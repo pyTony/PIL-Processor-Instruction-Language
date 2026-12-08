@@ -34,6 +34,8 @@ pub(crate) enum Event{
     KeyRepeat(Key,Mods),
     /// Physical set-1 identity plus optional layout-translated BIOS key.
     NativeKey{scan:u8,extended:bool,down:bool,repeat:bool,key:Option<(Key,Mods)>},
+    /// Host NumLock toggle state reported by a window front end.
+    HostNumLock(bool),
     /// Ctrl+Break.
     Break,
     /// The pointer at a fraction of the drawn screen: x/width, y/height;
@@ -463,6 +465,52 @@ pub(crate) fn format_mhz(khz:u32)->String{
     else{format!("{:.3} MHz",f64::from(khz)/1000.0)}
 }
 
+/// Synchronizes the guest keyboard controller's NumLock state (`EDh` LED bit 1)
+/// with the host window's NumLock toggle so numeric keypad keys match the host
+/// state even when a booted OS starts with NumLock OFF.
+#[derive(Default)]
+struct NumLockSync{
+    host:Option<bool>,
+    cooldown:Option<Instant>,
+    attempted:Option<(u8,bool)>,
+    hold_keypad_until:Option<Instant>,
+}
+impl NumLockSync{
+    fn note_host(&mut self,on:bool){self.host=Some(on);}
+    fn note_user_numlock(&mut self,now:Instant){
+        self.cooldown=Some(now);
+        self.attempted=None;
+        self.hold_keypad_until=None;
+    }
+    fn sync(&mut self,session:&mut Session,now:Instant)->Result<bool,String>{
+        let Some(want)=self.host else{return Ok(false);};
+        let Some(p)=session.machine_mut() else{return Ok(false);};
+        if !crate::pc::keyboard::hooked(p)?{return Ok(false);}
+        let Some(leds)=p.speaker.kbd.leds else{return Ok(false);};
+        if (leds&2!=0)==want{
+            self.attempted=None;
+            self.hold_keypad_until=None;
+            return Ok(false);
+        }
+        if self.cooldown.is_some_and(|at|now.saturating_duration_since(at)<Duration::from_millis(250)){
+            return Ok(false);
+        }
+        if self.hold_keypad_until.is_some_and(|until|now<until){return Ok(true);}
+        if self.attempted==Some((leds,want)){return Ok(false);}
+        if p.speaker.kbd.pending()||p.speaker.kbd.disabled{return Ok(false);}
+        if crate::pc::keyboard::tap_scan(p,0x45)?{
+            self.attempted=Some((leds,want));
+            let until=now+Duration::from_millis(50);
+            self.hold_keypad_until=Some(until);
+            return Ok(true);
+        }
+        Ok(false)
+    }
+    fn is_keypad(key:&PendingKey)->bool{
+        matches!(key,PendingKey::Native{scan:0x47..=0x53,extended:false,..})
+    }
+}
+
 fn drive(session:&mut Session,front:&mut Front,rx:&mpsc::Receiver<Event>,sound:&mut speaker::Sound,sb_sound:&mut sb_audio::Sound)->Result<String,String>{
     // Normal native blocks should run in sufficiently large batches to
     // preserve Mandelbrot throughput. Host input is checked at each outer
@@ -477,6 +525,7 @@ fn drive(session:&mut Session,front:&mut Front,rx:&mpsc::Receiver<Event>,sound:&
     let mut last_present=Instant::now()-Duration::from_secs(1);
     let mut note=None::<String>;
     let mut host_menu_open=false;
+    let mut numlock_sync=NumLockSync::default();
     let mut right_down=false;
     let mut last_serial_mouse:Option<(i32,i32,u16)>=None;
     // Host-side pause: never inject a guest keyboard event or retire a DOS
@@ -514,6 +563,7 @@ fn drive(session:&mut Session,front:&mut Front,rx:&mpsc::Receiver<Event>,sound:&
                 },
                 Event::NativeKey{scan,extended,down,repeat,key}=>{
                     front.clear_selection();
+                    if scan==0x45&&!extended{numlock_sync.note_user_numlock(now);}
                     let word=native_bios_word(scan,key);
                     if down&&repeat{
                         if pacer.accept(now,pending.is_empty(),session.repeat_busy(word.is_some())){
@@ -524,6 +574,7 @@ fn drive(session:&mut Session,front:&mut Front,rx:&mpsc::Receiver<Event>,sound:&
                         pending.push_back(PendingKey::Native{scan,extended,down,word});
                     }
                 },
+                Event::HostNumLock(on)=>numlock_sync.note_host(on),
                 Event::Copy=>front.copy(session)?,
                 Event::Paste=>pending.extend(pasted(session,front.paste())),
                 Event::HostMenu=>{host_menu_open=front.media_menu();},
@@ -616,7 +667,9 @@ fn drive(session:&mut Session,front:&mut Front,rx:&mpsc::Receiver<Event>,sound:&
             std::thread::sleep(Duration::from_millis(10));
             continue;
         }
+        let hold_keypad=numlock_sync.sync(session,Instant::now())?;
         while let Some(&key)=pending.front(){
+            if hold_keypad&&NumLockSync::is_keypad(&key){break;}
             if key.send(session)?{pending.pop_front();}else{break;}
         }
         // Run for about one frame (throttled when a target MHz is selected).
@@ -660,7 +713,7 @@ fn drive(session:&mut Session,front:&mut Front,rx:&mpsc::Receiver<Event>,sound:&
             "waiting_input"=>{
                 cpu_pacer.reset(Instant::now());
                 // Nothing to do until a key/mouse event arrives or the host timer advances.
-                if pending.is_empty(){
+                if pending.is_empty()||hold_keypad{
                     let wait_ms=if halted{2}else{10};
                     if let Ok(event)=rx.recv_timeout(Duration::from_millis(wait_ms)){front.unpoll(event);}
                 }
@@ -1131,6 +1184,7 @@ fn window_event(input:crate::dine_window::Input)->Option<Event>{
         Input::Mouse{x,y,width,height,buttons,shift,raw_deltas}=>Some(Event::Mouse{x,y,width,height,buttons,shift,raw_deltas}),
         Input::MouseDelta{dx,dy,shift}=>Some(Event::MouseDelta{dx,dy,shift}),
         Input::Menu{id}=>Some(Event::HostCommand(id)),
+        Input::NumLock(on)=>Some(Event::HostNumLock(on)),
         Input::Physical{..}|Input::Text{..}|Input::DeadKey|Input::FocusLost=>None,
     }
 }

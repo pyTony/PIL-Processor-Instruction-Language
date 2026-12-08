@@ -317,6 +317,7 @@ fn events(shared:&Arc<Shared>,input:&Mutex<Option<mpsc::Sender<Input>>>){
                     continue;
                 }
                 if info.scan==0{continue;}
+                if info.vk!=0x90{send(Input::NumLock(u16::from(k.state)&keys::NUM_LOCK!=0));}
                 send(Input::Physical{vk:info.vk,scan:info.scan,extended:info.extended,down:true,repeat:1,shift:info.shift,ctrl:info.ctrl,alt:info.alt});
                 if info.dead{send(Input::DeadKey);}
                 else if let Some(ch)=info.text{send(Input::Text{scan:info.scan,extended:info.extended,ch,shift:info.shift,ctrl:info.ctrl,alt:info.alt});}
@@ -332,6 +333,7 @@ fn events(shared:&Arc<Shared>,input:&Mutex<Option<mpsc::Sender<Input>>>){
                 }
                 let info=keys::translate(&shared.keymap.lock().map(|m|m.clone()).unwrap_or_default(),k.detail,k.state.into());
                 if info.scan==0{continue;}
+                send(Input::NumLock(u16::from(k.state)&keys::NUM_LOCK!=0));
                 send(Input::Physical{vk:info.vk,scan:info.scan,extended:info.extended,down:false,repeat:1,shift:info.shift,ctrl:info.ctrl,alt:info.alt});
             },
             XEvent::FocusOut(_)=>{
@@ -339,6 +341,7 @@ fn events(shared:&Arc<Shared>,input:&Mutex<Option<mpsc::Sender<Input>>>){
                 send(Input::FocusLost);
             },
             XEvent::ButtonPress(b)|XEvent::ButtonRelease(b)=>{
+                send(Input::NumLock(u16::from(b.state)&keys::NUM_LOCK!=0));
                 if let Ok(mut p)=shared.last_pointer.lock(){*p=(i32::from(b.event_x),i32::from(b.event_y));}
                 let down=matches!(event_kind(&b),Kind::Press);
                 let action=shared.menu.lock().ok().and_then(|mut m|m.as_mut().map(|menu|if down{menu.pointer_press(i32::from(b.event_x),i32::from(b.event_y),b.detail)}else{MenuAction::Stay}));
