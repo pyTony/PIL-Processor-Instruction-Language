@@ -230,9 +230,12 @@ fn hlt_with_a_program_int08_handler_and_the_host_clock_ends_through_the_handler(
     let mut p=load(&code,"idle.com").unwrap();p.clock_offset=Some(0);p.cpu.eflags=0x002;
     p.ram.store(0x08*4,MemWidth::Dword,u32::from(PSP)<<16|0x130).unwrap();
     let ss=u32::from(PSP)*16;p.ram.store(ss+0x210,MemWidth::Byte,0).unwrap();
-    // Take the host edge first, so only HLT can raise the next one.
+    // Take the host edge first, so HLT with IF=1 sleeps in WaitingForInput
+    // until the next host clock tick raises IRQ0 through the handler.
     let now=super::services::sampled_ticks(&mut p);p.speaker.irq_edges=Some(now);p.timer_ticks=7;
-    let r=run(p,8).unwrap();assert!(matches!(r.stop,Stop::Monitor(_)),"{:?}",r.stop);
+    let wait=run(p,8).unwrap();assert_eq!(wait.stop,Stop::WaitingForInput);assert!(wait.loaded.halted);
+    let mut woke=wait.loaded;woke.speaker.irq_edges=Some(now.saturating_sub(1));
+    let r=run(woke,8).unwrap();assert!(matches!(r.stop,Stop::Monitor(_)),"{:?}",r.stop);
     assert!(r.loaded.ram.load(ss+0x210,MemWidth::Byte).unwrap()>=1);assert_eq!(r.loaded.cpu.eip,0x103);
     assert_eq!(r.loaded.timer_ticks,7,"the handler, not Dine, keeps the count");
 }

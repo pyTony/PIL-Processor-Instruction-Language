@@ -287,7 +287,7 @@ fn dos_session_and_config_wire_486dx_and_integrated_fpu() {
     assert_eq!(settings.cpu, Some(CpuModel::I486Dx));
 
     let bad_path = root.join("bad.conf");
-    std::fs::write(&bad_path, "cpu=pentium\n").unwrap();
+    std::fs::write(&bad_path, "cpu=unknown\n").unwrap();
     assert!(crate::dos_config::console_settings(Some(bad_path.to_str().unwrap())).is_err());
 
     let conflict_path = root.join("conflict.conf");
