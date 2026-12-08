@@ -1239,14 +1239,24 @@ fn fistp_m16_faults_and_unsupported_conversions_commit_nothing(){
         if case==4{p.image.segments[3].limit=0x200;}
         if case==5{fpu.state.control&=!0x0020;}
         let old=(p.cpu.clone(),p.ram.clone(),fpu.state.clone());
-        let expected=match case{
-            3=>Outcome::MemoryFault,
-            4=>Outcome::Fault(crate::flow::ExecError::GeneralProtection{eip:0x100,error_code:0}),
-            6=>Outcome::StackFault(StackError::Underflow),
-            _=>Outcome::Unsupported,
-        };
-        assert_eq!(fpu.execute(&instruction(&[0xdf,0x1e,0,2]),&mut p.cpu,&mut p.ram,&p.image),expected,"case {case}");
-        assert_eq!(p.cpu,old.0);assert_eq!(p.ram,old.1);assert_eq!(fpu.state,old.2);
+        let outcome=fpu.execute(&instruction(&[0xdf,0x1e,0,2]),&mut p.cpu,&mut p.ram,&p.image);
+        if matches!(case,0..=2){
+            // Masked #IA (IM=1) stores 16-bit integer indefinite 8000h, sets IE, clears C1 and pops.
+            assert_eq!(outcome,Outcome::Completed,"case {case}");
+            assert_eq!(p.ram.load(at,MemWidth::Word).unwrap(),0x8000,"case {case}");
+            assert_eq!(fpu.state.st(0),None,"case {case}");
+            assert_ne!(fpu.state.status&0x0001,0,"case {case}");
+            assert_eq!(fpu.state.status&0x0200,0,"case {case}");
+        }else{
+            let expected=match case{
+                3=>Outcome::MemoryFault,
+                4=>Outcome::Fault(crate::flow::ExecError::GeneralProtection{eip:0x100,error_code:0}),
+                6=>Outcome::StackFault(StackError::Underflow),
+                _=>Outcome::Unsupported,
+            };
+            assert_eq!(outcome,expected,"case {case}");
+            assert_eq!(p.cpu,old.0);assert_eq!(p.ram,old.1);assert_eq!(fpu.state,old.2);
+        }
     }
 }
 
@@ -1280,9 +1290,18 @@ fn fistp_m32_overflow_and_readonly_destination_leave_state_untouched(){
         if protected{ram.protect(at,4).unwrap();}
         let before=fpu.state.clone();let old_cpu=cpu.clone();let old_ram=ram.clone();
         let result=fpu.execute(&instruction(&[0xdb,0x1e,0,2]),&mut cpu,&mut ram,&p.image);
-        assert_eq!(result,if protected{Outcome::MemoryFault}else{Outcome::Unsupported});
-        assert_eq!(cpu,old_cpu);assert_eq!(ram,old_ram);
-        assert_eq!(fpu.state,before);
+        if protected{
+            assert_eq!(result,Outcome::MemoryFault);
+            assert_eq!(cpu,old_cpu);assert_eq!(ram,old_ram);
+            assert_eq!(fpu.state,before);
+        }else{
+            // Masked #IA stores 32-bit integer indefinite 80000000h, sets IE, clears C1 and pops.
+            assert_eq!(result,Outcome::Completed);
+            assert_eq!(ram.load(at,MemWidth::Dword).unwrap(),0x8000_0000);
+            assert_eq!(fpu.state.st(0),None);
+            assert_ne!(fpu.state.status&0x0001,0);
+            assert_eq!(fpu.state.status&0x0200,0);
+        }
     }
 }
 
@@ -1977,15 +1996,17 @@ fn fst_m32_and_fist_faults_are_atomic() {
     assert_eq!(fpu.state, before);
     assert_eq!(p.ram.load(base + 0x200, MemWidth::Dword).unwrap(), 0x1234_5678);
 
-    // Out-of-range FIST m16int leaves RAM and stack untouched
+    // Out-of-range FIST m16int with masked #IA stores 8000h, sets IE, and does not pop
     let mut fpu = PresentFpu::default();
-    fpu.state.push(Extended80::from_bits(1u64 << 63, 0x3fff + 20)).unwrap();
-    let before = fpu.state.clone();
+    let big = Extended80::from_bits(1u64 << 63, 0x3fff + 20);
+    fpu.state.push(big).unwrap();
     assert_eq!(
         fpu.execute(&instruction(&[0xdf, 0x16, 0x10, 0x02]), &mut cpu, &mut p.ram, &p.image),
-        Outcome::Unsupported
+        Outcome::Completed
     );
-    assert_eq!(fpu.state, before);
+    assert_eq!(p.ram.load(base + 0x210, MemWidth::Word).unwrap(), 0x8000);
+    assert_eq!(fpu.state.st(0), Some(big));
+    assert_ne!(fpu.state.status & 0x0001, 0);
 }
 
 #[test]

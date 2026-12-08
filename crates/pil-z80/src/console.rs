@@ -105,8 +105,8 @@ pub fn translate_output_byte(b: u8, mask: u8, charset: Charset, esc_state: &mut 
 }
 
 pub fn map_input_char(ch: char, charset: Charset) -> u8 {
-    if charset == Charset::Fi {
-        match ch {
+    match charset {
+        Charset::Fi => match ch {
             '\u{00e4}' => return 0x7b,
             '\u{00f6}' => return 0x7c,
             '\u{00e5}' => return 0x7d,
@@ -114,7 +114,13 @@ pub fn map_input_char(ch: char, charset: Charset) -> u8 {
             '\u{00d6}' => return 0x5c,
             '\u{00c5}' => return 0x5d,
             _ => {}
+        },
+        Charset::Cp437 => {
+            if let Some(pos) = CP437_HIGH.iter().position(|&c| c == ch) {
+                return 0x80 + pos as u8;
+            }
         }
+        Charset::Ascii => {}
     }
     let cp = ch as u32;
     if cp <= 0xff {
@@ -161,7 +167,10 @@ pub trait CpmConsole {
         }
     }
     fn write_str(&mut self, s: &str) {
-        self.write_bytes(s.as_bytes());
+        let cs = self.charset();
+        for ch in s.chars() {
+            self.write_byte(map_input_char(ch, cs));
+        }
     }
     fn flush(&mut self) {}
     fn has_input(&mut self) -> bool;
@@ -171,6 +180,10 @@ pub trait CpmConsole {
     }
     fn set_mask(&mut self, mask: u8);
     fn mask(&self) -> u8;
+    fn charset(&self) -> Charset {
+        Charset::Ascii
+    }
+    fn set_charset(&mut self, _charset: Charset) {}
     fn set_keymap(&mut self, _mode: KeymapMode) {}
     fn set_backspace(&mut self, _mode: BackspaceMode) {}
     fn is_tty(&self) -> bool {
@@ -214,7 +227,7 @@ impl MemoryConsole {
         Self {
             output: Vec::new(),
             input: VecDeque::new(),
-            mask: 0x7f,
+            mask: 0xff,
             charset: Charset::Ascii,
             keymap: KeymapMode::Ws,
             backspace: BackspaceMode::Bs,
@@ -253,6 +266,15 @@ impl CpmConsole for MemoryConsole {
 
     fn mask(&self) -> u8 {
         self.mask
+    }
+
+    fn charset(&self) -> Charset {
+        self.charset
+    }
+
+    fn set_charset(&mut self, charset: Charset) {
+        self.charset = charset;
+        self.mask = if charset == Charset::Fi { 0x7f } else { 0xff };
     }
 
     fn set_keymap(&mut self, mode: KeymapMode) {

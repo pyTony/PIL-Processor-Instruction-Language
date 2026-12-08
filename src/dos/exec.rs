@@ -211,7 +211,7 @@ pub(super) fn exec(p:&mut Loaded)->Result<(),String>{
         if let Some(slot)=fetch_slot{p.image.system[slot]=window;}
         p.dos.load_only.push(LoadedChild{child,parent:p.dos.psp,exec_depth:p.dos.exec.len(),
             open_handles:p.dos.open_handles,dta:p.dos.dta,fetch_slot});
-        p.dos.psp=child;p.dos.open_handles=handles;p.dos.dta=(child,0x80);
+        set_psp(p,child)?;p.dos.open_handles=handles;p.dos.dta=(child,0x80);
         p.cpu.eflags&=!1;p.cpu.undefined_flags&=!1;
         return Ok(());
     }
@@ -227,7 +227,7 @@ pub(super) fn exec(p:&mut Loaded)->Result<(),String>{
     // The service loop steps past the INT 21 it returns from; start 2 bytes early.
     p.cpu.eip=u32::from(ip.wrapping_sub(2));p.cpu.regs[4]=u32::from(sp);p.cpu.regs[0]=0;p.cpu.regs[3]=0;p.cpu.regs[1]=0;
     p.cpu.eflags=0x202;
-    p.dos.open_handles=handles;p.dos.dta=(child,0x80);p.dos.psp=child;
+    p.dos.open_handles=handles;p.dos.dta=(child,0x80);set_psp(p,child)?;
     Ok(())
 }
 /// The child ended with `code` (`kind` 0 normal, 3 resident): free what it
@@ -287,14 +287,14 @@ pub(super) fn terminate(p:&mut Loaded,code:u8,kind:u8)->Result<(),String>{
         p.selectors[index]=cs;p.image.selectors[index]=cs;
         p.image.segments[index]=SegmentCache::real_mode(cs);
         p.cpu.eip=u32::from(ip);
-        p.dos.open_handles=open_handles;p.dos.dta=dta;p.dos.psp=parent;
+        p.dos.open_handles=open_handles;p.dos.dta=dta;set_psp(p,parent)?;
         return files::drop_unreferenced(p);
     }
     let frame=p.dos.exec.pop().ok_or("terminate without a parent")?;
     p.cpu=frame.cpu;p.cpu.eip=(p.cpu.eip+2)&0xffff;p.cpu.eflags&=!1;p.cpu.undefined_flags&=!1;
     let (msw,controls)=(p.image.msw,p.image.controls);
     p.selectors=frame.selectors;p.image=frame.image;p.image.msw=msw;p.image.controls=controls;p.image.retired();
-    p.dos.open_handles=frame.open_handles;p.dos.dta=frame.dta;p.dos.psp=frame.psp;
+    p.dos.open_handles=frame.open_handles;p.dos.dta=frame.dta;set_psp(p,frame.psp)?;
     // Forget AH55 PSPs abandoned when the parent itself terminates.
     p.dos.in_memory.retain(|f|f.exec_depth<p.dos.exec.len()+1);
     files::drop_unreferenced(p)
@@ -411,7 +411,7 @@ pub(super) fn create_child_psp(p:&mut Loaded)->Result<(),String>{
     }
     p.dos.in_memory.push(InMemoryChild{child,parent:p.dos.psp,exec_depth:p.dos.exec.len(),open_handles:p.dos.open_handles,dta:p.dos.dta,system:saved_system});
     p.image.system=next_system;
-    p.dos.psp=child;
+    set_psp(p,child)?;
     p.dos.open_handles=handles;
     p.dos.dta=(child,0x80);
     p.cpu.regs[0]=(p.cpu.regs[0]&!0xff)|0xf0;
