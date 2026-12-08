@@ -109,10 +109,10 @@ impl Session{
         self.idle_hint=probe.completed>=1000&&polls.saturating_mul(200)>probe.completed&&probe.output.is_empty();
         self.exception_count+=probe.exception_count;
         for site in probe.exceptions{
-            if site.vector==6&&self.ud_seen.insert((site.cs,site.eip)){
-                self.ud_pending.push(site.clone());
-            }
             if site.vector!=14{
+                if self.ud_seen.insert((site.cs,site.eip)){
+                    self.ud_pending.push(site.clone());
+                }
                 if self.recent_exceptions.len()>=16{self.recent_exceptions.pop_front();}
                 self.recent_exceptions.push_back(site.clone());
             }
