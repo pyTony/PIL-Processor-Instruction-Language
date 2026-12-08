@@ -183,7 +183,7 @@ def main():
     if want_linux:
         img = find_image("PIL_LINUX_IMAGE", ["*Core*.iso", "*core*.iso", "*.iso"])
         if img:
-            make_shortcut("pil-linux", "PIL Linux", "Boot Linux ISO in PIL (i686, 768 MB, NAT)", img, "686", 768, net)
+            make_shortcut("pil-linux", "PIL Linux", "Boot Linux ISO in PIL (i686, 1024 MB, NAT)", img, "686", 1024, net)
             created += 1
         elif args.linux:
             raise SystemExit("No Linux ISO image found in images/ (set PIL_LINUX_IMAGE or pass --image).")

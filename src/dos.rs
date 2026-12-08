@@ -1684,6 +1684,11 @@ fn run_with_backend_inner(mut p:Loaded,budget:usize,output:&mut impl crate::host
                             instruction.bytes[..instruction.length as usize].iter()
                                 .map(|b|format!("{b:02x}")).collect::<Vec<_>>().join(" ")));
                     },
+                    super::fpu::Outcome::Fault(e)=>match exception(&mut p,&e,&mut lazy){
+                        Some(Ok(site))=>{exception_count+=1;*instructions.entry(format!("{} (vector {:02x}h)",crate::interrupt::name(site.vector),site.vector)).or_insert(0)+=1;if exceptions.len()<64{exceptions.push(site);}execution_steps+=1;continue;},
+                        Some(Err(message))=>break Stop::Fault(message),
+                        None=>break Stop::Fault(format!("{e:?}")),
+                    },
                     super::fpu::Outcome::MemoryFault=>{
                         break Stop::Fault(format!(
                             "80387 memory operand address/access fault; CS:IP={:04x}:{:08x}; bytes={}",

@@ -78,6 +78,9 @@ impl Fpu {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Outcome {
     Completed, NotAvailable, Unsupported, StackFault(StackError), MemoryFault,
+    /// An architectural CPU fault raised by operand addressing, segmentation,
+    /// or paging (#GP, #SS, #PF), to be delivered through the IVT/IDT.
+    Fault(crate::flow::ExecError),
     /// The instruction retired with an unmasked exception; ERROR# is
     /// signalled (IRQ13 through the AT busy latch).
     ErrorSignalled,
