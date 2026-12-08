@@ -22,7 +22,7 @@ pub(crate) fn open_mount_source(path:&str)->Result<Source,String>{
 }
 #[path="disk_set.rs"]
 mod disk_set;
-pub struct Session{loaded:Option<Loaded>,stop:Stop,steps:usize,started:bool,exceptions:Vec<ExceptionSite>,recent_exceptions:std::collections::VecDeque<ExceptionSite>,exception_count:usize,idle_hint:bool,native_video:bool,backend:Option<Box<dyn InstructionBackend>>,disk_sets:BTreeMap<u8,disk_set::DiskSet>,
+pub struct Session{loaded:Option<Loaded>,stop:Stop,steps:usize,started:bool,exceptions:Vec<ExceptionSite>,recent_exceptions:std::collections::VecDeque<ExceptionSite>,ud_seen:std::collections::HashSet<(u16,u32)>,ud_pending:Vec<ExceptionSite>,exception_count:usize,idle_hint:bool,native_video:bool,backend:Option<Box<dyn InstructionBackend>>,disk_sets:BTreeMap<u8,disk_set::DiskSet>,
     /// The guest's keyboard layout for pasted text in a booted machine.
     pub(crate) keymap:super::guest_keymap::Keymap}
 impl Session{
@@ -40,7 +40,7 @@ impl Session{
         self.loaded.as_mut().ok_or("session state lost")?.dos.drive.unmount(letter)?;
         self.disk_sets.remove(&letter);Ok(format!("{}: unmounted",char::from(letter)))
     }
-    pub fn new(loaded:Loaded)->Self{Self{loaded:Some(loaded),stop:Stop::Budget,steps:0,started:false,exceptions:Vec::new(),recent_exceptions:std::collections::VecDeque::new(),exception_count:0,idle_hint:false,native_video:false,backend:None,disk_sets:BTreeMap::new(),keymap:Default::default()}}
+    pub fn new(loaded:Loaded)->Self{Self{loaded:Some(loaded),stop:Stop::Budget,steps:0,started:false,exceptions:Vec::new(),recent_exceptions:std::collections::VecDeque::new(),ud_seen:std::collections::HashSet::new(),ud_pending:Vec::new(),exception_count:0,idle_hint:false,native_video:false,backend:None,disk_sets:BTreeMap::new(),keymap:Default::default()}}
     pub(crate) fn set_backend(&mut self,backend:Box<dyn InstructionBackend>){self.backend=Some(backend);}
     /// Install disk one only after the manifest and media have been checked.
     pub(crate) fn disk_set(&mut self,letter:u8,manifest:&Path)->Result<String,String>{
@@ -109,6 +109,9 @@ impl Session{
         self.idle_hint=probe.completed>=1000&&polls.saturating_mul(200)>probe.completed&&probe.output.is_empty();
         self.exception_count+=probe.exception_count;
         for site in probe.exceptions{
+            if site.vector==6&&self.ud_seen.insert((site.cs,site.eip)){
+                self.ud_pending.push(site.clone());
+            }
             if site.vector!=14{
                 if self.recent_exceptions.len()>=16{self.recent_exceptions.pop_front();}
                 self.recent_exceptions.push_back(site.clone());
@@ -188,6 +191,11 @@ impl Session{
         let p=self.loaded.as_mut().ok_or("session state lost")?;
         p.history=history::History::default();
         Ok(())
+    }
+    /// Drain newly seen delivered `#UD` exceptions (deduplicated per CS:EIP)
+    /// so the host console can append them to `PILdos-stops.jsonl`.
+    pub(crate) fn drain_new_ud(&mut self)->Vec<ExceptionSite>{
+        std::mem::take(&mut self.ud_pending)
     }
     /// Record a stop in the stop log, as `--dos-session` does.
     pub(crate) fn log_stop(&self,logger:&mut stoplog::Logger){

@@ -631,6 +631,13 @@ fn drive(session:&mut Session,front:&mut Front,rx:&mpsc::Receiver<Event>,sound:&
             let before=session.steps();
             session.run(slice)?;
             cpu_pacer.spend(session.steps().saturating_sub(before));
+            let new_ud=session.drain_new_ud();
+            if !new_ud.is_empty(){
+                let prog=session.machine().map_or_else(||"BOOT".into(),|p|String::from_utf8_lossy(&p.dos.own_name).into_owned());
+                let mut logger=crate::dos::stoplog::Logger::new("PILdos-stops.jsonl",&prog);
+                let steps=session.steps();
+                for site in &new_ud{logger.record_exception(site,steps);}
+            }
             // Both PC speaker and Sound Blaster PCM follow guest execution.
             if let Some(p)=session.machine_mut(){sound.take(&mut p.speaker);sb_sound.take(&mut p.sb);}
             if session.status().0!="running"||Instant::now()>=until{break;}
