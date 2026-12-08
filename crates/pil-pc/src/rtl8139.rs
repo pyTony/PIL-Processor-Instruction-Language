@@ -50,6 +50,13 @@ pub struct Rtl8139 {
     pub nat: NatStack,
 }
 
+fn net_log(msg: &str) {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if *ON.get_or_init(|| std::env::var_os("PIL_NET_LOG").is_some()) {
+        eprintln!("[rtl8139] {msg}");
+    }
+}
+
 impl Rtl8139 {
     pub fn new(allow_host_io: bool) -> Self {
         let mut dev = Self {
@@ -147,17 +154,17 @@ impl Rtl8139 {
         let wrap_linear = self.rcr & 0x80 != 0;
         let mut delivered = 0;
         while delivered < 8 {
-            let Some(frame) = self.nat.pop_rx() else { break; };
-            let pkt_len = frame.len() + 4; // payload + 4-byte CRC-32
+            let Some(next_len) = self.nat.peek_rx().map(<[u8]>::len) else { break; };
+            let pkt_len = next_len + 4; // payload + 4-byte CRC-32
             let total_aligned = (4 + pkt_len + 3) & !3;
             let capr_next = self.capr.wrapping_add(16) as usize % ring_size;
             let cbr = self.cbr as usize % ring_size;
             let used = (cbr + ring_size - capr_next) % ring_size;
             if used + total_aligned + 16 >= ring_size {
-                // Ring full: flag RX overflow (RXOVW).
-                self.raise_isr(0x0010);
+                // Ring full: keep frame queued in nat.rx_queue until driver advances CAPR.
                 break;
             }
+            let frame = self.nat.pop_rx().unwrap();
             let mut status: u16 = 0x0001; // ROK
             if frame.len() >= 6 {
                 if frame[0..6] == [0xff; 6] {
@@ -233,6 +240,7 @@ impl Rtl8139 {
         let reg = ((self.pci_addr & 0xfc) as u16 + (port - 0x0cfc)) as u8;
         match reg {
             0x04 => {
+                net_log(&format!("PCI cmd write {:04x}", value as u16));
                 self.pci_command = value as u16;
             }
             0x10 if width == 4 => {
@@ -242,6 +250,7 @@ impl Rtl8139 {
                     self.bar0_size_probe = false;
                     let base = (value & 0xff00) as u16;
                     if base >= 0x1000 {
+                        net_log(&format!("PCI BAR0 set to {:04x}", base));
                         self.io_base = base;
                     }
                 }
@@ -349,6 +358,7 @@ impl Rtl8139 {
                 // OWN=0 triggers DMA transmit when TE=1.
                 if value & 0x2000 == 0 && size > 0 && self.cr & 0x04 != 0 {
                     let addr = self.tsad[idx];
+                    net_log(&format!("TX desc={idx} addr={addr:08x} size={size}"));
                     let mut frame = vec![0u8; size];
                     ram.physical(|phys_ram| {
                         for (i, slot) in frame.iter_mut().enumerate() {
@@ -364,8 +374,9 @@ impl Rtl8139 {
                 let idx = usize::from((off - 0x20) / 4);
                 self.tsad[idx] = value;
             }
-            (0x30, 4) => self.rbstart = value,
+            (0x30, 4) => { net_log(&format!("RBSTART={value:08x}")); self.rbstart = value; },
             (0x37, 1) => {
+                net_log(&format!("CR write {:02x}", value as u8));
                 if value & 0x10 != 0 {
                     self.soft_reset();
                 } else {
@@ -374,6 +385,7 @@ impl Rtl8139 {
             }
             (0x38, 2) => self.capr = value as u16,
             (0x3c, 2) => {
+                net_log(&format!("IMR write {:04x}", value as u16));
                 self.imr = value as u16;
                 self.refresh_irq();
             }

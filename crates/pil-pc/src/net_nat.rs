@@ -80,6 +80,13 @@ impl std::fmt::Debug for NatStack {
     }
 }
 
+fn nat_log(msg: &str) {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if *ON.get_or_init(|| std::env::var_os("PIL_NET_LOG").is_some()) {
+        eprintln!("[nat] {msg}");
+    }
+}
+
 impl NatStack {
     pub fn new(allow_host_io: bool) -> Self {
         Self {
@@ -93,6 +100,10 @@ impl NatStack {
             poll_skip: 0,
             allow_host_io,
         }
+    }
+
+    pub fn peek_rx(&self) -> Option<&[u8]> {
+        self.rx_queue.front().map(Vec::as_slice)
     }
 
     pub fn pop_rx(&mut self) -> Option<Vec<u8>> {
@@ -224,8 +235,11 @@ impl NatStack {
                 if dead_keys.last() == Some(&key) {
                     continue;
                 }
-                // Read host -> guest bytes (bounded by guest receive window and 8 packets/poll).
-                for _ in 0..8 {
+                // Read host -> guest bytes with backpressure: never read ahead when
+                // rx_queue already has frames waiting for the guest's RX ring, so no
+                // TCP segment is ever dropped.
+                let mut rx_budget = 4usize.saturating_sub(self.rx_queue.len() + tcp_events.len());
+                while rx_budget > 0 {
                     let in_flight = flow.our_seq.wrapping_sub(flow.guest_ack);
                     let wnd = u32::from(flow.guest_wnd).saturating_sub(in_flight);
                     let max_read = (wnd as usize).min(TCP_MSS);
@@ -245,6 +259,7 @@ impl NatStack {
                             let seq = flow.our_seq;
                             flow.our_seq = flow.our_seq.wrapping_add(n as u32);
                             tcp_events.push((key, 0x18, seq, flow.guest_next_seq, rbuf[..n].to_vec())); // PSH+ACK
+                            rx_budget -= 1;
                         }
                         Err(ref e) if e.kind() == ErrorKind::WouldBlock => break,
                         Err(_) => {
@@ -384,6 +399,9 @@ impl NatStack {
             return;
         }
         let host_ip = if dst_ip == DNS_IP && dst_port == 53 { UPSTREAM_DNS } else { dst_ip };
+        if dst_port == 53 {
+            nat_log(&format!("DNS query {src_ip:?}:{src_port} -> {dst_ip:?}:53 ({} bytes)", data.len()));
+        }
         if host_ip[0] == 10 && host_ip[1] == 0 && host_ip[2] == 2 {
             return;
         }
@@ -457,6 +475,11 @@ impl NatStack {
             3 => 5u8, // REQUEST -> ACK
             _ => return,
         };
+        match reply_type {
+            2 => nat_log("DHCP DISCOVER -> OFFER 10.0.2.15"),
+            5 => nat_log("DHCP REQUEST -> ACK 10.0.2.15"),
+            _ => {}
+        }
         let mut resp = vec![0u8; 300];
         resp[0] = 2; // BOOTREPLY
         resp[1] = 1; // Ethernet
@@ -506,7 +529,12 @@ impl NatStack {
             return;
         }
         if flags & 0x02 != 0 && flags & 0x10 == 0 {
+            // Ignore retransmitted SYN while a connection is already in progress.
+            if self.tcp_flows.contains_key(&key) {
+                return;
+            }
             // SYN (new connection)
+            nat_log(&format!("TCP SYN {src_ip:?}:{src_port} -> {dst_ip:?}:{dst_port}"));
             if !self.allow_host_io || (dst_ip[0] == 10 && dst_ip[1] == 0 && dst_ip[2] == 2) {
                 self.send_tcp(dst_ip, dst_port, src_ip, src_port, 0, seq.wrapping_add(1), 0x14, &[]);
                 return;
