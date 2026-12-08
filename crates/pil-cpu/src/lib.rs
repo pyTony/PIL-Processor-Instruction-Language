@@ -18,6 +18,7 @@ pub mod precompiled;
 pub mod rust_codegen;
 pub mod pil_opt;
 pub mod fpu;
+pub mod mmx;
 pub mod cache;
 pub mod trace;
 pub mod interrupt;

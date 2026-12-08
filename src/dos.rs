@@ -1704,6 +1704,59 @@ fn run_with_backend_inner(mut p:Loaded,budget:usize,output:&mut impl crate::host
                 None=>break Stop::Fault(format!("{e:?}")),
             },
             Err(GuestError::Decode(detail))=>{
+                if p.image.cpu_model.is_686()&&p.fpu.available(){
+                    if let Ok(Some(ins))=super::mmx::decode_with_default(|offset|{
+                        let bytes=p.image.fetch_signature(&p.ram,p.cpu.eip,offset+1)?;
+                        Ok::<u8,GuestError>(bytes[offset as usize])
+                    },p.image.segments[SegmentRegister::Cs.index()].default_32()){
+                        lazy.flush(&mut p.cpu.eflags,&mut p.cpu.undefined_flags);
+                        match super::mmx::execute(&ins,&mut p.fpu,&mut p.cpu,&mut p.ram,&p.image){
+                            Ok(super::mmx::Outcome::Completed)=>{
+                                let mask=if p.image.segments[SegmentRegister::Cs.index()].default_32(){u32::MAX}else{0xffff};
+                                p.cpu.eip=p.cpu.eip.wrapping_add(ins.length)&mask;
+                                p.image.retired();completed+=1;execution_steps+=1;
+                                *instructions.entry("MMX".into()).or_insert(0)+=1;
+                                continue;
+                            },
+                            Ok(out)=>{
+                                let (vector,key,name)=match out{
+                                    super::mmx::Outcome::NotAvailable=>(7u8,"#NM (vector 07h)","#NM"),
+                                    super::mmx::Outcome::Undefined=>(6u8,"#UD (vector 06h)","#UD"),
+                                    super::mmx::Outcome::MathFault=>(16u8,"#MF (vector 10h)","#MF"),
+                                    super::mmx::Outcome::Completed=>unreachable!(),
+                                };
+                                let fault_ip=p.cpu.eip;
+                                let site=ExceptionSite::capture(&p,vector,name);
+                                let deliver=if p.image.real_mode{
+                                    match vectors::answered(&p,vector){
+                                        Ok(false)=>vectors::deliver_fault(&mut p,vector,fault_ip),
+                                        Ok(true)=>Err(format!("no guest {name} handler (vector {vector:02x}h)")),
+                                        Err(message)=>Err(message),
+                                    }
+                                }else{
+                                    vectors::deliver_protected(&mut p,crate::interrupt::Event{
+                                        vector,error_code:None,return_eip:fault_ip,
+                                        software:false,cr2:None,
+                                    })
+                                };
+                                match deliver{
+                                    Ok(())=>{
+                                        exception_count+=1;if exceptions.len()<64{exceptions.push(site);}
+                                        execution_steps+=1;
+                                        *instructions.entry(key.into()).or_insert(0)+=1;
+                                        continue;
+                                    },
+                                    Err(message)=>break Stop::Fault(format!("MMX {key}: {message}")),
+                                }
+                            },
+                            Err(e)=>match exception(&mut p,&e,&mut lazy){
+                                Some(Ok(site))=>{exception_count+=1;*instructions.entry(format!("{} (vector {:02x}h)",crate::interrupt::name(site.vector),site.vector)).or_insert(0)+=1;if exceptions.len()<64{exceptions.push(site);}execution_steps+=1;continue;},
+                                Some(Err(message))=>break Stop::Fault(message),
+                                None=>break Stop::Fault(format!("{e:?}")),
+                            },
+                        }
+                    }
+                }
                 lazy.flush(&mut p.cpu.eflags,&mut p.cpu.undefined_flags);
                 if !detail.starts_with("fetch outside loaded image") && (!p.image.real_mode||vectors::answered(&p,6)==Ok(false)) {
                     let fault_eip=p.cpu.eip;
@@ -1859,8 +1912,11 @@ fn run_with_backend_inner(mut p:Loaded,budget:usize,output:&mut impl crate::host
                 match p.cpu.regs[0]{
                     0=>{p.cpu.regs[0]=1;p.cpu.regs[3]=0x756e_6547;p.cpu.regs[2]=0x4965_6e69;p.cpu.regs[1]=0x6c65_746e;},
                     1=>{
-                        let (sig,cmov)=if p.image.cpu_model.is_686(){(0x0000_0611,1u32<<15)}else{(0x0000_052c,0)};
-                        p.cpu.regs[0]=sig;p.cpu.regs[3]=0;p.cpu.regs[1]=0;p.cpu.regs[2]=0x0000_0010|cmov|u32::from(p.fpu.available());
+                        let (sig,extra)=if p.image.cpu_model.is_686(){
+                            let mmx=if p.fpu.available(){1u32<<23}else{0};
+                            (0x0000_0611,(1u32<<15)|mmx)
+                        }else{(0x0000_052c,0)};
+                        p.cpu.regs[0]=sig;p.cpu.regs[3]=0;p.cpu.regs[1]=0;p.cpu.regs[2]=0x0000_0010|extra|u32::from(p.fpu.available());
                     },
                     _=>{p.cpu.regs[0]=0;p.cpu.regs[3]=0;p.cpu.regs[1]=0;p.cpu.regs[2]=0;},
                 }
