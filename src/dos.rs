@@ -293,6 +293,13 @@ fn word(bytes:&[u8],at:usize)->Result<u16,String>{
     let b=bytes.get(at..at+2).ok_or("truncated DOS header/relocation word")?;Ok(u16::from_le_bytes([b[0],b[1]]))
 }
 fn put_word(bytes:&mut[u8],at:usize,n:u16){bytes[at..at+2].copy_from_slice(&n.to_le_bytes());}
+/// Updates the active PSP and mirrors it into DOS's Swappable Data Area
+/// (SDA + 10h at DOSDATA:0010), which DPMI hosts and TSRs read directly.
+pub(super) fn set_psp(p:&mut Loaded,psp:u16)->Result<(),String>{
+    p.dos.psp=psp;
+    p.ram.store(u32::from(DOSDATA)*16+0x10,MemWidth::Word,u32::from(psp))
+        .map_err(|e|format!("DOS SDA PSP write: {e:?}"))
+}
 /// C000:0000..F000:FFFF reads as an empty bus (FFh, so no option-ROM 55AAh
 /// signature) and is read-only. The top 16 bytes carry what a PC/AT-class BIOS
 /// identifies itself with: the reset jump, a BIOS date at F000:FFF5 and model
@@ -303,6 +310,7 @@ fn put_word(bytes:&mut[u8],at:usize,n:u16){bytes[at..at+2].copy_from_slice(&n.to
 /// FCBs) are FFFF:FFFF, and there are no block devices or drives yet.
 fn dos_data(ram:&mut Ram)->Result<(),String>{
     let mut data=vec![0u8;usize::from(brk::HANDLER)+brk::CODE.len()];
+    put_word(&mut data,0x10,PSP);
     put_word(&mut data,usize::from(SYSVARS)-2,ENV-1);
     for field in [0x00,0x08,0x0c,0x12,0x16,0x1a]{data[usize::from(SYSVARS)+field..][..4].fill(0xff);}
     put_word(&mut data,usize::from(SYSVARS)+0x04,SFT);
