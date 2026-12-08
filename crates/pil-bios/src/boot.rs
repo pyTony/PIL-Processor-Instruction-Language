@@ -50,10 +50,15 @@ pub fn attach_fixed_disk<F>(p:&mut Machine<F>,disk:Disk)->Result<(),String>{
 }
 
 /// Attach BIOS drives, clear conventional memory above the BDA, set POST IVT
-/// vectors, parameter tables and equipment word, and read sector 0 to 0000:7C00.
+/// vectors, parameter tables and equipment word, and read sector 0 (or the El
+/// Torito boot image on drive E0h) to 0000:7C00.
 pub fn setup_boot<F>(p:&mut Machine<F>,floppy:Option<(u8,Disk)>,fixed:Vec<Disk>,drive:u8)->Result<(),String>{
+    setup_boot_with_cdrom(p,floppy,fixed,None,drive)
+}
+pub fn setup_boot_with_cdrom<F>(p:&mut Machine<F>,floppy:Option<(u8,Disk)>,fixed:Vec<Disk>,cdrom:Option<Disk>,drive:u8)->Result<(),String>{
     if let Some((at,disk))=floppy{p.disks.attach(at,disk)?;}
     for(unit,disk)in fixed.into_iter().enumerate(){p.disks.attach(0x80+unit as u8,disk)?;}
+    if let Some(cd)=cdrom{p.disks.attach(0xe0,cd)?;}
     p.booted=true;
     p.vga.free=true;
     p.ram.write_bytes(0x500,&vec![0;0xa0000-0x500]).map_err(|e|format!("clearing conventional memory: {e:?}"))?;
@@ -97,6 +102,7 @@ pub fn prepare<F>(dos:F,ram_bytes:usize,floppy:Option<(u8,Disk)>,fixed:Vec<Disk>
             paging:false,debug:pil_cpu::address::DEBUG_RESET,
             cpu_model:pil_cpu::address::CpuModel::I386,
             cr0_hi:0,
+            cr4:0,
         },
         selectors,timer_ticks:0,timer_tick_adjust:0,
         speaker:pil_pc::ports::Speaker::default(),

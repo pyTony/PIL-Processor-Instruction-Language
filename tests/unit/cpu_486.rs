@@ -732,7 +732,7 @@ fn emitted_486_instructions_match_interpreter() {
              let mut ram = Ram::new(0x20000);\n\
              let code_access = SegmentAccess::Code {{ readable: true, conforming: false, big: true, dpl: 0 }};\n\
              let data_access = SegmentAccess::Data {{ writable: true, expand_down: false, big: true, dpl: 0 }};\n\
-             let mut m = SegmentState {{ segments: [SegmentCache {{ base: 0, limit: 0xffff_ffff, access: data_access }}; 6], selectors: [8; 6], msw: 0x11, real_mode: false, ss_shadow: 0, sti_shadow: 0, tables: [(0, 0); 2], controls: [0x11, 0], flag_checkpoint: None, ldt_tr: [SystemSegment::default(); 2], paging: false, debug: [0; 6], cpu_model: CpuModel::I486Dx, cr0_hi: 0 }};\n\
+             let mut m = SegmentState {{ segments: [SegmentCache {{ base: 0, limit: 0xffff_ffff, access: data_access }}; 6], selectors: [8; 6], msw: 0x11, real_mode: false, ss_shadow: 0, sti_shadow: 0, tables: [(0, 0); 2], controls: [0x11, 0], flag_checkpoint: None, ldt_tr: [SystemSegment::default(); 2], paging: false, debug: [0; 6], cpu_model: CpuModel::I486Dx, cr0_hi: 0, cr4: 0 }};\n\
              m.segments[1] = SegmentCache {{ base: 0, limit: 0xffff_ffff, access: code_access }};\n\
              {mem_init}{setup_paging}\
              let mut regs = {init_regs:?}; let mut flags = {init_flags}u32; let mut undef = {init_undef}u32; let mut ip = {init_eip}u32;\n\
