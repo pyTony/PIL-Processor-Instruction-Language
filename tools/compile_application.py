@@ -31,9 +31,13 @@ def main(argv=None):
     parser.add_argument('input', type=Path)
     parser.add_argument('--output-dir', type=Path, default=ROOT / 'programs' / 'compiled')
     parser.add_argument('--engine', type=Path, help='existing application compiler executable')
-    parser.add_argument('--runtime', type=Path, help='existing shared Dine library')
+    parser.add_argument('--runtime', type=Path, help='existing shared Dine library (defaults to PIL_RUNTIME env var or target/release)')
     parser.add_argument('--pil', action='store_true',
                         help='emit whole-block PIL-lowered Rust (opt-level=3) instead of PILAPP02 metadata')
+    parser.add_argument('-f', '--force', action='store_true',
+                        help='overwrite existing native application output (and update copied runtime if needed)')
+    parser.add_argument('--no-copy-runtime', action='store_true',
+                        help='do not copy the shared Dine library into the output directory (resolve it via PATH / system library path)')
     args = parser.parse_args(argv)
     source = args.input.resolve(strict=True)
     if not source.is_file():
@@ -41,24 +45,30 @@ def main(argv=None):
     target = Path(os.environ.get('CARGO_TARGET_DIR', ROOT / 'target')).resolve()
     binary_suffix = '.exe' if os.name == 'nt' else ''
     library_name = 'dine.dll' if os.name == 'nt' else 'libdine.dylib' if sys.platform == 'darwin' else 'libdine.so'
+    env_runtime = os.environ.get('PIL_RUNTIME', '').strip()
+    runtime_arg = args.runtime
+    if runtime_arg is None and env_runtime:
+        candidate = Path(env_runtime)
+        runtime_arg = candidate / library_name if candidate.is_dir() else candidate
+    no_copy_runtime = args.no_copy_runtime or os.environ.get('PIL_NO_COPY_RUNTIME', '').strip() == '1'
     engine = args.engine.resolve(strict=True) if args.engine else target / 'release' / ('pil' + binary_suffix)
-    runtime = args.runtime.resolve(strict=True) if args.runtime else target / 'release' / library_name
+    runtime = runtime_arg.resolve(strict=True) if runtime_arg else target / 'release' / library_name
     if runtime.name != library_name:
         parser.error('runtime must retain its standard shared-library filename')
     output = args.output_dir.resolve()
     executable = output / ('Native_' + source.stem + binary_suffix)
     metadata = executable.with_suffix('.native.json')
-    if executable.exists() or metadata.exists():
-        parser.error('native application output already exists; choose a new output directory')
+    if not args.force and (executable.exists() or metadata.exists()):
+        parser.error('native application output already exists; pass --force or choose a new output directory')
     destination = output / runtime.name
-    if destination.exists() and destination.resolve() != runtime.resolve() and hashlib.sha256(destination.read_bytes()).digest() != hashlib.sha256(runtime.read_bytes()).digest():
-        parser.error('output directory contains a different shared runtime; choose a new output directory')
-    if args.engine is None or args.runtime is None:
+    if not no_copy_runtime and not args.force and destination.exists() and runtime.exists() and destination.resolve() != runtime.resolve() and hashlib.sha256(destination.read_bytes()).digest() != hashlib.sha256(runtime.read_bytes()).digest():
+        parser.error('output directory contains a different shared runtime; pass --force, --no-copy-runtime, or choose a new output directory')
+    if args.engine is None or runtime_arg is None:
         forms_model = runtime_startup.read_forms_model(ROOT)
     if args.engine is None:
         run(['cargo', 'build', '--release', '--locked', '--bin', 'pil',
              *runtime_startup.cargo_features('cli', forms_model)])
-    if args.runtime is None:
+    if runtime_arg is None:
         run(['cargo', 'build', '--release', '--locked', '--lib',
              *runtime_startup.cargo_features('library', forms_model)])
     identity = hashlib.sha256(source.read_bytes()).hexdigest()
@@ -84,9 +94,14 @@ def main(argv=None):
         command += ['-C', 'link-arg=-Wl,-rpath,@loader_path' if sys.platform == 'darwin'
                     else 'link-arg=-Wl,-rpath,$ORIGIN']
     run(command)
-    if destination.resolve() != runtime.resolve():
-        if not destination.exists():
-            shutil.copy2(runtime, destination)
+    if not no_copy_runtime:
+        if destination.resolve() != runtime.resolve():
+            if not destination.exists() or args.force:
+                shutil.copy2(runtime, destination)
+    elif destination.exists() and destination.resolve() != runtime.resolve():
+        if hashlib.sha256(destination.read_bytes()).digest() != hashlib.sha256(runtime.read_bytes()).digest():
+            print(f'warning: {destination} is a different version of {runtime.name} and may shadow PATH at runtime',
+                  file=sys.stderr)
     shutil.copy2(staged_executable, executable)
     record = {
         'format': 1,

@@ -1154,14 +1154,30 @@ impl PresentFpu {
             if (self.state.control&0x0300)==0x0100 {
                 return Outcome::Unsupported;
             }
-            let Ok((ival,inexact,rounded_up))=convert::to_i64(value,self.state.control) else {
+            let converted=convert::to_i64(value,self.state.control).ok().filter(|&(ival,_,_)|{
+                (bytes!=2 || i16::try_from(ival).is_ok()) && (bytes!=4 || i32::try_from(ival).is_ok())
+            });
+            let Some((ival,inexact,rounded_up))=converted else {
+                // Masked #IA (IM=1): store the integer indefinite (8000h /
+                // 80000000h / 8000000000000000h), set IE, clear C1, and pop
+                // for FISTP. Unmasked #IA leaves memory and stack untouched.
+                if self.state.control & 0x0001 != 0 {
+                    let width=if bytes==2{MemWidth::Word}else{MemWidth::Dword};
+                    let (lo,hi)=match bytes {
+                        2 => (0x8000u32, 0u32),
+                        4 => (0x8000_0000u32, 0u32),
+                        _ => (0u32, 0x8000_0000u32),
+                    };
+                    if ram.store(linear,width,lo).is_err()
+                        ||(bytes==8&&ram.store(high,MemWidth::Dword,hi).is_err()) {
+                        return Outcome::MemoryFault;
+                    }
+                    self.state.status = (self.state.status & !0x0200) | 0x0001;
+                    if pop { self.state.pop().expect("FISTP checked ST(0)"); }
+                    return Outcome::Completed;
+                }
                 return self.invalid_operation();
             };
-            // A narrower FIST/FISTP must fit the signed destination. Out-of-range
-            // values signal invalid-operation without writing or popping.
-            if (bytes==2 && i16::try_from(ival).is_err()) || (bytes==4 && i32::try_from(ival).is_err()) {
-                return self.invalid_operation();
-            }
             let inexact_unmasked=inexact && self.state.control & 0x0020 == 0;
             if inexact_unmasked && !self.reports_errors() {
                 return Outcome::Unsupported;
