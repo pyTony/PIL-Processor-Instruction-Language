@@ -160,7 +160,7 @@ impl Rtl8139 {
         // always wraps modulo 65536.
         let wrap_linear = (self.rcr & 0x80 != 0) && ring_size < 64 * 1024;
         let mut delivered = 0;
-        while delivered < 8 {
+        while delivered < 4 {
             let Some(next_len) = self.nat.peek_rx().map(<[u8]>::len) else { break; };
             let pkt_len = next_len + 4; // payload + 4-byte CRC-32
             let total_aligned = (4 + pkt_len + 3) & !3;

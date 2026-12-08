@@ -47,10 +47,11 @@ struct TcpFlow {
     guest_wnd: u16,
     /// Pending bytes to write to host TcpStream if WouldBlock.
     tx_buf: VecDeque<u8>,
-    /// Unacknowledged host -> guest bytes starting at `sent_base` for fast retransmit.
+    /// Unacknowledged host -> guest bytes starting at `sent_base` for fast retransmit / RTO.
     sent_base: u32,
     sent_buf: VecDeque<u8>,
     dup_acks: u8,
+    last_ack_or_tx: Instant,
     last_used: Instant,
 }
 
@@ -141,8 +142,8 @@ impl NatStack {
         if !self.allow_host_io || (self.udp_flows.is_empty() && self.tcp_flows.is_empty()) {
             return;
         }
-        // Poll host OS sockets at most once per ~1 ms while busy so active
-        // downloads do not issue tens of thousands of Win32 recv() syscalls/s.
+        // Poll host OS sockets at most once per ~4 ms while busy so active
+        // downloads leave CPU headroom for the guest UI and avoid IRQ storms.
         if !force {
             if self.poll_skip > 0 {
                 self.poll_skip -= 1;
@@ -150,7 +151,7 @@ impl NatStack {
             }
             self.poll_skip = 31;
             let now = Instant::now();
-            if now.saturating_duration_since(self.last_poll) < Duration::from_millis(1) {
+            if now.saturating_duration_since(self.last_poll) < Duration::from_millis(4) {
                 return;
             }
             self.last_poll = now;
@@ -248,15 +249,38 @@ impl NatStack {
                 if dead_keys.last() == Some(&key) {
                     continue;
                 }
+                // Retransmission timeout (RTO): if unacknowledged bytes have not
+                // advanced for 1 second, retransmit the earliest unacked segment
+                // so a dropped packet or lost window update never stalls the flow.
+                if !flow.sent_buf.is_empty()
+                    && self.rx_queue.len() + tcp_events.len() < 4
+                    && now.saturating_duration_since(flow.last_ack_or_tx) >= Duration::from_secs(1)
+                {
+                    let n = flow.sent_buf.len().min(TCP_MSS);
+                    let seg: Vec<u8> = flow.sent_buf.iter().take(n).copied().collect();
+                    flow.last_ack_or_tx = now;
+                    flow.last_used = now;
+                    nat_log(&format!("TCP RTO retransmit :{} seq={} len={n}", key.1, flow.sent_base));
+                    tcp_events.push((key, 0x18, flow.sent_base, flow.guest_next_seq, seg));
+                    continue;
+                }
                 // Read host -> guest bytes with backpressure: never read ahead when
                 // rx_queue already has frames waiting for the guest's RX ring, so no
                 // TCP segment is ever dropped.
-                let mut rx_budget = 8usize.saturating_sub(self.rx_queue.len() + tcp_events.len());
+                let mut rx_budget = 4usize.saturating_sub(self.rx_queue.len() + tcp_events.len());
                 while rx_budget > 0 {
                     let in_flight = flow.our_seq.wrapping_sub(flow.guest_ack);
                     let wnd = u32::from(flow.guest_wnd).saturating_sub(in_flight);
                     let max_read = (wnd as usize).min(TCP_MSS);
                     if max_read == 0 {
+                        // Zero-window probe: nudge the guest if its window stayed 0 for >1s.
+                        if flow.guest_wnd == 0
+                            && flow.sent_buf.is_empty()
+                            && now.saturating_duration_since(flow.last_ack_or_tx) >= Duration::from_secs(1)
+                        {
+                            flow.last_ack_or_tx = now;
+                            tcp_events.push((key, 0x10, flow.our_seq.wrapping_sub(1), flow.guest_next_seq, Vec::new()));
+                        }
                         break;
                     }
                     match stream.read(&mut rbuf[..max_read]) {
@@ -270,6 +294,9 @@ impl NatStack {
                         }
                         Ok(n) => {
                             flow.last_used = now;
+                            if flow.sent_buf.is_empty() {
+                                flow.last_ack_or_tx = now;
+                            }
                             let seq = flow.our_seq;
                             flow.our_seq = flow.our_seq.wrapping_add(n as u32);
                             flow.sent_buf.extend(&rbuf[..n]);
@@ -578,6 +605,7 @@ impl NatStack {
                 sent_base: self.isn_seed,
                 sent_buf: VecDeque::new(),
                 dup_acks: 0,
+                last_ack_or_tx: now,
                 last_used: now,
             });
             return;
@@ -585,7 +613,8 @@ impl NatStack {
 
         let Some(flow) = self.tcp_flows.get_mut(&key) else {
             nat_log(&format!("TCP TX unknown :{src_port} f={flags:02x} seq={seq} ack={ack} len={}", payload.len()));
-            if flags & 0x04 == 0 {
+            // Ignore bare ACKs for already-closed flows; only RST active data/FIN.
+            if flags & 0x04 == 0 && (!payload.is_empty() || flags & 0x01 != 0) {
                 self.send_tcp(dst_ip, dst_port, src_ip, src_port, ack, seq.wrapping_add(payload.len() as u32), 0x04, &[]);
             }
             return;
@@ -598,18 +627,23 @@ impl NatStack {
             if advance > 0 && advance <= flow.sent_buf.len() {
                 flow.sent_buf.drain(..advance);
                 flow.sent_base = ack;
+                flow.guest_ack = ack;
                 flow.dup_acks = 0;
-            } else if ack == flow.sent_base && !flow.sent_buf.is_empty() && payload.is_empty() {
-                flow.dup_acks = flow.dup_acks.saturating_add(1);
-                if flow.dup_acks == 3 {
-                    let n = flow.sent_buf.len().min(TCP_MSS);
-                    let seg: Vec<u8> = flow.sent_buf.iter().take(n).copied().collect();
-                    nat_log(&format!("TCP fast-retransmit :{src_port} seq={} len={n}", flow.sent_base));
-                    retransmit = Some((flow.sent_base, seg));
-                    flow.dup_acks = 0;
+                flow.last_ack_or_tx = now;
+            } else if ack == flow.sent_base {
+                flow.guest_ack = ack;
+                if !flow.sent_buf.is_empty() && payload.is_empty() {
+                    flow.dup_acks = flow.dup_acks.saturating_add(1);
+                    if flow.dup_acks == 3 {
+                        let n = flow.sent_buf.len().min(TCP_MSS);
+                        let seg: Vec<u8> = flow.sent_buf.iter().take(n).copied().collect();
+                        nat_log(&format!("TCP fast-retransmit :{src_port} seq={} len={n}", flow.sent_base));
+                        retransmit = Some((flow.sent_base, seg));
+                        flow.dup_acks = 0;
+                        flow.last_ack_or_tx = now;
+                    }
                 }
             }
-            flow.guest_ack = ack;
         }
         flow.guest_wnd = wnd;
 

@@ -238,7 +238,12 @@ pub fn transfer<F:Firmware>(p:&mut Machine<F>,first:u8,port:u16,width:u8)->Resul
             }
         }else{
             nic.io_write(port,width,p.cpu.regs[0],&mut p.ram);
-            nic.tick(&mut p.ram,false);
+            // Only pump immediate NAT replies on TX descriptor writes (TSD 0x10..0x1f),
+            // not on CAPR/ISR writes inside the guest's RX interrupt handler.
+            let off=port.wrapping_sub(nic.io_base());
+            if (0x10..=0x1f).contains(&off){
+                nic.tick(&mut p.ram,false);
+            }
         }
         p.nic=Some(nic);
         return Ok(());
