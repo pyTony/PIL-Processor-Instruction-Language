@@ -83,14 +83,34 @@ def write_executable(path, text):
     print(f"Wrote {path}")
 
 
-def create_windows_shortcut(name, description, boot_args):
+def create_windows_shortcut(name, description, boot_args, ico_path=ICO, png_path=PNG):
     launcher = ROOT / "PILboot.vbs"
     if not launcher.is_file():
         raise SystemExit(f"Missing launcher: {launcher}")
     args_str = " ".join(
         f'"{a}"' if " " in str(a) else str(a) for a in boot_args
     )
-    icon_loc = f"{ICO},0" if ICO.is_file() else ""
+    chosen_ico = ico_path
+    if not chosen_ico.is_file() and png_path.is_file():
+        try:
+            from PIL import Image
+
+            logo = Image.open(png_path).convert("RGBA")
+            logo.thumbnail((256, 256), Image.Resampling.LANCZOS)
+            canvas = Image.new("RGBA", (256, 256))
+            canvas.alpha_composite(
+                logo, ((256 - logo.width) // 2, (256 - logo.height) // 2)
+            )
+            canvas.save(
+                chosen_ico, format="ICO",
+                sizes=[(n, n) for n in (16, 24, 32, 48, 64, 128, 256)],
+            )
+        except ImportError:
+            if ICO.is_file():
+                chosen_ico = ICO
+    elif not chosen_ico.is_file() and ICO.is_file():
+        chosen_ico = ICO
+    icon_loc = f"{chosen_ico},0" if chosen_ico.is_file() else ""
     script = f"""
 $desktop = [Environment]::GetFolderPath('Desktop')
 $shell = New-Object -ComObject WScript.Shell
@@ -103,15 +123,18 @@ $link.Description = {ps_quote(description)}
 $link.Save()
 """
     subprocess.run(["powershell.exe", "-NoProfile", "-Command", script], check=True)
+    import ctypes
+    ctypes.windll.shell32.SHChangeNotify(0x08000000, 0x0000, None, None)
     print(f"Created Windows Desktop shortcut: {name}.lnk\n  Args: {args_str}")
 
 
-def create_unix_shortcut(slug, name, description, boot_args):
+def create_unix_shortcut(slug, name, description, boot_args, png_path=PNG):
     launcher = ROOT / "tools/PILboot.sh"
     if not launcher.is_file():
         raise SystemExit(f"Missing launcher: {launcher}")
     launcher.chmod(0o755)
     exec_line = " ".join(desktop_quote(a) for a in [launcher, *boot_args])
+    chosen_png = png_path if png_path.is_file() else PNG
     entry = "\n".join([
         "[Desktop Entry]",
         "Type=Application",
@@ -119,7 +142,7 @@ def create_unix_shortcut(slug, name, description, boot_args):
         f"Comment={description}",
         f"Exec={exec_line}",
         f"Path={ROOT}",
-        f"Icon={PNG}",
+        f"Icon={chosen_png}",
         "Terminal=false",
         "Categories=System;Emulator;",
         "",
@@ -132,15 +155,25 @@ def create_unix_shortcut(slug, name, description, boot_args):
     print(f"Created X11 desktop shortcut: {name} ({slug}.desktop)")
 
 
+def icons_for(slug):
+    names = {
+        "pil-kolibri": ("PILkolibri.ico", "tools/PILkolibri.png"),
+        "pil-linux": ("PILlinux.ico", "tools/PILlinux.png"),
+    }
+    ico_rel, png_rel = names.get(slug, ("PILdos.ico", "tools/PILdos.png"))
+    return ROOT / ico_rel, ROOT / png_rel
+
+
 def make_shortcut(slug, name, description, image, cpu, ram, net):
     rel_image = os.path.relpath(image, ROOT).replace("\\", "/") if image.is_relative_to(ROOT) else str(image)
     boot_args = ["--boot", rel_image, "--cpu", cpu, "--ram", str(ram)]
     if net:
         boot_args.append("--net")
+    ico_path, png_path = icons_for(slug)
     if sys.platform == "win32":
-        create_windows_shortcut(name, description, boot_args)
+        create_windows_shortcut(name, description, boot_args, ico_path, png_path)
     else:
-        create_unix_shortcut(slug, name, description, boot_args)
+        create_unix_shortcut(slug, name, description, boot_args, png_path)
 
 
 def main():

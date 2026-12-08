@@ -112,6 +112,25 @@ class ShortcutTests(unittest.TestCase):
             self.assertEqual(Path(link['directory']), module.root)
             self.assertEqual(Path(link['icon'].rsplit(',', 1)[0]), module.root / 'PILdos.ico')
 
+    def test_cpm_and_os_shortcut_scripts_select_part_specific_icons(self):
+        cpm_spec = importlib.util.spec_from_file_location('cpm_shortcut', ROOT / 'tools/makecpmshortcut.py')
+        cpm = importlib.util.module_from_spec(cpm_spec)
+        cpm_spec.loader.exec_module(cpm)
+        self.assertEqual(cpm.icon, ROOT / 'PILcpm.ico')
+        self.assertEqual(cpm.png, ROOT / 'tools/PILcpm.png')
+        self.assertTrue(cpm.icon.is_file())
+        self.assertTrue(cpm.png.is_file())
+
+        os_spec = importlib.util.spec_from_file_location('os_shortcuts', ROOT / 'tools/make_os_shortcuts.py')
+        os_mod = importlib.util.module_from_spec(os_spec)
+        os_spec.loader.exec_module(os_mod)
+        for slug, stem in [('pil-kolibri', 'PILkolibri'), ('pil-linux', 'PILlinux'), ('pil-custom', 'PILdos')]:
+            ico_path, png_path = os_mod.icons_for(slug)
+            self.assertEqual(ico_path, ROOT / f'{stem}.ico')
+            self.assertEqual(png_path, ROOT / f'tools/{stem}.png')
+            self.assertTrue(ico_path.is_file())
+            self.assertTrue(png_path.is_file())
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -10,7 +10,12 @@ MODULES = ("core", "dos", "frontend", "web", "integration", "library", "backends
 FRONTEND = {
     "tools/termux_web.py", "tools/termux_web.html", "tools/dos_terminal.py",
     "tools/pil_debugger.py", "tools/makeshortcut.py",
+    "tools/makecpmshortcut.py", "tools/make_os_shortcuts.py",
     "tools/PILdos.sh", "PILdos.vbs", "PILdos.ico", "tools/PILdos.png",
+    "tools/PILboot.sh", "PILboot.vbs",
+    "PILcpm.ico", "tools/PILcpm.png",
+    "PILkolibri.ico", "tools/PILkolibri.png",
+    "PILlinux.ico", "tools/PILlinux.png",
     "pildos.conf.example",
 }
 # These only select/build/load the shared runtime; they do not implement CPU
