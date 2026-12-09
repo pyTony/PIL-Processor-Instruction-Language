@@ -25,6 +25,7 @@ pub(crate) enum Input{
     Text{scan:u8,extended:bool,ch:char,shift:bool,ctrl:bool,alt:bool},
     DeadKey,
     FocusLost,
+    NumLock(bool),
     Char{ch:char,shift:bool,ctrl:bool,alt:bool},
     Key{vk:u16,shift:bool,ctrl:bool,alt:bool},
     Mouse{x:i32,y:i32,width:i32,height:i32,buttons:u16,shift:bool,raw_deltas:bool},
@@ -165,6 +166,7 @@ mod windows {
     const WM_KEYUP:u32=0x101;
     const WM_SYSKEYUP:u32=0x105;
     const WM_KILLFOCUS:u32=0x08;
+    const WM_SETFOCUS:u32=0x07;
     const WM_DEADCHAR:u32=0x103;
     const WM_SYSDEADCHAR:u32=0x107;
     const WM_CHAR:u32=0x102;
@@ -173,6 +175,7 @@ mod windows {
     const VK_SHIFT:i32=0x10;
     const VK_CONTROL:i32=0x11;
     const VK_MENU:i32=0x12;
+    const VK_NUMLOCK:i32=0x90;
     const VK_LCONTROL:i32=0xA2;
     const VK_LMENU:i32=0xA4;
     const VK_F4:usize=0x73;
@@ -472,11 +475,19 @@ mod windows {
                     send(Input::FocusLost);
                     return 0;
                 }
+                let down=matches!(msg,WM_KEYDOWN|WM_SYSKEYDOWN);
+                if w!=VK_NUMLOCK as usize||!down{
+                    send(Input::NumLock(GetKeyState(VK_NUMLOCK)&1!=0));
+                }
                 // TranslateMessage retains layout/AltGr/dead-key text. Physical
                 // identity comes from lParam, never from a translated character.
                 let sent=send(Input::Physical{vk:w as u16,scan:((l>>16)&0x7f)as u8,extended:l&(1<<24)!=0,
-                    down:matches!(msg,WM_KEYDOWN|WM_SYSKEYDOWN),repeat:(l as u16).max(1),shift:held(VK_SHIFT),ctrl:held(VK_CONTROL),alt:held(VK_MENU)});
+                    down,repeat:(l as u16).max(1),shift:held(VK_SHIFT),ctrl:held(VK_CONTROL),alt:held(VK_MENU)});
                 if !sent||(matches!(msg,WM_SYSKEYDOWN|WM_SYSKEYUP)&&w==VK_F4){DefWindowProcW(hwnd,msg,w,l)}else{0}
+            },
+            WM_SETFOCUS=>{
+                send(Input::NumLock(GetKeyState(VK_NUMLOCK)&1!=0));
+                DefWindowProcW(hwnd,msg,w,l)
             },
             WM_KILLFOCUS=>{
                 apply_clip(hwnd,false);

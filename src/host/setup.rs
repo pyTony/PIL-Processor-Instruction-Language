@@ -471,7 +471,7 @@ fn run_mode(explicit:Option<&str>,window:bool,stop_log:&str,edit_only:bool)->Res
                 Event::NativeKey{down:true,key:Some((key,m)),..}=>setup.key(key,m),
                 Event::NativeKey{..}=>Action::Stay,
                 Event::Quit=>Action::Quit,
-                Event::Break|Event::Mouse{..}|Event::MouseDelta{..}|Event::Copy|Event::Paste|Event::HostMenu|Event::HostCommand(_)=>Action::Stay,
+                Event::Break|Event::HostNumLock(_)|Event::Mouse{..}|Event::MouseDelta{..}|Event::Copy|Event::Paste|Event::HostMenu|Event::HostCommand(_)=>Action::Stay,
             };
             match action{
                 Action::Stay=>{},

@@ -191,6 +191,31 @@ fn a_guest_that_samples_key_state_can_exit_while_escape_is_held(){
  let (reply,_)=session.command(3,"run 200").unwrap();assert!(reply.contains("\"status\":\"exit\""),"{reply}");
  // The legacy atomic tap demonstrates the original bug: both IRQs finish
  // before the main loop samples the pressed-state byte.
- let p=load(&code_at(&[(0,&main),(0x40,&handler)]),"tap.com").unwrap();let mut p=run(p,60).unwrap().loaded;
- key(&mut p,0x011b).unwrap();let r=run(p,200).unwrap();assert_eq!(r.stop,Stop::Budget);assert_eq!(r.loaded.ram.load(BASE+0x210,MemWidth::Byte).unwrap(),0x81);
+    let p=load(&code_at(&[(0,&main),(0x40,&handler)]),"tap.com").unwrap();let mut p=run(p,60).unwrap().loaded;
+    key(&mut p,0x011b).unwrap();let r=run(p,200).unwrap();assert_eq!(r.stop,Stop::Budget);assert_eq!(r.loaded.ram.load(BASE+0x210,MemWidth::Byte).unwrap(),0x81);
+}
+#[test]
+fn ed_command_records_leds_reset_clears_them_and_tap_scan_is_atomic(){
+    let mut p=program(&[0xfb,0xeb,0xfe]);
+    p=run(p,50).unwrap().loaded;
+    assert_eq!(p.speaker.kbd.leds,None);
+    p.speaker.kbd.command(0xed,false);
+    assert_eq!(p.speaker.kbd.read(),0xfa);
+    p.speaker.kbd.command(0x02,false);
+    assert_eq!(p.speaker.kbd.read(),0xfa);
+    assert_eq!(p.speaker.kbd.leds,Some(0x02));
+    p.speaker.kbd.command(0xff,false);
+    assert_eq!(p.speaker.kbd.leds,None);
+    assert_eq!(p.speaker.kbd.read(),0xfa);
+    assert!(!p.speaker.kbd.queue.is_empty());
+    assert_eq!(p.speaker.kbd.queue.pop_front().map(|c|c.raw),Some(0xaa));
+
+    assert!(tap_scan(&mut p,0x45).unwrap());
+    p=run(p,400).unwrap().loaded;
+    assert_eq!(recorded(&p),[0x45,0xc5]);
+
+    for _ in 0..31{assert!(physical(&mut p,0x11,false,true,None).unwrap());}
+    let before=p.speaker.kbd.clone();
+    assert!(!tap_scan(&mut p,0x45).unwrap());
+    assert_eq!(p.speaker.kbd,before,"failed tap_scan must leave queue untouched");
 }
