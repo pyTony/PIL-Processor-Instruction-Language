@@ -1,3 +1,19 @@
+# PIL_SERVICE_TRACE: the service trace without the host menu — 8 December 2026
+
+Tony: Turbo C++ 3 and Turbo Debugger, started from the Retro menu, ended with
+exit code 8 / "INT 2f, AH=fb"; the host menu (Diagnostics > Trace BIOS ... calls)
+is not at hand there, and no snapshot was made.
+- `PIL_SERVICE_TRACE=1` (any value) in the environment of `pil`: the INT
+  10h/16h/21h service trace is on from the first instruction (console.rs
+  `run_on`), and a snapshot is appended to PILdos-snapshots.jsonl when the
+  program ends or stops (`trace_snapshot_at_end`). Works for the Retro browser,
+  `--dos-console` and PILdos launches alike.
+- The trace now also records INT 2Fh (DPMI and installation checks).
+- Not done: a DPMI host (TC.EXE, TCC.EXE, TLINK.EXE need one: issue #234);
+  the INT 2Fh AX=FB42h check is answered by 2418517 on dev.
+
+Cloud Linux, debug: builds; not run on Windows, not run with Turbo C++.
+
 # OPL2/SB 2.01 audio, PIT mode 0, VGA modes 07h/11h & DAC paging — 7 December 2026
 
 Audio, timer, VGA, and DOS compatibility updates on `dev` (`965373b`..`eccb4be`):

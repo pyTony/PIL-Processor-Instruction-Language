@@ -1479,7 +1479,7 @@ fn run_with_backend_inner(mut p:Loaded,budget:usize,output:&mut impl crate::host
                 p.selectors[3],p.selectors[0],
             ];
             let serviced=service(&mut p,vector,output);
-            if p.services_trace.enabled()&&matches!(vector,0x10|0x16|0x21){
+            if p.services_trace.enabled()&&matches!(vector,0x10|0x16|0x21|0x2f){
                 let mut trace=std::mem::take(&mut p.services_trace);
                 trace.record(&p,vector,call_site,input_regs);
                 p.services_trace=trace;
