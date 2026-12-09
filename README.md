@@ -41,7 +41,7 @@ With Python 3.10+ and the Rust toolchain installed, build and run a DOS
 program on the current computer:
 
 ```powershell
-.\compile-dos.cmd "path\to\program.exe" --run
+.\tools\compile-dos.cmd "path\to\program.exe" --run
 ```
 
 On Linux, macOS or Termux: `sh tools/compile-dos.sh path/to/program.exe --run`.

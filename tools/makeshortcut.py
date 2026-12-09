@@ -1,6 +1,6 @@
 """Create a "PIL DOS" shortcut that opens the PILdos setup screen.
 
-The shortcut starts the launcher (PILdos.vbs or tools/PILdos.sh), which runs the
+The shortcut starts the launcher (tools/PILdos.vbs or tools/PILdos.sh), which runs the
 Rust setup screen `pil --pildos`: it edits pildos.conf and F10 starts the
 configured program. Only this one-time creator uses Python.
 
@@ -8,8 +8,8 @@ Targets always use this script's checkout, independent of the current directory.
 Setup is checked before writing shortcuts. After moving a checkout, rerun this
 script to refresh the absolute paths.
 
-Windows: uses the bundled PILdos.ico (Pillow is needed only if it is missing) and puts
-"PIL DOS.lnk" on the Desktop, starting PILdos.vbs.
+Windows: uses the bundled tools/PILdos.ico (Pillow is needed only if it is missing) and puts
+"PIL DOS.lnk" on the Desktop, starting tools/PILdos.vbs.
 
 Linux: writes pildos.desktop, starting tools/PILdos.sh in a terminal with
 tools/PILdos.png as its icon, into ~/.local/share/applications (the desktop's
@@ -28,7 +28,7 @@ png = root / "tools/PILdos.png"
 
 def validate_setup():
     """Catch an unbuilt checkout before installing a silent link."""
-    launcher = root / ("PILdos.vbs" if sys.platform == "win32" else "tools/PILdos.sh")
+    launcher = root / ("tools/PILdos.vbs" if sys.platform == "win32" else "tools/PILdos.sh")
     if not launcher.is_file():
         raise SystemExit(f"Missing launcher: {launcher}")
     executable = "pil.exe" if sys.platform == "win32" else "pil"
@@ -48,8 +48,8 @@ def validate_setup():
 
 
 def windows():
-    launcher = root / "PILdos.vbs"
-    icon = root / "PILdos.ico"
+    launcher = root / "tools/PILdos.vbs"
+    icon = root / "tools/PILdos.ico"
     if not launcher.exists():
         raise SystemExit(f"Missing launcher: {launcher}")
 

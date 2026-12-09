@@ -21,7 +21,7 @@ PIL runs full DOS sessions using FreeDOS `COMMAND.COM` and the Dine BIOS/DOS run
 ### Quick Start
 * **Windows shortcut script**:
   ```powershell
-  .\freedos.cmd
+  .\tools\freedos.cmd
   ```
 * **Direct Python terminal**:
   ```powershell

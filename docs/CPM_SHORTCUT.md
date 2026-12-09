@@ -26,5 +26,5 @@ On Windows it creates `PIL CP-M.lnk` on the Desktop. On Linux it creates
 `PIL CP/M` in the application menu and, when a Desktop folder exists, on the
 Desktop. On Termux it also creates `~/.shortcuts/PIL CP-M` for Termux:Widget.
 
-The shortcut uses the bundled PIL CP/M icon (`PILcpm.ico` on Windows, `tools/PILcpm.png` on Linux and Termux).
+The shortcut uses the bundled PIL CP/M icon (`tools/PILcpm.ico` on Windows, `tools/PILcpm.png` on Linux and Termux).
 If the repository is moved, rerun the creator to refresh its absolute paths.

@@ -32,8 +32,8 @@ or Termux. Cross-compilation is not provided by this workflow.
 From the checkout, check the tools and build your DOS input:
 
 ```powershell
-.\compile-dos.cmd --doctor
-.\compile-dos.cmd "path\to\program.exe" --run
+.\tools\compile-dos.cmd --doctor
+.\tools\compile-dos.cmd "path\to\program.exe" --run
 ```
 
 On Linux, macOS or Termux:
@@ -63,16 +63,16 @@ entry points accept the same arguments):
 
 ```powershell
 # Build only; choose where the executable and shared runtime go.
-.\compile-dos.cmd "path\to\program.exe" --output-dir dist/my-app
+.\tools\compile-dos.cmd "path\to\program.exe" --output-dir dist/my-app
 
 # Rebuild and pass arguments to the program after --.
-.\compile-dos.cmd "path\to\program.exe" --force --run -- "input file.dat" /help
+.\tools\compile-dos.cmd "path\to\program.exe" --force --run -- "input file.dat" /help
 
 # Build several launchers using one shared runtime build.
-.\compile-dos.cmd path/to/first.com path/to/second.exe --output-dir dist/apps
+.\tools\compile-dos.cmd path/to/first.com path/to/second.exe --output-dir dist/apps
 
 # Reuse a built runtime; only rustc and the platform linker are then needed.
-.\compile-dos.cmd path/to/program.exe --runtime programs/compiled/dine.dll
+.\tools\compile-dos.cmd path/to/program.exe --runtime programs/compiled/dine.dll
 ```
 
 `--run` accepts one input and returns the program's exit status. After a
@@ -129,7 +129,7 @@ directory's optional config.
 
 ```powershell
 # Open the existing shared PILdos editor, then run the embedded program.
-.\compile-dos.cmd path/to/program.com --settings --run --config pildos.conf
+.\tools\compile-dos.cmd path/to/program.com --settings --run --config pildos.conf
 
 # Open settings directly from a newly built launcher.
 .\programs\compiled\Dine_program.exe --dine-settings
@@ -145,15 +145,15 @@ continues to escape control bytes rather than drawing terminal graphics.
 
 ```powershell
 # Refresh an older launcher/runtime once, then measure it.
-.\compile-dos.cmd path/to/program.com --force --time
+.\tools\compile-dos.cmd path/to/program.com --force --time
 # Repeat using the matching existing build.
-.\compile-dos.cmd path/to/program.com --time
+.\tools\compile-dos.cmd path/to/program.com --time
 # Or invoke timing directly from the generated executable.
 .\programs\compiled\Dine_program.exe --dine-time
 # Time both execution modes using that same executable and configuration.
-.\compile-dos.cmd path/to/program.com --compare
+.\tools\compile-dos.cmd path/to/program.com --compare
 # Select interpretation for an ordinary interactive run.
-.\compile-dos.cmd path/to/program.com --interpreted
+.\tools\compile-dos.cmd path/to/program.com --interpreted
 ```
 
 Timing runs the generated native executable through shared native forms and

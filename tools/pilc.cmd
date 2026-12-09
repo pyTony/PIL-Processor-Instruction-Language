@@ -12,6 +12,7 @@ if /i "%~1"=="--help" goto :usage
 rem Locate tools\compile_application.py via PIL_HOME, script dir, or pil.exe on PATH.
 set "PIL_SCRIPT="
 if defined PIL_HOME if exist "%PIL_HOME%\tools\compile_application.py" set "PIL_SCRIPT=%PIL_HOME%\tools\compile_application.py"
+if not defined PIL_SCRIPT if exist "%~dp0compile_application.py" set "PIL_SCRIPT=%~dp0compile_application.py"
 if not defined PIL_SCRIPT if exist "%~dp0tools\compile_application.py" set "PIL_SCRIPT=%~dp0tools\compile_application.py"
 if not defined PIL_SCRIPT (
     for /f "delims=" %%P in ('where pil.exe 2^>nul') do (

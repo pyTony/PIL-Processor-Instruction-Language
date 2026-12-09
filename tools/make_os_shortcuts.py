@@ -1,6 +1,6 @@
 """Create Windows (.lnk) and Linux/X11 (.desktop) shortcuts for booting OS images in PIL.
 
-Uses the general PILboot.vbs (Windows) and tools/PILboot.sh (Linux/X11) launchers,
+Uses the general tools/PILboot.vbs (Windows) and tools/PILboot.sh (Linux/X11) launchers,
 which start `pil --dos-console --window --boot <image> --cpu <cpu> --ram <mb> [--net]`.
 
 Usage:
@@ -17,7 +17,7 @@ import sys
 
 ROOT = Path(__file__).resolve().parent.parent
 PNG = ROOT / "tools/PILdos.png"
-ICO = ROOT / "PILdos.ico"
+ICO = ROOT / "tools/PILdos.ico"
 
 
 def find_engine():
@@ -84,7 +84,7 @@ def write_executable(path, text):
 
 
 def create_windows_shortcut(name, description, boot_args, ico_path=ICO, png_path=PNG):
-    launcher = ROOT / "PILboot.vbs"
+    launcher = ROOT / "tools/PILboot.vbs"
     if not launcher.is_file():
         raise SystemExit(f"Missing launcher: {launcher}")
     args_str = " ".join(
@@ -157,10 +157,10 @@ def create_unix_shortcut(slug, name, description, boot_args, png_path=PNG):
 
 def icons_for(slug):
     names = {
-        "pil-kolibri": ("PILkolibri.ico", "tools/PILkolibri.png"),
-        "pil-linux": ("PILlinux.ico", "tools/PILlinux.png"),
+        "pil-kolibri": ("tools/PILkolibri.ico", "tools/PILkolibri.png"),
+        "pil-linux": ("tools/PILlinux.ico", "tools/PILlinux.png"),
     }
-    ico_rel, png_rel = names.get(slug, ("PILdos.ico", "tools/PILdos.png"))
+    ico_rel, png_rel = names.get(slug, ("tools/PILdos.ico", "tools/PILdos.png"))
     return ROOT / ico_rel, ROOT / png_rel
 
 

@@ -16,4 +16,7 @@ tools/export_runtime.py | HELLO. | export smoke test of the built-in --write-dos
 tools/export_runtime.py | dos-hello. | export smoke test of the built-in --write-dos-hello fixture, not a guest switch
 src/lib.rs | "FORMS.COM" | Name of the two-byte COM image the form enumeration decodes in; no guest program is involved
 tools/PILdos.sh | '/K D:\AUTOEXEC.BAT' | Legacy --python launcher fallback default for DOS shell startup; no guest switch
+tools/PILdos.vbs | "/K D:\AUTOEXEC.BAT" | Legacy --python launcher fallback default for DOS shell startup; no guest switch
+tools/PILimages.cmd | images/FD14LITE.img::COMMAND.COM | Default FreeDOS shell image passed to --dos-media; no guest switch
+tools/PILmedia.vbs | images/FD14LITE.img::COMMAND.COM | Default FreeDOS shell image passed to --dos-catalog; no guest switch
 tools/makecpmshortcut.py | "pil_cpm.exe" | Name of the CP/M front-end executable the shortcut launches; a build artifact name, no guest switch

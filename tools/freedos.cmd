@@ -1,5 +1,5 @@
 @echo off
-cd /d "%~dp0"
+cd /d "%~dp0.."
 if defined PILDOS_CONFIG goto configured
 if exist pildos.conf goto configured
 rem Drive D: is the folder in PILDRIVE, or driveD in this checkout (git ignores it).

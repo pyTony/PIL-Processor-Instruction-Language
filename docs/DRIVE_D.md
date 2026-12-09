@@ -76,7 +76,7 @@ To keep drive D: outside the checkout instead, set `PILDRIVE` before running
 `freedos.cmd`:
 
     $env:PILDRIVE = "../PILdrive"      # PowerShell
-    .\freedos.cmd
+    .\tools\freedos.cmd
 
     PILDRIVE=../PILdrive                         # sh: pass it to --mount
     python3 tools/dos_terminal.py --mount "$PILDRIVE" images/FD14LITE.img::COMMAND.COM
@@ -107,14 +107,14 @@ from `pildos.conf.example` when there is none yet; F10 there starts it), for exa
 Build first (`cargo build --release --locked`); only the shortcut creator
 itself uses Python.
 
-- Windows: `PIL DOS.lnk` on the Desktop, starting `PILdos.vbs`, which runs
+- Windows: `PIL DOS.lnk` on the Desktop, starting `tools/PILdos.vbs`, which runs
   `target\release\pil.exe --pildos` in the Dine window (Pillow is needed only
-  to rebuild a missing `PILdos.ico` from `tools/PILdos.png`).
+  to rebuild a missing `tools/PILdos.ico` from `tools/PILdos.png`).
 - Linux: `pildos.desktop` in the application menu and on the Desktop folder,
   starting `tools/PILdos.sh` in a terminal.
 - Termux: also `~/.shortcuts/PIL DOS` for the Termux:Widget widget; the
   setup screen runs in a Termux session, so Termux-x11 is not needed.
 
-`PILdos.vbs --python` and `sh tools/PILdos.sh --python` still start the older
+`tools/PILdos.vbs --python` and `sh tools/PILdos.sh --python` still start the older
 Python/Tk terminal (it needs Tk: `pkg install python-tkinter` in Termux,
 `python3-tk` on Debian/Ubuntu), and `--rust-text` starts `pil --dos-text`.

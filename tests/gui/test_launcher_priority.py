@@ -8,7 +8,7 @@ ROOT = Path(__file__).resolve().parents[2]
 
 class LauncherEnginePriorityTests(unittest.TestCase):
     def test_windows_launcher_prefers_release_and_keeps_override(self):
-        text = (ROOT / "PILdos.vbs").read_text(encoding="utf-8")
+        text = (ROOT / "tools/PILdos.vbs").read_text(encoding="utf-8")
         release = 'dir & "\\target\\release\\pil.exe"'
         debug = 'dir & "\\target\\debug\\pil.exe"'
         fallback = 'dir & "\\pil.exe"'

@@ -6,7 +6,7 @@ Images are read-only; install to a mounted host folder such as drive D:.
 
 ## Launch from the native media browser
 
-On Windows run **`PILmedia.cmd`** from the project root for the native software
+On Windows run **`tools\PILmedia.cmd`** for the native software
 catalog, with descriptions and program launchers. Select with Up/Down or a
 mouse click, then press Enter. DOS starts only after a program is selected;
 returning from it restores the catalog. Esc closes the catalog.
@@ -19,12 +19,12 @@ are preserved; `driveD` is supplied as D: only if D: is not configured.
 Z: remains the session RAM drive. Selecting installation media explicitly
 replaces only its source drive, A: or E:.
 
-The root `.cmd` hands off to `PILmedia.vbs`, which hides the engine's
+`tools\PILmedia.cmd` hands off to `tools\PILmedia.vbs`, which hides the engine's
 console so only the interactive browser window stays open. Double-click
-`PILmedia.vbs` directly to avoid the temporary command window entirely.
+`tools\PILmedia.vbs` directly to avoid the temporary command window entirely.
 The launcher runs an unchanged temporary copy of the generic engine and removes
 that copy on exit, leaving Cargo's build executable free to be updated.
-Use `PILbuild.cmd` at the project root to build with a launch lock. The
+Use `tools\PILbuild.cmd` to build with a launch lock. The
 browser refuses new launches while that build runs. It also refuses a
 runtime older than files under `src/`, `Cargo.toml` or `Cargo.lock`, including
 after a failed manual Cargo build. Existing sessions continue using their
@@ -34,7 +34,7 @@ after confirming no build is running.
 
 ### Catalog file
 
-`PILmedia.vbs` (and the "PIL Retro" desktop shortcut) reads the first of:
+`tools/PILmedia.vbs` (and the "PIL Retro" desktop shortcut) reads the first of:
 
 1. the file named by the `PIL_RETRO_CATALOG` environment variable;
 2. `images/retro/catalog.tsv`;
@@ -64,7 +64,7 @@ target\release\pil.exe --dos-catalog images/FD14LITE.img::COMMAND.COM images/ret
 target/release/pil --dos-catalog images/FD14LITE.img::COMMAND.COM images/retro/catalog.tsv
 ```
 
-For installation images run **`PILimages.cmd`** from the project root. Its native file
+For installation images run **`tools\PILimages.cmd`**. Its native file
 chooser starts in `images/`. Select an image or an ordered `.lst` manifest;
 the launcher starts the normal shared Rust runtime with a writable D:.
 Selecting a numbered floppy detects same-prefix, same-width numbered images
@@ -75,7 +75,7 @@ The launcher uses `images/FD14LITE.img::COMMAND.COM` and the `driveD` target
 folder. Pass media directly, or invoke the runtime with another shell image:
 
 ```powershell
-.\PILimages.cmd images/compiler/disk01.img
+.\tools\PILimages.cmd images/compiler/disk01.img
 target/release/pil.exe --dos-media images/shell.img::COMMAND.COM images/compiler/install.lst
 ```
 
@@ -130,7 +130,7 @@ configuration at its extracted host directory, e.g.:
 E=drives/media/my-original-dos
 ```
 
-You can also start the root `PILimages.cmd` launcher with the full original
+You can also start the `tools\PILimages.cmd` launcher with the full original
 image path. That launcher already extracts large images before mounting them
 on E:, alongside the normal D: writable drive. Do not point the configuration
 directly to a greater-than-64-MiB image.

@@ -16,7 +16,7 @@ import sys
 
 root = Path(__file__).resolve().parent.parent
 default_disk_root = root / "cpm_disks"
-icon = root / "PILcpm.ico"
+icon = root / "tools" / "PILcpm.ico"
 png = root / "tools" / "PILcpm.png"
 
 
@@ -34,9 +34,16 @@ def executable_candidates():
     ]
 
 
+def has_disk_files(disk_dir):
+    return disk_dir.is_dir() and any(p.is_file() for p in disk_dir.rglob("*"))
+
+
 def resolve_disk_root(explicit):
     raw = explicit or os.environ.get("PIL_CPM_DISK")
     if not raw:
+        sibling = root.parent / "z80-cpm" / "disks"
+        if not has_disk_files(default_disk_root) and sibling.is_dir():
+            return sibling
         return default_disk_root
     path = Path(raw).expanduser()
     return path if path.is_absolute() else (root / path)
@@ -76,7 +83,7 @@ def windows(disk_root, charset):
                 sizes=[(n, n) for n in (16, 24, 32, 48, 64, 128, 256)],
             )
         except ImportError:
-            fallback = root / "PILdos.ico"
+            fallback = root / "tools" / "PILdos.ico"
             if fallback.is_file():
                 chosen_icon = fallback
     args_list = [f'--disk "{disk_root}"']

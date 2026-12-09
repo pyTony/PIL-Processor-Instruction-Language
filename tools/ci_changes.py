@@ -11,19 +11,22 @@ FRONTEND = {
     "tools/termux_web.py", "tools/termux_web.html", "tools/dos_terminal.py",
     "tools/pil_debugger.py", "tools/makeshortcut.py",
     "tools/makecpmshortcut.py", "tools/make_os_shortcuts.py",
-    "tools/PILdos.sh", "PILdos.vbs", "PILdos.ico", "tools/PILdos.png",
-    "tools/PILboot.sh", "PILboot.vbs",
-    "PILcpm.ico", "tools/PILcpm.png",
-    "PILkolibri.ico", "tools/PILkolibri.png",
-    "PILlinux.ico", "tools/PILlinux.png",
+    "tools/make_retro_shortcut.py",
+    "tools/PILdos.sh", "tools/PILdos.vbs", "tools/PILdos.ico", "tools/PILdos.png",
+    "tools/PILboot.sh", "tools/PILboot.vbs",
+    "tools/PILcpm.ico", "tools/PILcpm.png",
+    "tools/PILkolibri.ico", "tools/PILkolibri.png",
+    "tools/PILlinux.ico", "tools/PILlinux.png",
     "pildos.conf.example",
 }
 # These only select/build/load the shared runtime; they do not implement CPU
 # instructions. ABI and delivery checks still verify the produced launchers.
 RUNTIME_LAUNCHERS = {
     "tools/runtime_startup.py", "tools/build_dine.py",
-    "compile-dos.cmd", "tools/compile-dos.sh", "PILbuild.cmd",
-    "PILmedia.vbs", "PILmedia.cmd",
+    "tools/compile-dos.cmd", "tools/compile-dos.sh", "tools/PILbuild.cmd",
+    "tools/PILmedia.vbs", "tools/PILmedia.cmd", "tools/PILimages.cmd",
+    "tools/PILclean.cmd", "tools/clean_runtime.py",
+    "tools/freedos.cmd", "tools/pilc.cmd",
 }
 # Shared rendering and container import need DOS/container tests and integration,
 # rather than the instruction oracles or generated CPU-backend comparisons.
