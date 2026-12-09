@@ -1603,10 +1603,13 @@ fn run_with_backend_inner(mut p:Loaded,budget:usize,output:&mut impl crate::host
         }
         // Numerics are a replaceable device, separate from integer PIL semantics.
         // Decode afresh so self-modifying code and changes to EM/TS are visible.
-        let numerics=super::fpu::decode_with_default(|offset|{
-            let bytes=p.image.fetch_signature(&p.ram,p.cpu.eip,offset+1)?;
-            Ok::<u8,GuestError>(bytes[offset as usize])
-        },p.image.segments[SegmentRegister::Cs.index()].default_32());
+        let first=p.image.fetch_signature(&p.ram,p.cpu.eip,1).ok().map(|s|s[0]);
+        let numerics=if first.is_some_and(|b|matches!(b,0x26|0x2e|0x36|0x3e|0x64..=0x67|0x9b|0xd8..=0xdf|0xf0|0xf2|0xf3)){
+            super::fpu::decode_with_default(|offset|{
+                let bytes=p.image.fetch_signature(&p.ram,p.cpu.eip,offset+1)?;
+                Ok::<u8,GuestError>(bytes[offset as usize])
+            },p.image.segments[SegmentRegister::Cs.index()].default_32())
+        }else{Ok(None)};
         match numerics {
             Ok(Some(instruction))=>{
                 lazy.flush(&mut p.cpu.eflags,&mut p.cpu.undefined_flags);

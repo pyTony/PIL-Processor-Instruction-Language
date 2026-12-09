@@ -465,11 +465,12 @@ pub(crate) fn format_mhz(khz:u32)->String{
 }
 
 fn drive(session:&mut Session,front:&mut Front,rx:&mpsc::Receiver<Event>,sound:&mut speaker::Sound,sb_sound:&mut sb_audio::Sound)->Result<String,String>{
+    let _timer_period=TimerPeriod::new();
     // Normal native blocks should run in sufficiently large batches to
     // preserve Mandelbrot throughput. Host input is checked at each outer
     // frame; a short traced batch is used only while history is active.
     // The target is <=100 ms pause responsiveness, not 1,024-step polling.
-    const NORMAL_SLICE:usize=20_000;
+    const NORMAL_SLICE:usize=50_000;
     const TRACED_SLICE:usize=128;
     const FRAME:Duration=Duration::from_millis(16);
     let mut pending=std::collections::VecDeque::<PendingKey>::new();
@@ -1154,6 +1155,33 @@ fn windows_key(vk:u16)->Option<Event>{
         _=>return None,
     },m))
 }
+
+/// Keeps Windows' 1 ms multimedia timer period active for interactive
+/// console waits (`recv_timeout(2ms)`) so HLT wakeups do not stall for 15.6 ms.
+#[cfg(windows)]
+struct TimerPeriod(bool);
+#[cfg(windows)]
+impl TimerPeriod{
+    fn new()->Self{
+        #[link(name="winmm")]
+        extern "system"{fn timeBeginPeriod(period:u32)->u32;}
+        Self(unsafe{timeBeginPeriod(1)==0})
+    }
+}
+#[cfg(windows)]
+impl Drop for TimerPeriod{
+    fn drop(&mut self){
+        if self.0{
+            #[link(name="winmm")]
+            extern "system"{fn timeEndPeriod(period:u32)->u32;}
+            unsafe{timeEndPeriod(1);}
+        }
+    }
+}
+#[cfg(not(windows))]
+struct TimerPeriod;
+#[cfg(not(windows))]
+impl TimerPeriod{fn new()->Self{Self}}
 
 /// The host's offset from UTC in seconds, for the DOS clock.
 fn local_utc_offset()->i64{
