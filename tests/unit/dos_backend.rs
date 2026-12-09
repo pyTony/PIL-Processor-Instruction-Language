@@ -155,3 +155,99 @@ fn session_retains_backend_across_frontend_slices() {
     }
     assert!(count.get()>=3);
 }
+
+#[derive(Default)]
+struct ForceInterpreter;
+impl InstructionBackend for ForceInterpreter {
+    fn may_block(&mut self,_:&Image,_:&Ram,_:u32)->bool{false}
+    fn may_execute(&mut self,_:&Image,_:&Ram,_:u32)->bool{true}
+    fn execute(&mut self,_:&Image,decoded:&std::rc::Rc<crate::guest::Decoded>,cpu:&mut Cpu,ram:&mut Ram,machine:&mut crate::address::SegmentState)->Option<Result<(),crate::flow::ExecError>>{
+        if let Operation::Pil{program,dst,src,flow,address}=&decoded.operation {
+            return Some(crate::execute_machine(program,cpu,*dst,*src,*flow,ram,*address,machine));
+        }
+        None
+    }
+}
+
+#[test]
+fn stores_stay_in_blocks_and_intra_block_smc_and_non_block_rewrites_match_interpreter() {
+    // 1. Multi-instruction loop containing stores batches all stores into each iteration's single block.
+    let loop_code = [
+        0xb9, 0x08, 0x00,             // mov cx, 8
+        0xb8, 0x01, 0x00,             // mov ax, 1
+        0xa3, 0x00, 0x02,             // mov [0x0200], ax
+        0x83, 0x06, 0x00, 0x02, 0x02, // add word ptr [0x0200], 2
+        0x50,                         // push ax
+        0x5b,                         // pop bx
+        0x40,                         // inc ax
+        0xe2, 0xf2,                   // loop -14 (back to 0x0106: mov [0x0200], ax)
+        0xb8, 0x00, 0x4c,             // mov ax, 0x4c00
+        0xcd, 0x21,                   // int 21h
+    ];
+    let left = load(&loop_code, "STOREBLK.COM").unwrap();
+    let right = left.clone();
+    let mut out_a = crate::host_io::CaptureOutput::new(crate::host_io::DOS_OUTPUT_LIMIT);
+    let mut out_b = crate::host_io::CaptureOutput::new(crate::host_io::DOS_OUTPUT_LIMIT);
+    let mut interp = ForceInterpreter;
+    let res_blk = run_with_backend(left, 200, &mut out_a, None).unwrap();
+    let res_int = run_with_backend(right, 200, &mut out_b, Some(&mut interp)).unwrap();
+    assert_eq!(res_blk.stop, Stop::Exit(0));
+    assert_eq!(res_blk.stop, res_int.stop);
+    assert_eq!(res_blk.loaded.cpu, res_int.loaded.cpu);
+    assert_eq!(res_blk.loaded.ram.bytes(), res_int.loaded.ram.bytes());
+    // Setup + 8 loop iterations + exit should take far fewer block entries than retired instructions (~51).
+    assert!(res_blk.loaded.blocks.blocks < (res_blk.completed as u64) / 2,
+        "expected multi-instruction store batching, got blocks={} completed={}",
+        res_blk.loaded.blocks.blocks, res_blk.completed);
+
+    // 2. A store inside a block that modifies a later instruction already planned in the same block
+    // triggers an immediate early exit so the overwritten instruction executes with the new bytes.
+    let smc_code = [
+        0x31, 0xc9,                   // 0100: xor cx, cx
+        0x31, 0xc0,                   // 0102: xor ax, ax
+        0xc6, 0x06, 0x0b, 0x01, 0x41, // 0104: mov byte ptr [0x010b], 0x41 (inc cx)
+        0x90, 0x90,                   // 0109: nop; nop
+        0x40,                         // 010b: inc ax (overwritten in-flight to inc cx!)
+        0x89, 0xcb,                   // 010c: mov bx, cx
+        0x89, 0xc2,                   // 010e: mov dx, ax
+        0xb8, 0x00, 0x4c,             // 0110: mov ax, 0x4c00
+        0xcd, 0x21,                   // 0113: int 21h
+    ];
+    let left = load(&smc_code, "SMCBLK.COM").unwrap();
+    let right = left.clone();
+    let mut out_a = crate::host_io::CaptureOutput::new(crate::host_io::DOS_OUTPUT_LIMIT);
+    let mut out_b = crate::host_io::CaptureOutput::new(crate::host_io::DOS_OUTPUT_LIMIT);
+    let res_blk = run_with_backend(left, 200, &mut out_a, None).unwrap();
+    let res_int = run_with_backend(right, 200, &mut out_b, Some(&mut interp)).unwrap();
+    assert_eq!(res_blk.stop, Stop::Exit(0));
+    assert_eq!(res_blk.loaded.cpu.regs[3] & 0xffff, 1); // BX == CX == 1
+    assert_eq!(res_blk.loaded.cpu.regs[2] & 0xffff, 0); // DX == AX == 0 (old inc ax never ran)
+    assert_eq!(res_blk.loaded.cpu, res_int.loaded.cpu);
+
+    // 3. Rewriting a previously cached non_block site (rep stosb) with ordinary instructions
+    // invalidates the non_block entry and executes the new code cleanly.
+    let mut nb_code = vec![0x90; 0x30];
+    // 0100: xor ax, ax; xor cx, cx; call 0120; mov word [0120], 0x4040; mov byte [0122], 0xc3; call 0120; mov bx, ax; mov ax, 4c00h; int 21h
+    let init = [
+        0x31, 0xc0,                   // 0100: xor ax, ax
+        0x31, 0xc9,                   // 0102: xor cx, cx
+        0xe8, 0x19, 0x00,             // 0104: call 0x0120 (next ip 0x0107 + 0x19 = 0x0120)
+        0xc7, 0x06, 0x20, 0x01, 0x40, 0x40, // 0107: mov word ptr [0x0120], 0x4040 (inc ax; inc ax)
+        0xc6, 0x06, 0x22, 0x01, 0xc3, // 010d: mov byte ptr [0x0122], 0xc3 (ret)
+        0xe8, 0x0b, 0x00,             // 0112: call 0x0120 (next ip 0x0115 + 0x0b = 0x0120)
+        0x89, 0xc3,                   // 0115: mov bx, ax
+        0xb8, 0x00, 0x4c,             // 0117: mov ax, 0x4c00
+        0xcd, 0x21,                   // 011a: int 21h
+    ];
+    nb_code[..init.len()].copy_from_slice(&init);
+    nb_code[0x20..0x23].copy_from_slice(&[0xf3, 0xaa, 0xc3]); // 0120: rep stosb; ret
+    let left = load(&nb_code, "NONBLK.COM").unwrap();
+    let right = left.clone();
+    let mut out_a = crate::host_io::CaptureOutput::new(crate::host_io::DOS_OUTPUT_LIMIT);
+    let mut out_b = crate::host_io::CaptureOutput::new(crate::host_io::DOS_OUTPUT_LIMIT);
+    let res_blk = run_with_backend(left, 200, &mut out_a, None).unwrap();
+    let res_int = run_with_backend(right, 200, &mut out_b, Some(&mut interp)).unwrap();
+    assert_eq!(res_blk.stop, Stop::Exit(0));
+    assert_eq!(res_blk.loaded.cpu.regs[3] & 0xffff, 2); // BX == 2
+    assert_eq!(res_blk.loaded.cpu, res_int.loaded.cpu);
+}

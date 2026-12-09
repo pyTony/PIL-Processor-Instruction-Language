@@ -7,7 +7,7 @@ fn code_is_trusted_until_a_write_reaches_its_line_and_again_after_a_byte_check()
     let (image,_)=Image::load(&[0x40,0xf4]).unwrap();let mut ram=Ram::new(0x4000);
     ram.write_bytes(ENTRY,&[0x40,0xf4]).unwrap();let mut cache=DecodeCache::default();
     let old=cache.fetch(&image,&ram,ENTRY).unwrap();
-    let stamp=cache.entries[&ENTRY].code_stamp.unwrap();
+    let stamp=cache.entries[&ENTRY][0].code_stamp.unwrap();
     assert!(ram.code_unchanged(stamp,ENTRY,1));
     // Writes to another page, or to another 64-byte line of the same page
     // (data kept next to code), do not change the code's tag.
@@ -20,7 +20,7 @@ fn code_is_trusted_until_a_write_reaches_its_line_and_again_after_a_byte_check()
     ram.store(ENTRY+1,super::super::MemWidth::Byte,0xf4).unwrap();
     assert!(!ram.code_unchanged(stamp,ENTRY,1));
     assert!(Rc::ptr_eq(&old,&cache.fetch(&image,&ram,ENTRY).unwrap()));
-    let stamp=cache.entries[&ENTRY].code_stamp.unwrap();
+    let stamp=cache.entries[&ENTRY][0].code_stamp.unwrap();
     assert!(ram.code_unchanged(stamp,ENTRY,1));
     // An aliased guest write is still an ordinary successful RAM write.
     ram.store(ENTRY,super::super::MemWidth::Byte,0x41).unwrap();
@@ -61,7 +61,7 @@ fn paging_accessed_bit_writes_invalidate_watched_physical_code(){
 #[test]
 fn failed_code_write_keeps_protection_and_cache_validation(){
     let (image,mut ram)=Image::load(&[0x40]).unwrap();let mut cache=DecodeCache::default();
-    cache.fetch(&image,&ram,ENTRY).unwrap();let stamp=cache.entries[&ENTRY].code_stamp.unwrap();
+    cache.fetch(&image,&ram,ENTRY).unwrap();let stamp=cache.entries[&ENTRY][0].code_stamp.unwrap();
     ram.protect(ENTRY,1).unwrap();let before=ram.clone();
     assert!(ram.store(ENTRY,super::super::MemWidth::Byte,0x41).is_err());
     assert_eq!(ram,before);assert!(ram.code_unchanged(stamp,ENTRY,1));
@@ -174,4 +174,22 @@ fn decoded_code_survives_page_faults_and_task_switches_but_not_a_new_code_segmen
     assert!(!other.same_code_context(&image));
     let mut stack=image.clone();stack.selectors[SegmentRegister::Ss.index()]^=8;
     assert!(!stack.same_code_context(&image));
+}
+
+#[test]
+fn selector_and_paged_context_changes_preserve_distinct_variants() {
+    let (mut user_img, mut ram) = Image::load(&[0x40, 0xf4]).unwrap();
+    ram.write_bytes(ENTRY, &[0x40, 0xf4]).unwrap();
+    let mut cache = DecodeCache::default();
+    user_img.real_mode = false;
+    user_img.selectors[1] = 0x1b;
+    let first = cache.fetch(&user_img, &ram, ENTRY).unwrap();
+    let mut kernel_img = user_img.clone();
+    kernel_img.selectors[1] = 0x10;
+    let second = cache.fetch(&kernel_img, &ram, ENTRY).unwrap();
+    assert!(!Rc::ptr_eq(&first, &second));
+    assert_eq!(cache.stats().invalidations, 0);
+    assert!(Rc::ptr_eq(&first, &cache.fetch(&user_img, &ram, ENTRY).unwrap()));
+    assert!(Rc::ptr_eq(&second, &cache.fetch(&kernel_img, &ram, ENTRY).unwrap()));
+    assert_eq!(cache.stats().misses, 2);
 }
