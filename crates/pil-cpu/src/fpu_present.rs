@@ -2,7 +2,7 @@
 //! and finite register/memory arithmetic. Unsupported exceptional/rounding
 //! behaviours stop explicitly rather than fabricating successful execution.
 use super::{address, classify, convert, math, Arithmetic, Cpu, Extended80, Instruction, Operation, Outcome, Ram, StackError, X87State};
-use crate::{guest::Image, memory::MemWidth};
+use crate::{flow::ExecError, guest::Image, memory::{AccessFault, MemWidth}};
 use std::cmp::Ordering;
 
 /// FLD/FSTP m80 is an exact, non-rounded transfer. Do not treat pseudo-
@@ -36,6 +36,36 @@ impl PresentFpu {
 
     fn check_align(cpu: &Cpu, image: &Image, linear: u32, align_bytes: u8) -> bool {
         image.segment_state().check_align(cpu.eflags, linear, align_bytes, cpu.eip).is_ok()
+    }
+
+    fn map_exec_fault(error: ExecError) -> Outcome {
+        if crate::interrupt::vector(&error).is_some() {
+            Outcome::Fault(error)
+        } else {
+            Outcome::MemoryFault
+        }
+    }
+
+    fn map_access_fault(error: AccessFault, eip: u32) -> Outcome {
+        Self::map_exec_fault(error.error(eip))
+    }
+
+    fn resolve_operand(instruction: &Instruction, cpu: &Cpu, image: &Image,
+                       bytes: u32, write: bool, align: u8) -> Result<u32, Outcome> {
+        let (offset, context) = address::resolve(instruction, cpu, image).map_err(Self::map_exec_fault)?;
+        let linear = context.translate_span(u64::from(offset), bytes, write, cpu.eip).map_err(Self::map_exec_fault)?;
+        if !Self::check_align(cpu, image, linear, align) {
+            return Err(Outcome::AlignmentCheck);
+        }
+        Ok(linear)
+    }
+
+    fn check_write_bytes(ram: &mut Ram, linear: u32, bytes: u32, eip: u32) -> Result<(), Outcome> {
+        for i in 0..bytes {
+            let address = linear.checked_add(i).ok_or(Outcome::MemoryFault)?;
+            ram.check_write(address, MemWidth::Byte).map_err(|e| Self::map_access_fault(e, eip))?;
+        }
+        Ok(())
     }
 
     pub fn execute(&mut self, instruction: &Instruction, cpu: &mut Cpu,
@@ -511,30 +541,26 @@ impl PresentFpu {
                            instruction:&Instruction, cpu:&Cpu,
                            ram:&mut Ram, image:&Image) -> Outcome {
         let write=matches!(operation,Operation::Fnstcw|Operation::FnstswM16);
-        let Ok((offset,context))=address::resolve(instruction,cpu,image) else {
-            return Outcome::MemoryFault;
+        let linear=match Self::resolve_operand(instruction,cpu,image,2,write,2) {
+            Ok(linear)=>linear,
+            Err(stop)=>return stop,
         };
-        let Ok(linear)=context.translate_span(u64::from(offset),2,write,cpu.eip) else {
-            return Outcome::MemoryFault;
-        };
-        if !Self::check_align(cpu,image,linear,2) {
-            return Outcome::AlignmentCheck;
-        }
         if write {
-            if ram.check_write(linear,MemWidth::Word).is_err() {
-                return Outcome::MemoryFault;
+            if let Err(e)=ram.check_write(linear,MemWidth::Word) {
+                return Self::map_access_fault(e,cpu.eip);
             }
             let value=match operation {
                 Operation::Fnstcw=>self.state.control,
                 Operation::FnstswM16=>self.state.status,
                 _=>unreachable!(),
             };
-            if ram.store(linear,MemWidth::Word,u32::from(value)).is_err() {
-                return Outcome::MemoryFault;
+            if let Err(e)=ram.store(linear,MemWidth::Word,u32::from(value)) {
+                return Self::map_access_fault(e,cpu.eip);
             }
         } else {
-            let Ok(control)=ram.load(linear,MemWidth::Word) else {
-                return Outcome::MemoryFault;
+            let control=match ram.load(linear,MemWidth::Word) {
+                Ok(v)=>v,
+                Err(e)=>return Self::map_access_fault(e,cpu.eip),
             };
             // Preserve the guest control word. The finite arithmetic backend
             // still explicitly rejects unsupported precision/rounding modes.
@@ -543,78 +569,90 @@ impl PresentFpu {
         Outcome::Completed
     }
 
+    fn read_env_words(wide: bool, linear: u32, ram: &Ram, eip: u32) -> Result<[u32; 7], Outcome> {
+        let width = if wide { MemWidth::Dword } else { MemWidth::Word };
+        let step = if wide { 4u32 } else { 2u32 };
+        let mut words = [0u32; 7];
+        for (i, slot) in words.iter_mut().enumerate() {
+            let addr = linear.checked_add((i as u32) * step).ok_or(Outcome::MemoryFault)?;
+            *slot = ram.load(addr, width).map_err(|e| Self::map_access_fault(e, eip))?;
+        }
+        Ok(words)
+    }
+
+    fn write_env_words(&self, wide: bool, linear: u32, ram: &mut Ram, eip: u32) -> Result<(), Outcome> {
+        let width = if wide { MemWidth::Dword } else { MemWidth::Word };
+        let step = if wide { 4u32 } else { 2u32 };
+        for i in 0..7u32 {
+            let addr = linear.checked_add(i * step).ok_or(Outcome::MemoryFault)?;
+            ram.check_write(addr, width).map_err(|e| Self::map_access_fault(e, eip))?;
+        }
+        let words: [u32; 7] = if wide {
+            [
+                u32::from(self.state.control),
+                u32::from(self.state.status),
+                u32::from(self.state.tag_word()),
+                self.state.instruction_pointer,
+                u32::from(self.state.instruction_selector) | (u32::from(self.state.last_opcode & 0x07ff) << 16),
+                self.state.operand_pointer,
+                u32::from(self.state.operand_selector),
+            ]
+        } else {
+            [
+                u32::from(self.state.control),
+                u32::from(self.state.status),
+                u32::from(self.state.tag_word()),
+                self.state.instruction_pointer & 0xffff,
+                u32::from(self.state.instruction_selector),
+                self.state.operand_pointer & 0xffff,
+                u32::from(self.state.operand_selector),
+            ]
+        };
+        for (i, &val) in words.iter().enumerate() {
+            let addr = linear.checked_add((i as u32) * step).ok_or(Outcome::MemoryFault)?;
+            ram.store(addr, width, val).map_err(|e| Self::map_access_fault(e, eip))?;
+        }
+        Ok(())
+    }
+
+    fn apply_env_words(&mut self, wide: bool, words: &[u32; 7]) {
+        self.state.control = words[0] as u16;
+        self.state.status = words[1] as u16;
+        self.state.set_tag_word(words[2] as u16);
+        if wide {
+            self.state.instruction_pointer = words[3];
+            self.state.instruction_selector = words[4] as u16;
+            self.state.last_opcode = ((words[4] >> 16) as u16) & 0x07ff;
+            self.state.operand_pointer = words[5];
+            self.state.operand_selector = words[6] as u16;
+        } else {
+            self.state.instruction_pointer = words[3] & 0xffff;
+            self.state.instruction_selector = words[4] as u16;
+            self.state.operand_pointer = words[5] & 0xffff;
+            self.state.operand_selector = words[6] as u16;
+        }
+    }
+
     /// FNSTENV/FLDENV m14/m28 store or restore the x87 environment atomically.
     fn execute_env(&mut self, store: bool, instruction: &Instruction, cpu: &Cpu,
                    ram: &mut Ram, image: &Image) -> Outcome {
         let wide = instruction.operand_32;
         let span = if wide { 28 } else { 14 };
-        let width = if wide { MemWidth::Dword } else { MemWidth::Word };
-        let Ok((offset, context)) = address::resolve(instruction, cpu, image) else {
-            return Outcome::MemoryFault;
+        let linear = match Self::resolve_operand(instruction, cpu, image, span, store, if wide { 4 } else { 2 }) {
+            Ok(linear) => linear,
+            Err(stop) => return stop,
         };
-        let Ok(linear) = context.translate_span(u64::from(offset), span, store, cpu.eip) else {
-            return Outcome::MemoryFault;
-        };
-        if !Self::check_align(cpu, image, linear, if wide { 4 } else { 2 }) {
-            return Outcome::AlignmentCheck;
-        }
-        let step = if wide { 4u32 } else { 2u32 };
         if store {
-            for i in 0..7u32 {
-                if ram.check_write(linear + i * step, width).is_err() {
-                    return Outcome::MemoryFault;
-                }
-            }
-            let words: [u32; 7] = if wide {
-                [
-                    u32::from(self.state.control),
-                    u32::from(self.state.status),
-                    u32::from(self.state.tag_word()),
-                    self.state.instruction_pointer,
-                    u32::from(self.state.instruction_selector) | (u32::from(self.state.last_opcode & 0x07ff) << 16),
-                    self.state.operand_pointer,
-                    u32::from(self.state.operand_selector),
-                ]
-            } else {
-                [
-                    u32::from(self.state.control),
-                    u32::from(self.state.status),
-                    u32::from(self.state.tag_word()),
-                    self.state.instruction_pointer & 0xffff,
-                    u32::from(self.state.instruction_selector),
-                    self.state.operand_pointer & 0xffff,
-                    u32::from(self.state.operand_selector),
-                ]
-            };
-            for (i, &val) in words.iter().enumerate() {
-                if ram.store(linear + (i as u32) * step, width, val).is_err() {
-                    return Outcome::MemoryFault;
-                }
+            if let Err(stop) = self.write_env_words(wide, linear, ram, cpu.eip) {
+                return stop;
             }
             self.state.control |= 0x003f;
         } else {
-            let mut words = [0u32; 7];
-            for (i, slot) in words.iter_mut().enumerate() {
-                let Ok(val) = ram.load(linear + (i as u32) * step, width) else {
-                    return Outcome::MemoryFault;
-                };
-                *slot = val;
-            }
-            self.state.control = words[0] as u16;
-            self.state.status = words[1] as u16;
-            self.state.set_tag_word(words[2] as u16);
-            if wide {
-                self.state.instruction_pointer = words[3];
-                self.state.instruction_selector = words[4] as u16;
-                self.state.last_opcode = ((words[4] >> 16) as u16) & 0x07ff;
-                self.state.operand_pointer = words[5];
-                self.state.operand_selector = words[6] as u16;
-            } else {
-                self.state.instruction_pointer = words[3] & 0xffff;
-                self.state.instruction_selector = words[4] as u16;
-                self.state.operand_pointer = words[5] & 0xffff;
-                self.state.operand_selector = words[6] as u16;
-            }
+            let words = match Self::read_env_words(wide, linear, ram, cpu.eip) {
+                Ok(w) => w,
+                Err(stop) => return stop,
+            };
+            self.apply_env_words(wide, &words);
         }
         Outcome::Completed
     }
@@ -624,43 +662,49 @@ impl PresentFpu {
     /// written or loaded; FNSAVE ends in the FNINIT state.
     fn execute_save(&mut self, store: bool, instruction: &Instruction, cpu: &Cpu,
                     ram: &mut Ram, image: &Image) -> Outcome {
-        let env = if instruction.operand_32 { 28u32 } else { 14u32 };
-        let Ok((offset, context)) = address::resolve(instruction, cpu, image) else {
-            return Outcome::MemoryFault;
+        let wide = instruction.operand_32;
+        let env = if wide { 28u32 } else { 14u32 };
+        let linear = match Self::resolve_operand(instruction, cpu, image, env + 80, store, if wide { 4 } else { 2 }) {
+            Ok(linear) => linear,
+            Err(stop) => return stop,
         };
-        let Ok(linear) = context.translate_span(u64::from(offset), env + 80, store, cpu.eip) else {
-            return Outcome::MemoryFault;
-        };
-        if !Self::check_align(cpu, image, linear, if instruction.operand_32 { 4 } else { 2 }) {
-            return Outcome::AlignmentCheck;
-        }
         if store {
-            for i in 0..env + 80 {
-                if ram.check_write(linear + i, MemWidth::Byte).is_err() { return Outcome::MemoryFault; }
+            if let Err(stop) = Self::check_write_bytes(ram, linear, env + 80, cpu.eip) {
+                return stop;
             }
             let registers: Vec<[u8; 10]> = (0..8).map(|i| self.state.raw_st(i).to_le_bytes()).collect();
-            let outcome = self.execute_env(true, instruction, cpu, ram, image);
-            if outcome != Outcome::Completed { return outcome; }
+            if let Err(stop) = self.write_env_words(wide, linear, ram, cpu.eip) {
+                return stop;
+            }
+            self.state.control |= 0x003f;
             for (i, bytes) in registers.iter().enumerate() {
                 for (j, &b) in bytes.iter().enumerate() {
-                    if ram.store(linear + env + (i * 10 + j) as u32, MemWidth::Byte, u32::from(b)).is_err() {
-                        return Outcome::MemoryFault;
+                    let addr = linear + env + (i * 10 + j) as u32;
+                    if let Err(e) = ram.store(addr, MemWidth::Byte, u32::from(b)) {
+                        return Self::map_access_fault(e, cpu.eip);
                     }
                 }
             }
             self.state.finit();
         } else {
+            let words = match Self::read_env_words(wide, linear, ram, cpu.eip) {
+                Ok(w) => w,
+                Err(stop) => return stop,
+            };
             let mut registers = [[0u8; 10]; 8];
             for (i, value) in registers.iter_mut().enumerate() {
                 for (j, b) in value.iter_mut().enumerate() {
-                    let Ok(v) = ram.load(linear + env + (i * 10 + j) as u32, MemWidth::Byte) else {
+                    let Some(addr) = linear.checked_add(env + (i * 10 + j) as u32) else {
                         return Outcome::MemoryFault;
+                    };
+                    let v = match ram.load(addr, MemWidth::Byte) {
+                        Ok(v) => v,
+                        Err(e) => return Self::map_access_fault(e, cpu.eip),
                     };
                     *b = v as u8;
                 }
             }
-            let outcome = self.execute_env(false, instruction, cpu, ram, image);
-            if outcome != Outcome::Completed { return outcome; }
+            self.apply_env_words(wide, &words);
             for (i, bytes) in registers.iter().enumerate() {
                 self.state.set_raw(i, Extended80::from_le_bytes(*bytes));
             }
@@ -698,10 +742,8 @@ impl PresentFpu {
     /// Read an IEEE binary32 or binary64 memory operand, raising unmasked DE
     /// on subnormals and IE on SNaNs (or any NaN for ordered comparisons).
     fn read_ieee_memory(&mut self, bytes: u32, linear: u32, ordered_compare: bool,
-                        ram: &Ram) -> Result<Extended80, Outcome> {
-        let Ok(low) = ram.load(linear, MemWidth::Dword) else {
-            return Err(Outcome::MemoryFault);
-        };
+                        ram: &Ram, eip: u32) -> Result<Extended80, Outcome> {
+        let low = ram.load(linear, MemWidth::Dword).map_err(|e| Self::map_access_fault(e, eip))?;
         if bytes == 4 {
             let exp = low & 0x7f80_0000;
             let frac = low & 0x007f_ffff;
@@ -716,12 +758,8 @@ impl PresentFpu {
             }
             convert::from_f32_bits(low).map_err(|_| Outcome::Unsupported)
         } else {
-            let Some(high) = linear.checked_add(4) else {
-                return Err(Outcome::MemoryFault);
-            };
-            let Ok(upper) = ram.load(high, MemWidth::Dword) else {
-                return Err(Outcome::MemoryFault);
-            };
+            let high = linear.checked_add(4).ok_or(Outcome::MemoryFault)?;
+            let upper = ram.load(high, MemWidth::Dword).map_err(|e| Self::map_access_fault(e, eip))?;
             let bits = u64::from(low) | (u64::from(upper) << 32);
             let exp = bits & 0x7ff0_0000_0000_0000;
             let frac = bits & 0x000f_ffff_ffff_ffff;
@@ -747,16 +785,11 @@ impl PresentFpu {
         let Some(lhs) = self.state.st(0) else {
             return self.stack_fault(StackError::Underflow);
         };
-        let Ok((offset, context)) = address::resolve(instruction, cpu, image) else {
-            return Outcome::MemoryFault;
+        let linear = match Self::resolve_operand(instruction, cpu, image, bytes, false, bytes as u8) {
+            Ok(linear) => linear,
+            Err(stop) => return stop,
         };
-        let Ok(linear) = context.translate_span(u64::from(offset), bytes, false, cpu.eip) else {
-            return Outcome::MemoryFault;
-        };
-        if !Self::check_align(cpu, image, linear, bytes as u8) {
-            return Outcome::AlignmentCheck;
-        }
-        let rhs = match self.read_ieee_memory(bytes, linear, false, ram) {
+        let rhs = match self.read_ieee_memory(bytes, linear, false, ram, cpu.eip) {
             Ok(v) => v,
             Err(stop) => return stop,
         };
@@ -773,14 +806,8 @@ impl PresentFpu {
             4=>MemWidth::Dword,
             _=>return Err(Outcome::Unsupported),
         };
-        let (offset,context)=address::resolve(instruction,cpu,image)
-            .map_err(|_|Outcome::MemoryFault)?;
-        let linear=context.translate_span(u64::from(offset),bytes,false,cpu.eip)
-            .map_err(|_|Outcome::MemoryFault)?;
-        if !Self::check_align(cpu,image,linear,bytes as u8) {
-            return Err(Outcome::AlignmentCheck);
-        }
-        let raw=ram.load(linear,width).map_err(|_|Outcome::MemoryFault)?;
+        let linear=Self::resolve_operand(instruction,cpu,image,bytes,false,bytes as u8)?;
+        let raw=ram.load(linear,width).map_err(|e|Self::map_access_fault(e,cpu.eip))?;
         let value=if bytes==2 { i32::from(raw as u16 as i16) } else { raw as i32 };
         // Every m16int/m32int is representable exactly in x87 extended precision.
         Ok(convert::from_i32(value))
@@ -980,16 +1007,11 @@ impl PresentFpu {
         let Some(lhs)=self.state.st(0) else {
             return self.stack_fault(StackError::Underflow);
         };
-        let Ok((offset,context))=address::resolve(instruction,cpu,image) else {
-            return Outcome::MemoryFault;
+        let linear=match Self::resolve_operand(instruction,cpu,image,bytes,false,bytes as u8) {
+            Ok(linear)=>linear,
+            Err(stop)=>return stop,
         };
-        let Ok(linear)=context.translate_span(u64::from(offset),bytes,false,cpu.eip) else {
-            return Outcome::MemoryFault;
-        };
-        if !Self::check_align(cpu,image,linear,bytes as u8) {
-            return Outcome::AlignmentCheck;
-        }
-        let rhs=match self.read_ieee_memory(bytes,linear,true,ram){
+        let rhs=match self.read_ieee_memory(bytes,linear,true,ram,cpu.eip){
             Ok(v)=>v,
             Err(stop)=>return stop,
         };
@@ -1009,21 +1031,17 @@ impl PresentFpu {
             Operation::FldM80|Operation::FstpM80|Operation::FbstpM80|Operation::FbldM80=>10,
             _=>return Outcome::Unsupported,
         };
-        let Ok((offset,context))=address::resolve(instruction,cpu,image) else {
-            return Outcome::MemoryFault;
-        };
-        let Ok(linear)=context.translate_span(u64::from(offset),bytes,write,cpu.eip) else {
-            return Outcome::MemoryFault;
-        };
         let align=if bytes==10 {
             if matches!(operation,Operation::FbldM80|Operation::FbstpM80){1}else{2}
         } else { bytes as u8 };
-        if !Self::check_align(cpu,image,linear,align) {
-            return Outcome::AlignmentCheck;
-        }
+        let linear=match Self::resolve_operand(instruction,cpu,image,bytes,write,align) {
+            Ok(linear)=>linear,
+            Err(stop)=>return stop,
+        };
         if bytes==2 && !write {
-            let Ok(raw)=ram.load(linear,MemWidth::Word) else {
-                return Outcome::MemoryFault;
+            let raw=match ram.load(linear,MemWidth::Word) {
+                Ok(v)=>v,
+                Err(e)=>return Self::map_access_fault(e,cpu.eip),
             };
             let value=convert::from_i32(i32::from(raw as i16));
             return match self.state.push(value) {
@@ -1035,14 +1053,17 @@ impl PresentFpu {
         if bytes==10 {
             let Some(top)=linear.checked_add(8) else {return Outcome::MemoryFault;};
             if !write {
-                let Ok(lo)=ram.load(linear,MemWidth::Dword) else {
-                    return Outcome::MemoryFault;
+                let lo=match ram.load(linear,MemWidth::Dword) {
+                    Ok(v)=>v,
+                    Err(e)=>return Self::map_access_fault(e,cpu.eip),
                 };
-                let Ok(hi)=ram.load(high,MemWidth::Dword) else {
-                    return Outcome::MemoryFault;
+                let hi=match ram.load(high,MemWidth::Dword) {
+                    Ok(v)=>v,
+                    Err(e)=>return Self::map_access_fault(e,cpu.eip),
                 };
-                let Ok(se)=ram.load(top,MemWidth::Word) else {
-                    return Outcome::MemoryFault;
+                let se=match ram.load(top,MemWidth::Word) {
+                    Ok(v)=>v,
+                    Err(e)=>return Self::map_access_fault(e,cpu.eip),
                 };
                 let value=if operation==Operation::FbldM80{
                     let mut raw=[0u8;10];raw[..4].copy_from_slice(&lo.to_le_bytes());
@@ -1060,10 +1081,8 @@ impl PresentFpu {
             };
             // Validate every byte of the 10-byte destination before numeric
             // exceptions or writes, so protection failures take precedence.
-            for i in 0..10u32 {
-                if ram.check_write(linear+i,MemWidth::Byte).is_err() {
-                    return Outcome::MemoryFault;
-                }
+            if let Err(stop)=Self::check_write_bytes(ram,linear,10,cpu.eip) {
+                return stop;
             }
             if matches!(operation,Operation::FbstpM80) {
                 if (value.sign_exponent&0x7fff)==0 && value.significand!=0 {
@@ -1082,10 +1101,10 @@ impl PresentFpu {
                 let lo=u32::from_le_bytes([raw[0],raw[1],raw[2],raw[3]]);
                 let hi=u32::from_le_bytes([raw[4],raw[5],raw[6],raw[7]]);
                 let ex=u16::from_le_bytes([raw[8],raw[9]]);
-                if ram.store(linear,MemWidth::Dword,lo).is_err()
-                    ||ram.store(high,MemWidth::Dword,hi).is_err()
-                    ||ram.store(top,MemWidth::Word,u32::from(ex)).is_err() {
-                    return Outcome::MemoryFault;
+                for (addr,width,val) in [(linear,MemWidth::Dword,lo),(high,MemWidth::Dword,hi),(top,MemWidth::Word,u32::from(ex))] {
+                    if let Err(e)=ram.store(addr,width,val) {
+                        return Self::map_access_fault(e,cpu.eip);
+                    }
                 }
                 self.state.status &= !0x0200;
                 if rounded_up { self.state.status |= 0x0200; }
@@ -1099,18 +1118,19 @@ impl PresentFpu {
             let lo=u32::from_le_bytes([raw[0],raw[1],raw[2],raw[3]]);
             let hi=u32::from_le_bytes([raw[4],raw[5],raw[6],raw[7]]);
             let ex=u16::from_le_bytes([raw[8],raw[9]]);
-            if ram.store(linear,MemWidth::Dword,lo).is_err()
-                ||ram.store(high,MemWidth::Dword,hi).is_err()
-                ||ram.store(top,MemWidth::Word,u32::from(ex)).is_err() {
-                return Outcome::MemoryFault;
+            for (addr,width,val) in [(linear,MemWidth::Dword,lo),(high,MemWidth::Dword,hi),(top,MemWidth::Word,u32::from(ex))] {
+                if let Err(e)=ram.store(addr,width,val) {
+                    return Self::map_access_fault(e,cpu.eip);
+                }
             }
             self.state.pop().expect("FSTP m80 checked ST(0)");
             return Outcome::Completed;
         }
         if !write {
             if matches!(operation,Operation::FildM32) {
-                let Ok(low)=ram.load(linear,MemWidth::Dword) else {
-                    return Outcome::MemoryFault;
+                let low=match ram.load(linear,MemWidth::Dword) {
+                    Ok(v)=>v,
+                    Err(e)=>return Self::map_access_fault(e,cpu.eip),
                 };
                 return match self.state.push(convert::from_i32(low as i32)) {
                     Ok(())=>Outcome::Completed,
@@ -1118,11 +1138,13 @@ impl PresentFpu {
                 };
             }
             if matches!(operation,Operation::FildM64) {
-                let Ok(low)=ram.load(linear,MemWidth::Dword) else {
-                    return Outcome::MemoryFault;
+                let low=match ram.load(linear,MemWidth::Dword) {
+                    Ok(v)=>v,
+                    Err(e)=>return Self::map_access_fault(e,cpu.eip),
                 };
-                let Ok(upper)=ram.load(high,MemWidth::Dword) else {
-                    return Outcome::MemoryFault;
+                let upper=match ram.load(high,MemWidth::Dword) {
+                    Ok(v)=>v,
+                    Err(e)=>return Self::map_access_fault(e,cpu.eip),
                 };
                 let bits = u64::from(low)|(u64::from(upper)<<32);
                 return match self.state.push(convert::from_i64(bits as i64)) {
@@ -1130,7 +1152,7 @@ impl PresentFpu {
                     Err(err)=>self.stack_fault(err),
                 };
             }
-            let value=match self.read_ieee_memory(bytes,linear,false,ram){
+            let value=match self.read_ieee_memory(bytes,linear,false,ram,cpu.eip){
                 Ok(v)=>v,
                 Err(stop)=>return stop,
             };
@@ -1143,10 +1165,8 @@ impl PresentFpu {
             return self.stack_fault(StackError::Underflow);
         };
         if matches!(operation,Operation::FistM16|Operation::FistM32|Operation::FistpM16|Operation::FistpM32|Operation::FistpM64) {
-            for i in 0..bytes {
-                if ram.check_write(linear+i,MemWidth::Byte).is_err() {
-                    return Outcome::MemoryFault;
-                }
+            if let Err(stop)=Self::check_write_bytes(ram,linear,bytes,cpu.eip) {
+                return stop;
             }
             if (value.sign_exponent&0x7fff)==0 && value.significand!=0 {
                 return self.denormal_operand();
@@ -1184,9 +1204,13 @@ impl PresentFpu {
             }
             let bits=ival as u64;
             let width=if bytes==2{MemWidth::Word}else{MemWidth::Dword};
-            if ram.store(linear,width,bits as u32).is_err()
-                ||(bytes==8&&ram.store(high,MemWidth::Dword,(bits>>32) as u32).is_err()) {
-                return Outcome::MemoryFault;
+            if let Err(e)=ram.store(linear,width,bits as u32) {
+                return Self::map_access_fault(e,cpu.eip);
+            }
+            if bytes==8 {
+                if let Err(e)=ram.store(high,MemWidth::Dword,(bits>>32) as u32) {
+                    return Self::map_access_fault(e,cpu.eip);
+                }
             }
             self.state.status &= !0x0200;
             if rounded_up { self.state.status |= 0x0200; }
@@ -1197,11 +1221,8 @@ impl PresentFpu {
         }
         // Check every destination byte first so memory protection faults take
         // precedence over numeric overflow/underflow/inexact exceptions.
-        for i in 0..bytes {
-            let Some(address)=linear.checked_add(i) else {return Outcome::MemoryFault;};
-            if ram.check_write(address,MemWidth::Byte).is_err(){
-                return Outcome::MemoryFault;
-            }
+        if let Err(stop)=Self::check_write_bytes(ram,linear,bytes,cpu.eip) {
+            return stop;
         }
         let converted=if bytes==4{
             convert::to_f32_bits(value,self.state.control)
@@ -1240,11 +1261,13 @@ impl PresentFpu {
         if inexact_unmasked && !self.reports_errors() {
             return Outcome::Unsupported;
         }
-        if ram.store(linear,MemWidth::Dword,result.bits as u32).is_err(){
-            return Outcome::MemoryFault;
+        if let Err(e)=ram.store(linear,MemWidth::Dword,result.bits as u32) {
+            return Self::map_access_fault(e,cpu.eip);
         }
-        if bytes==8&&ram.store(high,MemWidth::Dword,(result.bits>>32)as u32).is_err(){
-            return Outcome::MemoryFault;
+        if bytes==8 {
+            if let Err(e)=ram.store(high,MemWidth::Dword,(result.bits>>32)as u32) {
+                return Self::map_access_fault(e,cpu.eip);
+            }
         }
         self.state.status|=exceptions;
         if pop {

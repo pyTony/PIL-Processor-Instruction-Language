@@ -642,7 +642,7 @@ fn exception(p:&mut Loaded,e:&super::flow::ExecError,lazy:&mut super::LazyFlags)
     // A divide error with vector 0 still at its entry goes to the DOS
     // kernel's default handler there (services::divide_error).
     let kernel=vector==0&&vectors::at_own_entry(p,0)==Ok(true);
-    if !kernel&&vectors::answered(p,vector)!=Ok(false){return None;}
+    if !kernel&&(vectors::answered(p,vector)!=Ok(false)||vectors::is_default_irq(p,vector)==Ok(true)){return None;}
     lazy.flush(&mut p.cpu.eflags,&mut p.cpu.undefined_flags);
     let site=ExceptionSite::capture(p,vector,&format!("{e:?}"));
     let eip=p.cpu.eip;
@@ -1691,6 +1691,11 @@ fn run_with_backend_inner(mut p:Loaded,budget:usize,output:&mut impl crate::host
                             p.selectors[1],p.cpu.eip,
                             instruction.bytes[..instruction.length as usize].iter()
                                 .map(|b|format!("{b:02x}")).collect::<Vec<_>>().join(" ")));
+                    },
+                    super::fpu::Outcome::Fault(e)=>match exception(&mut p,&e,&mut lazy){
+                        Some(Ok(site))=>{exception_count+=1;*instructions.entry(format!("{} (vector {:02x}h)",crate::interrupt::name(site.vector),site.vector)).or_insert(0)+=1;if exceptions.len()<64{exceptions.push(site);}execution_steps+=1;continue;},
+                        Some(Err(message))=>break Stop::Fault(message),
+                        None=>break Stop::Fault(format!("{e:?}")),
                     },
                     super::fpu::Outcome::MemoryFault=>{
                         break Stop::Fault(format!(

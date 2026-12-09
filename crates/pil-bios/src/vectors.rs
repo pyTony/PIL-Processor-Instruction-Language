@@ -128,16 +128,23 @@ pub fn at_own_entry<F>(p:&Machine<F>,n:u8)->Result<bool,String>{
     if p.rom_mode{return Ok(false);}
     Ok(p.ram.load(u32::from(n)*4,MemWidth::Dword).map_err(|e|format!("INT {n:02x}h vector read: {e:?}"))?==entry(n))
 }
+/// Whether vector n still holds Dine's default BIOS PIC-EOI stub rather than a
+/// program-installed handler.
+pub fn is_default_irq<F>(p:&Machine<F>,n:u8)->Result<bool,String>{
+    if p.rom_mode||p.booted{return Ok(false);}
+    if matches!(n,0x0a..=0x0f){
+        let current=p.ram.load(u32::from(n)*4,MemWidth::Dword).map_err(|e|format!("INT {n:02x}h vector read: {e:?}"))?;
+        return Ok(current==(u32::from(SEGMENT)<<16|u32::from(IRQ_MASTER_OFFSET)));
+    }
+    Ok(false)
+}
 /// Fault/exception delivery (such as #UD, vector 06h) with the faulting EIP.
 pub fn deliver_fault<F>(p:&mut Machine<F>,n:u8,fault_ip:u32)->Result<(),String>{
     // In real mode, hardware IRQs 2-7 share vectors 0Ah-0Fh with CPU faults
     // (#SS = 0Ch, #GP = 0Dh). A default BIOS PIC-EOI stub is not an exception
     // handler; returning to the faulting instruction would loop forever.
-    if !p.booted&&matches!(n,0x0a..=0x0f){
-        let current=p.ram.load(u32::from(n)*4,MemWidth::Dword).map_err(|e|format!("INT {n:02x}h vector read: {e:?}"))?;
-        if current==(u32::from(SEGMENT)<<16|u32::from(IRQ_MASTER_OFFSET)){
-            return Err(format!("INT {n:02x}h has no real-mode exception handler"));
-        }
+    if is_default_irq(p,n)?{
+        return Err(format!("INT {n:02x}h has no real-mode exception handler"));
     }
     deliver_at(p,n,fault_ip&0xffff)
 }
