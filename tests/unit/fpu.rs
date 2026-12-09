@@ -696,7 +696,7 @@ fn present_80387_memory_arithmetic_fault_preserves_stack_and_ip() {
     p.image.segments[3].limit=0x205; // DS:0200..0207 crosses segment limit
     let result=dos::run(p,16).unwrap();
     assert!(matches!(result.stop,dos::Stop::Fault(ref s)
-                     if s.contains("80387 memory operand")), "{:?}",result.stop);
+                     if s.contains("GeneralProtection")), "{:?}",result.stop);
     assert_eq!(result.completed,1);
     assert_eq!(result.loaded.cpu.eip,0x102);
     let state=result.loaded.fpu.state().unwrap();
@@ -952,7 +952,7 @@ fn present_80387_fldcw_cross_segment_limit_preserves_control() {
 
     let result=dos::run(p,8).unwrap();
     assert!(matches!(result.stop,dos::Stop::Fault(ref s)
-        if s.contains("80387 memory operand")),"{:?}",result.stop);
+        if s.contains("GeneralProtection")),"{:?}",result.stop);
     assert_eq!(result.completed,0);
     assert_eq!(result.loaded.cpu.eip,0x100);
     assert_eq!(result.loaded.fpu.state().unwrap(),&prior);
@@ -1152,7 +1152,7 @@ fn present_80387_fi_memory_fault_and_unmasked_zero_divide_are_atomic() {
             let cpu=p.cpu.clone();let ram=p.ram.clone();
             let r=dos::run(p,12).unwrap();
             assert!(matches!(r.stop,dos::Stop::Fault(ref msg)
-                if msg.contains("80387 memory operand")),"{:?}",r.stop);
+                if msg.contains("GeneralProtection")),"{:?}",r.stop);
             assert_eq!(r.completed,0);
             assert_eq!(r.loaded.cpu,cpu);
             assert_eq!(r.loaded.ram,ram);
@@ -1248,7 +1248,12 @@ fn fistp_m16_faults_and_unsupported_conversions_commit_nothing(){
             assert_ne!(fpu.state.status&0x0001,0,"case {case}");
             assert_eq!(fpu.state.status&0x0200,0,"case {case}");
         }else{
-            let expected=match case{3|4=>Outcome::MemoryFault,6=>Outcome::StackFault(StackError::Underflow),_=>Outcome::Unsupported};
+            let expected=match case{
+                3=>Outcome::MemoryFault,
+                4=>Outcome::Fault(crate::flow::ExecError::GeneralProtection{eip:0x100,error_code:0}),
+                6=>Outcome::StackFault(StackError::Underflow),
+                _=>Outcome::Unsupported,
+            };
             assert_eq!(outcome,expected,"case {case}");
             assert_eq!(p.cpu,old.0);assert_eq!(p.ram,old.1);assert_eq!(fpu.state,old.2);
         }
@@ -2002,4 +2007,146 @@ fn fst_m32_and_fist_faults_are_atomic() {
     assert_eq!(p.ram.load(base + 0x210, MemWidth::Word).unwrap(), 0x8000);
     assert_eq!(fpu.state.st(0), Some(big));
     assert_ne!(fpu.state.status & 0x0001, 0);
+}
+
+#[test]
+fn x87_memory_faults_preserve_state_and_report_architectural_exceptions() {
+    use crate::address::{SegmentAccess, SegmentCache};
+    use crate::flow::ExecError;
+
+    // 32-bit paged setup: PD at 0x10000, PT at 0x11000. Pages 0x0000..0x3000 present+rw; 0x3000 unmapped.
+    let mut p = dos::load(&[0x90], "x87-pf.com").unwrap();
+    p.image.real_mode = false;
+    p.image.msw = 0x0001;
+    p.image.paging = true;
+    p.image.cr0_hi = 0x8000; // PG=1
+    p.image.controls[1] = 0x10000;
+    let code = SegmentCache { base: 0, limit: u32::MAX, access: SegmentAccess::Code { readable: true, conforming: false, big: true, dpl: 0 } };
+    let data = SegmentCache { base: 0, limit: u32::MAX, access: SegmentAccess::Data { writable: true, expand_down: false, big: true, dpl: 0 } };
+    p.image.selectors = [0x10, 0x08, 0x10, 0x10, 0x10, 0x10];
+    p.image.segments = [data, code, data, data, data, data];
+    p.ram.set_paging(None);
+    p.ram.store(0x10000, MemWidth::Dword, 0x11003).unwrap();
+    for page in 0..3u32 {
+        p.ram.store(0x11000 + page * 4, MemWidth::Dword, (page * 0x1000) | 0x03).unwrap();
+    }
+    p.ram.store(0x11000 + 3 * 4, MemWidth::Dword, 0).unwrap();
+    p.ram.set_paging(p.image.segment_state().ram_paging());
+
+    // FNSAVE [edi] straddling 0x2FF0..0x305C: second page 0x3000 is unmapped.
+    p.ram.set_paging(None);
+    p.ram.write_bytes(0x2ff0, &[0xa5; 16]).unwrap();
+    p.ram.set_paging(p.image.segment_state().ram_paging());
+
+    let mut cpu = p.cpu.clone();
+    cpu.eip = 0x500;
+    cpu.regs[7] = 0x2ff0; // EDI
+    let mut fpu = PresentFpu::default();
+    let one = Extended80::from_bits(1u64 << 63, 0x3fff);
+    fpu.state.push(one).unwrap();
+    let fpu_before = fpu.state.clone();
+    let fnsave = crate::fpu::decode_with_default(|at| [0xdd, 0x37].get(at as usize).copied().ok_or(()), true).unwrap().unwrap();
+    assert_eq!(
+        fpu.execute(&fnsave, &mut cpu, &mut p.ram, &p.image),
+        Outcome::Fault(ExecError::PageFault { eip: 0x500, address: 0x3000, error_code: 0x02 })
+    );
+    assert_eq!(fpu.state, fpu_before, "faulting FNSAVE must not reset x87 state");
+    p.ram.set_paging(None);
+    let mut sentinel = [0u8; 16];
+    for (i, b) in sentinel.iter_mut().enumerate() {
+        *b = p.ram.load(0x2ff0 + i as u32, MemWidth::Byte).unwrap() as u8;
+    }
+    assert_eq!(sentinel, [0xa5; 16], "faulting FNSAVE must not modify page 0x2000");
+
+    // FRSTOR [edi] with first page unmapped must fault on 0x3000 (lowest env address), not 0x301c.
+    p.ram.store(0x11000 + 4 * 4, MemWidth::Dword, 0x4003).unwrap();
+    p.ram.set_paging(p.image.segment_state().ram_paging());
+    cpu.regs[7] = 0x3ff0;
+    let frstor = crate::fpu::decode_with_default(|at| [0xdd, 0x27].get(at as usize).copied().ok_or(()), true).unwrap().unwrap();
+    assert_eq!(
+        fpu.execute(&frstor, &mut cpu, &mut p.ram, &p.image),
+        Outcome::Fault(ExecError::PageFault { eip: 0x500, address: 0x3ff0, error_code: 0x00 })
+    );
+    assert_eq!(fpu.state, fpu_before);
+
+    // SS-relative limit violation must report #SS(0) rather than generic MemoryFault.
+    cpu.regs[5] = 0x200; // EBP -> SS default
+    p.image.segments[2].limit = 0x201;
+    let fst_ebp = crate::fpu::decode_with_default(|at| [0xd9, 0x55, 0x00].get(at as usize).copied().ok_or(()), true).unwrap().unwrap();
+    assert_eq!(
+        fpu.execute(&fst_ebp, &mut cpu, &mut p.ram, &p.image),
+        Outcome::Fault(ExecError::StackSegment { eip: 0x500, error_code: 0 })
+    );
+    assert_eq!(fpu.state, fpu_before);
+}
+
+#[test]
+fn x87_fnsave_page_fault_delivers_through_idt_and_resumes_in_dos_run() {
+    use crate::address::{SegmentAccess, SegmentCache};
+
+    let mut p = dos::load(&[0xf4], "x87-pf-idt.com").unwrap();
+    p.fpu = Fpu::present();
+    p.image.cpu_model = crate::address::CpuModel::I486Dx;
+    p.image.real_mode = false;
+    p.image.msw = 0x0001;
+    p.image.paging = true;
+    p.image.cr0_hi = 0x8000; // PG=1
+    p.image.controls[1] = 0x10000;
+    p.image.fetch_base = 0;
+    p.image.start = 0;
+    p.image.end = 0x10000;
+    p.image.tables = [(0x1f, 0x1000), (0xff, 0x2000)];
+    // GDT: 0x08 ring-0 code, 0x10 ring-0 data.
+    p.ram.write_bytes(0x1008, &0x00cf_9a00_0000_ffffu64.to_le_bytes()).unwrap();
+    p.ram.write_bytes(0x1010, &0x00cf_9200_0000_ffffu64.to_le_bytes()).unwrap();
+    // IDT vector 14 (#PF) -> 0008:00005000 (32-bit interrupt gate).
+    let gate_14 = 0x5000u64 | (0x08u64 << 16) | (0x8eu64 << 40);
+    p.ram.write_bytes(0x2000 + 14 * 8, &gate_14.to_le_bytes()).unwrap();
+    // Page tables: identity-map 0x0000..0x3000 and 0x5000..0x6000; leave 0x4000 unmapped initially.
+    p.ram.store(0x10000, MemWidth::Dword, 0x11003).unwrap();
+    for page in [0u32, 1, 2, 3, 5, 7, 0x10, 0x11] {
+        p.ram.store(0x11000 + page * 4, MemWidth::Dword, (page * 0x1000) | 0x03).unwrap();
+    }
+    p.ram.store(0x11000 + 4 * 4, MemWidth::Dword, 0).unwrap();
+
+    // Code at 0x600: FLD1 (D9 E8); FNSAVE [EDI] (DD 37); HLT (F4) with EDI=0x3FF0 (straddles 0x4000).
+    p.ram.write_bytes(0x600, &[0xd9, 0xe8, 0xdd, 0x37, 0xf4]).unwrap();
+    // #PF handler at 0x5000:
+    //   POP ECX                       (59 -> error_code)
+    //   MOV EDX, CR2                  (0F 20 D2 -> faulting address)
+    //   MOV DWORD [0x11010], 0x4003   (C7 05 10 10 01 00 03 40 00 00 -> map page 0x4000)
+    //   MOV EAX, 0x10000; MOV CR3,EAX (B8 00 00 01 00 0F 22 D8 -> flush TLB)
+    //   IRETD                         (CF)
+    p.ram.write_bytes(0x5000, &[
+        0x59,
+        0x0f, 0x20, 0xd2,
+        0xc7, 0x05, 0x10, 0x10, 0x01, 0x00, 0x03, 0x40, 0x00, 0x00,
+        0xb8, 0x00, 0x00, 0x01, 0x00, 0x0f, 0x22, 0xd8,
+        0xcf,
+    ]).unwrap();
+
+    let code = SegmentCache { base: 0, limit: u32::MAX, access: SegmentAccess::Code { readable: true, conforming: false, big: true, dpl: 0 } };
+    let data = SegmentCache { base: 0, limit: u32::MAX, access: SegmentAccess::Data { writable: true, expand_down: false, big: true, dpl: 0 } };
+    p.image.selectors = [0x10, 0x08, 0x10, 0x10, 0x10, 0x10];
+    p.image.segments = [data, code, data, data, data, data];
+    p.selectors = p.image.selectors;
+    p.cpu.eip = 0x600;
+    p.cpu.regs[4] = 0x8000; // ESP
+    p.cpu.regs[7] = 0x3ff0; // EDI
+    p.cpu.eflags = 0x0000_0002;
+    p.blocks.mode = Some(crate::precompiled::Mode::On);
+
+    let res = dos::run(p, 30).unwrap();
+    assert!(matches!(res.stop, dos::Stop::Monitor(_)), "{:?}", res.stop);
+    assert_eq!(res.instructions.get("#PF (vector 0eh)"), Some(&1));
+    assert_eq!(res.loaded.cpu.regs[1], 2, "#PF error code must reflect write");
+    assert_eq!(res.loaded.cpu.regs[2], 0x4000, "CR2 must identify the unmapped second page");
+    assert_eq!(res.loaded.cpu.eip, 0x604, "FNSAVE must resume and finish cleanly");
+    assert_eq!(res.loaded.fpu.state().unwrap().st(0), None, "FNSAVE resets stack after retry");
+    let mut ram = res.loaded.ram;
+    ram.set_paging(None);
+    // Saved ST(0) = 1.0 begins at 0x3ff0 + 28 = 0x400c.
+    assert_eq!(ram.load(0x400c, MemWidth::Dword).unwrap(), 0);
+    assert_eq!(ram.load(0x4010, MemWidth::Dword).unwrap(), 0x8000_0000);
+    assert_eq!(ram.load(0x4014, MemWidth::Word).unwrap(), 0x3fff);
 }
