@@ -400,6 +400,7 @@ pub(crate) fn configure(session:&mut Session,options:&Options)->Result<(),String
 /// Run on the setup screen's already-open frontend.
 pub(crate) fn run_on(session:&mut Session,options:&Options,front:&mut Front,rx:&mpsc::Receiver<Event>)->Result<String,String>{
     configure(session,options)?;
+    if std::env::var_os("PIL_SERVICE_TRACE").is_some(){let _=session.enable_service_trace();}
     front.reset();
     front.title(window_title(session.machine().is_some_and(|p|p.booted)));
     front.host_pointer=options.host_pointer;
@@ -666,8 +667,8 @@ fn drive(session:&mut Session,front:&mut Front,rx:&mpsc::Receiver<Event>,sound:&
                     if let Ok(event)=rx.recv_timeout(Duration::from_millis(wait_ms)){front.unpoll(event);}
                 }
             },
-            "exit"=>{front.present(session,None)?;return Ok(format!("DOS program ended: {detail}"));},
-            _=>{front.present(session,None)?;return Ok(format!("DOS session stopped after {} steps: {detail}",session.steps()));},
+            "exit"=>{front.present(session,None)?;trace_snapshot_at_end(session);return Ok(format!("DOS program ended: {detail}"));},
+            _=>{front.present(session,None)?;trace_snapshot_at_end(session);return Ok(format!("DOS session stopped after {} steps: {detail}",session.steps()));},
         }
         if front.closed(){return Ok("DOS console window closed".into());}
     }
@@ -700,6 +701,12 @@ pub(crate) struct Front{
 }
 /// Append one consistent guest-state sample; never stop or step the guest here.
 /// The host input event loop invokes this between its bounded run slices.
+/// PIL_SERVICE_TRACE=1 (for launches where the host menu is not at hand):
+/// the INT 10h/16h/21h/2Fh trace is on from the start and a snapshot goes to
+/// PILdos-snapshots.jsonl when the program ends or stops.
+fn trace_snapshot_at_end(session:&mut Session){
+    if std::env::var_os("PIL_SERVICE_TRACE").is_some(){let _=save_live_snapshot(session,0);}
+}
 fn save_live_snapshot(session:&mut Session,host_pending:usize)->Result<String,String>{
     use std::io::Write as _;
     let (json,started)=session.live_snapshot(host_pending)?;
