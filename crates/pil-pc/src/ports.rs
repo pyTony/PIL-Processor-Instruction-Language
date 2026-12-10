@@ -38,6 +38,12 @@ fn device(port:u16)->Option<&'static str>{Some(match port{
 pub const PIT_HZ:u32=1_193_182;
 /// Speaker changes kept for a frontend that has not taken them.
 const MAX_CHANGES:usize=4096;
+/// The first and the latest guest accesses to the PIT ports, with the PIT
+/// clock each one saw: (true for OUT, port, value, PIT clock).
+#[derive(Clone,Debug,Default)]
+struct PitTrace{first:Vec<(bool,u16,u8,u64)>,last:std::collections::VecDeque<(bool,u16,u8,u64)>,total:u64}
+const PIT_TRACE_FIRST:usize=96;
+const PIT_TRACE_LAST:usize=96;
 #[derive(Clone,Debug,Default)]
 pub struct Speaker{
     /// Port 61h bits 0..3 as last written; bit 4 toggles on each read as
@@ -60,6 +66,8 @@ pub struct Speaker{
     /// BIOS beeps (BEL on the console) not yet taken, at their PIT clocks.
     bells:Vec<u64>,
     pub pit:pit::Counter0,
+    /// Diagnostic: guest accesses to PIT ports 40h, 42h and 43h (off by default).
+    pit_trace:Option<PitTrace>,
     pit_clock:Option<(std::time::Instant,u64)>,
     /// The PIT clock at the last guest access to ports 40h-43h or 61h.
     pit_last_io:u64,
@@ -137,6 +145,20 @@ impl Speaker{
             self.pit_last_io=now;
         }
         now
+    }
+    pub fn enable_pit_trace(&mut self){if self.pit_trace.is_none(){self.pit_trace=Some(PitTrace::default());}}
+    fn pit_trace_push(&mut self,out:bool,port:u16,value:u8,now:u64){
+        let Some(t)=self.pit_trace.as_mut()else{return;};
+        t.total+=1;let e=(out,port,value,now);
+        if t.first.len()<PIT_TRACE_FIRST{t.first.push(e);}
+        if t.last.len()==PIT_TRACE_LAST{t.last.pop_front();}
+        t.last.push_back(e);
+    }
+    /// JSON for a diagnostic snapshot: null while the trace is off.
+    pub fn pit_trace_json(&self)->String{
+        let Some(t)=self.pit_trace.as_ref()else{return "null".into();};
+        let list=|v:&mut dyn Iterator<Item=&(bool,u16,u8,u64)>|v.map(|(o,p,x,c)|format!("[\"{}\",{p},{x},{c}]",if *o{"out"}else{"in"})).collect::<Vec<_>>().join(",");
+        format!(r#"{{"total":{},"channel0":{{"mode":{},"reload":{}}},"first":[{}],"last":[{}]}}"#,t.total,self.pit.mode_for_trace(),self.pit.reload_for_trace(),list(&mut t.first.iter()),list(&mut t.last.iter()))
     }
     pub fn pit_interrupts(&mut self,clock:Option<i64>)->u64{let now=self.pit_now(clock);self.pit.interrupts(now)}
     /// Record the speaker signal after a write to port 61h, 42h or 43h:
@@ -490,8 +512,8 @@ pub fn transfer<F:Firmware>(p:&mut Machine<F>,first:u8,port:u16,width:u8)->Resul
                 }
                 retrace_status(s.retrace,pit_clock,p.vga.crtc())
             },
-            0x40=>{let now=s.pit_io(p.clock_offset);s.pit.read(now)},
-            0x42=>{let now=s.pit_io(p.clock_offset);s.counter2.read(now)?},
+            0x40=>{let now=s.pit_io(p.clock_offset);let v=s.pit.read(now);s.pit_trace_push(false,0x40,v,now);v},
+            0x42=>{let now=s.pit_io(p.clock_offset);let v=s.counter2.read(now)?;s.pit_trace_push(false,0x42,v,now);v},
                         0x378..=0x37a | 0x278..=0x27a | 0x3bc..=0x3be => 0x80,
             // A booted OS probes for ISA cards that are not there (SCSI,
             // sound, network); an address no device answers is an open bus.
@@ -512,10 +534,10 @@ pub fn transfer<F:Firmware>(p:&mut Machine<F>,first:u8,port:u16,width:u8)->Resul
                 s.sound(now);
             },
             // Channel 2 mode: access in bits 5..4; the counting mode is not timed.
-            0x43 if value>>6==2=>{let now=s.pit_io(p.clock_offset);s.counter2.command(value,now)?;if value&0x30!=0{s.access=value>>4&3;s.high_next=s.access==2;}s.sound(now);},
-            0x43 if value>>6==0=>{let now=s.pit_io(p.clock_offset);s.pit.command(value,now)?;},
+            0x43 if value>>6==2=>{let now=s.pit_io(p.clock_offset);s.pit_trace_push(true,0x43,value,now);s.counter2.command(value,now)?;if value&0x30!=0{s.access=value>>4&3;s.high_next=s.access==2;}s.sound(now);},
+            0x43 if value>>6==0=>{let now=s.pit_io(p.clock_offset);s.pit_trace_push(true,0x43,value,now);s.pit.command(value,now)?;},
             0x43=>return Err(format!("PIT command {value:02x}h is not modelled")),
-            0x40=>{let now=s.pit_io(p.clock_offset);s.pit.write(value,now)?;},
+            0x40=>{let now=s.pit_io(p.clock_offset);s.pit_trace_push(true,0x40,value,now);s.pit.write(value,now)?;},
             0x42 if s.access==0=>return Err("PIT channel 2 count written before its mode".into()),
             0x42=>{
                 let now=s.pit_io(p.clock_offset);s.counter2.write(value,now);
@@ -641,5 +663,16 @@ mod retrace_tests{
         assert_eq!(retrace_status(55,None,&crtc_400)&8,0);
         assert_eq!(retrace_status(56,None,&crtc_400)&9,9);
         assert_eq!(retrace_status(8,None,&crtc_400)&9,1);
+    }
+    #[test]
+    fn pit_trace_is_off_until_enabled_and_keeps_first_and_last_accesses(){
+        let mut s=Speaker::default();
+        s.pit_trace_push(true,0x43,0x34,5);assert_eq!(s.pit_trace_json(),"null");
+        s.enable_pit_trace();
+        for n in 0..200u64{s.pit_trace_push(n%2==0,0x40,n as u8,n);}
+        let j=s.pit_trace_json();
+        assert!(j.contains(r#""total":200"#)&&j.contains(r#"["out",40"#.replace("40","64").as_str()));
+        assert!(j.contains(r#"["out",64,0,0]"#)&&j.contains(r#"["in",64,199,199]"#));
+        assert!(!j.contains(r#"["out",64,100,100]"#.replace("out","in").as_str()));
     }
 }
