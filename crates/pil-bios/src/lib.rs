@@ -63,12 +63,20 @@ mod tests{
         m.cpu.regs[0]=0x0e42;
         assert_eq!(dispatch(&mut m,0x10).unwrap(),Some(None));
         assert_eq!(m.ram.load(color_text::VIDEO,MemWidth::Byte).unwrap(),u32::from(b'B'));
-        // INT 12h reports 640 KiB conventional memory; INT 15h AH=88h reports 15 MiB extended.
+        // INT 12h and BDA 0040:0013 report 640 KiB conventional memory; INT 15h AH=88h reports 15 MiB extended.
+        assert_eq!(m.ram.load(0x0413,MemWidth::Word).unwrap(),640);
         assert_eq!(dispatch(&mut m,0x12).unwrap(),Some(None));
         assert_eq!(m.cpu.regs[0]&0xffff,640);
         m.cpu.regs[0]=0x8800;
         assert_eq!(dispatch(&mut m,0x15).unwrap(),Some(None));
         assert_eq!(m.cpu.regs[0]&0xffff,15*1024);
+        // INT 15h AH=C1h (EBDA) and AH=C3h (PS/2 watchdog) report not supported (CF=1, AH=86h).
+        for ah in [0xc100u32,0xc300]{
+            m.cpu.regs[0]=ah;m.cpu.eflags&=!1;
+            assert_eq!(dispatch(&mut m,0x15).unwrap(),Some(None));
+            assert_eq!((m.cpu.regs[0]>>8)&0xff,0x86);
+            assert_ne!(m.cpu.eflags&1,0);
+        }
         // INT 1Ah AH=01h sets the 32-bit BDA tick counter and clears midnight rollover.
         m.ram.store(0x0470,MemWidth::Byte,1).unwrap();
         m.cpu.regs[0]=0x0100;m.cpu.regs[1]=0x0012;m.cpu.regs[2]=0x3456;

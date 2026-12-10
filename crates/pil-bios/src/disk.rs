@@ -156,13 +156,17 @@ pub fn int13<F>(p:&mut Machine<F>)->Result<Option<u8>,String>{
             let packet=(ds<<4)+(p.cpu.regs[6]&0xffff);
             let rd=|p:&Machine<F>,at:u32,w:MemWidth|p.ram.load(packet+at,w).map_err(|e|format!("INT 13h extension packet at {packet:05x}h: {e:?}"));
             if ah==0x48{
-                if rd(p,0,MemWidth::Word)?<0x1a{finish(p,drive,0x01)?;return Ok(None);}
-                let disk=p.disks.get(drive).unwrap();let (c,h,s)=disk.bios_geometry();
-                let mut out=Vec::with_capacity(0x1a);
-                out.extend_from_slice(&0x1au16.to_le_bytes());out.extend_from_slice(&2u16.to_le_bytes());
+                let req=rd(p,0,MemWidth::Word)?;
+                if req<0x1a{finish(p,drive,0x01)?;return Ok(None);}
+                let size:u16=if req>=0x1e{0x1e}else{0x1a};
+                let disk=p.disks.get(drive).unwrap();
+                let (flags,c,h,s)=if drive==0xe0{(0x0004u16,disk.total(),1u32,1u32)}else{let (c,h,s)=disk.bios_geometry();(0x0002u16,c,h,s)};
+                let mut out=Vec::with_capacity(usize::from(size));
+                out.extend_from_slice(&size.to_le_bytes());out.extend_from_slice(&flags.to_le_bytes());
                 for v in [c,h,s]{out.extend_from_slice(&v.to_le_bytes());}
                 out.extend_from_slice(&u64::from(disk.total()).to_le_bytes());
                 out.extend_from_slice(&(disk.sector_size as u16).to_le_bytes());
+                if size>=0x1e{out.extend_from_slice(&0xffff_ffffu32.to_le_bytes());}
                 p.ram.write_bytes(packet,&out).map_err(|e|format!("INT 13h drive parameters at {packet:05x}h: {e:?}"))?;
                 finish(p,drive,0)?;return Ok(None);
             }

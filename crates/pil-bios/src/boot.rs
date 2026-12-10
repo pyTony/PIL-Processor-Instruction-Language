@@ -76,6 +76,7 @@ pub fn setup_boot_with_cdrom<F>(p:&mut Machine<F>,floppy:Option<(u8,Disk)>,fixed
     let equipment=p.ram.load(0x410,MemWidth::Word).map_err(|e|format!("BIOS equipment read: {e:?}"))? as u16;
     let equipment=(equipment&!0x00c1)|if floppies>0{1|((floppies-1)&3)<<6}else{0};
     p.ram.store(0x410,MemWidth::Word,u32::from(equipment)).map_err(|e|format!("BIOS equipment write: {e:?}"))?;
+    p.ram.store(0x413,MemWidth::Word,0x0280).map_err(|e|format!("BIOS base memory write: {e:?}"))?;
     p.image.fetch_base=0;p.image.start=0;p.image.end=p.ram.bytes().len() as u32;
     disk::load_boot_sector(p,drive)
 }

@@ -2881,7 +2881,13 @@ fn vga_bios_identifies_itself_and_reports_its_fonts(){
   let want=if height==16{f16[65*16..66*16].to_vec()}else{f16[65*16+1..65*16+15].to_vec()};
   assert_eq!(&p.ram.bytes()[at..at+height],&want[..]);
  }
- p.cpu.regs[0]=0x1130;p.cpu.regs[3]=0x0500;assert!(service(&mut p,0x10,&mut vec![]).is_err());
+ // BH=05h/07h: empty 9-dot alternate tables point to a 0x00 terminator in ROM; BH=08h+ is undefined.
+ for(bh,offset)in [(0x0500u32,0x2000u32),(0x0700,0x3000)]{
+  int10(&mut p,0x1130,bh,0,0);
+  assert_eq!((p.selectors[SegmentRegister::Es.index()],p.cpu.regs[5]&0xffff),(0xc000,offset),"BH={bh:04X}h");
+  assert_eq!(p.ram.bytes()[0xc0000+offset as usize],0);
+ }
+ p.cpu.regs[0]=0x1130;p.cpu.regs[3]=0x0800;assert!(service(&mut p,0x10,&mut vec![]).is_err());
  // INT 43h: the 8x8 font after start-up and in 200-line modes, 8x14 in
  // mode 10h, 8x16 in mode 12h.
  assert_eq!(p.ram.load(0x43*4,MemWidth::Dword).unwrap(),0xf000_fa6e);

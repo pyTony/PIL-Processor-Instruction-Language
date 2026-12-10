@@ -92,8 +92,9 @@ pub fn dispatch<F>(p:&mut Machine<F>,vector:u8)->Result<Option<Option<u8>>,Strin
             p.cpu.regs[0]=(p.cpu.regs[0]&0xffff00ff)|0x8600;
             p.cpu.eflags|=1;p.cpu.undefined_flags&=!1;None
         },
-        // APM (53h), system configuration (C0h), and PS/2 mouse (C2h): not present.
-        (0x15,0x53|0xc0|0xc2)=>{
+        // APM (53h), system configuration (C0h), EBDA segment (C1h), PS/2 mouse (C2h),
+        // and PS/2 watchdog timer (C3h): not present.
+        (0x15,0x53|0xc0|0xc1|0xc2|0xc3)=>{
             p.cpu.regs[0]=(p.cpu.regs[0]&0xffff00ff)|0x8600;
             p.cpu.eflags|=1;p.cpu.undefined_flags&=!1;None
         },

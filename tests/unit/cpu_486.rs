@@ -1362,3 +1362,32 @@ fn alignment_check_486dx_instructions_fpu_priority_and_idt_delivery() {
     let emitted = crate::emit_rust_body(program, None);
     assert!(emitted.contains("check_align"), "emitted Rust must enforce alignment check: {emitted}");
 }
+
+#[test]
+fn eflags_id_bit_is_writable_on_586_and_686_only() {
+    // PUSHFD; POP EAX; XOR EAX, 0x200000; PUSH EAX; POPFD; PUSHFD; POP EBX
+    let code = [
+        0x9c,                         // PUSHFD
+        0x58,                         // POP EAX
+        0x35, 0x00, 0x00, 0x20, 0x00, // XOR EAX, 0x0020_0000
+        0x50,                         // PUSH EAX
+        0x9d,                         // POPFD
+        0x9c,                         // PUSHFD
+        0x5b,                         // POP EBX
+    ];
+    for (model, expect_id) in [
+        (CpuModel::I386, false),
+        (CpuModel::I486Dx, false),
+        (CpuModel::I586, true),
+        (CpuModel::I686, true),
+    ] {
+        let (mut image, mut ram, mut cpu) = setup_cpu(&code, model, true, true);
+        cpu.regs[4] = 0x2000;
+        cpu.eflags = 0x0000_0002;
+        for _ in 0..7 {
+            step_one(&mut image, &mut ram, &mut cpu).unwrap();
+        }
+        let toggled = (cpu.regs[3] & 0x0020_0000) != 0;
+        assert_eq!(toggled, expect_id, "EFLAGS.ID toggle mismatch on {model:?}");
+    }
+}

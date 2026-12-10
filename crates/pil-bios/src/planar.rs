@@ -222,11 +222,11 @@ pub fn font<F>(p:&mut Machine<F>)->Result<(),String>{
     let bh=(p.cpu.regs[3]>>8)&255;
     let pointer=match bh{
         0|1=>p.ram.load(if bh==0{0x1f*4}else{0x43*4},MemWidth::Dword).map_err(|e|format!("{e:?}"))?,
-        2=>super::rom_font::ROM_FONT14,
+        2|5=>super::rom_font::ROM_FONT14,
         3=>0xf000_fa6e,
         4=>super::console::graphics_text::UPPER_FONT,
-        6=>super::rom_font::ROM_FONT16,
-        _=>return Err(format!("INT 10h AX=1130h BH={bh:02X}h: the 9-dot alternate tables are not present")),
+        6|7=>super::rom_font::ROM_FONT16,
+        _=>return Err(format!("INT 10h AX=1130h BH={bh:02X}h is not a defined font pointer")),
     };
     let height=p.ram.load(0x485,MemWidth::Word).map_err(|e|format!("{e:?}"))?;
     let rows=p.ram.load(0x484,MemWidth::Byte).map_err(|e|format!("{e:?}"))?;
