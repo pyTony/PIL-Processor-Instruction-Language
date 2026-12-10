@@ -1,3 +1,21 @@
+# PIL_SERVICE_TRACE also records the PIT ports — 10 December 2026
+
+Tony's ReactOS LiveCD (default entry "LiveCD (Debug)", `--boot ...iso --cpu 686`)
+never leaves a blank text screen. His snapshots show 0008:80260B10 running
+`sub eax,1; jnz` with EAX counting down from about 2^32 (a stall entered with
+a count of 0), over billions of steps. ReactOS's generic HAL sets that count
+by calibrating against PIT channel 0, and a scale factor of 0 means it found
+nothing. Not yet shown: why; this adds the evidence.
+- `PIL_SERVICE_TRACE=1` (and the host menu's service trace) now also records
+  guest accesses to PIT ports 40h, 42h and 43h: the first 96 and the last 96,
+  each with direction, port, value and the PIT clock it saw, plus a total, as
+  `pit_trace` in PILdos-snapshots.jsonl (null while the trace is off).
+- crates/pil-pc ports.rs `Speaker::enable_pit_trace`, `pit_trace_json`.
+
+Cloud Linux, debug: cargo check passes; new test
+pit_trace_is_off_until_enabled_and_keeps_first_and_last_accesses passes. Not run:
+ReactOS (no image here), Windows, the whole suite.
+
 # PIL_SERVICE_TRACE snapshot also when the window is closed — 10 December 2026
 
 Tony: ReactOS LiveCD (`--boot ...iso --cpu 686`) stays at a `_` prompt; with

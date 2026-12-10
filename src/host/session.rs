@@ -180,7 +180,7 @@ impl Session{
     }
     pub(crate) fn enable_service_trace(&mut self)->Result<(),String>{
         let p=self.loaded.as_mut().ok_or("session state lost")?;
-        p.services_trace.enable();Ok(())
+        p.services_trace.enable();p.speaker.enable_pit_trace();Ok(())
     }
     pub(crate) fn disable_service_trace(&mut self)->Result<(),String>{
         let p=self.loaded.as_mut().ok_or("session state lost")?;
