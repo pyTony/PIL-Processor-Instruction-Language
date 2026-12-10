@@ -23,11 +23,12 @@ cargo test -p pil-ir -p pil-z80
 This runs:
 - **`pil-ir` (2 tests):** data-driven `IsaSpec` / `FlagSpec` validation and
   shared interpreter vs `rustc`-compiled codegen parity on a synthetic ISA.
-- **`pil-z80` (24 tests):** Z80 opcode, flag, index-register (`IX`/`IY`),
+- **`pil-z80` (35 tests):** Z80 opcode, flag, index-register (`IX`/`IY`),
   block-instruction (`LDIR`/`CPIR`), `RLD`/`RRD`, I/O, `IM 1/2`, `NMI`, `EI`
-  delay, T-state timing, exhaustive 65,536-input `DAA`, `rustc`-compiled Rust
-  codegen parity across `isa/z80/*.pil`, ISO 646-FI / CP437 / keymap console
-  checks, BDOS/BIOS calls, and built-in CCP shell commands.
+  delay, T-state timing, Z180 `ED` instructions and 1 MiB MMU banking,
+  exhaustive 65,536-input `DAA`, `rustc`-compiled Rust codegen parity across
+  `isa/z80/*.pil`, ISO 646-FI / CP437 / keymap console checks, BDOS/BIOS calls,
+  and built-in CCP shell commands.
 
 To also verify that the shared `pil-ir` engine matches `pil-cpu` bit-for-bit
 on the existing x86 descriptions in `isa/i386/*.pil`:
@@ -77,7 +78,8 @@ cargo run --release -p pil-z80 --example pil_cpm -- --disk .\cpm_disks --time
 ### Interactive shell & CLI options
 
 Omitting `PROGRAM` opens the built-in `A0>` prompt. In addition to the file
-commands, the shell supports `CPU Z80|Z180` to select the instruction-set model
+commands, the shell supports `CPU Z80|Z180` to select the CPU model (with
+`Z180` also enabling the 1 MiB MMU, and `CPU` printing the active MMU mapping)
 and `TIMING ON|OFF` to control per-program timing summaries.
 `TIMING` without an argument reports the current setting. `TIME` displays
 the most recent program's timing report; `TIME ON|OFF` remains as a
@@ -94,6 +96,7 @@ cargo run --release -p pil-z80 --example pil_cpm -- --disk ./cpm_disks --time ./
 ```
 
 Useful flags:
+- `--cpu z80|z180`: select CPU model (default `z80`; `z80` runs plain Z80, while `z180` enables Z180 `ED` instructions and the 1 MiB MMU).
 - `--drive X=DIR`: mount an extra drive letter (`A`..`P`).
 - `--charset fi|cp437`: ISO 646-FI 7-bit letters or 8-bit CP437 box graphics.
 - `--backspace bs|del`: Backspace sends `^H` (`08h`) or `DEL` (`7Fh`).
@@ -133,13 +136,13 @@ machine without copying prebuilt binaries:
 git clone https://github.com/pyTony/z80-cpm ../z80-cpm
 ```
 
-2. Build a **plain Z80** binary (`--cpu z80` is required — see Z180 scope below):
+2. Build a **plain Z80** binary with `--cpu z80` (or build a Z180 binary and pass `--cpu z80|z180` to `pil_cpm` to match):
 
 ```sh
 python ../z80-cpm/cc.py ../z80-cpm/whetstone.c --cpu z80 -o ../z80-cpm/whetstone-z80.com
 ```
 
-3. Run it under `pil_cpm`:
+3. Run it under `pil_cpm` (add `--cpu z180` or select `CPU Z180` in the shell for Z180 binaries):
 
 ```sh
 cargo run --release -p pil-z80 --example pil_cpm -- --dir ../z80-cpm --time ../z80-cpm/whetstone-z80.com
@@ -149,15 +152,17 @@ cargo run --release -p pil-z80 --example pil_cpm -- --dir ../z80-cpm --time ../z
 
 - **Z80:** The standard Z80 instruction set and the documented/common
   undocumented forms listed above are supported.
-- **Z180 (partial):** The emulator includes the ED-prefixed Z180 subset currently
-  implemented in `step_ed_z180`: `IN0`/`OUT0`, `TST` (register, `(HL)`, and
-  immediate), `TSTIO`, `MLT`, `SLP`, and the `OTIM`/`OTIMR`/`OTDM`/`OTDMR`
-  block-I/O instructions. Select it interactively with `CPU Z180`; use
-  `CPU Z80` to switch back. The switch changes the decoder without resetting
-  the CPU registers or counters.
-- **Not implemented:** The Z180 memory-management unit and 1 MiB logical-to-physical
-  address translation are not implemented in this code path. Selecting
-  `CPU Z180` therefore enables the implemented Z180 instruction subset, not a
-  complete Z180 system. On a Z80, Z180 `MLT` encodings overlap undocumented
-  `NEG` aliases, so Z180 binaries using those instructions must be run after
-  selecting `CPU Z180`.
+- **Z180 instructions & 1 MiB MMU (implemented):** `--cpu z180` or `CPU Z180`
+  enables the `ED`-prefixed Z180 instruction set (`IN0`/`OUT0`, `TST` register,
+  `(HL)`, and immediate, `TSTIO`, `MLT`, `SLP`, and
+  `OTIM`/`OTIMR`/`OTDM`/`OTDMR`) and the 1 MiB logical-to-physical MMU (256 x
+  4 KiB pages mapped into the 64 KiB address space via internal I/O ports `38h`
+  `CBR`, `39h` `BBR`, and `3Ah` `CBAR`, defaulting to `CBAR=0xF0`, `BBR=0`,
+  `CBR=0` for Common 0 / Bank / Common 1). Switching `CPU Z80`/`Z180` preserves
+  registers and counters; loading a new program resets `CBAR/BBR/CBR` to
+  `F0h/00h/00h` while preserving 1 MiB physical RAM. On a plain Z80, Z180 `MLT`
+  encodings overlap undocumented `NEG` aliases, and executing a Z180-only
+  opcode prints a one-time hint to run with `--cpu z180` / `CPU Z180`.
+- **Outside current Z180 scope:** On-chip Z180 peripherals beyond the MMU
+  (ASCI serial, PRT timers, DMA, CSIO, and `ICR` internal I/O relocation; MMU
+  ports are fixed at `38h`–`3Ah`).
