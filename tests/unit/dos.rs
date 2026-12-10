@@ -1631,7 +1631,12 @@ fn vendor_video_queries_report_absent_without_altering_cpu_or_ram(){
  p.cpu.regs=[0xabcd0000|query,0x12340008,0x5678f000,0x9abc0000,0xfc2,0xfc2,0x519e,0x51a6];
  p.cpu.eflags=0xad7;let cpu=p.cpu.clone();let ram=p.ram.clone();
  service(&mut p,0x10,&mut vec![]).unwrap();assert_eq!(p.cpu,cpu);assert_eq!(p.ram.bytes(),ram.bytes());
- p.cpu.regs[3]=4;assert!(service(&mut p,0x10,&mut vec![]).is_err());
+ p.cpu.regs[3]=4;
+ if query==0x6f00{
+  let cpu=p.cpu.clone();service(&mut p,0x10,&mut vec![]).unwrap();assert_eq!(p.cpu,cpu);
+ }else{
+  assert!(service(&mut p,0x10,&mut vec![]).is_err());
+ }
  p.cpu.regs[0]=query|1;p.cpu.regs[3]=0;assert!(service(&mut p,0x10,&mut vec![]).is_err());
  }
 }
@@ -3351,17 +3356,17 @@ fn child_psp_validates_si_against_allocation_boundary(){
  service(&mut p,0x21,&mut vec![]).unwrap();
  let child=p.cpu.regs[0]as u16;
  let ram_before=p.ram.clone();
- // SI exceeds allocation boundary (child + 0x21 > child + 0x20): rejected
- p.cpu.regs[0]=0x5500;p.cpu.regs[2]=u32::from(child);p.cpu.regs[6]=u32::from(child+0x21);
- assert!(service(&mut p,0x21,&mut vec![]).is_err());
  // SI is smaller than PSP size (child + 0x08 < child + 0x10): rejected
  p.cpu.regs[0]=0x5500;p.cpu.regs[2]=u32::from(child);p.cpu.regs[6]=u32::from(child+0x08);
  assert!(service(&mut p,0x21,&mut vec![]).is_err());
  assert_eq!(p.ram,ram_before);
- // SI at exact boundary: succeeds
- p.cpu.regs[0]=0x5500;p.cpu.regs[2]=u32::from(child);p.cpu.regs[6]=u32::from(child+0x20);
+ // SI above allocation boundary (e.g. 9FFFh top of conventional RAM): stored
+ // verbatim in child:0002, while the executable fetch window stays clamped to
+ // the allocated block.
+ p.cpu.regs[0]=0x5500;p.cpu.regs[2]=u32::from(child);p.cpu.regs[6]=0x9fff;
  assert!(service(&mut p,0x21,&mut vec![]).is_ok());
- assert_eq!(p.ram.load(u32::from(child)*16+2,MemWidth::Word).unwrap()as u16,child+0x20);
+ assert_eq!(p.ram.load(u32::from(child)*16+2,MemWidth::Word).unwrap()as u16,0x9fff);
+ assert!(!p.image.system.iter().any(|&(a,b)|a==u32::from(child)*16&&b==0x9fff*16));
 }
 
 #[test]

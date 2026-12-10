@@ -347,9 +347,6 @@ pub(super) fn create_child_psp(p:&mut Loaded)->Result<(),String>{
     if child+0x10>alloc_end{
         return Err(format!("DOS create child PSP at DX={child:04x}h needs 10h paragraphs but allocated block ends at {alloc_end:04x}h (MCB header={header:04x}h size={size:04x}h owner={owner:04x}h)"));
     }
-    if memory_end>alloc_end{
-        return Err(format!("DOS create child PSP SI={memory_end:04x}h exceeds allocated block boundary {alloc_end:04x}h (MCB header={header:04x}h size={size:04x}h)"));
-    }
     if memory_end<child+0x10{
         return Err(format!("DOS create child PSP SI={memory_end:04x}h is smaller than child PSP boundary {:04x}h",child+0x10));
     }
@@ -363,7 +360,11 @@ pub(super) fn create_child_psp(p:&mut Loaded)->Result<(),String>{
     // image or capture the CPU here: the child has not started yet.
     let saved_system=p.image.system;
     let mut next_system=saved_system;
-    let window=(base,u32::from(memory_end)*16);
+    // Clamp the executable fetch window to the allocated MCB block even when
+    // the caller stores a larger conventional-memory top (such as 9FFFh) in
+    // child_psp:0002 via SI.
+    let fetch_end=memory_end.min(alloc_end);
+    let window=(base,u32::from(fetch_end)*16);
     let covered=(p.image.fetch_base+p.image.start<=window.0 && p.image.fetch_base+p.image.end>=window.1)
         ||next_system.iter().any(|&(a,b)|a<=window.0&&b>=window.1&&a<b);
     if !covered{

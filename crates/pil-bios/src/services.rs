@@ -14,7 +14,7 @@ pub fn dispatch<F>(p:&mut Machine<F>,vector:u8)->Result<Option<Option<u8>>,Strin
         // Everex/Trident, Video7 and Chips & Technologies / Realtek probes:
         // retain AL=00 / BX=0000 rather than claiming vendor extensions.
         (0x10,0x70) if p.cpu.regs[0]&0xffff==0x7000&&p.cpu.regs[3]&0xffff==0=>None,
-        (0x10,0x6f) if p.cpu.regs[0]&0xffff==0x6f00&&p.cpu.regs[3]&0xffff==0=>None,
+        (0x10,0x6f) if p.cpu.regs[0]&0xffff==0x6f00=>None,
         (0x10,0x5f) if p.cpu.regs[0]&0xffff==0x5f00&&p.cpu.regs[3]&0xffff==0=>None,
         (0x10,ah @ (0x00|0x05|0x06|0x07|0x0b|0x0c|0x0d|0x0e|0x0f))=>{console::display(p,ah)?;None},
         (0x10,0x01)=>{
