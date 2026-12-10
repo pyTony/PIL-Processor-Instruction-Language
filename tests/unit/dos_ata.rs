@@ -202,13 +202,18 @@ fn a_disk_over_1024_cylinders_is_translated_and_reached_by_the_extensions(){
     // AH=41h: extensions present, version 2.1, packet access.
     p.cpu.regs[0]=0x4100;p.cpu.regs[3]=0x55aa;p.cpu.regs[2]=0x80;bios_disk::int13(&mut p).unwrap();
     assert_eq!((p.cpu.regs[3]&0xffff,p.cpu.regs[0]>>8&0xff,p.cpu.regs[1]&0xffff,p.cpu.eflags&1),(0xaa55,0x21,1,0));
-    // AH=48h: the parameters, with all the sectors of the disk.
+    // AH=48h: EDD 2.0 30-byte response (0x1e) with DPTE sentinel, plus 26-byte EDD 1.x fallback.
     p.ram.store(0x500,Word,0x1e).unwrap();
     p.cpu.regs[0]=0x4800;p.cpu.regs[2]=0x80;p.cpu.regs[6]=0x500;bios_disk::int13(&mut p).unwrap();
     assert_eq!(p.cpu.eflags&1,0);
-    assert_eq!(p.ram.load(0x500,Word).unwrap(),0x1a);
+    assert_eq!(p.ram.load(0x500,Word).unwrap(),0x1e);
     assert_eq!((p.ram.load(0x504,Dword).unwrap(),p.ram.load(0x508,Dword).unwrap(),p.ram.load(0x50c,Dword).unwrap()),(550,32,63));
     assert_eq!(p.ram.load(0x510,Dword).unwrap() as usize,last+1);
+    assert_eq!(p.ram.load(0x51a,Dword).unwrap(),0xffff_ffff);
+    p.ram.store(0x500,Word,0x1a).unwrap();
+    p.cpu.regs[0]=0x4800;p.cpu.regs[2]=0x80;p.cpu.regs[6]=0x500;bios_disk::int13(&mut p).unwrap();
+    assert_eq!(p.cpu.eflags&1,0);
+    assert_eq!(p.ram.load(0x500,Word).unwrap(),0x1a);
     // AH=42h: the last sector, past what CHS reaches.
     for (at,v) in [(0x600u32,0x0001_0010u32),(0x604,0x0000_0700),(0x608,last as u32),(0x60c,0)]{p.ram.store(at,Dword,v).unwrap();}
     p.cpu.regs[0]=0x4200;p.cpu.regs[2]=0x80;p.cpu.regs[6]=0x600;bios_disk::int13(&mut p).unwrap();
