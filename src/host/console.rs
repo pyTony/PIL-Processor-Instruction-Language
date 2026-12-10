@@ -758,7 +758,9 @@ pub(crate) struct Front{
 /// the INT 10h/16h/21h/2Fh trace is on from the start and a snapshot goes to
 /// PILdos-snapshots.jsonl when the program ends or stops.
 fn trace_snapshot_at_end(session:&mut Session){
-    if std::env::var_os("PIL_SERVICE_TRACE").is_some(){let _=save_live_snapshot(session,0);}
+    if std::env::var_os("PIL_SERVICE_TRACE").is_some(){
+        match save_live_snapshot(session,0){Ok(m)=>eprintln!("{m}"),Err(e)=>eprintln!("PIL_SERVICE_TRACE snapshot failed: {e}")}
+    }
 }
 fn save_live_snapshot(session:&mut Session,host_pending:usize)->Result<String,String>{
     use std::io::Write as _;
