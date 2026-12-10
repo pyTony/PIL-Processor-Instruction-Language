@@ -4,9 +4,10 @@ Uses the general tools/PILboot.vbs (Windows) and tools/PILboot.sh (Linux/X11) la
 which start `pil --dos-console --window --boot <image> --cpu <cpu> --ram <mb> [--net]`.
 
 Usage:
-  python tools/make_os_shortcuts.py              # create KolibriOS + Linux shortcuts
+  python tools/make_os_shortcuts.py              # create KolibriOS + Linux + ReactOS shortcuts
   python tools/make_os_shortcuts.py --kolibri    # KolibriOS shortcut only
   python tools/make_os_shortcuts.py --linux      # Linux ISO shortcut only
+  python tools/make_os_shortcuts.py --reactos    # ReactOS ISO shortcut only
   python tools/make_os_shortcuts.py --name "PIL Custom" --image images/foo.iso --ram 512 --net
 """
 import argparse
@@ -180,6 +181,7 @@ def main():
     parser = argparse.ArgumentParser(description="Create Windows/X11 shortcuts for booting OS images in PIL.")
     parser.add_argument("--kolibri", action="store_true", help="Create the KolibriOS shortcut")
     parser.add_argument("--linux", action="store_true", help="Create the Linux ISO shortcut")
+    parser.add_argument("--reactos", action="store_true", help="Create the ReactOS ISO shortcut")
     parser.add_argument("--name", help="Custom shortcut display name")
     parser.add_argument("--image", help="Custom boot image path (floppy, disk, or ISO)")
     parser.add_argument("--cpu", default="686", help="CPU profile (default: 686)")
@@ -197,12 +199,15 @@ def main():
         if not img.is_file():
             raise SystemExit(f"Image not found: {img}")
         name = args.name or f"PIL {img.stem}"
-        slug = "pil-" + "".join(c.lower() if c.isalnum() else "-" for c in name).strip("-")
+        raw_slug = "".join(c.lower() if c.isalnum() else "-" for c in name).strip("-")
+        slug = raw_slug if raw_slug.startswith("pil-") else f"pil-{raw_slug}"
         make_shortcut(slug, name, f"Boot {img.name} in PIL", img, args.cpu, args.ram, net)
         return
 
-    want_kolibri = args.kolibri or not args.linux
-    want_linux = args.linux or not args.kolibri
+    any_selected = args.kolibri or args.linux or args.reactos
+    want_kolibri = args.kolibri or not any_selected
+    want_linux = args.linux or not any_selected
+    want_reactos = args.reactos or not any_selected
     created = 0
 
     if want_kolibri:
@@ -220,6 +225,14 @@ def main():
             created += 1
         elif args.linux:
             raise SystemExit("No Linux ISO image found in images/ (set PIL_LINUX_IMAGE or pass --image).")
+
+    if want_reactos:
+        img = find_image("PIL_REACTOS_IMAGE", ["*reactos*dev-*.iso", "reactos*.iso", "*reactos*.iso"])
+        if img:
+            make_shortcut("pil-reactos", "PIL ReactOS", "Boot ReactOS ISO in PIL (i686, 256 MB, NAT)", img, "686", 256, net)
+            created += 1
+        elif args.reactos:
+            raise SystemExit("No ReactOS ISO image found in images/ (set PIL_REACTOS_IMAGE or pass --image).")
 
     if created == 0:
         raise SystemExit("No matching OS images found in images/. Pass --image PATH to create a custom shortcut.")

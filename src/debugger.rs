@@ -158,7 +158,7 @@ impl Debugger {
             }
             Operation::Halt=>Stop::Halt(self.cpu.eip),
             // The monitor has no interrupt table or TSC/CPUID: an unmodelled context, not committed.
-            Operation::Interrupt{..}|Operation::Cpuid{..}|Operation::Rdtsc{..}=>Stop::Fault(ExecError::InvalidContext),
+            Operation::Interrupt{..}|Operation::Cpuid{..}|Operation::Rdtsc{..}|Operation::Rdmsr{..}|Operation::Wrmsr{..}=>Stop::Fault(ExecError::InvalidContext),
         }
     }
     fn reset(&mut self) {
@@ -484,6 +484,8 @@ impl Debugger {
                     super::guest::Operation::Interrupt { vector, .. } => format!("Instruction: {}\nOperation: interrupt {vector:02x}h (not delivered by the monitor){mem_line}", d.label),
                     super::guest::Operation::Cpuid { .. } => format!("Instruction: {}\nOperation: CPUID{mem_line}", d.label),
                     super::guest::Operation::Rdtsc { .. } => format!("Instruction: {}\nOperation: RDTSC{mem_line}", d.label),
+                    super::guest::Operation::Rdmsr { .. } => format!("Instruction: {}\nOperation: RDMSR{mem_line}", d.label),
+                    super::guest::Operation::Wrmsr { .. } => format!("Instruction: {}\nOperation: WRMSR{mem_line}", d.label),
                 },
                 Err(e) => format!("Decode error at EIP={:08x}: {e:?}{mem_line}", self.cpu.eip),
             }

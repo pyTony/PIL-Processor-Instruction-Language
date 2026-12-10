@@ -247,7 +247,7 @@ pub fn discover_real16(
                 queue.push_back((next, None));
                 continue;
             }
-            Operation::Input { next } | Operation::Output { next } | Operation::Cpuid { next } | Operation::Rdtsc { next } => {
+            Operation::Input { next } | Operation::Output { next } | Operation::Cpuid { next } | Operation::Rdtsc { next } | Operation::Rdmsr { next } | Operation::Wrmsr { next } => {
                 queue.push_back((next, None));
                 continue;
             }

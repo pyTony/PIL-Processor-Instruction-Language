@@ -219,3 +219,19 @@ fn ed_command_records_leds_reset_clears_them_and_tap_scan_is_atomic(){
     assert!(!tap_scan(&mut p,0x45).unwrap());
     assert_eq!(p.speaker.kbd,before,"failed tap_scan must leave queue untouched");
 }
+#[test]
+fn int16_status_poll_with_if_clear_delivers_pending_irq1(){
+    // CLI; MOV AH,01h; INT 16h; JZ -6; MOV AH,00h; INT 16h; MOV [0200h],AX; MOV AX,4C00h; INT 21h
+    let code=[0xfa, 0xb4,0x01, 0xcd,0x16, 0x74,0xfa, 0xb4,0x00, 0xcd,0x16, 0xa3,0x00,0x02, 0xb8,0x00,0x4c, 0xcd,0x21];
+    let mut p=load(&code,"poll16.com").unwrap();
+    p.cpu.eflags=0x002;
+    // A preceding release plus Enter make+break queued while IF=0.
+    assert!(physical(&mut p,0x01,false,false,None).unwrap());
+    assert!(physical(&mut p,0x1c,false,true,Some(0x1c0d)).unwrap());
+    assert!(physical(&mut p,0x1c,false,false,None).unwrap());
+    let r=run(p,200).unwrap();
+    assert_eq!(r.stop,Stop::Exit(0));
+    assert_eq!(r.loaded.ram.load(BASE+0x200,MemWidth::Word).unwrap(),0x1c0d);
+    // Only the trailing release waits for IF=1 or a subsequent empty-ring poll.
+    assert!(r.loaded.speaker.kbd.pending());
+}

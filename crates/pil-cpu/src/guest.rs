@@ -51,6 +51,10 @@ pub enum Operation {
     Cpuid{next:u32},
     /// RDTSC (0F 31) on i586+.
     Rdtsc{next:u32},
+    /// RDMSR (0F 32) on i586+.
+    Rdmsr{next:u32},
+    /// WRMSR (0F 30) on i586+.
+    Wrmsr{next:u32},
 }
 #[derive(Clone,Debug)]
 pub struct Decoded {pub label:String,pub length:u32,pub operation:Operation,
@@ -570,8 +574,12 @@ impl Image {
                     ("CLTS".into(),compile(include_str!("../../../isa/i386/clts.pil"),w))
                 }else if matches!(second,0x08|0x09)&&self.cpu_model.is_486(){
                     (if second==0x08{"INVD"}else{"WBINVD"}.into(),compile(include_str!("../../../isa/i486/invd.pil"),w))
+                }else if second==0x30&&self.cpu_model.is_586(){
+                    return Ok(Decoded{label:"WRMSR".into(),length:r.pos-eip,operation:Operation::Wrmsr{next:r.pos},native:Default::default()});
                 }else if second==0x31&&self.cpu_model.is_586(){
                     return Ok(Decoded{label:"RDTSC".into(),length:r.pos-eip,operation:Operation::Rdtsc{next:r.pos},native:Default::default()});
+                }else if second==0x32&&self.cpu_model.is_586(){
+                    return Ok(Decoded{label:"RDMSR".into(),length:r.pos-eip,operation:Operation::Rdmsr{next:r.pos},native:Default::default()});
                 }else if second==0xa2&&self.cpu_model.is_586(){
                     return Ok(Decoded{label:"CPUID".into(),length:r.pos-eip,operation:Operation::Cpuid{next:r.pos},native:Default::default()});
                 }else if (0xc8..=0xcf).contains(&second)&&self.cpu_model.is_486(){

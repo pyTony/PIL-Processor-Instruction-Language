@@ -212,7 +212,9 @@ fn main() -> Result<(), String> {
             Operation::Input { next }
             | Operation::Output { next }
             | Operation::Cpuid { next }
-            | Operation::Rdtsc { next } => {
+            | Operation::Rdtsc { next }
+            | Operation::Rdmsr { next }
+            | Operation::Wrmsr { next } => {
                 total_steps += 1;
                 cpu.eip = *next;
             }

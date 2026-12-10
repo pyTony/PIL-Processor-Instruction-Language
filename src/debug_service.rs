@@ -145,6 +145,8 @@ impl DosDebug{
     super::super::guest::Operation::Input{..}|super::super::guest::Operation::Output{..}=>format!("Instruction: {}\nOperation: port I/O",d.label),
     super::super::guest::Operation::Cpuid{..}=>format!("Instruction: {}\nOperation: CPUID",d.label),
     super::super::guest::Operation::Rdtsc{..}=>format!("Instruction: {}\nOperation: RDTSC",d.label),
+    super::super::guest::Operation::Rdmsr{..}=>format!("Instruction: {}\nOperation: RDMSR",d.label),
+    super::super::guest::Operation::Wrmsr{..}=>format!("Instruction: {}\nOperation: WRMSR",d.label),
    },
    Err(e)=>format!("Decode at {:04X}:{:04X}: {e:?}",p.selectors[1],p.cpu.eip),
   }

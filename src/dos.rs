@@ -1457,6 +1457,21 @@ fn run_with_backend_inner(mut p:Loaded,budget:usize,output:&mut impl crate::host
                 Err(message)=>break Stop::Service(message),
             }
             let key=format!("DOS INT{vector:02x}/AH{:02x}",(p.cpu.regs[0]>>8)&255);
+            // Non-blocking BIOS INT 16h status polls (AH=01h/11h): IBM PC BIOS
+            // executes STI before sampling the ring, so when the ring is empty
+            // a pending IRQ1 reaches INT 09h first (e.g. when a protected-mode
+            // DOS extender reflects INT 16h AH=01h to real mode with IF=0).
+            if vector==0x16&&matches!((p.cpu.regs[0]>>8)as u8,0x01|0x11)&&p.speaker.kbd.pending(){
+                match console::ring(&p){
+                    Ok((head,tail)) if head==tail=>match keyboard::interrupt(&mut p,true){
+                        Ok(true)=>{execution_steps+=1;*instructions.entry("IRQ1 to INT 09h".into()).or_insert(0)+=1;continue;},
+                        Ok(false)=>{},
+                        Err(message)=>break Stop::Service(message),
+                    },
+                    Ok(_)=>{},
+                    Err(message)=>break Stop::Service(message),
+                }
+            }
             match console::waiting(&mut p,vector){
                 // The BIOS waits with interrupts on, so a scan code still on
                 // its way reaches INT 09h first; the read then runs again.
@@ -1932,7 +1947,7 @@ fn run_with_backend_inner(mut p:Loaded,budget:usize,output:&mut impl crate::host
                             let mmx=if p.fpu.available(){1u32<<23}else{0};
                             (0x0000_0611,(1u32<<15)|mmx)
                         }else{(0x0000_052c,0)};
-                        p.cpu.regs[0]=sig;p.cpu.regs[3]=0;p.cpu.regs[1]=0;p.cpu.regs[2]=0x0000_0010|extra|u32::from(p.fpu.available());
+                        p.cpu.regs[0]=sig;p.cpu.regs[3]=0;p.cpu.regs[1]=0;p.cpu.regs[2]=0x0000_0030|extra|u32::from(p.fpu.available());
                     },
                     _=>{p.cpu.regs[0]=0;p.cpu.regs[3]=0;p.cpu.regs[1]=0;p.cpu.regs[2]=0;},
                 }
@@ -1951,6 +1966,59 @@ fn run_with_backend_inner(mut p:Loaded,budget:usize,output:&mut impl crate::host
                 p.cpu.regs[0]=tsc as u32;p.cpu.regs[2]=(tsc>>32)as u32;
                 p.cpu.eip=next;p.image.retired();completed+=1;execution_steps+=1;
                 *instructions.entry("RDTSC".into()).or_insert(0)+=1;continue;
+            },
+            Operation::Rdmsr{next}=>{
+                if !p.image.real_mode&&p.image.segment_state().cpl()!=0{
+                    Err(super::flow::ExecError::GeneralProtection{eip:old_ip,error_code:0})
+                }else{
+                    let next=if !p.image.real_mode&&!p.image.segment_state().v86(){*next}else{*next&0xffff};
+                    let val=match p.cpu.regs[1]{
+                        0x0000_0000|0x0000_0001=>Ok((0u32,0u32)),
+                        0x0000_0010=>{
+                            let tsc=if p.clock_offset.is_some(){
+                                let pit=p.speaker.pit_now(p.clock_offset);
+                                p.speaker.tsc.max(pit.saturating_mul(100))
+                            }else{
+                                p.speaker.tsc
+                            };
+                            p.speaker.tsc=tsc;
+                            Ok((tsc as u32,(tsc>>32)as u32))
+                        },
+                        0x0000_008b if p.image.cpu_model.is_686()=>Ok((0u32,0u32)),
+                        _=>Err(super::flow::ExecError::GeneralProtection{eip:old_ip,error_code:0}),
+                    };
+                    match val{
+                        Ok((lo,hi))=>{
+                            p.cpu.regs[0]=lo;p.cpu.regs[2]=hi;
+                            p.cpu.eip=next;p.image.retired();completed+=1;execution_steps+=1;
+                            *instructions.entry("RDMSR".into()).or_insert(0)+=1;continue;
+                        },
+                        Err(e)=>Err(e),
+                    }
+                }
+            },
+            Operation::Wrmsr{next}=>{
+                if !p.image.real_mode&&p.image.segment_state().cpl()!=0{
+                    Err(super::flow::ExecError::GeneralProtection{eip:old_ip,error_code:0})
+                }else{
+                    let next=if !p.image.real_mode&&!p.image.segment_state().v86(){*next}else{*next&0xffff};
+                    let res=match p.cpu.regs[1]{
+                        0x0000_0000|0x0000_0001=>Ok(()),
+                        0x0000_0010=>{
+                            p.speaker.tsc=(u64::from(p.cpu.regs[2])<<32)|u64::from(p.cpu.regs[0]);
+                            Ok(())
+                        },
+                        0x0000_008b if p.image.cpu_model.is_686()=>Ok(()),
+                        _=>Err(super::flow::ExecError::GeneralProtection{eip:old_ip,error_code:0}),
+                    };
+                    match res{
+                        Ok(())=>{
+                            p.cpu.eip=next;p.image.retired();completed+=1;execution_steps+=1;
+                            *instructions.entry("WRMSR".into()).or_insert(0)+=1;continue;
+                        },
+                        Err(e)=>Err(e),
+                    }
+                }
             },
             _=>break Stop::Monitor("monitor-port I/O is outside the DOS probe shim".into()),
         };

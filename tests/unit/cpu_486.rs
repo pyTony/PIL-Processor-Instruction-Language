@@ -1391,3 +1391,75 @@ fn eflags_id_bit_is_writable_on_586_and_686_only() {
         assert_eq!(toggled, expect_id, "EFLAGS.ID toggle mismatch on {model:?}");
     }
 }
+
+#[test]
+fn rdmsr_wrmsr_and_cpuid_msr_bit() {
+    // Decode checks: 0F 30 (WRMSR) and 0F 32 (RDMSR) require 586+ and reject LOCK.
+    for bytes in [&[0x0f, 0x30][..], &[0x0f, 0x32][..]] {
+        for model in [CpuModel::I386, CpuModel::I486Dx] {
+            let (image, ram, cpu) = setup_cpu(bytes, model, true, true);
+            assert!(image.decode(&ram, cpu.eip).is_err(), "{bytes:02x?} should fail on {model:?}");
+        }
+        for model in [CpuModel::I586, CpuModel::I686] {
+            let (image, ram, cpu) = setup_cpu(bytes, model, true, true);
+            assert!(image.decode(&ram, cpu.eip).is_ok(), "{bytes:02x?} should decode on {model:?}");
+            let mut locked = vec![0xf0];
+            locked.extend_from_slice(bytes);
+            let (image, ram, cpu) = setup_cpu(&locked, model, true, true);
+            assert!(image.decode(&ram, cpu.eip).is_err(), "LOCK {bytes:02x?} must be rejected");
+        }
+    }
+
+    // Run on 686:
+    // MOV EAX, 1; CPUID; MOV [0200h], EDX;
+    // MOV ECX, 10h; MOV EAX, 0x12345678; MOV EDX, 0x9abcdef0; WRMSR;
+    // XOR EAX, EAX; XOR EDX, EDX; RDMSR; MOV [0204h], EAX; MOV [0208h], EDX;
+    // MOV ECX, 8Bh; XOR EAX, EAX; XOR EDX, EDX; WRMSR; RDMSR; MOV [020Ch], EAX; MOV [0210h], EDX;
+    // HLT
+    #[rustfmt::skip]
+    let code: &[u8] = &[
+        0x66, 0xb8, 0x01, 0x00, 0x00, 0x00,             // MOV EAX, 1
+        0x0f, 0xa2,                                     // CPUID
+        0x66, 0x89, 0x16, 0x00, 0x02,                   // MOV [0200h], EDX
+        0x66, 0xb9, 0x10, 0x00, 0x00, 0x00,             // MOV ECX, 0x10
+        0x66, 0xb8, 0x78, 0x56, 0x34, 0x12,             // MOV EAX, 0x12345678
+        0x66, 0xba, 0xf0, 0xde, 0xbc, 0x9a,             // MOV EDX, 0x9abcdef0
+        0x0f, 0x30,                                     // WRMSR
+        0x66, 0x31, 0xc0,                               // XOR EAX, EAX
+        0x66, 0x31, 0xd2,                               // XOR EDX, EDX
+        0x0f, 0x32,                                     // RDMSR
+        0x66, 0xa3, 0x04, 0x02,                         // MOV [0204h], EAX
+        0x66, 0x89, 0x16, 0x08, 0x02,                   // MOV [0208h], EDX
+        0x66, 0xb9, 0x8b, 0x00, 0x00, 0x00,             // MOV ECX, 0x8b
+        0x66, 0x31, 0xc0,                               // XOR EAX, EAX
+        0x66, 0x31, 0xd2,                               // XOR EDX, EDX
+        0x0f, 0x30,                                     // WRMSR
+        0x0f, 0x32,                                     // RDMSR
+        0x66, 0xa3, 0x0c, 0x02,                         // MOV [020Ch], EAX
+        0x66, 0x89, 0x16, 0x10, 0x02,                   // MOV [0210h], EDX
+        0xf4,                                           // HLT
+    ];
+    let mut p = crate::dos::load(code, "msr.com").unwrap();
+    p.select_cpu(CpuModel::I686).unwrap();
+    p.cpu.eflags = 0x002;
+    let res = crate::dos::run(p, 50).unwrap();
+    assert!(matches!(res.stop, crate::dos::Stop::Monitor(_)), "{:?}", res.stop);
+    let base = res.loaded.image.segments[3].base;
+    let cpuid_edx = res.loaded.ram.load(base + 0x200, MemWidth::Dword).unwrap();
+    assert_ne!(cpuid_edx & 0x20, 0, "CPUID leaf 1 EDX must advertise MSR bit 5");
+    assert_eq!(res.loaded.ram.load(base + 0x204, MemWidth::Dword).unwrap(), 0x1234_5678);
+    assert_eq!(res.loaded.ram.load(base + 0x208, MemWidth::Dword).unwrap(), 0x9abc_def0);
+    assert_eq!(res.loaded.ram.load(base + 0x20c, MemWidth::Dword).unwrap(), 0);
+    assert_eq!(res.loaded.ram.load(base + 0x210, MemWidth::Dword).unwrap(), 0);
+
+    // Unimplemented MSR (ECX = 0x1B IA32_APIC_BASE) faults with #GP(0).
+    let bad_msr = [0x66, 0xb9, 0x1b, 0x00, 0x00, 0x00, 0x0f, 0x32, 0xf4];
+    let mut p = crate::dos::load(&bad_msr, "badmsr.com").unwrap();
+    p.select_cpu(CpuModel::I686).unwrap();
+    let res = crate::dos::run(p, 20).unwrap();
+    assert!(
+        matches!(res.stop, crate::dos::Stop::Fault(ref msg) if msg.contains("GeneralProtection")),
+        "expected #GP fault on unknown MSR, got {:?}",
+        res.stop
+    );
+}
