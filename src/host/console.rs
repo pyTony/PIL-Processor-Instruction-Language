@@ -540,7 +540,7 @@ fn drive(session:&mut Session,front:&mut Front,rx:&mpsc::Receiver<Event>,sound:&
         front.poll(&mut events)?;
         for event in events{
             match event{
-                Event::Quit=>return Ok("DOS console closed by the user".into()),
+                Event::Quit=>{trace_snapshot_at_end(session);return Ok("DOS console closed by the user".into());},
                 Event::Break=>{if !paused{if let Err(refused)=session.ctrl_break()?{note=Some(refused);}}}, 
                 // Ctrl+Shift+F12 is reserved for the host debugger and never
                 // reaches BIOS INT 09h. Also available from the host menu.
@@ -665,7 +665,7 @@ fn drive(session:&mut Session,front:&mut Front,rx:&mpsc::Receiver<Event>,sound:&
                 front.present(session,note.clone())?;
                 last_present=Instant::now();
             }
-            if front.closed(){return Ok("DOS console window closed".into());}
+            if front.closed(){trace_snapshot_at_end(session);return Ok("DOS console window closed".into());}
             std::thread::sleep(Duration::from_millis(10));
             continue;
         }
@@ -723,7 +723,7 @@ fn drive(session:&mut Session,front:&mut Front,rx:&mpsc::Receiver<Event>,sound:&
             "exit"=>{front.present(session,None)?;trace_snapshot_at_end(session);return Ok(format!("DOS program ended: {detail}"));},
             _=>{front.present(session,None)?;trace_snapshot_at_end(session);return Ok(format!("DOS session stopped after {} steps: {detail}",session.steps()));},
         }
-        if front.closed(){return Ok("DOS console window closed".into());}
+        if front.closed(){trace_snapshot_at_end(session);return Ok("DOS console window closed".into());}
     }
 }
 

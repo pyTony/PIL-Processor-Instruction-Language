@@ -1,3 +1,15 @@
+# PIL_SERVICE_TRACE snapshot also when the window is closed — 10 December 2026
+
+Tony: ReactOS LiveCD (`--boot ...iso --cpu 686`) stays at a `_` prompt; with
+`PIL_SERVICE_TRACE=1` PILdos-snapshots.jsonl never changed, because the
+snapshot was written only when the program exited or stopped, not when the
+window was closed or Ctrl+] pressed (a guest that loops never stops).
+- host/console.rs: closing the window, Ctrl+] and the terminal quit now call
+  `trace_snapshot_at_end` too.
+
+Cloud Linux: change is three call sites; not run (no ReactOS image here), not
+run on Windows.
+
 # PIL_SERVICE_TRACE: the service trace without the host menu — 8 December 2026
 
 Tony: Turbo C++ 3 and Turbo Debugger, started from the Retro menu, ended with
