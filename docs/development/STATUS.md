@@ -1,3 +1,10 @@
+# PIL_SERVICE_TRACE snapshot reports its result — 10 December 2026
+
+Tony saw no snapshot after closing the window of a ReactOS boot and could not
+tell whether the build was old or the write failed. `trace_snapshot_at_end`
+now prints "Saved PILdos-snapshots.jsonl" or the error on stderr.
+
+Cloud Linux: cargo check only; not run on Windows.
 # PIL_SERVICE_TRACE also records the PIT ports — 10 December 2026
 
 Tony's ReactOS LiveCD (default entry "LiveCD (Debug)", `--boot ...iso --cpu 686`)
