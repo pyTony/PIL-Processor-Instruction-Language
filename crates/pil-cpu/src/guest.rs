@@ -176,6 +176,7 @@ impl Image {
                 0x80..=0x83=>ext!=7,0xf6|0xf7=>matches!(ext,2|3),0xfe|0xff=>ext<2,
                 0x0fab|0x0fb3|0x0fbb=>true,0x0fba=>ext>=5,
                 0x0fb0|0x0fb1|0x0fc0|0x0fc1=>self.cpu_model.is_486(),
+                0x0fc7=>ext==1&&self.cpu_model.is_586(),
                 _=>false,
             };
             if !lockable{return Err(GuestError::Decode("LOCK requires a read-modify-write memory destination".into()));}
@@ -613,6 +614,15 @@ impl Image {
                     };
                     let text=include_str!("../../../isa/i486/cmpxchg.pil").replace("$LOAD_ACC",load_acc).replace("$LOAD_SRC",&load_src).replace("$LOAD_DEST",load_dest).replace("$COMMIT",commit);
                     (label,compile(&instantiate(text,w),w))
+                }else if second==0xc7&&self.cpu_model.is_586(){
+                    let m=r.byte()?;
+                    if m>>6==3||((m>>3)&7)!=1{
+                        return Err(GuestError::Decode("CMPXCHG8B requires 0F C7 /1 with a memory operand".into()));
+                    }
+                    dst=view(0,32);src=view(2,32);
+                    address=Some(AddressContext{effective:r.effective(m,addr32)?,override_segment,segments:self.segments});
+                    let text=include_str!("../../../isa/i586/cmpxchg8b.pil").replace("$OFFSET_MASK",if addr32{"4294967295"}else{"65535"});
+                    (format!("CMPXCHG8B {}",operand_name(dst,address)),compile(&text,32))
                 }else if (0x40..=0x4f).contains(&second)&&self.cpu_model.is_686(){
                     let m=r.byte()?;
                     dst=view(((m>>3)&7)as usize,w);src=view((m&7)as usize,w);

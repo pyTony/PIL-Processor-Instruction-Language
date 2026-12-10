@@ -1947,7 +1947,7 @@ fn run_with_backend_inner(mut p:Loaded,budget:usize,output:&mut impl crate::host
                             let mmx=if p.fpu.available(){1u32<<23}else{0};
                             (0x0000_0611,(1u32<<15)|mmx)
                         }else{(0x0000_052c,0)};
-                        p.cpu.regs[0]=sig;p.cpu.regs[3]=0;p.cpu.regs[1]=0;p.cpu.regs[2]=0x0000_0030|extra|u32::from(p.fpu.available());
+                        p.cpu.regs[0]=sig;p.cpu.regs[3]=0;p.cpu.regs[1]=0;p.cpu.regs[2]=0x0000_0130|extra|u32::from(p.fpu.available());
                     },
                     _=>{p.cpu.regs[0]=0;p.cpu.regs[3]=0;p.cpu.regs[1]=0;p.cpu.regs[2]=0;},
                 }

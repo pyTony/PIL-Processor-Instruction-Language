@@ -1,0 +1,30 @@
+# CMPXCHG8B: compare EDX:EAX with m64 (low dword at EA, high dword at EA+4).
+# If equal, set ZF and store ECX:EBX to m64; otherwise clear ZF, load m64 into
+# EDX:EAX, and write back m64 so memory write permissions are still checked.
+# All arithmetic flags other than ZF are preserved.
+require_width 32
+read eax dst 32
+read edx src 32
+read_gpr ecx 1 32
+read_gpr ebx 3 32
+read_address addr_lo
+const four 32 4
+add raw_hi addr_lo four
+const offset_mask 32 $OFFSET_MASK
+and addr_hi raw_hi offset_mask
+load lo_mem addr_lo 32
+load hi_mem addr_hi 32
+xor diff_lo eax lo_mem
+xor diff_hi edx hi_mem
+or diff diff_lo diff_hi
+zero zf diff
+not neq zf
+select out_lo zf ebx lo_mem
+select out_hi zf ecx hi_mem
+store addr_lo out_lo
+store addr_hi out_hi
+write_if dst lo_mem neq
+write_if src hi_mem neq
+flag ZF zf
+preserve_flags remaining
+retire

@@ -1447,6 +1447,7 @@ fn rdmsr_wrmsr_and_cpuid_msr_bit() {
     let base = res.loaded.image.segments[3].base;
     let cpuid_edx = res.loaded.ram.load(base + 0x200, MemWidth::Dword).unwrap();
     assert_ne!(cpuid_edx & 0x20, 0, "CPUID leaf 1 EDX must advertise MSR bit 5");
+    assert_ne!(cpuid_edx & 0x100, 0, "CPUID leaf 1 EDX must advertise CX8 bit 8");
     assert_eq!(res.loaded.ram.load(base + 0x204, MemWidth::Dword).unwrap(), 0x1234_5678);
     assert_eq!(res.loaded.ram.load(base + 0x208, MemWidth::Dword).unwrap(), 0x9abc_def0);
     assert_eq!(res.loaded.ram.load(base + 0x20c, MemWidth::Dword).unwrap(), 0);
@@ -1462,4 +1463,122 @@ fn rdmsr_wrmsr_and_cpuid_msr_bit() {
         "expected #GP fault on unknown MSR, got {:?}",
         res.stop
     );
+}
+
+#[test]
+fn cmpxchg8b_match_mismatch_lock_flags_and_fault_rollback() {
+    let flat_ds = SegmentCache {
+        base: 0,
+        limit: 0xffff_ffff,
+        access: SegmentAccess::Data { writable: true, expand_down: false, big: true, dpl: 0 },
+    };
+    let mem_form = [0x0f, 0xc7, 0x0d, 0x00, 0x10, 0x00, 0x00]; // CMPXCHG8B [0x1000]
+    let locked_mem = [0xf0, 0x0f, 0xc7, 0x0d, 0x00, 0x10, 0x00, 0x00]; // LOCK CMPXCHG8B [0x1000]
+
+    // Decode gating: requires 586+, rejects register mod==3 and non-/1 extensions.
+    for model in [CpuModel::I386, CpuModel::I486Dx] {
+        let (image, ram, cpu) = setup_cpu(&mem_form, model, true, true);
+        assert!(image.decode(&ram, cpu.eip).is_err(), "{model:?} must reject CMPXCHG8B");
+    }
+    for model in [CpuModel::I586, CpuModel::I686] {
+        for bytes in [&mem_form[..], &locked_mem[..]] {
+            let (image, ram, cpu) = setup_cpu(bytes, model, true, true);
+            assert!(image.decode(&ram, cpu.eip).is_ok(), "{model:?} should accept {bytes:02x?}");
+        }
+        for bad in [
+            &[0x0f, 0xc7, 0xc8][..],                                     // mod == 3 (register)
+            &[0xf0, 0x0f, 0xc7, 0xc8][..],                               // LOCK + mod == 3
+            &[0x0f, 0xc7, 0x05, 0x00, 0x10, 0x00, 0x00][..],             // /0
+            &[0xf0, 0x0f, 0xc7, 0x05, 0x00, 0x10, 0x00, 0x00][..],       // LOCK /0
+            &[0x0f, 0xc7, 0x15, 0x00, 0x10, 0x00, 0x00][..],             // /2
+            &[0xf0, 0x0f, 0xc7, 0x15, 0x00, 0x10, 0x00, 0x00][..],       // LOCK /2
+        ] {
+            let (image, ram, cpu) = setup_cpu(bad, model, true, true);
+            assert!(image.decode(&ram, cpu.eip).is_err(), "{model:?} must reject {bad:02x?}");
+        }
+    }
+
+    // Equal case in 32-bit mode (with & without LOCK) and with 66h override in 16-bit mode:
+    // EDX:EAX == [0x1000..0x1008] -> stores ECX:EBX, sets ZF, preserves other arithmetic flags.
+    for (bytes, wide, addr32) in [
+        (&mem_form[..], true, true),
+        (&locked_mem[..], true, true),
+        (&[0x66, 0x0f, 0xc7, 0x0e, 0x00, 0x10][..], false, false),
+    ] {
+        let (mut image, mut ram, mut cpu) = setup_cpu(bytes, CpuModel::I586, wide, addr32);
+        image.segments[3] = if addr32 { flat_ds } else { SegmentCache::real_mode(0) };
+        ram.store(0x1000, MemWidth::Dword, 0x1122_3344).unwrap();
+        ram.store(0x1004, MemWidth::Dword, 0x5566_7788).unwrap();
+        cpu.regs[0] = 0x1122_3344; // EAX
+        cpu.regs[2] = 0x5566_7788; // EDX
+        cpu.regs[3] = 0xdead_beef; // EBX
+        cpu.regs[1] = 0xcafe_babe; // ECX
+        cpu.eflags = 0x0881 | 0x0002; // CF | SF | OF (ZF=0, PF=0, AF=0)
+        step_one(&mut image, &mut ram, &mut cpu).unwrap();
+        assert_eq!(ram.load(0x1000, MemWidth::Dword).unwrap(), 0xdead_beef);
+        assert_eq!(ram.load(0x1004, MemWidth::Dword).unwrap(), 0xcafe_babe);
+        assert_eq!(cpu.regs[0], 0x1122_3344);
+        assert_eq!(cpu.regs[2], 0x5566_7788);
+        assert_eq!(cpu.regs[3], 0xdead_beef);
+        assert_eq!(cpu.regs[1], 0xcafe_babe);
+        assert_eq!(cpu.eflags & ARITH_6_FLAGS, 0x0881 | 0x0040); // ZF set, CF|SF|OF preserved
+    }
+
+    // Unequal cases (low-dword mismatch and high-dword mismatch):
+    // clears ZF, loads m64 into EDX:EAX, leaves memory & ECX:EBX intact, preserves other flags.
+    for (mem_lo, mem_hi) in [(0xaaaa_bbbb, 0x5566_7788), (0x1122_3344, 0xcccc_dddd)] {
+        let (mut image, mut ram, mut cpu) = setup_cpu(&mem_form, CpuModel::I686, true, true);
+        image.segments[3] = flat_ds;
+        ram.store(0x1000, MemWidth::Dword, mem_lo).unwrap();
+        ram.store(0x1004, MemWidth::Dword, mem_hi).unwrap();
+        cpu.regs[0] = 0x1122_3344;
+        cpu.regs[2] = 0x5566_7788;
+        cpu.regs[3] = 0xdead_beef;
+        cpu.regs[1] = 0xcafe_babe;
+        cpu.eflags = 0x08d5 | 0x0002; // all arithmetic flags set, including ZF=1
+        step_one(&mut image, &mut ram, &mut cpu).unwrap();
+        assert_eq!(ram.load(0x1000, MemWidth::Dword).unwrap(), mem_lo);
+        assert_eq!(ram.load(0x1004, MemWidth::Dword).unwrap(), mem_hi);
+        assert_eq!(cpu.regs[0], mem_lo);
+        assert_eq!(cpu.regs[2], mem_hi);
+        assert_eq!(cpu.regs[3], 0xdead_beef);
+        assert_eq!(cpu.regs[1], 0xcafe_babe);
+        assert_eq!(cpu.eflags & ARITH_6_FLAGS, 0x08d5 & !0x0040); // ZF cleared, others preserved
+    }
+
+    // Fault rollback: full read-only m64 faults on both match and mismatch with no changes.
+    for (eax, edx) in [(0x1122_3344, 0x5566_7788), (0x0000_0001, 0x5566_7788)] {
+        let (mut image, mut ram, mut cpu) = setup_cpu(&mem_form, CpuModel::I586, true, true);
+        image.segments[3] = flat_ds;
+        ram.store(0x1000, MemWidth::Dword, 0x1122_3344).unwrap();
+        ram.store(0x1004, MemWidth::Dword, 0x5566_7788).unwrap();
+        ram.protect(0x1000, 8).unwrap();
+        cpu.regs[0] = eax;
+        cpu.regs[2] = edx;
+        cpu.regs[3] = 0xdead_beef;
+        cpu.regs[1] = 0xcafe_babe;
+        cpu.eflags = 0x0042;
+        let saved = (cpu.clone(), image.clone());
+        assert!(matches!(step_one(&mut image, &mut ram, &mut cpu), Err(ExecError::MemoryAccess { write: true, .. })));
+        assert_eq!((cpu, image), saved);
+        assert_eq!(ram.load(0x1000, MemWidth::Dword).unwrap(), 0x1122_3344);
+        assert_eq!(ram.load(0x1004, MemWidth::Dword).unwrap(), 0x5566_7788);
+    }
+
+    // Partial write-protection fault: second dword read-only leaves first dword, registers, and flags intact.
+    let (mut image, mut ram, mut cpu) = setup_cpu(&mem_form, CpuModel::I686, true, true);
+    image.segments[3] = flat_ds;
+    ram.store(0x1000, MemWidth::Dword, 0x1122_3344).unwrap();
+    ram.store(0x1004, MemWidth::Dword, 0x5566_7788).unwrap();
+    ram.protect(0x1004, 4).unwrap();
+    cpu.regs[0] = 0x1122_3344;
+    cpu.regs[2] = 0x5566_7788;
+    cpu.regs[3] = 0xdead_beef;
+    cpu.regs[1] = 0xcafe_babe;
+    cpu.eflags = 0x0002;
+    let saved = (cpu.clone(), image.clone());
+    assert!(matches!(step_one(&mut image, &mut ram, &mut cpu), Err(ExecError::MemoryAccess { write: true, .. })));
+    assert_eq!((cpu, image), saved);
+    assert_eq!(ram.load(0x1000, MemWidth::Dword).unwrap(), 0x1122_3344);
+    assert_eq!(ram.load(0x1004, MemWidth::Dword).unwrap(), 0x5566_7788);
 }
