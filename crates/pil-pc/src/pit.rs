@@ -104,6 +104,8 @@ impl Counter0{
             u64::from(reload&!1).saturating_sub(2*at)
         };count as u16
     }
+    pub fn mode_for_trace(&self)->u8{self.mode}
+    pub fn reload_for_trace(&self)->u32{self.reload}
     pub fn interrupts(&self,now:u64)->u64{
         if !self.running{return self.frozen_irqs;}
         if self.mode==0{return self.irq_base+u64::from(now.saturating_sub(self.epoch)>=u64::from(self.reload));}
