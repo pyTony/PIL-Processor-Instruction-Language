@@ -150,6 +150,10 @@ impl Arena{
         *self=next;
         Ok(())
     }
+    /// Post-service capacity for diagnostics. Never repair guest MCBs here.
+    pub(super) fn available(&self,ram:&Ram,strategy:u8)->Option<u16>{
+        Some(self.refreshed(ram).ok()?.exec_block(strategy,u32::MAX))
+    }
     /// The largest free block in paragraphs.
     #[cfg(test)]
     pub(super) fn free(&self)->u16{let mut a=self.clone();a.coalesce();a.largest()}

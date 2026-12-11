@@ -71,7 +71,12 @@ pub struct ServiceTrace{
     next:u64,
     entries:VecDeque<ServiceCall>,
     video_modes:VecDeque<ServiceCall>,
+    memory_calls:VecDeque<MemoryCall>,
     enabled:bool,
+}
+#[derive(Clone,Debug)]
+struct MemoryCall{
+    call:ServiceCall,psp:u16,result_bx:u16,largest:Option<u16>,completed:bool,
 }
 #[derive(Clone,Debug)]
 struct ServiceCall{
@@ -81,8 +86,8 @@ struct ServiceCall{
 }
 impl ServiceTrace{
     const CAPACITY:usize=256;
-    pub fn enable(&mut self){self.enabled=true;self.entries.clear();self.video_modes.clear();self.next=0;}
-    pub fn disable(&mut self){self.enabled=false;self.entries.clear();self.video_modes.clear();}
+    pub fn enable(&mut self){self.enabled=true;self.entries.clear();self.video_modes.clear();self.memory_calls.clear();self.next=0;}
+    pub fn disable(&mut self){self.enabled=false;self.entries.clear();self.video_modes.clear();self.memory_calls.clear();}
     pub fn enabled(&self)->bool{self.enabled}
     pub fn record<F>(&mut self,p:&Machine<F>,vector:u8,site:(u16,u32),before:[u16;6]){
         if !self.enabled{return;}
@@ -103,6 +108,12 @@ impl ServiceTrace{
             self.video_modes.push_back(entry);
         }
     }
+    /// Retain the just-recorded allocation or driver probe across input polling.
+    pub fn retain_memory_call(&mut self,psp:u16,result_bx:u16,largest:Option<u16>,completed:bool){
+        let Some(call)=self.entries.back().cloned() else{return};
+        if self.memory_calls.len()==128{self.memory_calls.pop_front();}
+        self.memory_calls.push_back(MemoryCall{call,psp,result_bx,largest,completed});
+    }
     pub fn json(&self)->String{
         if !self.enabled{return r#"{"enabled":false}"#.to_string();}
         let entries=self.entries.iter().map(|e|format!(
@@ -111,6 +122,12 @@ impl ServiceTrace{
             e.carry,e.video_mode.map_or_else(||"null".to_string(),|v|v.to_string())
         )).collect::<Vec<_>>().join(",");
         let modes=self.video_modes.iter().map(|e|format!(r#"{{"sequence":{},"location":"{:04X}:{:04X}","ax":{},"video_mode":{}}}"#,e.sequence,e.cs,e.ip,e.ax,e.video_mode.map_or_else(||"null".to_string(),|v|v.to_string()))).collect::<Vec<_>>().join(",");
-        format!(r#"{{"enabled":true,"capacity":{},"total":{},"calls":[{}],"video_mode_calls":[{}]}}"#,Self::CAPACITY,self.next,entries,modes)
+        let memory=self.memory_calls.iter().map(|m|{
+            let e=&m.call;
+            let largest=m.largest.map_or_else(||"null".to_string(),|v|v.to_string());
+            format!(r#"{{"sequence":{},"vector":"{:02X}","location":"{:04X}:{:04X}","psp":"{:04X}","ax":{},"bx":{},"es":{},"completed":{},"result_ax":{},"result_bx":{},"carry":{},"largest_free_paragraphs":{largest}}}"#,
+                e.sequence,e.vector,e.cs,e.ip,m.psp,e.ax,e.bx,e.es,m.completed,e.result_ax,m.result_bx,e.carry)
+        }).collect::<Vec<_>>().join(",");
+        format!(r#"{{"enabled":true,"capacity":{},"total":{},"calls":[{}],"video_mode_calls":[{}],"memory_calls":[{memory}]}}"#,Self::CAPACITY,self.next,entries,modes)
     }
 }
