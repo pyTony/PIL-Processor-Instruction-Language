@@ -4234,3 +4234,14 @@ fn configurable_ram_updates_memory_map_bios_cmos_boot_and_session(){
     let (late,_)=s.command(3,"ram 32").unwrap();
     assert!(late.contains("\"ok\":false")&&late.contains("fresh session"),"{late}");
 }
+
+#[test]
+fn thelp_installation_check_is_unclaimed_only_for_bx_zero(){
+    let mut p=load(&[0xcd,0x2f],"probe.com").unwrap();
+    p.cpu.regs[0]=0x1234cafe;p.cpu.regs[3]=0x56780000;p.cpu.eflags=0x247;
+    let before=(p.cpu.regs,p.cpu.eflags,p.cpu.undefined_flags);
+    assert_eq!(service(&mut p,0x2f,&mut Vec::new()),Ok(None));
+    assert_eq!((p.cpu.regs,p.cpu.eflags,p.cpu.undefined_flags),before);
+    p.cpu.regs[3]|=1;
+    assert!(service(&mut p,0x2f,&mut Vec::new()).is_err());
+}
