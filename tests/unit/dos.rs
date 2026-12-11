@@ -2394,8 +2394,16 @@ fn dos_extended_error_reports_failed_open_and_survives_unrelated_calls(){
  }
  let mut child=p.clone();child.cpu.regs[0]=0x5900;child.cpu.regs[3]=0;
  service(&mut child,0x21,&mut out).unwrap();assert_eq!(child.cpu.regs[0],2);
- // A later invalid close replaces the error. Nonzero BX is not modelled.
+ let query=|p:&mut Loaded,ax,bx|{
+  p.cpu.regs[0]=0xabcd5900;p.cpu.regs[3]=0x12343030;p.cpu.regs[1]=0x5678aaff;
+  service(p,0x21,&mut Vec::new()).unwrap();
+  assert_eq!((p.cpu.regs[0],p.cpu.regs[3],p.cpu.regs[1]),(ax,bx,0x567800ff));
+  assert_eq!((p.cpu.eflags|p.cpu.undefined_flags)&1,0);
+ };
+ query(&mut p,0xabcd0002,0x12340801);
+ // A later invalid close replaces the error.
  p.cpu.regs[0]=0x3e00;p.cpu.regs[3]=0xffff;service(&mut p,0x21,&mut out).unwrap();
+ query(&mut p,0xabcd0006,0x12340001);
  p.cpu.regs[0]=0x5900;p.cpu.regs[3]=0;service(&mut p,0x21,&mut out).unwrap();assert_eq!(p.cpu.regs[0],6);
  p.cpu.regs[0]=0x5900;p.cpu.regs[3]=1;assert!(service(&mut p,0x21,&mut out).is_err());
 }
