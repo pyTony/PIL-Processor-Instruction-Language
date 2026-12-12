@@ -2,6 +2,8 @@
 
 Runtime refresh — 12 December 2026:
 
+- Return CF=1/AH=86h for the unavailable INT 15h/AH=41h external-event wait
+  service, preserving caller state and allowing optional probes to continue.
 - Connect programmable RTC periodic/update-ended interrupts to CMOS and IRQ8.
   Status C reads clear its flags. RTC scheduling shares the existing bounded
   timer polls and skips event calculations before the cached deadline.
