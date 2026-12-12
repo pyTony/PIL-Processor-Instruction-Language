@@ -26,9 +26,9 @@ const CYLINDER:usize=16*63;
 /// The partition starts on the second track, as DOS FDISK placed it.
 const START:usize=63;
 const ROOT_ENTRIES:usize=512;
-/// Limits that `containers::fat16_tree` reads back.
-const MAX_FILE:usize=crate::containers::MAX_ENTRY;
-const MAX_TOTAL:usize=128*1024*1024;
+/// Separate limits for the temporary disk, on creation and write-back.
+const MAX_FILE:usize=64*1024*1024;
+const MAX_TOTAL:usize=384*1024*1024;
 const MAX_ENTRIES:usize=8000;
 const MAX_DEPTH:usize=16;
 
@@ -250,13 +250,16 @@ impl FolderDisk{
 /// folder `snapshot` was taken of. Returns a summary of what was done.
 pub(crate) fn write_back(image:&[u8],snapshot:&Snapshot)->Result<String,String>{
     use crate::containers::FatNode;
-    let tree=crate::containers::fat16_tree(image).map_err(|e|format!("the folder disk's FAT volume cannot be read back ({e})"))?;
+    let tree=crate::containers::fat_tree_with_limits(image,MAX_FILE,MAX_TOTAL).map_err(|e|format!("the folder disk's FAT volume cannot be read back ({e})"))?;
     // Every directory and file of the volume by DOS path, parents first.
     let mut dirs=vec![(String::new(),0usize)];let mut files=Vec::new();let mut i=0;
     while i<dirs.len(){
         let(prefix,index)=dirs[i].clone();i+=1;
         for e in tree.dirs.get(index).into_iter().flatten(){
-            let path=join(&prefix,&fcb_name(&e.name));
+            let name=fcb_name(&e.name);
+            // Guest-written directory entries must be single host components.
+            if name.contains(['/', '\\']){return Err("invalid FAT folder entry".into());}
+            let path=join(&prefix,&crate::containers::safe_name(&name)?);
             match e.node{FatNode::Dir(d)=>dirs.push((path,d)),FatNode::File(f)=>files.push((path,f))}
         }
     }
@@ -269,9 +272,8 @@ pub(crate) fn write_back(image:&[u8],snapshot:&Snapshot)->Result<String,String>{
     for(path,_) in dirs.iter().skip(1){
         if hosts.contains_key(path){continue;}
         let Some(host)=host_of(&hosts,path)else{continue};
-        if !host.is_dir(){
-            std::fs::create_dir(&host).map_err(|e|format!("{}: {e}",host.display()))?;made+=1;
-        }
+        // A new directory must not follow an existing host link.
+        std::fs::create_dir(&host).map_err(|e|format!("{}: {e}",host.display()))?;made+=1;
         hosts.insert(path.clone(),host);
     }
     let mut seen=BTreeSet::new();
@@ -289,8 +291,12 @@ pub(crate) fn write_back(image:&[u8],snapshot:&Snapshot)->Result<String,String>{
             },
             None=>{
                 let Some(host)=host_of(&hosts,path)else{continue};
-                if host.exists(){kept.push(host.display().to_string());continue;}
-                std::fs::write(&host,&data[..]).map_err(|e|format!("{}: {e}",host.display()))?;added+=1;
+                use std::io::Write;
+                match std::fs::File::create_new(&host){
+                    Ok(mut f)=>{f.write_all(data).map_err(|e|format!("{}: {e}",host.display()))?;added+=1;},
+                    Err(e) if e.kind()==std::io::ErrorKind::AlreadyExists=>kept.push(host.display().to_string()),
+                    Err(e)=>return Err(format!("{}: {e}",host.display())),
+                }
             },
         }
     }

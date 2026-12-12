@@ -169,3 +169,19 @@ fn ram_setting_parses_suffixes_and_rejects_invalid_sizes(){
         assert!(parse(bad,Path::new("base")).is_err(),"{bad}");
     }
 }
+
+#[test]
+fn explicit_boot_configuration_uses_the_second_slot_and_honours_overrides(){
+    let root=std::env::temp_dir().join(format!("pil-boot-config-{}",std::process::id()));
+    std::fs::create_dir_all(root.join("shared")).unwrap();
+    let config=root.join("boot.conf");
+    std::fs::write(&config,"C=system.img\nD=shared\nE=other\ncpu=486dx\nram=32\n").unwrap();
+    let defaults=console_settings(Some(config.to_str().unwrap())).unwrap();
+    assert_eq!(defaults.ram_mb,Some(32));
+    assert_eq!(defaults.boot_folder(None,0,true),Some(root.join("shared")));
+    assert_eq!(defaults.boot_folder(None,0x80,false),Some(root.join("shared")));
+    assert_eq!(defaults.boot_folder(None,0,false),None);
+    assert_eq!(defaults.boot_folder(None,0x80,true),None);
+    assert_eq!(defaults.boot_folder(Some("other".into()),0,true),Some("other".into()));
+    std::fs::remove_file(config).unwrap();std::fs::remove_dir(root.join("shared")).unwrap();std::fs::remove_dir(root).unwrap();
+}

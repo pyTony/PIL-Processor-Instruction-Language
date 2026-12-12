@@ -616,7 +616,7 @@ fn drive(session:&mut Session,front:&mut Front,rx:&mpsc::Receiver<Event>,sound:&
                 Event::HostNumLock(on)=>numlock_sync.note_host(on),
                 Event::Copy=>front.copy(session)?,
                 Event::Paste=>pending.extend(pasted(session,front.paste())),
-                Event::HostMenu=>{host_menu_open=front.media_menu();},
+                Event::HostMenu=>{host_menu_open=front.media_menu(session);},
                 Event::HostCommand(id)=>{
                     host_menu_open=false;
                     if id==1{front.copy(session)?;}
@@ -641,7 +641,12 @@ fn drive(session:&mut Session,front:&mut Front,rx:&mpsc::Receiver<Event>,sound:&
                     }
                     else if let Some((mode,msg))=host_pointer_command(id){front.host_pointer=mode;note=Some(msg.into());}
                     else if let Some((khz,msg))=cpu_speed_command(id){front.cpu_khz=khz;cpu_pacer.set_khz(khz,now);note=Some(msg);}
-                    else if id!=0{note=front.media_command(session,id);}
+                    else if id!=0{
+                        note=front.media_command(session,id);
+                        if matches!(session.folder_menu,super::session::FolderMenu::Restart(_)){
+                            return Ok("Restarting guest to change the second hard disk".into());
+                        }
+                    }
                 },
                 Event::Mouse{x,y,width,height,buttons,shift,raw_deltas}=>{
                     let pressed=buttons&2!=0&&!right_down;right_down=buttons&2!=0;
@@ -651,7 +656,7 @@ fn drive(session:&mut Session,front:&mut Front,rx:&mpsc::Receiver<Event>,sound:&
                     // The right press that opens the host menu is the menu's:
                     // the selection gesture must not see it again in a move
                     // with the button still down (that pasted a second time).
-                    if pressed&&(shift||!active){front.selecting.hold(buttons);last_serial_mouse=None;host_menu_open=front.media_menu();continue;}
+                    if pressed&&(shift||!active){front.selecting.hold(buttons);last_serial_mouse=None;host_menu_open=front.media_menu(session);continue;}
                     if front.selects(active,shift){
                         match front.select(session,x,y,width,height,buttons)?{
                             select::Gesture::Copy=>front.copy(session)?,
@@ -905,13 +910,15 @@ impl Front{
         if let Some(window)=self.window.as_ref(){window.window.title(title);}
         let _=title;
     }
-    fn media_menu(&self)->bool{
+    fn media_menu(&self,session:&Session)->bool{
+        let _=session;
         #[cfg(any(windows,all(unix,feature="x11")))]
         if let Some(w)=self.window.as_ref(){
             let mut groups=vec![("Clipboard".into(),vec![(1,"Copy".into()),(2,"Paste".into())])];
             #[cfg(windows)]
             for (index,drive) in ['A','B','D','E'].iter().enumerate(){
                 let base=100+index as u16*10;
+                if *drive=='D' && session.machine().is_some_and(|p|p.booted){continue;}
                 let mut items=vec![(base+1,"Mount image...".into()),(base+2,"Mount folder...".into())];
                 if index<2{items.extend([(base+3,"Open disk set...".into()),(base+4,"Next disk".into()),(base+5,"Previous disk".into()),(base+6,"Current disk".into())]);}
                 items.push((base+8,"Mount clipboard path".into()));
@@ -928,6 +935,17 @@ impl Front{
                     (base+7,"Unmount".into()),
                 ];
                 groups.push((format!("Drive {drive}:"),items));
+            }
+            use super::session::FolderMenu;
+            if matches!(session.folder_menu,FolderMenu::Available|FolderMenu::Mounted){
+                let mut items=Vec::new();
+                #[cfg(windows)]
+                items.push((122,"Mount folder and restart guest...".into()));
+                items.push((128,"Mount clipboard folder and restart guest".into()));
+                if matches!(session.folder_menu,FolderMenu::Mounted){
+                    items.push((127,"Unmount folder and restart guest".into()));
+                }
+                groups.push(("Second hard disk (D:)".into(),items));
             }
             groups.push(("Mouse pointer".into(),host_pointer_menu_items(self.host_pointer)));
             groups.push(("CPU speed".into(),cpu_speed_menu_items(self.cpu_khz)));
@@ -953,6 +971,19 @@ impl Front{
         {
             let drive=*b"ABDE".get(usize::from(id.saturating_sub(100)/10))?;
             let action=id%10;
+            if drive==b'D' && session.machine().is_some_and(|p|p.booted){
+                let selected=match action{
+                    #[cfg(windows)]
+                    2=>match media_dialog::folder(){Ok(Some(dir))=>Some(dir),Ok(None)=>return None,Err(e)=>return Some(e)},
+                    8=>match crate::dine_window::clipboard(){
+                        Some(text)=>match clipboard_mount_path(&text){Ok(path)=>Some(crate::dos_config::host_path(path)),Err(e)=>return Some(e)},
+                        None=>return Some("Copy a folder path first".into()),
+                    },
+                    7=>None,
+                    _=>return None,
+                };
+                return session.change_boot_folder(selected).err();
+            }
             let result=match action{
                 #[cfg(windows)]
                 1..=3=>{
