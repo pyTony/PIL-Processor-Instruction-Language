@@ -1197,6 +1197,7 @@ pub(crate) fn run_with_backend_session(p:Loaded,budget:usize,output:&mut impl cr
 fn run_with_backend_inner(mut p:Loaded,budget:usize,output:&mut impl crate::host_io::Output,mut backend:Option<&mut dyn InstructionBackend>,collect_mnemonic_mix:bool)->Result<Probe,String>{
     if !(1..=if p.rom_mode{MAX_ROM_STEPS}else{MAX_STEPS}).contains(&budget){return Err(if p.rom_mode{"ROM step budget must be 1..1000000000"}else{"DOS step budget must be 1..1000000"}.into());}
     let _profile_run=crate::profile::span("dos_run");
+    p.blocks.set_collect_mnemonics(collect_mnemonic_mix);
     // Between runs RAM is in host view (see Ram::host_access); the CPU's
     // paging comes back here.
     p.ram.set_paging(p.image.segment_state().ram_paging());
