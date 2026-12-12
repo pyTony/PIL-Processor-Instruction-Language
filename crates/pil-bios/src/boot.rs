@@ -71,6 +71,9 @@ pub fn setup_boot_with_cdrom<F>(p:&mut Machine<F>,floppy:Option<(u8,Disk)>,fixed
     p.vga.free=true;
     p.ram.write_bytes(0x500,&vec![0;0xa0000-0x500]).map_err(|e|format!("clearing conventional memory: {e:?}"))?;
     for n in 0..=255u8{
+        // Keep the installed slave EOI handler until the CD driver hooks
+        // IRQ15. A bare IRET would leave the cascade in service.
+        if n==0x77&&p.disks.cdrom.is_some(){continue;}
         let vector=if BIOS.contains(&n){vectors::entry(n)}else if dummy(n){vectors::entry(n)+2}else{
             if matches!(n,0x1d|0x1f|0x43){continue;}
             0
