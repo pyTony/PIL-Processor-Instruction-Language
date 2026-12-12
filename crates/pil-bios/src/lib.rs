@@ -70,13 +70,29 @@ mod tests{
         m.cpu.regs[0]=0x8800;
         assert_eq!(dispatch(&mut m,0x15).unwrap(),Some(None));
         assert_eq!(m.cpu.regs[0]&0xffff,15*1024);
-        // INT 15h AH=C1h (EBDA) and AH=C3h (PS/2 watchdog) report not supported (CF=1, AH=86h).
-        for ah in [0xc100u32,0xc300]{
+        // INT 15h AH=C1h (EBDA), AH=C3h (PS/2 watchdog), AX=E980h (SpeedStep)
+        // and AX=EC00h (long-mode hint) report not supported (CF=1, AH=86h).
+        for ah in [0xc100u32,0xc300,0xe980,0xec00]{
             m.cpu.regs[0]=ah;m.cpu.eflags&=!1;
             assert_eq!(dispatch(&mut m,0x15).unwrap(),Some(None));
             assert_eq!((m.cpu.regs[0]>>8)&0xff,0x86);
             assert_ne!(m.cpu.eflags&1,0);
         }
+        for ax in [0xe981,0xec01]{
+            m.cpu.regs[0]=ax;
+            assert_eq!(dispatch(&mut m,0x15).unwrap(),None);
+        }
+        // INT 10h AH=02h/01h program the CRTC cursor location and shape, which a
+        // booted display draws (a boot loader editing its command line).
+        m.cpu.regs[0]=0x0200;m.cpu.regs[3]=0;m.cpu.regs[2]=0x0305;
+        assert_eq!(dispatch(&mut m,0x10).unwrap(),Some(None));
+        assert_eq!(m.vga.cursor(),3*80+5);
+        m.cpu.regs[0]=0x0100;m.cpu.regs[1]=0x2000;
+        assert_eq!(dispatch(&mut m,0x10).unwrap(),Some(None));
+        assert_eq!(m.vga.cursor_registers(),(0x20,0x00));
+        m.cpu.regs[0]=0x0100;m.cpu.regs[1]=0x0607;
+        assert_eq!(dispatch(&mut m,0x10).unwrap(),Some(None));
+        assert_eq!(m.vga.cursor_registers(),(0x06,0x07));
         // INT 1Ah AH=01h sets the 32-bit BDA tick counter and clears midnight rollover.
         m.ram.store(0x0470,MemWidth::Byte,1).unwrap();
         m.cpu.regs[0]=0x0100;m.cpu.regs[1]=0x0012;m.cpu.regs[2]=0x3456;
