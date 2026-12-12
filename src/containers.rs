@@ -408,4 +408,26 @@ mod storage_tests {
         assert_eq!(tree.read_entry("HELLO.COM").unwrap().as_slice(), &[0xc3]);
         assert!(disk.read_bytes.get()<300*1024);
     }
+    #[test]
+    fn large_file_mount_defers_payloads() {
+        use std::io::{Seek,SeekFrom,Write};
+        let path=std::env::temp_dir().join(format!("pil-lazy-fat-{}-{:?}.img",std::process::id(),std::thread::current().id()));
+        let mut file=std::fs::OpenOptions::new().write(true).create_new(true).open(&path).unwrap();
+        struct Cleanup(PathBuf);
+        impl Drop for Cleanup {fn drop(&mut self){let _=std::fs::remove_file(&self.0);}}
+        let _cleanup=Cleanup(path.clone());
+        let disk=SparseFat{read_bytes:Cell::new(0)};
+        file.set_len(disk.len()).unwrap();
+        for (offset,len) in [(0,512),(32256,512),(32768,129024),(161792,129024),(290816,16384),(307200,8192)] {
+            let mut bytes=vec![0;len];disk.read_at(offset,&mut bytes).unwrap();
+            file.seek(SeekFrom::Start(offset)).unwrap();file.write_all(&bytes).unwrap();
+        }
+        drop(file);
+        let tree=mount_fat(&path).unwrap();
+        assert!(tree.files.is_empty());
+        assert_eq!(tree.dirs[0][0].size,1);
+        assert_eq!(tree.read_entry("HELLO.COM").unwrap().as_slice(),&[0xc3]);
+        assert!(read_image(&path).is_err());
+    }
+
 }
