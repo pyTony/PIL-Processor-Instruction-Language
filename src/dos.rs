@@ -183,6 +183,8 @@ pub struct Dos{
     /// paragraphs kept resident when the program terminated that way.
     pub alloc_strategy:u8,
     pub resident:Option<u16>,
+    /// Handle masks for resident PSPs and processes switched out via AH50.
+    inactive_handles:BTreeMap<u16,u32>,
     /// The program's own file, which opens read-only by its upper-case base
     /// name from any directory, and the drive with the files AH3D opened.
     pub own_file:std::sync::Arc<Vec<u8>>,
@@ -482,6 +484,14 @@ pub fn set_command_tail(p:&mut Loaded,text:&str)->Result<(),String>{
 }
 /// Loads a program with no drives: A: is an empty read-only drive.
 pub fn load(bytes:&[u8],name:&str)->Result<Loaded,String>{load_with_drives(bytes,name,Vec::new(),None)}
+
+/// FreeDOS DosExeLoader counts resident paragraphs in a 16-bit word.
+/// Validate the full file declaration before calling this. The last page
+/// is read up to EOF, even when the declared byte count is smaller.
+fn mz_load_end(pages:usize,header:usize,file_len:usize)->Option<usize>{
+    let end=((pages & 0x7ff)*512).min(file_len);
+    (end>header).then_some(end)
+}
 /// Loads a program with `drives` as read-only C:, D:, ...; `path` is where the
 /// program lies on C: (else its base name in the root).
 pub fn load_with_drives(bytes:&[u8],name:&str,drives:Vec<Source>,path:Option<&str>)->Result<Loaded,String>{
@@ -532,10 +542,7 @@ fn load_program(bytes:&[u8],name:&str,drives:Vec<Source>,path:Option<&str>,compi
         let min=usize::from(word(bytes,10)?);let max=usize::from(word(bytes,12)?);
         if max<min{return Err("MZ maximum allocation is below minimum".into());}
         if min==0&&max==0{return Err("MZ high-load convention (min=max=0) is not supported".into());}
-        // DOS (MS-DOS, FreeDOS, DOSBox) loads whole pages up to the end of the
-        // file and does not trim the last page to its byte count, so bytes
-        // past the declared size but inside the last page are loaded too.
-        let loaded=(pages*512).min(bytes.len());
+        let loaded=mz_load_end(pages,header_bytes,bytes.len()).ok_or("MZ resident pages do not extend past the header")?;
         module=bytes[header_bytes..loaded].to_vec();module_bytes=module.len();trailing=bytes.len()-loaded;
         let resident=(module_bytes+15)/16;let available=(LIMIT-usize::from(PSP)*16)/16;
         if 16+resident+min>available{return Err("MZ image/minimum allocation exceeds conventional probe memory".into());}
@@ -591,7 +598,7 @@ fn load_program(bytes:&[u8],name:&str,drives:Vec<Source>,path:Option<&str>,compi
     system[1]=(vectors::ENTRIES,vectors::END);
     // Raw DOS extenders load executable code above 1 MiB themselves.
     system[2]=(0x100000,PHYSICAL_RAM as u32);
-    with_upper_memory(Loaded{dos:Dos{arena,format,relocations,module_bytes,header_bytes,module_base,allocated_end:allocation_end as u32,trailing_bytes:trailing,open_handles:0x1f,dos_error:0,dta:(PSP,0x80),pending_scan:None,flushed:false,line:None,input_wait:false,alloc_strategy:0,resident:None,own_file:std::sync::Arc::new(if compiled { Vec::new() } else { bytes.to_vec() }),own_name:base_name(name.as_bytes()),drive,psp:PSP,exec:Vec::new(),in_memory:Vec::new(),load_only:Vec::new(),return_code:0,con_pending:Vec::new(),con_info:[0xc3;3],break_check:false,verify:false,dos_date_adjust:0,country:1,breaks:Vec::new(),mouse:mouse::Mouse::default(),xms:xms::Xms::default()},cpu,ram,image:Image{fetch_base:psp_base,start:0,end:allocation_end as u32-psp_base,system,segments,selectors,msw:0x10,real_mode:true,ss_shadow:0,sti_shadow:0,tables:[(0,0),crate::interrupt::RESET_IDTR],controls:[0;2],flag_checkpoint:None,ldt_tr:[Default::default(),super::address::TR_RESET],paging:false,debug:super::address::DEBUG_RESET,cpu_model:super::address::CpuModel::I386,cr0_hi:0,cr4:0},selectors,timer_ticks:0,timer_tick_adjust:0,speaker:ports::Speaker::default(),sb:soundblaster::SoundBlaster::default(),clock_offset:None,cmos_index:0,cmos_shutdown:0,rtc:rtc::Rtc::default(),com1:None,cache:super::cache::DecodeCache::default(),rom_mode:false,fpu:super::fpu::Fpu::default(),vga:vga::Vga::default(),blocks:Default::default(),history:history::History::from_env(),services_trace:history::ServiceTrace::default(),disks:Default::default(),booted:false,fdc:Default::default(),ata:Default::default(),halted:false,nic:None})
+    with_upper_memory(Loaded{dos:Dos{arena,format,relocations,module_bytes,header_bytes,module_base,allocated_end:allocation_end as u32,trailing_bytes:trailing,open_handles:0x1f,dos_error:0,dta:(PSP,0x80),pending_scan:None,flushed:false,line:None,input_wait:false,alloc_strategy:0,resident:None,inactive_handles:Default::default(),own_file:std::sync::Arc::new(if compiled { Vec::new() } else { bytes.to_vec() }),own_name:base_name(name.as_bytes()),drive,psp:PSP,exec:Vec::new(),in_memory:Vec::new(),load_only:Vec::new(),return_code:0,con_pending:Vec::new(),con_info:[0xc3;3],break_check:false,verify:false,dos_date_adjust:0,country:1,breaks:Vec::new(),mouse:mouse::Mouse::default(),xms:xms::Xms::default()},cpu,ram,image:Image{fetch_base:psp_base,start:0,end:allocation_end as u32-psp_base,system,segments,selectors,msw:0x10,real_mode:true,ss_shadow:0,sti_shadow:0,tables:[(0,0),crate::interrupt::RESET_IDTR],controls:[0;2],flag_checkpoint:None,ldt_tr:[Default::default(),super::address::TR_RESET],paging:false,debug:super::address::DEBUG_RESET,cpu_model:super::address::CpuModel::I386,cr0_hi:0,cr4:0},selectors,timer_ticks:0,timer_tick_adjust:0,speaker:ports::Speaker::default(),sb:soundblaster::SoundBlaster::default(),clock_offset:None,cmos_index:0,cmos_shutdown:0,rtc:rtc::Rtc::default(),com1:None,cache:super::cache::DecodeCache::default(),rom_mode:false,fpu:super::fpu::Fpu::default(),vga:vga::Vga::default(),blocks:Default::default(),history:history::History::from_env(),services_trace:history::ServiceTrace::default(),disks:Default::default(),booted:false,fdc:Default::default(),ata:Default::default(),halted:false,nic:None})
 }
 /// DOS=UMB comes with the XMS driver (dos_memory_arena::set_umbs).
 fn with_upper_memory(mut p:Loaded)->Result<Loaded,String>{
