@@ -346,6 +346,10 @@ subdirectories, 8.3 names as Dine's `--mount` lists them (BASIS~N aliases
 for long names, sorted by host name). The disk has 65 cylinders (32 MB)
 or as many as the folder needs plus 16 MB free, up to 504 MB; at most
 8,000 entries, 511 in the top folder, 64 MiB a file and 384 MiB in all.
+PIL reports and skips host entries with reserved DOS device names such as
+`LPT1` or `NUL.txt` before opening them. If a guest creates a reserved name,
+PIL rejects the write-back and retains the temporary image for recovery.
+
 Linux mounts it with its msdos file system:
 
 ```sh

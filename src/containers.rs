@@ -20,12 +20,16 @@ impl Archive{
 fn u16(b:&[u8],at:usize)->Result<u16,String>{let s=b.get(at..at+2).ok_or("truncated container word")?;Ok(u16::from_le_bytes(s.try_into().unwrap()))}
 fn u32(b:&[u8],at:usize)->Result<u32,String>{let s=b.get(at..at+4).ok_or("truncated container dword")?;Ok(u32::from_le_bytes(s.try_into().unwrap()))}
 fn range(b:&[u8],at:usize,n:usize)->Result<&[u8],String>{b.get(at..at.checked_add(n).ok_or("container offset overflow")?).ok_or_else(||"container span outside file".into())}
+pub(crate) fn device_name(part:&str)->bool{
+    let device=part.split('.').next().unwrap_or("").trim_end_matches(' ').to_ascii_uppercase();
+    ["CON","PRN","AUX","NUL"].contains(&device.as_str())||(device.len()==4&&(device.as_bytes().starts_with(b"COM")||device.as_bytes().starts_with(b"LPT"))&&matches!(device.as_bytes()[3],b'1'..=b'9'))
+}
+
 pub(crate) fn safe_name(name:&str)->Result<String,String>{
     let s=name.replace('\\',"/");
     if s.is_empty()||s.starts_with('/')||s.len()>1024{return Err("invalid container path".into());}
     for part in s.split('/'){
-        let device=part.split('.').next().unwrap_or("").to_ascii_uppercase();
-        if part.is_empty()||part=="."||part==".."||(part.ends_with('.')||part.ends_with(' '))||part.chars().any(|c|c.is_control()||"<>:\"|?*".contains(c))||["CON","PRN","AUX","NUL"].contains(&device.as_str())||(device.len()==4&&(device.as_bytes().starts_with(b"COM")||device.as_bytes().starts_with(b"LPT"))&&matches!(device.as_bytes()[3],b'1'..=b'9')){
+        if part.is_empty()||part=="."||part==".."||(part.ends_with('.')||part.ends_with(' '))||part.chars().any(|c|c.is_control()||"<>:\"|?*".contains(c))||device_name(part){
             return Err(format!("unsafe/unsupported container path: {name:?}"));
         }
     }Ok(s)
