@@ -47,6 +47,8 @@ pub fn set_mode<F>(p:&mut Machine<F>,mode:u32,keep:bool)->Result<(),String>{
     commit(p,&writes)?;
     let mut planar=Planar::new();
     if keep{if let Some(old)=p.ram.planar().or(p.vga.graphics_vram.as_ref()){for n in 0..4{for (i,b) in old.plane(n).iter().enumerate(){planar.poke(n,i,*b);}}}}
+    p.vga.graphics_registers(mode);
+    planar.seq=p.vga.idle.seq;planar.gc=p.vga.idle.gc;
     p.ram.set_planar(Some(planar));
     p.vga.font=None;
     p.vga.graphics_vram=None;

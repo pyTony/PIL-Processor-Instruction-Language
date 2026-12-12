@@ -17,9 +17,9 @@
 //! - **The display** (vga::Display, what the front ends draw) is read from
 //!   the registers: graphics or text (GC 06h bit 0), 256 or 16 colours
 //!   (attribute 10h bit 6), the CRTC horizontal display end and vertical
-//!   display end, maximum scan line and scan doubling, the dot clock halving
-//!   (sequencer 01h bit 3). A state that matches BIOS mode 13h (320x200,
-//!   chain-4), 0Dh, 0Eh, 10h or 12h (16 colours, planar) is shown as that
+//!   display end, maximum scan line and scan doubling, the graphics shift mode
+//!   and chain-4 selection. A state that matches BIOS mode 13h (320x200,
+//!   chain-4), 0Dh, 0Eh, 10h, 11h or 12h (planar) is shown as that
 //!   mode; text is mode 03h (07h with the B0000h map) with its columns and
 //!   rows; anything else (mode X, other sizes) is shown as nothing
 //!   (mode FFh), not as the last known mode.
@@ -116,9 +116,15 @@ pub fn classify(v:&Vga)->Display{
         return if chained&&columns*4==320&&height==200{Display{mode:0x13,columns:40,rows:25}}else{unknown};
     }
     let planar=seq[4]&0x0c==0x04&&gc[5]&0x60==0;
-    let width=columns*8/if seq[1]&0x08!=0{2}else{1};
+    // Horizontal Display End already counts the visible character clocks.
+    // Halving the dot clock changes their duration, not their pixel count.
+    let width=columns*8;
     let mode=match(planar,width,height){
-        (true,320,200)=>0x0d,(true,640,200)=>0x0e,(true,640,350)=>0x10,(true,640,480)=>0x12,
+        (true,320,200)=>0x0d,(true,640,200)=>0x0e,(true,640,350)=>0x10,
+        // The monochrome BIOS mode shares 12h timing but displays only
+        // plane zero through the black and white palette entries.
+        (true,640,480) if v.attr[18]&15==1&&v.attr[0]==0&&v.attr[1]==0x3f=>0x11,
+        (true,640,480)=>0x12,
         _=>return unknown,
     };
     let cell=match height{480=>16,350=>14,_=>8};

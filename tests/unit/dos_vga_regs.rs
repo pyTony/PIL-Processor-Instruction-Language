@@ -135,3 +135,37 @@ fn register_states_without_a_bios_mode_show_nothing(){
     assert_eq!(classify(&v).mode,0xff);
     assert!(plane_window(&v));
 }
+
+#[test]
+fn bios_graphics_modes_survive_direct_controller_access(){
+    for (mode,w,h) in [(0x0d,320,200),(0x0e,640,200),(0x10,640,350),
+                       (0x11,640,480),(0x12,640,480),(0x13,320,200)]{
+        let mut disk=image(&[],&[],&[]);
+        let code=[
+            0xb8,mode,0,0xcd,0x10,           // BIOS mode set
+            0xb8,0,0xa0,0x8e,0xc0,           // ES = A000h
+            0x26,0xc6,0x06,0,0,0x80,         // first pixel before controller I/O
+            0xba,0xce,3,0xb0,6,0xee,0x42,0xec, // read GC memory map
+            0x88,0xc3,                         // BL = map
+            0xba,0xc4,3,0xb8,2,4,0xef,         // map mask = plane 2
+            0x26,0xc6,0x06,1,0,0x40,          // write through the aperture
+            0xfa,0xf4,
+        ];
+        disk[..code.len()].copy_from_slice(&code);
+        let r=run(boot(&disk,0).unwrap(),1000).unwrap();
+        let p=&r.loaded;
+        assert_eq!(p.cpu.regs[3]&255,5,"mode {mode:02x}, {:?}",r.stop);
+        assert_eq!(p.vga.display.mode,mode);
+        assert_eq!(classify(&p.vga),p.vga.display);
+        let planes=p.ram.planar().unwrap();
+        assert_eq!(planes.peek(0,0),0x80);
+        if mode!=0x13{
+            assert_eq!(planes.peek(2,1),0x40);
+            assert_eq!(planes.peek(0,1),0);
+        }
+        let (width,height,_)=desktop_vga_frame(p).unwrap();
+        assert_eq!((width,height),(w,h));
+        if mode==0x12{assert_eq!(p.vga.crtc(),&MODE12.0);}
+        if mode==0x13{assert_eq!(p.vga.crtc(),&MODE13.0);}
+    }
+}

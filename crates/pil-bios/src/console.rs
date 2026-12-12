@@ -312,7 +312,8 @@ pub(crate) fn set_mode_num<F>(p:&mut Machine<F>,mode:u32,keep:bool)->Result<(),S
         }else if mode!=0x13||!keep{
             p.ram.set_planar(None);p.vga.font=None;p.vga.graphics_vram=None;
         }
-        p.vga.idle=pil_pc::vga::Controllers::standard(mode);
+        if mode==0x13{p.vga.graphics_registers(mode);}
+        else{p.vga.idle=pil_pc::vga::Controllers::standard(mode);}
         if let Some(planes)=p.ram.planar_mut(){planes.seq=p.vga.idle.seq;planes.gc=p.vga.idle.gc;}
     }
     result
