@@ -515,15 +515,18 @@ impl NumLockSync{
 /// Host-only periodic sample. Steps include machine services; native share
 /// uses only classified PIL instruction retirements, not all machine steps.
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
-struct PerfSample{steps:u64,native:u64,interpreted:u64,hits:u64,misses:u64}
+struct PerfSample{steps:u64,native:u64,interpreted:u64,hits:u64,misses:u64,single:u64,block_steps:u64,blocks:u64,runs:u64}
+#[derive(Debug,PartialEq)]
+struct PerfRates{steps:f64,native:Option<f64>,cache:Option<f64>,block_share:Option<f64>,block_length:Option<f64>,chain_length:Option<f64>}
 impl PerfSample{
     fn read(session:&Session)->Option<Self>{
         let p=session.machine()?;
         let cache=p.cache.stats();
         Some(Self{steps:session.steps() as u64,native:p.blocks.native_instructions+p.blocks.single_instructions,
-            interpreted:p.blocks.interpreted_instructions,hits:cache.hits,misses:cache.misses})
+            interpreted:p.blocks.interpreted_instructions,hits:cache.hits,misses:cache.misses,
+            single:p.blocks.single_instructions,block_steps:p.blocks.instructions,blocks:p.blocks.blocks,runs:p.blocks.runs})
     }
-    fn rates(self,previous:Self,elapsed:Duration)->Option<(f64,Option<f64>,Option<f64>)>{
+    fn rates(self,previous:Self,elapsed:Duration)->Option<PerfRates>{
         if elapsed.is_zero(){return None;}
         let steps=self.steps.checked_sub(previous.steps)?;
         let native=self.native.checked_sub(previous.native)?;
@@ -531,10 +534,19 @@ impl PerfSample{
         let hits=self.hits.checked_sub(previous.hits)?;
         let misses=self.misses.checked_sub(previous.misses)?;
         let ratio=|n:u64,d:u64|(d!=0).then(||100.0*n as f64/d as f64);
-        Some((steps as f64/elapsed.as_secs_f64(),ratio(native,native+interpreted),ratio(hits,hits+misses)))
+        let single=self.single.checked_sub(previous.single)?;
+        let block_native=native.checked_sub(single)?;
+        let block_steps=self.block_steps.checked_sub(previous.block_steps)?;
+        let blocks=self.blocks.checked_sub(previous.blocks)?;
+        let runs=self.runs.checked_sub(previous.runs)?;
+        let average=|n:u64,d:u64|(d!=0).then(||n as f64/d as f64);
+        Some(PerfRates{steps:steps as f64/elapsed.as_secs_f64(),native:ratio(native,native+interpreted),
+            cache:ratio(hits,hits+misses),block_share:ratio(block_native,native),
+            block_length:average(block_steps,blocks),chain_length:average(blocks,runs)})
     }
 }
 fn perf_percent(value:Option<f64>)->String{value.map_or_else(||"n/a".into(),|v|format!("{v:.1}%"))}
+fn perf_average(value:Option<f64>)->String{value.map_or_else(||"n/a".into(),|v|format!("{v:.1}"))}
 
 fn drive(session:&mut Session,front:&mut Front,rx:&mpsc::Receiver<Event>,sound:&mut speaker::Sound,sb_sound:&mut sb_audio::Sound)->Result<String,String>{
     let _timer_period=TimerPeriod::new();
@@ -624,8 +636,8 @@ fn drive(session:&mut Session,front:&mut Front,rx:&mpsc::Receiver<Event>,sound:&
                     else if id==11{note=Some(session.start_planar_trace().map(|_|"Planar write trace enabled (slow; columns 6,22,38,49,65 rows 370-429)".to_string()).unwrap_or_else(|e|e));}
                     else if id==12{note=Some(session.stop_planar_trace().map(|_|"Planar write trace disabled".to_string()).unwrap_or_else(|e|e));}
                     else if id==30{
-                        if perf.is_some(){perf=None;note=Some("Performance monitor disabled".into());}
-                        else if let Some(sample)=PerfSample::read(session){perf=Some((now,sample));note=Some("Performance monitor enabled".into());}
+                        if perf.is_some(){perf=None;front.title(window_title(session.machine().is_some_and(|p|p.booted)));}
+                        else if let Some(sample)=PerfSample::read(session){perf=Some((now,sample));front.title("PIL performance monitor: sampling");}
                     }
                     else if let Some((mode,msg))=host_pointer_command(id){front.host_pointer=mode;note=Some(msg.into());}
                     else if let Some((khz,msg))=cpu_speed_command(id){front.cpu_khz=khz;cpu_pacer.set_khz(khz,now);note=Some(msg);}
@@ -733,10 +745,11 @@ fn drive(session:&mut Session,front:&mut Front,rx:&mpsc::Receiver<Event>,sound:&
             if elapsed>=Duration::from_secs(1){
                 if let Some(sample)=PerfSample::read(session){
                     perf=Some((now,sample));
-                    if let Some((rate,native,cache))=sample.rates(previous,elapsed){
+                    if let Some(rate)=sample.rates(previous,elapsed){
                         if let Some(p)=session.machine(){
-                            note=Some(format!("{:.2} Msteps/s | native PIL {} | decode hits {} | CS:EIP {:04X}:{:08X}",
-                                rate/1_000_000.0,perf_percent(native),perf_percent(cache),p.selectors[1],p.cpu.eip));
+                            front.title(&format!("{} | {:.2} Msteps/s | native {} | block/native {} | ins/block {} | blocks/run {} | decode {} | {:04X}:{:08X}",
+                                window_title(p.booted),rate.steps/1_000_000.0,perf_percent(rate.native),perf_percent(rate.block_share),
+                                perf_average(rate.block_length),perf_average(rate.chain_length),perf_percent(rate.cache),p.selectors[1],p.cpu.eip));
                         }
                     }
                 }
@@ -1363,10 +1376,10 @@ mod text_cursor_font_regressions {
 
     #[test]
     fn performance_sample_rates_are_interval_based(){
-        let a=PerfSample{steps:100,native:10,interpreted:20,hits:30,misses:10};
-        let b=PerfSample{steps:300,native:70,interpreted:40,hits:60,misses:20};
-        assert_eq!(b.rates(a,Duration::from_secs(2)),Some((100.0,Some(75.0),Some(75.0))));
-        assert_eq!(a.rates(a,Duration::from_secs(1)),Some((0.0,None,None)));
+        let a=PerfSample{steps:100,native:10,interpreted:20,hits:30,misses:10,single:2,block_steps:8,blocks:2,runs:1};
+        let b=PerfSample{steps:300,native:70,interpreted:40,hits:60,misses:20,single:22,block_steps:48,blocks:12,runs:6};
+        assert_eq!(b.rates(a,Duration::from_secs(2)),Some(PerfRates{steps:100.0,native:Some(75.0),cache:Some(75.0),block_share:Some(100.0*40.0/60.0),block_length:Some(4.0),chain_length:Some(2.0)}));
+        assert_eq!(a.rates(a,Duration::from_secs(1)),Some(PerfRates{steps:0.0,native:None,cache:None,block_share:None,block_length:None,chain_length:None}));
         assert_eq!(b.rates(a,Duration::ZERO),None);
         assert_eq!(a.rates(b,Duration::from_secs(1)),None);
     }
