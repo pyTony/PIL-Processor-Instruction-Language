@@ -64,6 +64,23 @@ fn mouse_callback_registration_masks_clear_and_reset(){
     assert!(!p.dos.mouse.handler.active());assert!(p.dos.mouse.events.is_empty());
 }
 #[test]
+fn session_can_chain_to_the_absent_mouse_reset_without_enabling_a_driver(){
+    let code=[
+        0x31,0xc0,0x8e,0xc0,       // AX=0, ES=0
+        0xbb,0x34,0x12,            // BX sentinel
+        0x9c,0x26,0xff,0x1e,0xcc,0, // PUSHF, CALL FAR ES:[33h*4]
+        0x89,0xc1,0xcd,0x20,       // save AX in CX, exit
+    ];
+    let p=load(&code,"reflect.com").unwrap();
+    let mut s=session::configured(p,None,None,None,None,None,None).unwrap();
+    let (reply,_)=s.command(1,"run 30").unwrap();
+    assert!(reply.contains("\"status\":\"exit\""),"{reply}");
+    let p=s.loaded().unwrap();
+    assert!(!p.dos.mouse.view().present);
+    assert_eq!((word(p.cpu.regs[1]),word(p.cpu.regs[3])),(0,0));
+}
+
+#[test]
 fn session_installs_mouse_vector_but_standalone_has_none(){
     let p=load(&[0xcd,0x33,0xcd,0x20],"mouse.com").unwrap();
     assert!(!p.dos.mouse.view().present);

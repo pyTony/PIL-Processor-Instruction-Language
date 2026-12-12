@@ -727,6 +727,12 @@ pub(crate) fn configured(mut loaded:Loaded,args:Option<&str>,config:Option<&str>
     }
     if let Some(args)=args{set_command_tail(&mut loaded,args)?;}
     serial::attach(&mut loaded)?;
+    // Extenders can reflect INT 33h through the IVT even with no mouse.
+    // Make the existing absent-driver response callable in DOS sessions.
+    if loaded.ram.load(0x33*4,MemWidth::Dword)==Ok(0){
+        loaded.ram.store(0x33*4,MemWidth::Dword,vectors::entry(0x33))
+            .map_err(|e|format!("mouse IVT write: {e:?}"))?;
+    }
     let mut session=Session::new(loaded);
     for (letter,manifest) in crate::dos_config::disk_sets(config)?{session.disk_set(letter,&manifest)?;}
     Ok(session)

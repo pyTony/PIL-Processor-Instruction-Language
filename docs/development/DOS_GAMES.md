@@ -50,9 +50,8 @@ After the native input retest, use merged PR #237 snapshots to diagnose the
 reported Wolfenstein black-screen/polling loop before choosing a CPU, VGA or
 service fix. Require a reproducible trace and an original regression fixture.
 Issue #216 still tracks digital audio validation; word mixer I/O #239 does not
-prove full audio compatibility. OPL music remains separate. Turbo C++ 3 issue
-#234 needs a bounded allocation/DPMI-probe trace before implementing services;
-the IDE's memory message alone is insufficient evidence for a DPMI fix.
+prove full audio compatibility. OPL music remains separate. See [Turbo C++ 3 startup](#turbo-c-3-startup-234)
+for the DOS loader changes and FreeCOM retest.
 CI modularization is in separate PR #243; this change does not alter workflows
 or the recently refreshed README status.
 
@@ -140,7 +139,84 @@ Validation: 685 Rust tests pass (2 ignored); 37 frontend tests pass.
 Private game runs reach Exit(0) directly and return to FreeCOM under EXEC.
 Game data and the diagnostic binaries remain local and are not fixtures.
 
-## Diagnosing Turbo C++ 3 startup (#234)
+## Turbo C++ 3 startup (#234)
+
+### Reproduction and retest
+
+Use a fresh FreeCOM session from FreeDOS 1.4 Lite and mount a writable
+folder as E: with the installation under `APP\TC3`. Keep the supplied DOS
+extender files alongside the executables. From FreeCOM run
+
+```dos
+E:
+CD \APP\TC3
+BIN\TC
+```
+
+The working drive needs room for a swap file. Launching from the read-only
+image can give a separate disk-full error. Use DOS EXEC through FreeCOM
+for these MZ stubs. The standalone importer rejects NE containers.
+
+Before the fix, EXEC returned DOS error 8 and FreeCOM displayed
+“Allocation of DOS memory failed.” With the Linux release build using
+`compact-interpreter`, the IDE reached its menu with the session mouse
+both off and on. Alt+F opened File, Esc closed it and Alt+X returned to
+the same prompt. In separate sessions, `BIN\TCC` and `BIN\TLINK` printed
+their version and usage. `BIN\TCC -c X.C` compiled a single function
+`int square(int n) { return n * n; }` into a 212-byte `X.OBJ` with `_square`.
+FreeDOS MEM reported a largest executable block of 587,472 bytes in
+a fresh session.
+
+To repeat the compile, link and run check, put the following in `HI.CPP`
+in the installation directory. The test used the supplied headers and
+small-model runtime libraries.
+
+```cpp
+#include <stdio.h>
+int main() { puts("Hello PIL"); return 0; }
+```
+
+```dos
+SET PATH=E:\APP\TC3\BIN
+BIN\TCC -IINCLUDE -LLIB HI.CPP
+HI
+```
+
+The compiler invoked Turbo Link 5.0. The resulting 4,952-byte executable
+printed `Hello PIL` and returned to FreeCOM. Turbo Pascal and Windows
+builds were untested.
+
+| External test input | SHA-256 |
+| --- | --- |
+| FD14LITE.img | f539d456b792594bc3ca59d4e0f4c23d4f1fee73370c1390b2da245400718d36 |
+| TC.EXE | 82ebe38765c44cc5e84d7d1a8c68dd2375f21fcbed5c64f502c1a56162621e4a |
+| TCC.EXE | 2548e4ba9c88b280f5348d9c19bf8ad5b354c581bffab91f78cbce3b55b8425d |
+
+### Why the allocation failed
+
+Dine counted the entire 1,263,536-byte file against conventional memory.
+The [FreeDOS loader](https://github.com/FDOS/kernel/blob/master/kernel/task.c)
+computes the resident size in 16-bit paragraphs. Of 2,468 declared pages,
+420 remain after wrapping. Subtracting the 512-byte header leaves 214,528
+bytes for the initial module. The extender reads further segments from
+the original file. Dine still checks the full declared size before loading.
+
+Once the child could start, three more dependencies became visible.
+
+- EXEC reserves space for the environment's count and pathname, matching
+  FreeDOS ChildEnv. Short paths had left a hole below the shell where the
+  extender allocated an interrupt handler outside the code window.
+- INT 21h AH=31h resizes the resident PSP block. Releasing the extender's
+  other blocks let a later allocation overwrite live data. Discarding open
+  files across AH=50h switches also caused seek error 6 during segment loads.
+- The extender reflects INT 33h through the IVT even with no mouse driver.
+  DOS sessions now supply a callable absent-driver response. The IDE also
+  reads enhanced keyboard shift flags via INT 16h AH=12h.
+
+The supplied guest extender handles protected mode. INT 2Fh AX=1687h
+remains unclaimed. The automated fixtures use original synthetic inputs.
+
+### Capturing a regression
 
 Set `$env:PIL_SERVICE_TRACE = '1'` in PowerShell before starting the native
 DOS console. Run `BIN\TC` and `BIN\TCC` separately from fresh FreeCOM sessions
