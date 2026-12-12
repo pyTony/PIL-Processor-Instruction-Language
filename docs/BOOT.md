@@ -310,6 +310,33 @@ next coprocessor instruction wait until OUT F0h clears it. Linux 1.0
 checks this at boot ("Checking 386/387 coupling... Ok, fpu using irq13
 error reporting."). Without it, Linux emulates the coprocessor itself.
 
+## Booting a CD with two fixed disks
+
+An El Torito ISO remains available to a guest CD driver as the secondary
+IDE master (170h–177h, 376h, IRQ15), including during floppy emulation.
+The read-only drive supports 12-byte ATAPI packets, programmed I/O, one
+data track and 2048-byte sectors. Audio, DMA, tray changes and raw-sector
+reads are outside this model. The driver and guest choose the CD letter.
+
+With an existing fixed disk and a configuration containing `D=driveD`, run
+
+```powershell
+pil --dos-console --window --config pildos.conf --boot images/setup.iso --hd-image images/system.img
+```
+
+An explicit `--config FILE` on the console or boot probe shares the D folder
+as the second fixed disk when exactly one fixed disk precedes it. The path
+is relative to the configuration file. A folder passed with `--hd-folder`
+takes priority. An automatically discovered configuration alone does not
+share a folder with a booted guest. The boot probe also reads CPU, FPU and
+RAM defaults from an explicit configuration. Command-line values take priority.
+The guest needs a partition and filesystem on the first disk for a DOS C drive.
+
+Save work and flush guest disk buffers before using **Ctrl+Shift+M** or
+**Shift+right-click** to change the second disk. Mounting or unmounting a
+folder restarts the guest from the original boot media. The old folder is
+written back first. The change lasts for this console session.
+
 ## A host folder as a disk
 
 A booted system reads sectors, so `--hd-folder DIR` lays the folder out as
@@ -318,7 +345,7 @@ a real disk: a partition table with one primary FAT16 partition (type 04h;
 subdirectories, 8.3 names as Dine's `--mount` lists them (BASIS~N aliases
 for long names, sorted by host name). The disk has 65 cylinders (32 MB)
 or as many as the folder needs plus 16 MB free, up to 504 MB; at most
-8,000 entries, 511 in the top folder, 16 MB a file and 128 MB in all.
+8,000 entries, 511 in the top folder, 64 MiB a file and 384 MiB in all.
 Linux mounts it with its msdos file system:
 
 ```sh

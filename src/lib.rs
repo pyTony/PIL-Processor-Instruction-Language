@@ -247,11 +247,12 @@ pub fn run_cli() -> Result<(), String> {
         return Ok(());
     }
     if dos_args.get(1).map(String::as_str)==Some("--boot-probe"){
-        let usage="usage: pil --boot-probe IMAGE [--hd] [--hd-image DISK] [--hd-folder DIR] [--steps N] [--keys TEXT] [--keys-after N] [--type STEPS:TEXT]... [--change-floppy STEPS:IMAGE]... [--script FILE] [--fpu none|80387] [--cpu 386|486dx|586|686] [--ram MB] [--net] [--rtc-year YEAR] [--guest-keymap us|uk|fi]";
+        let usage="usage: pil --boot-probe IMAGE [--config FILE] [--hd] [--hd-image DISK] [--hd-folder DIR] [--steps N] [--keys TEXT] [--keys-after N] [--type STEPS:TEXT]... [--change-floppy STEPS:IMAGE]... [--script FILE] [--fpu none|80387] [--cpu 386|486dx|586|686] [--ram MB] [--net] [--rtc-year YEAR] [--guest-keymap us|uk|fi]";
         let(mut image,mut drive,mut steps,mut at,mut keys,mut keys_after)=(None,0u8,10_000_000usize,2,String::new(),5_000_000usize);
-        let mut hard_disk=None;let mut folder=None;let mut typed=Vec::new();let mut changes=Vec::new();let mut rtc_year=None;let mut script=None;let mut fpu:Option<bool>=None;let mut cpu:Option<address::CpuModel>=None;let mut ram_mb:Option<u32>=None;let mut net=false;let mut keymap=dos::guest_keymap::Keymap::default();
+        let mut config=None;let mut hard_disk=None;let mut folder=None;let mut typed=Vec::new();let mut changes=Vec::new();let mut rtc_year=None;let mut script=None;let mut fpu:Option<bool>=None;let mut cpu:Option<address::CpuModel>=None;let mut ram_mb:Option<u32>=None;let mut net=false;let mut keymap=dos::guest_keymap::Keymap::default();
         while at<dos_args.len(){
             match dos_args[at].as_str(){
+                "--config"=>{config=Some(dos_args.get(at+1).ok_or(usage)?.as_str());at+=1;},
                 "--hd"=>drive=0x80,
                 "--type"=>{
                     let value=dos_args.get(at+1).ok_or(usage)?;
@@ -294,7 +295,10 @@ pub fn run_cli() -> Result<(), String> {
         // A fixed disk (--hd, --hd-image) is written back to its file; a
         // folder disk's changes go back to the folder when the run ends.
         if script.is_some()&&(!keys.is_empty()||!typed.is_empty()||!changes.is_empty()){return Err("--script replaces --keys, --type and --change-floppy".into());}
-        let folder=folder.map(|dir|dos::FolderDisk::create(std::path::Path::new(&dir))).transpose()?;
+        let defaults=if config.is_some(){dos_config::console_settings(config)?}else{Default::default()};
+        cpu=cpu.or(defaults.cpu);fpu=fpu.or(defaults.fpu);ram_mb=ram_mb.or(defaults.ram_mb);
+        let folder=defaults.boot_folder(folder,drive,hard_disk.is_some());
+        let folder=folder.map(|dir|dos::FolderDisk::create(&dir)).transpose()?;
         if let Some((_,notes))=&folder{for note in notes{eprintln!("--hd-folder: {note}");}}
         let machine=dos::boot_command(image,drive,hard_disk.as_deref(),folder.as_ref().map(|f|f.0.image.as_path()));
         let machine=machine.and_then(|mut m|{if let Some(mb)=ram_mb{m.select_ram_mb(mb)?;}if let Some(model)=cpu{m.select_cpu(model)?;}if let Some(present)=fpu{m.select_fpu(present)?;}if net{m.nic=Some(pc::rtl8139::Rtl8139::new(true));}Ok(m)});

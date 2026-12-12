@@ -123,3 +123,31 @@ fn not_a_folder_or_too_many_root_entries(){
     assert!(build(&dir).unwrap_err().contains("root directory holds 511"));
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+fn folder_disk_large_files_round_trip_without_relaxing_import_limits(){
+    let dir=scratch("large");
+    let file=std::fs::File::create(dir.join("big.bin")).unwrap();
+    file.set_len(crate::containers::MAX_ENTRY as u64+1).unwrap();drop(file);
+    let built=build(&dir).unwrap();
+    assert!(crate::containers::fat16_tree(&built.image).is_err());
+    assert_eq!(write_back(&built.image,&built.snapshot).unwrap(),"0 changed and 0 new files copied back, 0 new directories");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn boot_folder_menu_queues_restart_only_for_a_valid_change(){
+    use crate::dos::session::{FolderMenu,Session};
+    let dir=scratch("menu");
+    let mut session=Session::new(crate::dos::load(&[0xf4],"media.com").unwrap());
+    assert!(session.change_boot_folder(Some(dir.clone())).is_err());
+    session.folder_menu=FolderMenu::Available;
+    assert!(session.change_boot_folder(None).is_err());
+    assert!(session.change_boot_folder(Some(dir.join("missing"))).is_err());
+    session.change_boot_folder(Some(dir.clone())).unwrap();
+    assert!(matches!(&session.folder_menu,FolderMenu::Restart(Some(path)) if *path==dir));
+    session.folder_menu=FolderMenu::Mounted;
+    session.change_boot_folder(None).unwrap();
+    assert!(matches!(session.folder_menu,FolderMenu::Restart(None)));
+    std::fs::remove_dir(&dir).unwrap();
+}
