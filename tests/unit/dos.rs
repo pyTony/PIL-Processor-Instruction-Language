@@ -580,6 +580,20 @@ fn bios_keyboard_store_and_shift_status_services(){
  p.ram.store(0x417,MemWidth::Byte,0xa5).unwrap();p.cpu.regs[0]=0xabcd0200;service(&mut p,0x16,&mut out).unwrap();assert_eq!(p.cpu.regs[0],0xabcd02a5);
 }
 #[test]
+fn bios_enhanced_shift_status_reports_sides_and_pressed_locks(){
+    let mut p=load(&[0xcd,0x16],"keys.com").unwrap();
+    for (flags,extra,enhanced,ax) in [(0,0,0,0),(0x0c,0,0,0x030c),
+        (0x4c,0x7d,0x18,0xf94c),(0x04,0,0x04,0x0404)]{
+        for (addr,value) in [(0x417,flags),(0x418,extra),(0x496,enhanced)]{
+            p.ram.store(addr,MemWidth::Byte,value).unwrap();
+        }
+        p.cpu.regs[0]=0xabcd1200;
+        p.cpu.eflags=0x243;
+        service(&mut p,0x16,&mut vec![]).unwrap();
+        assert_eq!((p.cpu.regs[0],p.cpu.eflags),(0xabcd0000|ax,0x243));
+    }
+}
+#[test]
 fn bios_enhanced_keyboard_checks_and_reads_preserve_extended_words(){
  let mut p=load(&[0xcd,0x16],"keys.com").unwrap();let mut out=vec![];
  p.cpu.regs[0]=0xabcd1100;p.cpu.eflags=0x203;p.cpu.undefined_flags=0x40;
@@ -3596,6 +3610,83 @@ fn load_only_fixture(dir:&std::path::Path,name:&[u8])->Loaded{
     p.cpu.regs[0]=0x4b01;
     p.cpu.regs[2]=0x200;p.cpu.regs[3]=0x240;
     p
+}
+
+#[test]
+fn mz_large_page_count_loads_resident_pages_and_validates_the_full_file(){
+    let mut image=exe(&[0xb8,42,0x4c,0xcd,0x21],&[]);
+    image.resize(0x100000+500,0xcc);
+    put_word(&mut image,4,0x801);
+    put_word(&mut image,2,500);
+    let p=load(&image,"large.exe").unwrap();
+    assert_eq!((p.dos.module_bytes,p.dos.trailing_bytes),(480,image.len()-512));
+    assert_eq!(p.dos.own_file.as_slice(),image.as_slice());
+    assert_eq!(p.ram.load(p.dos.module_base+480,MemWidth::Byte).unwrap(),0);
+    assert_eq!(run(p,10).unwrap().stop,Stop::Exit(42));
+
+    let dir=std::env::temp_dir().join(format!("pil-resident-mz-{}",std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("LARGE.EXE"),&image).unwrap();
+    let mut p=load_only_fixture(&dir,b"LARGE.EXE\0");
+    p.cpu.regs[0]=0x4b00;
+    let r=run(p,20).unwrap();
+    assert!(matches!(r.stop,Stop::Monitor(_)),"{:?}",r.stop);
+    assert_eq!((r.loaded.dos.psp,r.loaded.dos.return_code),(PSP,42));
+    std::fs::remove_dir_all(dir).unwrap();
+
+    image.pop();
+    assert!(load(&image,"short.exe").is_err());
+    put_word(&mut image,4,0x800);
+    assert!(load(&image,"empty.exe").is_err());
+}
+
+#[test]
+fn exec_resident_child_keeps_auxiliary_blocks_and_handles_across_psp_switches(){
+    let dir=std::env::temp_dir().join(format!("pil-resident-child-{}",std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("CHILD.COM"),[0xcd,0x20]).unwrap();
+    let mut p=load_only_fixture(&dir,b"CHILD.COM\0");
+    p.cpu.regs[0]=0x4b00;
+    service(&mut p,0x21,&mut vec![]).unwrap();
+    let child=p.dos.psp;
+    assert_ne!(child,PSP);
+    let env=p.ram.load(u32::from(child)*16+0x2c,MemWidth::Word).unwrap() as u16;
+    let (_,owner,size)=p.dos.arena.find_segment(env).unwrap();
+    assert_eq!(owner,child);
+    assert!(size>=9,"EXEC needs space for the path and count word");
+    let call=|p:&mut Loaded,ax,bx:u16,dx|{
+        p.cpu.regs[3]=u32::from(bx);
+        p.cpu.regs[1]=0;
+        dos(p,ax,dx,&mut vec![]).unwrap();
+        assert_eq!(p.cpu.eflags&1,0,"AX={ax:04x} failed with {}",p.cpu.regs[0]as u16);
+        p.cpu.regs[0]as u16
+    };
+    call(&mut p,0x4a00,0x60,0);
+    let buffer=call(&mut p,0x4800,0x40,0);
+    assert_eq!(dos(&mut p,0x3107,0x20,&mut vec![]).unwrap(),Some(7));
+    exec::terminate(&mut p,7,3).unwrap();
+    assert_eq!((p.dos.psp,p.dos.return_code),(PSP,0x307));
+    assert_eq!(p.dos.arena.find_segment(child),Some((child-1,child,0x20)));
+    assert_eq!(p.dos.arena.block_owner(env),Some(child));
+    assert_ne!(call(&mut p,0x4800,0x40,0),buffer);
+    assert_eq!(p.dos.arena.block_owner(buffer),Some(child));
+
+    // The parent and resident open distinct files on the same DOS handle.
+    // Closing one must leave the other seekable when AH50 reactivates it.
+    call(&mut p,0x5000,child,0);
+    let h=call(&mut p,0x3d00,0,0x200);
+    call(&mut p,0x5000,PSP,0);
+    p.ram.write_bytes(u32::from(PSP)*16+0x220,b"PARENT.COM\0").unwrap();
+    assert_eq!(call(&mut p,0x3d00,0,0x220),h);
+    call(&mut p,0x3e00,h,0);
+    call(&mut p,0x5000,child,0);
+    assert_eq!(call(&mut p,0x4202,h,0),2);
+    call(&mut p,0x5000,PSP,0);
+    p.image.selectors[0]=child;
+    call(&mut p,0x4900,0,0);
+    assert!(p.dos.drive.files.is_empty());
+    assert_eq!(p.dos.arena.block_owner(buffer),Some(child));
+    std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]

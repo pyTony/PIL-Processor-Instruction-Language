@@ -230,7 +230,10 @@ fn dispatch_inner(p:&mut Loaded,vector:u8,out:&mut impl Output)->Result<Option<u
         (0x21,ah @ (0x48|0x49|0x4a))=>{
             let freed=p.image.selectors[SegmentRegister::Es.index()];
             memory_service(p,ah)?;
-            if ah==0x49&&p.cpu.eflags&1==0{exec::forget_loaded(p,freed);}
+            if ah==0x49&&p.cpu.eflags&1==0{
+                exec::forget_loaded(p,freed);
+                if p.dos.inactive_handles.remove(&freed).is_some(){files::drop_unreferenced(p)?;}
+            }
             Ok(None)
         },
         (0x21,9)=>{
@@ -275,6 +278,9 @@ fn dispatch_inner(p:&mut Loaded,vector:u8,out:&mut impl Output)->Result<Option<u
             let at=u32::from(segment)*16;
             let signature=p.ram.load(at,MemWidth::Word).map_err(|e|format!("DOS PSP read: {e:?}"))?;
             if signature!=0x20cd{return Err(format!("DOS set PSP to {segment:04x}h, which holds no PSP, is not modelled"));}
+            // The outgoing PSP still owns its open files while inactive.
+            p.dos.inactive_handles.insert(p.dos.psp,p.dos.open_handles);
+            p.dos.inactive_handles.remove(&segment);
             set_psp(p,segment)?;
             let mut handles=0u32;
             for h in 0..20u16{
@@ -374,9 +380,7 @@ fn dispatch_inner(p:&mut Loaded,vector:u8,out:&mut impl Output)->Result<Option<u
         },
         (0x21,0x0d)=>Ok(None), // No disk buffers are modelled, so the flush has nothing to write.
         (0x21,0x31)=>{
-            // Terminate and stay resident: the run ends here, as for AH4C, and the
-            // report records the paragraphs kept (at least 6, as FreeDOS does).
-            p.dos.resident=Some((p.cpu.regs[2]as u16).max(6));
+            p.dos.resident=Some(memory_arena::stay_resident(p,p.cpu.regs[2]as u16)?);
             Ok(Some(p.cpu.regs[0]as u8))
         },
         (0x21,0x2a)=>{

@@ -99,9 +99,22 @@ pub fn keyboard<F>(p:&mut Machine<F>,ah:u8)->Result<(),String>{
             else{p.cpu.eflags&=!0x40;p.cpu.undefined_flags&=!0x40;}
             p.cpu.regs[0]=(p.cpu.regs[0]&0xffff0000)|key;Ok(())
         },
-        2=>{
-            let flags=p.ram.load(0x417,MemWidth::Byte).map_err(|e|format!("keyboard flags: {e:?}"))?;
-            p.cpu.regs[0]=(p.cpu.regs[0]&!255)|flags;Ok(())
+        2|0x12=>{
+            let byte=|at|p.ram.load(at,MemWidth::Byte).map_err(|e|format!("keyboard flags: {e:?}"));
+            let flags=byte(0x417)?;
+            if ah==2{
+                p.cpu.regs[0]=(p.cpu.regs[0]&!255)|flags;
+            }else{
+                // Enhanced shift status. AH holds SysRq, pressed lock keys,
+                // right Alt/Ctrl and left Alt/Ctrl. Host input with no side
+                // information sets only the aggregate bits, treated as left.
+                let extra=byte(0x418)?;
+                let right=byte(0x496)?&0x0c;
+                let left=(extra&3)|((flags&!right&0x0c)>>2);
+                let high=((extra&4)<<5)|(extra&0x70)|right|left;
+                p.cpu.regs[0]=(p.cpu.regs[0]&0xffff0000)|(high<<8)|flags;
+            }
+            Ok(())
         },
         5=>{
             let inserted=enqueue(p,p.cpu.regs[1]as u16)?;

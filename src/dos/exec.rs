@@ -53,8 +53,7 @@ fn parse(bytes:&[u8])->Option<Program>{
     let header=usize::from(header)*16;
     if header<28||header>=declared||declared>bytes.len()||min>max{return None;}
     let relocations=(0..usize::from(count)).map(|i|Some((w(usize::from(table)+i*4+2)?,w(usize::from(table)+i*4)?))).collect::<Option<Vec<_>>>()?;
-    // Whole pages up to the end of the file, as the first program loads.
-    let loaded=(usize::from(pages)*512).min(bytes.len());
+    let loaded=mz_load_end(usize::from(pages),header,bytes.len())?;
     Some(Program{module:bytes[header..loaded].to_vec(),relocations,min,max,entry:Some((cs,ip,ss,sp))})
 }
 /// Load an overlay into memory supplied by the caller. DOS does not allocate
@@ -124,13 +123,16 @@ pub(super) fn exec(p:&mut Loaded)->Result<(),String>{
         if env.len()>=0x8000{fail(p,10);return Ok(());}
     }
     if env.len()==1{env.push(0);}
+    // FreeDOS ChildEnv reserves the path buffer and count word even for
+    // short names. Allow a longer path when provided by the caller.
+    let env_bytes=env.len()+0x83usize.max(3+path.len());
     env.extend([1,0]);env.extend(&path);env.push(0);
     let tail_bytes={let n=bytes(ram,tail,1)?[0].min(126);let mut t=bytes(ram,tail,u32::from(n)+1)?;t.push(0x0d);t};
     let(fcb1,fcb2)=(bytes(ram,fcb1,16)?,bytes(ram,fcb2,16)?);
     // Memory: the environment first, then the program block; a COM file takes
     // the largest free block, an EXE what fits between its minimum and maximum.
     let resident=(program.module.len().div_ceil(16)+0x10)as u32;
-    let Some(env_block)=allocate(p,(env.len().div_ceil(16))as u16)? else{fail(p,8);return Ok(())};
+    let Some(env_block)=allocate(p,env_bytes.div_ceil(16) as u16)? else{fail(p,8);return Ok(())};
     // AH58 strategy and the UMB link pick the region, as for AH48: LOADHIGH
     // (strategy 80h, linked) gets the largest upper block when it fits.
     let need=resident+if program.entry.is_none(){0x10}else{u32::from(program.min)};
@@ -165,7 +167,7 @@ pub(super) fn exec(p:&mut Loaded)->Result<(),String>{
     let load=child+0x10;let mut module=program.module;
     for(segment,offset)in &program.relocations{
         let at=usize::from(*segment)*16+usize::from(*offset);
-        let Some(value)=module.get(at..at+2).map(|b|u16::from_le_bytes([b[0],b[1]]))else{p.dos.arena.release(&mut p.ram,child,None)?;fail(p,11);return Ok(())};
+        let Some(value)=module.get(at..at+2).map(|b|u16::from_le_bytes([b[0],b[1]]))else{p.dos.arena.release(&mut p.ram,child)?;fail(p,11);return Ok(())};
         module[at..at+2].copy_from_slice(&value.wrapping_add(load).to_le_bytes());
     }
     p.ram.write_bytes(u32::from(load)*16,&module).map_err(|e|format!("EXEC module: {e:?}"))?;
@@ -200,7 +202,7 @@ pub(super) fn exec(p:&mut Loaded)->Result<(),String>{
             match p.image.system.iter().position(|&(a,b)|a==0&&b==0){
                 Some(slot)=>Some(slot),
                 None=>{
-                    p.dos.arena.release(&mut p.ram,child,None)?;
+                    p.dos.arena.release(&mut p.ram,child)?;
                     fail(p,8);
                     return Ok(());
                 },
@@ -230,8 +232,6 @@ pub(super) fn exec(p:&mut Loaded)->Result<(),String>{
     p.dos.open_handles=handles;p.dos.dta=(child,0x80);set_psp(p,child)?;
     Ok(())
 }
-/// The child ended with `code` (`kind` 0 normal, 3 resident): free what it
-/// owned, close its files and resume the parent after its INT 21.
 /// Whether termination has a real waiting parent (AH4B or AH55).
 pub(super) fn has_parent(p:&Loaded)->bool{
     !p.dos.exec.is_empty()
@@ -266,8 +266,14 @@ pub(super) fn terminate(p:&mut Loaded,code:u8,kind:u8)->Result<(),String>{
         p.ram.store(vector*4,MemWidth::Dword,saved).map_err(|e|format!("terminate vector write: {e:?}"))?;
     }
     brk::drop_program(p);
-    let keep=p.dos.resident.take().map(|_|p.dos.psp);
-    p.dos.arena.release(&mut p.ram,p.dos.psp,keep)?;
+    // A TSR retains its separately allocated blocks and any environment
+    // it did not explicitly free. Only normal termination releases them.
+    if p.dos.resident.take().is_none(){
+        p.dos.arena.release(&mut p.ram,p.dos.psp)?;
+        p.dos.inactive_handles.remove(&p.dos.psp);
+    }else{
+        p.dos.inactive_handles.insert(p.dos.psp,p.dos.open_handles);
+    }
     p.dos.return_code=u16::from(kind)<<8|u16::from(code);
     if let Some(target)=exit{
         // Preserve the running child's CPU state, but return to the caller's
@@ -304,6 +310,7 @@ pub(super) fn chain(p:&Loaded)->Vec<(u16,u32)>{
     std::iter::once((p.dos.psp,p.dos.open_handles))
         .chain(p.dos.in_memory.iter().rev().map(|f|(f.parent,f.open_handles)))
         .chain(p.dos.load_only.iter().map(|f|(f.child,f.open_handles)))
+        .chain(p.dos.inactive_handles.iter().map(|(&psp,&mask)|(psp,mask)))
         .chain(p.dos.exec.iter().rev().map(|f|(f.psp,f.open_handles))).collect()
 }
 

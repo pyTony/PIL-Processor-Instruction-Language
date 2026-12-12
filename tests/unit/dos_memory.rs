@@ -20,7 +20,7 @@ fn guest_split_mcbs_are_used_for_allocation_and_owner_release(){
  p.ram.write_bytes(u32::from(tail)*16,&[b'M',0x67,0x45,0x10,0]).unwrap();
  let end=tail+0x11;let [lo,hi]=(size-0x11).to_le_bytes();
  p.ram.write_bytes(u32::from(end)*16,&[b'Z',0,0,lo,hi]).unwrap();
- p.dos.arena.release(&mut p.ram,0x4567,None).unwrap();
+ p.dos.arena.release(&mut p.ram,0x4567).unwrap();
  assert_eq!(p.dos.arena.block_owner(first+1),Some(0));
  assert_eq!(p.dos.arena.block_owner(tail+1),Some(0));assert!(p.dos.arena.valid(&p.ram));
 }
@@ -41,7 +41,7 @@ fn guest_mcb_chain_count_is_bounded_and_release_preflights_all_owners(){
  assert!(cf(&p));assert_eq!(p.cpu.regs[0]as u16,7);assert_eq!(p.ram,old.0);assert_eq!(p.dos.arena,old.1);
  let mut p=fresh();p.ram.protect(u32::from(PSP-1)*16+1,2).unwrap();
  let old=(p.ram.clone(),p.dos.arena.clone());
- assert!(p.dos.arena.release(&mut p.ram,PSP,None).is_err());
+ assert!(p.dos.arena.release(&mut p.ram,PSP).is_err());
  assert_eq!(p.ram,old.0);assert_eq!(p.dos.arena,old.1);
 }
 fn cf(p:&Loaded)->bool{p.cpu.eflags&1!=0}

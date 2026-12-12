@@ -138,13 +138,29 @@ impl Arena{
                 && addr<(u32::from(b.header)+1+u32::from(b.size))*16
         }))
     }
-    /// Frees every block `owner` holds except `keep` (a TSR's resident block).
-    pub(super) fn release(&mut self,ram:&mut Ram,owner:u16,keep:Option<u16>)->Result<(),String>{
+    /// Resize a PSP or other DOS block. On insufficient memory DOS grows
+    /// the block as far as possible and returns the available paragraph count.
+    fn resize(&mut self,segment:u16,requested:u16)->Option<u16>{
+        self.coalesce();
+        let i=self.owned(segment)?;
+        let mut available=self.blocks[i].size;
+        if self.blocks.get(i+1).is_some_and(|b|b.owner==0){
+            available+=self.blocks.remove(i+1).size+1;
+        }
+        let actual=requested.min(available);
+        self.blocks[i].size=actual;
+        if actual<available{
+            self.blocks.insert(i+1,Block{header:segment+actual,size:available-actual-1,owner:0});
+        }
+        Some(actual)
+    }
+    /// Normal termination releases every block owned by the PSP.
+    pub(super) fn release(&mut self,ram:&mut Ram,owner:u16)->Result<(),String>{
         let mut next=self.refreshed(ram)?;
-        for b in next.blocks.iter().filter(|b|b.owner==owner&&Some(b.header+1)!=keep){
+        for b in next.blocks.iter().filter(|b|b.owner==owner){
             ram.check_write(u32::from(b.header)*16+1,MemWidth::Word).map_err(|e|format!("DOS MCB release: {e:?}"))?;
         }
-        for b in next.blocks.iter_mut().filter(|b|b.owner==owner&&Some(b.header+1)!=keep){
+        for b in next.blocks.iter_mut().filter(|b|b.owner==owner){
             b.owner=0;ram.write_bytes(u32::from(b.header)*16+1,&[0,0]).map_err(|e|format!("DOS MCB release: {e:?}"))?;
         }
         *self=next;
@@ -201,19 +217,24 @@ pub(super) fn memory_service(p:&mut Loaded,function:u8)->Result<(),String>{
             // DOS2..6 defers coalescing until allocation/resize.
         }
         0x4a=>{
-            next.coalesce();
-            if let Some(i)=next.owned(segment){
-                let mut available=next.blocks[i].size;
-                if i+1<next.blocks.len()&&next.blocks[i+1].owner==0{let free=next.blocks.remove(i+1);available+=free.size+1;}
+            if let Some(actual)=next.resize(segment,requested){
                 allocated=Some(segment);
-                let actual=requested.min(available);let header=next.blocks[i].header;next.blocks[i].size=actual;
-                if actual<available{next.blocks.insert(i+1,Block{header:header+1+actual,size:available-actual-1,owner:0});}
-                // DOS2..6 expands to the maximum even on insufficient-memory error.
-                if requested>available{error=Some(8);bx=Some(available);}
+                if requested>actual{error=Some(8);bx=Some(actual);}
             }else{error=Some(9);}
         }
         _=>return Err("invalid DOS memory service dispatch".into()),
     }
+    commit(p,next)?;
+    result(p,error,bx,allocated);Ok(())
+}
+/// AH31 resizes only the PSP block and leaves the caller's registers intact.
+pub(super) fn stay_resident(p:&mut Loaded,requested:u16)->Result<u16,String>{
+    let mut next=p.dos.arena.refreshed(&p.ram)?;
+    let actual=next.resize(p.dos.psp,requested.max(6)).ok_or("resident PSP has no DOS memory block")?;
+    commit(p,next)?;
+    Ok(actual)
+}
+fn commit(p:&mut Loaded,next:Arena)->Result<(),String>{
     if next.blocks.len()>MAX_BLOCKS{return Err("DOS probe MCB block-count limit reached".into());}
     let headers:Vec<_>=next.headers().into_iter().filter(|(at,bytes)|bytes.iter().enumerate().any(|(n,&b)|p.ram.load(*at+n as u32,MemWidth::Byte)!=Ok(u32::from(b)))).collect();
     // PSP:0002 retains its load-time value, as in the FreeDOS handler.
@@ -221,7 +242,7 @@ pub(super) fn memory_service(p:&mut Loaded,function:u8)->Result<(),String>{
     let program_end=next.owned(p.dos.psp).map(|i|(u32::from(p.dos.psp)+u32::from(next.blocks[i].size))*16).unwrap_or(u32::from(p.dos.psp)*16);
     for(at,bytes)in &headers{for n in 0..bytes.len(){p.ram.check_write(*at+n as u32,MemWidth::Byte).map_err(|e|format!("DOS MCB write: {e:?}"))?;}}
     for(at,bytes)in headers{p.ram.write_bytes(at,&bytes).map_err(|e|format!("DOS MCB commit: {e:?}"))?;}
-    p.dos.arena=next;p.dos.allocated_end=program_end;result(p,error,bx,allocated);Ok(())
+    p.dos.arena=next;p.dos.allocated_end=program_end;Ok(())
 }
 /// AX=5803h: link (true) or unlink the upper blocks. `Ok(false)` when there
 /// are none (the caller answers invalid function, as FreeDOS does).
