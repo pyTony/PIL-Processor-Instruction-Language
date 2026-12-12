@@ -761,3 +761,27 @@ fn keyboard_extension_probe_preserves_registers_and_pending_input(){
     p.cpu.regs[0]=0;service(&mut p,0x16,&mut vec![]).unwrap();
     assert_eq!(p.cpu.regs[0],0x1e61);
 }
+
+#[test]
+fn bios_rom_8x16_reload_reprograms_text_geometry(){
+    let mut p=load(&[0xf4],"font.com").unwrap();
+    p.cpu.regs[3]=0;
+    p.ram.store(0x485,MemWidth::Word,8).unwrap();
+    p.ram.store(0x484,MemWidth::Byte,49).unwrap();
+    p.ram.store(0x44c,MemWidth::Word,8192).unwrap();
+    // AX=1104h loads glyphs without changing existing text geometry.
+    p.cpu.regs[0]=0x1104;
+    service(&mut p,0x10,&mut vec![]).unwrap();
+    assert_eq!(p.ram.load(0x485,MemWidth::Word).unwrap(),8);
+    assert_eq!(p.ram.load(0x484,MemWidth::Byte).unwrap(),49);
+    assert_eq!(p.ram.load(0x44c,MemWidth::Word).unwrap(),8192);
+    p.cpu.regs[0]=0x1114;
+    service(&mut p,0x10,&mut vec![]).unwrap();
+    assert_eq!(p.ram.load(0x485,MemWidth::Word).unwrap(),16);
+    assert_eq!(p.ram.load(0x484,MemWidth::Byte).unwrap(),24);
+    assert_eq!(p.ram.load(0x44c,MemWidth::Word).unwrap(),4096);
+    assert_eq!(p.vga.cursor_registers(),(13,14));
+    assert_eq!(p.vga.crtc()[9]&31,15);
+    let font=p.vga.font.as_ref().unwrap();
+    assert!((0..16).any(|i|font.peek(2,65*32+i)!=0));
+}
