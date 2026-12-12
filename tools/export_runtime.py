@@ -16,7 +16,7 @@ TEST_MODULE=re.compile(r'(?m)^#\[cfg\(test\)\]\n#\[path[^\n]*\]\nmod \w+;\n?')
 def runtime_rust(data):
     # Git checkouts/editors may use CRLF on Windows. Strip development-only
     # external test modules from either checkout format, before packaging.
-    return TEST_MODULE.sub('',data.decode().replace('\r\n','\n')).encode()
+    return (TEST_MODULE.sub('',data.decode().replace('\r\n','\n')).rstrip('\n')+'\n').encode()
 
 def export(destination,source_ref):
     if destination.exists() and any(destination.iterdir()):

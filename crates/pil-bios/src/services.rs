@@ -90,6 +90,13 @@ pub fn dispatch<F>(p:&mut Machine<F>,vector:u8)->Result<Option<Option<u8>>,Strin
             p.cpu.regs[0]=(p.cpu.regs[0]&0xffff00ff)|0x8600;
             p.cpu.eflags|=1;p.cpu.undefined_flags&=!1;None
         },
+        // Optional external-event wait (Convertible/PS/2): this AT BIOS
+        // does not advertise it through AH=C0h. Report unsupported without
+        // accessing the caller's ES:DI byte or DX port and without waiting.
+        (0x15,0x41)=>{
+            p.cpu.regs[0]=(p.cpu.regs[0]&!0xff00)|0x8600;
+            p.cpu.eflags|=1;p.cpu.undefined_flags&=!1;None
+        },
         (0x15,0x24) if (p.cpu.regs[0]as u8)<=3=>{
             let op=p.cpu.regs[0]as u8;
             if op<=1{p.speaker.bios_a20(&mut p.ram,op==1);}

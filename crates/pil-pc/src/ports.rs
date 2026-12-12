@@ -374,6 +374,12 @@ pub fn transfer<F:Firmware>(p:&mut Machine<F>,first:u8,port:u16,width:u8)->Resul
         }
     }
     if port==0x71{
+        // Synchronize clocked CMOS accesses as well as the bounded run-loop
+        // polls. Clockless sessions advance only at the run-loop cadence.
+        if p.clock_offset.is_some(){
+            let now=p.speaker.pit_now(p.clock_offset);
+            p.rtc.tick(Some(now),&mut p.speaker.pic);
+        }
         if !input{
             match p.cmos_index{
                 // BIOS shutdown byte: a subsequent CPU reset is separate.
@@ -383,9 +389,10 @@ pub fn transfer<F:Firmware>(p:&mut Machine<F>,first:u8,port:u16,width:u8)->Resul
                 0x00|0x02|0x04|0x06..=0x0b|0x32=>p.rtc.write(p.clock_offset,p.cmos_index,p.cpu.regs[0]as u8)?,
                 _=>return Err(format!("CMOS write to register {:02x}h is not modelled",p.cmos_index)),
             }
+            p.rtc.update_irq(&mut p.speaker.pic);
             return Ok(());
         }
-        let value=cmos(p,p.cmos_index)?;
+        let value=if p.cmos_index==0x0c{p.rtc.read_status_c()}else{cmos(p,p.cmos_index)?};
         p.cpu.regs[0]=(p.cpu.regs[0]&!255)|u32::from(value);
         return Ok(());
     }
@@ -590,8 +597,8 @@ pub fn cmos<F>(p:&Machine<F>,index:u8)->Result<u8,String>{
     Ok(match index{
         // Alarm registers: no alarm set.
         0x01|0x03|0x05=>0,
-        // Divider 32.768 kHz, 1024 Hz rate; 24-hour BCD; no flags; battery good.
-        0x0a=>p.rtc.status_a(),0x0b=>p.rtc.status_b(),0x0c=>0x00,0x0d=>0x80,
+        // The helper inspects C; guest reads via port 71h clear it above.
+        0x0a=>p.rtc.status_a(),0x0b=>p.rtc.status_b(),0x0c=>p.rtc.status_c(),0x0d=>0x80,
         // Diagnostics passed, normal shutdown.
         0x0e|0x11|0x13=>0,0x0f=>p.cmos_shutdown,
         // Fixed disk types: drive C: in the high nibble, D: in the low, Fh
