@@ -11,6 +11,7 @@ pub mod rtc;
 pub mod fdc;
 pub mod ata;
 pub mod disks;
+pub mod storage;
 pub mod vga;
 pub mod vga_font;
 pub mod vga_regs;
