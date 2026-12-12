@@ -151,6 +151,9 @@ INT 16h AH=10h/11h reads or checks the BIOS key ring using enhanced key words;
 checks preserve the queued word and set ZF, and blocking reads wait without
 retiring. Both classic and enhanced calls currently return queued words as
 provided: classic filtering/translation of enhanced keys is not implemented.
+AH=12h returns the same low byte as AH=02h plus the enhanced shift state
+from BIOS data bytes 40h:18h and 40h:96h. Host Ctrl and Alt input without a
+side is treated as left. The call leaves the keyboard queue and flags alone.
 The exact Compaq speed probe AX=F1FFh preserves its FFh absence sentinel;
 other unimplemented Compaq functions still stop. Port 60h keyboard command EEh
 produces the EEh diagnostic response in the controller's single response slot;
@@ -790,19 +793,24 @@ AH29 just before EXEC, and DATE/TIME stopped reading CON through AH3F.
     The program comes from any Dine drive. A missing file gives error 2 or 3,
     a directory error 5, and an unusable header error 11.
   - The child gets its own environment block (the given one or the parent's,
-    then the count word and its full path) and program block. A COM file takes
-    the largest free block; an EXE takes what fits between its minimum and
-    maximum. Error 8 is returned when memory is short.
+    then the count word and its full path) and program block. As in FreeDOS
+    ChildEnv, Dine reserves at least 83h bytes after the environment strings
+    for the count and path. A COM file takes the largest free block. An EXE
+    takes what fits between its minimum and maximum. Error 8 signals a
+    shortage of conventional or eligible upper memory.
   - The PSP carries INT 20h, the block end, the parent's return address and
     INT 23h/24h vectors, the parent PSP, a copy of the parent's handles, the
     environment, the 20-entry handle table, the DOS version word, the INT 21h
     RETF stub, both FCBs and the command tail.
-  - When the child ends (AH4C, INT 20h, AH31), its memory is freed (all
-    but the resident block for AH31) and the files it opened are closed. The
-    parent continues after its INT 21h with CF=0. Programs can nest 8 deep.
+  - AH4C and INT 20h free the child's blocks and release its file references.
+    AH31 resizes the PSP block to DX paragraphs (minimum six) and keeps the
+    remaining allocations, including any environment still owned by the
+    child. Resident programs keep their open files across AH50 PSP switches.
+    AH49 on a resident PSP releases its file references. The parent continues
+    after INT 21h with CF=0. Programs can nest eight deep.
   - The PSP is no longer fixed at 1000h: AH51/62, AH48 ownership, the handle
     table and termination all follow the running program.
-  - AL=01h and AL=03h (load without running, overlays) still stop the run.
+  - AL=01h loads without running. AL=03h loads an overlay into caller memory.
 - AH4D returns the last child's exit code and how it ended (AH=00h normal,
   03h resident) once, then 0.
 - AH29 parses a file name into an FCB as FreeDOS FcbParseFname does: the four
@@ -1025,9 +1033,9 @@ FreeDOS report 41 (dev after #52, 10,000 steps): 81 Budget, 43 Exit, 19 Service,
 - Far JMP: EA ptr16:16/32 and FF /5 m16:16/32 (memory only) in
   isa/i386/jmp_far.pil, real mode, with the pointer read whole before the
   transfer. Report 41 stopped GREP on `JMP FAR [mem]`.
-- INT 21h AH=31h ends the run as a TSR exit: the report shows Exit(AL) and a
-  RESIDENT line with the paragraphs kept (at least 6, as in FreeDOS). No
-  resident code runs afterwards.
+- For the top-level program INT 21h AH=31h ends the probe with Exit(AL)
+  and a RESIDENT line giving the paragraphs kept. An EXEC child instead
+  returns to its parent with the resident memory and handles intact.
 - INT 21h AH=2Ah returns 1 January 1980, a Tuesday: the DOS default with no
   clock driver (FreeDOS systime.c computes the weekday as (days+2) mod 7).
 - INT 21h AH=0Dh (disk reset) has no buffers to flush.
@@ -1394,9 +1402,13 @@ their read/write restrictions. Fixed compiled images retain changed-code guards.
   CS/SS are relocated with16-bit wrapping; DS/ES point to the PSP.
   Wrapped relative segments such as FFF0:0100 are accepted when the resulting
   physical entry lies inside the load module. Zero min=max high-load files,
-  overlays and recognized NE/LE/LX/PE/W3/W4 containers are rejected. Trailing
-  bytes beyond the declared DOS image are reported and not loaded. Checksum
-  validation is not required; the MZ checksum field is ignored.
+  overlays and recognized NE/LE/LX/PE/W3/W4 containers are rejected by the
+  standalone probe. DOS EXEC can run an MZ stub in a larger container.
+  Both loaders validate the declared length against the file, then use
+  16-bit paragraph arithmetic for the resident pages. The low 11 bits
+  of the page count select whole 512-byte pages up to EOF, including
+  the header. The resident span must extend beyond the header. Remaining
+  bytes stay available for subsequent reads. The MZ checksum is ignored.
 - Initial general registers are zero except SP, flags are0202h, and FS/GS use
   the PSP cache as a probe convention. These are not universal DOS entry-state
   promises. SS:SP is conservatively required to fit the assigned memory block.

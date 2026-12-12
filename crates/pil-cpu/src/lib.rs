@@ -6,6 +6,7 @@ use std::collections::HashMap;
 pub mod profile;
 pub mod flow;
 pub mod memory;
+pub mod svga_vram;
 pub mod vga_planar;
 pub mod address;
 pub mod privilege;
@@ -17,36 +18,58 @@ pub mod precompiled;
 pub mod rust_codegen;
 pub mod pil_opt;
 pub mod fpu;
+pub mod mmx;
 pub mod cache;
 pub mod trace;
 pub mod interrupt;
 pub use flow::{ExecError, FlowContext};
-pub type R<T> = Result<T, String>;
+pub use pil_ir::{
+    define, mask, number, slot, value, width, Binary, Binding, FlagSpec, IsaSpec, Shift, Value,
+    MAX_PROGRAM_STORES, R,
+};
 pub const ARITH_FLAGS: u32 = 0x8d5;
 
-#[derive(Clone, Copy, Debug)]
-pub struct Value { pub bits: u64, pub width: u8 }
-pub fn mask(w: u8) -> u64 { if w == 64 { u64::MAX } else { (1u64 << w) - 1 } }
-pub fn value(bits: u64, width: u8) -> Value { Value { bits: bits & mask(width), width } }
+pub const X86_FLAGS: &[FlagSpec] = &[
+    FlagSpec { name: "CF", bit: 0, required: true },
+    FlagSpec { name: "PF", bit: 2, required: true },
+    FlagSpec { name: "AF", bit: 4, required: true },
+    FlagSpec { name: "ZF", bit: 6, required: true },
+    FlagSpec { name: "SF", bit: 7, required: true },
+    FlagSpec { name: "TF", bit: 8, required: false },
+    FlagSpec { name: "IF", bit: 9, required: false },
+    FlagSpec { name: "DF", bit: 10, required: false },
+    FlagSpec { name: "OF", bit: 11, required: true },
+    FlagSpec { name: "IOPL0", bit: 12, required: false },
+    FlagSpec { name: "IOPL1", bit: 13, required: false },
+    FlagSpec { name: "NT", bit: 14, required: false },
+    FlagSpec { name: "VM", bit: 17, required: false },
+    FlagSpec { name: "AC", bit: 18, required: false },
+    FlagSpec { name: "ID", bit: 21, required: false },
+];
 
+pub const X86_ISA: IsaSpec = IsaSpec {
+    name: "i386",
+    reg_count: 8,
+    reg_bits: 32,
+    pc_bits: 32,
+    addr_bits: 32,
+    allowed_operand_widths: &[8, 16, 32],
+    flags: X86_FLAGS,
+};
+
+const _: () = assert!(X86_ISA.required_flags_mask() == ARITH_FLAGS);
 #[derive(Clone, Copy, Debug)]
-pub enum Binding { Dst, Src }
-#[derive(Clone, Copy, Debug)]
-pub enum Shift { Left, Right, Arithmetic }
-#[derive(Clone, Copy, Debug)]
-pub enum Binary { Add, Sub, Mul, Div, Rem, Xor, And, Or }
-#[derive(Clone, Copy, Debug)]
-pub enum Flag { CF, PF, AF, ZF, SF, TF, IF, DF, OF, IOPL0, IOPL1, NT, VM }
+pub enum Flag { CF, PF, AF, ZF, SF, TF, IF, DF, OF, IOPL0, IOPL1, NT, VM, AC, ID }
 impl Flag {
     pub fn bit(self) -> u8 { match self {
         Self::CF => 0, Self::PF => 2, Self::AF => 4,
-        Self::ZF => 6, Self::SF => 7, Self::TF => 8, Self::IF => 9, Self::DF => 10, Self::OF => 11, Self::IOPL0 => 12, Self::IOPL1 => 13, Self::NT => 14, Self::VM => 17,
+        Self::ZF => 6, Self::SF => 7, Self::TF => 8, Self::IF => 9, Self::DF => 10, Self::OF => 11, Self::IOPL0 => 12, Self::IOPL1 => 13, Self::NT => 14, Self::VM => 17, Self::AC => 18, Self::ID => 21,
     }}
 }
 pub fn parse_flag(name: &str) -> R<Flag> {
     match name {
         "CF" => Ok(Flag::CF), "PF" => Ok(Flag::PF), "AF" => Ok(Flag::AF),
-        "TF" => Ok(Flag::TF), "IF" => Ok(Flag::IF), "IOPL0" => Ok(Flag::IOPL0), "IOPL1" => Ok(Flag::IOPL1), "NT" => Ok(Flag::NT), "VM" => Ok(Flag::VM),
+        "TF" => Ok(Flag::TF), "IF" => Ok(Flag::IF), "IOPL0" => Ok(Flag::IOPL0), "IOPL1" => Ok(Flag::IOPL1), "NT" => Ok(Flag::NT), "VM" => Ok(Flag::VM), "AC" => Ok(Flag::AC), "ID" => Ok(Flag::ID),
         "ZF" => Ok(Flag::ZF), "SF" => Ok(Flag::SF), "DF" => Ok(Flag::DF), "OF" => Ok(Flag::OF),
         _ => Err(format!("unknown flag: {name}")),
     }
@@ -80,6 +103,7 @@ pub enum Token {
     ReadDescriptor(usize,usize,usize),
     // LLDT (0) or LTR (1), checked by address.rs.
     LoadSystem(usize,usize),
+    Invlpg(usize),
     RequireProtectedMode,
     Require(usize),
     // A false predicate raises an architectural exception (only #DE, vector 0).
@@ -322,7 +346,7 @@ pub fn intermediates_are_dead(rest:&[Token], slots:&[usize])->bool {
         |Token::WriteSegment(_,a)|Token::InterruptShadowIf(a)|Token::RetireIf(a)
         |Token::ResumeIf(a)|Token::TaskReturnIf(a)|Token::Require(a)|Token::RaiseUnless(a,_)|Token::CheckSegment(_,a,_)|Token::CheckWriteSegment(_,a,_)
         |Token::ReadAddressAfter(_,_,a)|Token::Load(_,a,_)|Token::LoadSegment(_,a,_,_)=>used(a),
-        Token::WriteControl(_,a)|Token::ReadDescriptor(_,_,a)|Token::LoadSystem(_,a)|Token::CheckIo(a,_)=>used(a),
+        Token::WriteControl(_,a)|Token::ReadDescriptor(_,_,a)|Token::LoadSystem(_,a)|Token::Invlpg(a)|Token::CheckIo(a,_)=>used(a),
         Token::FarReturn(a,b,c,_,_,v)=>used(a)||used(b)||used(c)||v.as_ref().is_some_and(used),
         Token::WriteTable(_,a,b)=>used(a)||used(b),
         Token::Binary(_,_,a,b)|Token::Shift(_,_,a,b)|Token::Less(_,a,b)
@@ -645,7 +669,7 @@ pub fn pack_tokens(tokens: &[Token]) -> Vec<PackedOp> {
     out
 }
 #[derive(Clone, Debug)]
-pub struct Program { pub tokens: Vec<Token>, pub packed: Vec<PackedOp>, pub widths: Vec<u8>, pub register_effects: usize, pub operand_width: u8, pub source_width: u8, pub uses_flow: bool, pub uses_displacement: bool, pub uses_memory: bool, pub has_read_address: bool, pub flushes_lazy: bool, pub partial: bool, pub checkpoint_flags:bool }
+pub struct Program { pub tokens: Vec<Token>, pub packed: Vec<PackedOp>, pub widths: Vec<u8>, pub register_effects: usize, pub operand_width: u8, pub source_width: u8, pub uses_flow: bool, pub uses_displacement: bool, pub uses_memory: bool, pub has_read_address: bool, pub has_read_table: bool, pub flushes_lazy: bool, pub partial: bool, pub checkpoint_flags:bool }
 
 impl Program {
     pub fn token_line(t: &Token) -> String {
@@ -666,6 +690,7 @@ impl Program {
             Token::ReadCpl(v) => format!("v{v} = read_cpl"),
             Token::ReadDescriptor(r,f,a) => format!("v{r}, v{f} = read_descriptor v{a}"),
             Token::LoadSystem(t,a) => format!("load_system {t} v{a}"),
+            Token::Invlpg(a) => format!("invlpg v{a}"),
             Token::RequireProtectedMode => "require_protected_mode".into(),
             Token::ReadControl(v,r)=>format!("v{v} = read_control {r}"),
             Token::WriteControl(r,v)=>format!("write_control {r} v{v}"),
@@ -747,7 +772,7 @@ impl Program {
                         Token::CheckpointFlags | Token::RequireRealMode | Token::RequireRing0 | Token::InterruptShadowIf(..)
                         | Token::LoadSegment(..) | Token::StoreSegment(..) | Token::ReadSegment(..)
                         | Token::ReadControl(..)|Token::WriteControl(..)|Token::WriteSegment(..) | Token::ReadMsw(..)|Token::ReadMsw32(..)|Token::WriteTable(..) | Token::CheckSegment(..) | Token::CheckWriteSegment(..) | Token::FarBranch(..) | Token::FarJump(..) | Token::FarCall(..) | Token::FarReturn(..) | Token::TaskReturnIf(..) | Token::RequireIopl | Token::CheckIo(..)
-                        | Token::ReadTable(..) | Token::ReadSystem(..) | Token::ReadCpl(..) | Token::ReadDescriptor(..) | Token::LoadSystem(..) | Token::RequireProtectedMode) => {
+                        | Token::ReadTable(..) | Token::ReadSystem(..) | Token::ReadCpl(..) | Token::ReadDescriptor(..) | Token::LoadSystem(..) | Token::Invlpg(..) | Token::RequireProtectedMode) => {
                         early_stop = Some(idx); note = "; FAULT (missing machine context)".into();
                     }
                     Token::RequireRing0 => {
@@ -883,6 +908,7 @@ impl Program {
                     Token::ReadControl(o,r)=>{match machine.unwrap().read_control(r,cpu.eflags,cpu.eip){Ok(v)=>values[o]=value(v as u64,32),Err(e)=>{early_stop=Some(idx);note=format!("; FAULT {e:?}");}}}
                     Token::WriteControl(r,v)=>{if let Err(e)=machine.unwrap().validate_control(r,values[v].bits as u32,cpu.eflags,cpu.eip){early_stop=Some(idx);note=format!("; FAULT {e:?}");}else{note="; stage control register".into();}}
                     Token::WriteTable(..) => { note = "; stage descriptor table".into(); }
+                    Token::Invlpg(a) => { note = format!("; invlpg 0x{:08x}", values[a].bits as u32); }
                     Token::ReadMsw(o) => {
                         if let Some(m) = machine {
                             values[o] = value(m.machine_status() as u64, 16);
@@ -1079,28 +1105,10 @@ impl Program {
     }
 }
 
-pub fn number(s: &str) -> R<u64> {
-    if let Some(hex) = s.strip_prefix("0x") {
-        u64::from_str_radix(hex, 16).map_err(|_| format!("bad number: {s}"))
-    } else { s.parse().map_err(|_| format!("bad number: {s}")) }
-}
 /// Staged RAM stores one PIL program may commit together (PUSHA needs eight).
 // Up to eight staged stores live on the stack; ENTER with a nesting level
 // needs up to 33 (BP, 31 copied frame pointers and the new frame pointer).
 pub const MAX_STORES:usize=8;
-pub const MAX_PROGRAM_STORES:usize=33;
-pub fn width(s: &str) -> R<u8> {
-    let w = number(s)?;
-    if (1..=64).contains(&w) { Ok(w as u8) } else { Err("width must be 1..64".into()) }
-}
-pub fn slot(names: &HashMap<String, usize>, s: &str) -> R<usize> {
-    names.get(s).copied().ok_or_else(|| format!("undefined value: {s}"))
-}
-pub fn define(names: &mut HashMap<String, usize>, widths: &mut Vec<u8>, s: &str, w: u8) -> R<usize> {
-    if names.contains_key(s) { return Err(format!("duplicate value: {s}")); }
-    let id = widths.len();
-    widths.push(w); names.insert(s.to_owned(), id); Ok(id)
-}
 pub fn compile(source: &str, operand_width: u8) -> R<Program> {
     if ![8,16,32].contains(&operand_width) { return Err("operand width must be 8,16,32".into()); }
     let mut names = HashMap::new();
@@ -1239,7 +1247,7 @@ pub fn compile(source: &str, operand_width: u8) -> R<Program> {
                 }
                 ["retire_if", predicate]=>{
                     let c=slot(&names,predicate)?;
-                    if widths[c]!=1||tokens.iter().any(|t|matches!(t,Token::Write(..)|Token::WriteIf(..)|Token::WriteSource(..)|Token::WriteSourceIf(..)|Token::WriteGpr(..)|Token::WriteSegment(..)|Token::WriteControl(..)|Token::WriteTable(..)|Token::InterruptShadowIf(..)|Token::Store(..)|Token::StoreIf(..)|Token::StoreSegment(..)|Token::Flag(..)|Token::FlagIf(..)|Token::UndefFlag(..)|Token::BranchIf(..)|Token::FarBranch(..)|Token::ResumeIf(..))){return Err("retire_if requires bv1 and no earlier effects".into());}
+                    if widths[c]!=1||tokens.iter().any(|t|matches!(t,Token::Write(..)|Token::WriteIf(..)|Token::WriteSource(..)|Token::WriteSourceIf(..)|Token::WriteGpr(..)|Token::WriteSegment(..)|Token::WriteControl(..)|Token::WriteTable(..)|Token::Invlpg(..)|Token::InterruptShadowIf(..)|Token::Store(..)|Token::StoreIf(..)|Token::StoreSegment(..)|Token::Flag(..)|Token::FlagIf(..)|Token::UndefFlag(..)|Token::BranchIf(..)|Token::FarBranch(..)|Token::ResumeIf(..))){return Err("retire_if requires bv1 and no earlier effects".into());}
                     Token::RetireIf(c)
                 }
                 ["resume_if", predicate]=>{
@@ -1250,8 +1258,8 @@ pub fn compile(source: &str, operand_width: u8) -> R<Program> {
                     if t>1||widths[l]!=16||widths[b]!=32||tokens.iter().any(|x|matches!(x,Token::WriteTable(..))){return Err("write_table needs table 0..1, bv16 limit and bv32 base, once".into());}
                     Token::WriteTable(t,l,b)
                 }
-                ["read_control",out,register]=>{let r=number(register)? as usize;if !matches!(r,0|2|3|8..=15){return Err("read_control needs CR0, CR2, CR3 or DR0-DR7 (8-15)".into());}Token::ReadControl(define(&mut names,&mut widths,out,32)?,r)}
-                ["write_control",register,input]=>{let r=number(register)? as usize;let v=slot(&names,input)?;if !matches!(r,0|2|3|8..=15)||widths[v]!=32||tokens.iter().any(|t|matches!(t,Token::WriteControl(..))){return Err("write_control needs CR0, CR2, CR3 or DR0-DR7 (8-15) and bv32, once".into());}Token::WriteControl(r,v)}
+                ["read_control",out,register]=>{let r=number(register)? as usize;if !matches!(r,0|2|3|4|8..=15){return Err("read_control needs CR0, CR2, CR3, CR4 or DR0-DR7 (8-15)".into());}Token::ReadControl(define(&mut names,&mut widths,out,32)?,r)}
+                ["write_control",register,input]=>{let r=number(register)? as usize;let v=slot(&names,input)?;if !matches!(r,0|2|3|4|8..=15)||widths[v]!=32||tokens.iter().any(|t|matches!(t,Token::WriteControl(..))){return Err("write_control needs CR0, CR2, CR3, CR4 or DR0-DR7 (8-15) and bv32, once".into());}Token::WriteControl(r,v)}
                 ["read_msw", out]=>Token::ReadMsw(define(&mut names,&mut widths,out,16)?),
                 ["read_msw32", out]=>Token::ReadMsw32(define(&mut names,&mut widths,out,32)?),
                 ["require_protected_mode"]=>Token::RequireProtectedMode,
@@ -1269,6 +1277,11 @@ pub fn compile(source: &str, operand_width: u8) -> R<Program> {
                     let t=number(which)? as usize;let a=slot(&names,selector)?;
                     if t>1||widths[a]!=16||tokens.iter().any(|x|matches!(x,Token::LoadSystem(..))){return Err("load_system needs 0 (LLDT) or 1 (LTR) and a bv16 selector, once".into());}
                     Token::LoadSystem(t,a)
+                }
+                ["invlpg", address]=>{
+                    let a=slot(&names,address)?;
+                    if widths[a]!=32{return Err("invlpg address must be bv<32>".into());}
+                    Token::Invlpg(a)
                 }
                 ["raise_unless", predicate, vector]=>{
                     let c=slot(&names,predicate)?;let v=number(vector)?;
@@ -1336,14 +1349,14 @@ pub fn compile(source: &str, operand_width: u8) -> R<Program> {
                     if widths[a]!=16||widths[b]!=32||branched||segment_written||![16,32].contains(&operand_width){return Err("one far transfer requires bv16 selector,bv32 offset and no other segment/branch effect".into());}
                     let call=fields[0]=="far_call";
                     // A gate CALL ends the instruction here, so nothing may be staged before it.
-                    if call&&tokens.iter().any(|t|matches!(t,Token::Write(..)|Token::WriteIf(..)|Token::WriteSource(..)|Token::WriteSourceIf(..)|Token::WriteGpr(..)|Token::WriteSegment(..)|Token::WriteControl(..)|Token::WriteTable(..)|Token::InterruptShadowIf(..)|Token::Store(..)|Token::StoreIf(..)|Token::StoreSegment(..)|Token::Flag(..)|Token::FlagIf(..)|Token::UndefFlag(..)|Token::ResumeIf(..))){return Err("far_call must precede every effect".into());}
+                    if call&&tokens.iter().any(|t|matches!(t,Token::Write(..)|Token::WriteIf(..)|Token::WriteSource(..)|Token::WriteSourceIf(..)|Token::WriteGpr(..)|Token::WriteSegment(..)|Token::WriteControl(..)|Token::WriteTable(..)|Token::Invlpg(..)|Token::InterruptShadowIf(..)|Token::Store(..)|Token::StoreIf(..)|Token::StoreSegment(..)|Token::Flag(..)|Token::FlagIf(..)|Token::UndefFlag(..)|Token::ResumeIf(..))){return Err("far_call must precede every effect".into());}
                     branched=true;segment_written=true;if call{Token::FarCall(a,b)}else{Token::FarJump(a,b)}
                 }
                 ["task_return_if", predicate]=>{
                     let c=slot(&names,predicate)?;
                     if widths[c]!=1{return Err("task_return_if needs a bv1 predicate".into());}
                     // A task return ends the instruction here, as a gate CALL does.
-                    if branched||segment_written||tokens.iter().any(|t|matches!(t,Token::Write(..)|Token::WriteIf(..)|Token::WriteSource(..)|Token::WriteSourceIf(..)|Token::WriteGpr(..)|Token::WriteSegment(..)|Token::WriteControl(..)|Token::WriteTable(..)|Token::InterruptShadowIf(..)|Token::Store(..)|Token::StoreIf(..)|Token::StoreSegment(..)|Token::Flag(..)|Token::FlagIf(..)|Token::UndefFlag(..)|Token::ResumeIf(..)|Token::Load(..)|Token::LoadSegment(..))){return Err("task_return_if must precede every load and effect".into());}
+                    if branched||segment_written||tokens.iter().any(|t|matches!(t,Token::Write(..)|Token::WriteIf(..)|Token::WriteSource(..)|Token::WriteSourceIf(..)|Token::WriteGpr(..)|Token::WriteSegment(..)|Token::WriteControl(..)|Token::WriteTable(..)|Token::Invlpg(..)|Token::InterruptShadowIf(..)|Token::Store(..)|Token::StoreIf(..)|Token::StoreSegment(..)|Token::Flag(..)|Token::FlagIf(..)|Token::UndefFlag(..)|Token::ResumeIf(..)|Token::Load(..)|Token::LoadSegment(..))){return Err("task_return_if must precede every load and effect".into());}
                     Token::TaskReturnIf(c)
                 }
                 ["far_return", selector, offset, outer, bytes, cleanup, rest @ ..] if rest.len()<=1=>{
@@ -1449,22 +1462,23 @@ pub fn compile(source: &str, operand_width: u8) -> R<Program> {
     if !retired { return Err("missing retire".into()); }
     // DF is optional in descriptions; unmentioned non-arithmetic flags stay intact.
     if flags_seen & ARITH_FLAGS != ARITH_FLAGS { return Err("classify all six arithmetic flags: flag, preserve_flag, preserve_flags or undef_flag".into()); }
-    let uses_flow=tokens.iter().any(|t| matches!(t,Token::ReadControl(..)|Token::WriteControl(..)|Token::ReadMsw(..)|Token::ReadMsw32(..)|Token::WriteTable(..)|Token::ReadTable(..)|Token::ReadSystem(..)|Token::ReadCpl(..)|Token::ReadDescriptor(..)|Token::LoadSystem(..)|Token::RequireProtectedMode|Token::CheckSegment(..)|Token::CheckWriteSegment(..)|Token::CheckpointFlags|Token::RequireRealMode|Token::RequireRing0|Token::RequireIopl|Token::CheckIo(..)|Token::InterruptShadowIf(..)|Token::ReadIp(..)|Token::ReadDisp(..)|Token::BranchIf(..)|Token::FarBranch(..)|Token::FarJump(..)|Token::FarCall(..)|Token::FarReturn(..)|Token::TaskReturnIf(..)|Token::ResumeIf(..)));
+    let uses_flow=tokens.iter().any(|t| matches!(t,Token::ReadControl(..)|Token::WriteControl(..)|Token::ReadMsw(..)|Token::ReadMsw32(..)|Token::WriteTable(..)|Token::ReadTable(..)|Token::ReadSystem(..)|Token::ReadCpl(..)|Token::ReadDescriptor(..)|Token::LoadSystem(..)|Token::Invlpg(..)|Token::RequireProtectedMode|Token::CheckSegment(..)|Token::CheckWriteSegment(..)|Token::CheckpointFlags|Token::RequireRealMode|Token::RequireRing0|Token::RequireIopl|Token::CheckIo(..)|Token::InterruptShadowIf(..)|Token::ReadIp(..)|Token::ReadDisp(..)|Token::BranchIf(..)|Token::FarBranch(..)|Token::FarJump(..)|Token::FarCall(..)|Token::FarReturn(..)|Token::TaskReturnIf(..)|Token::ResumeIf(..)));
     let uses_displacement=tokens.iter().any(|t| matches!(t,Token::ReadDisp(..)));
-    let uses_memory=tokens.iter().any(|t|matches!(t,Token::ReadAddressAfter(..)|Token::ReadAddress(..)|Token::Load(..)|Token::Store(..)|Token::StoreIf(..)|Token::LoadSegment(..)|Token::StoreSegment(..)|Token::CheckWriteSegment(..)));
+    let uses_memory=tokens.iter().any(|t|matches!(t,Token::ReadAddressAfter(..)|Token::ReadAddress(..)|Token::Load(..)|Token::Store(..)|Token::StoreIf(..)|Token::LoadSegment(..)|Token::StoreSegment(..)|Token::CheckWriteSegment(..)|Token::Invlpg(..)));
     let partial=tokens.iter().any(|t|matches!(t,Token::ResumeIf(..)));
     let checkpoint_flags=tokens.iter().any(|t|matches!(t,Token::CheckpointFlags));
     let has_read_address=tokens.iter().any(|t|matches!(t,Token::ReadAddress(_)));
+    let has_read_table=tokens.iter().any(|t|matches!(t,Token::ReadTable(..)));
     let packed=pack_tokens(&tokens);
     let register_effects=tokens.iter().filter(|t|matches!(t,Token::WriteGpr(..))).count();
     let flushes_lazy=packed.iter().any(|op|matches!(op,
         PackedOp::Conditions16|PackedOp::Flags6{..}|PackedOp::Flags5NoCf{..}|PackedOp::LogicFlags{..}|PackedOp::ShiftFlags{..}|PackedOp::ImulCore{..}
         |PackedOp::Token(Token::ReadFlags(_)|Token::ReadFlag(..)|Token::Flag(..)|Token::FlagIf(..)|Token::UndefFlag(_)|Token::FarJump(..)|Token::FarCall(..)|Token::TaskReturnIf(_))
     ));
-    Ok(Program { checkpoint_flags,partial,tokens,packed, widths, register_effects, operand_width, source_width:source_width.unwrap_or(operand_width), uses_flow, uses_displacement, uses_memory, has_read_address, flushes_lazy })
+    Ok(Program { checkpoint_flags,partial,tokens,packed, widths, register_effects, operand_width, source_width:source_width.unwrap_or(operand_width), uses_flow, uses_displacement, uses_memory, has_read_address, has_read_table, flushes_lazy })
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct View { pub register: usize, pub low: u8, pub width: u8 }
 impl View {
     pub fn validate(self, w: u8) -> R<()> {
@@ -1680,6 +1694,7 @@ pub fn execute_state(p:&Program,cpu:&mut Cpu,dst:View,src:View,context:FlowConte
     let mut pending_control:Option<(usize,u32)>=None;
     let mut pending_table:Option<(usize,u16,u32)>=None;
     let mut pending_system:Option<(usize,address::SystemSegment)>=None;
+    let mut pending_invlpg:Option<u32>=None;
     let mut pending_segment:Option<(usize,u16,address::SegmentCache)>=None;
     let mut pending_transfer:Option<privilege::Transfer>=None;
     let mut pending_stores:[Option<(u32,MemWidth,u32)>;MAX_STORES]=[None;MAX_STORES];let mut store_index=0;let mut extra_stores:Vec<(u32,MemWidth,u32)>=Vec::new();
@@ -1934,6 +1949,7 @@ pub fn execute_state(p:&Program,cpu:&mut Cpu,dst:View,src:View,context:FlowConte
                 let c=address::MemoryContext{segment:[address::SegmentRegister::Es,address::SegmentRegister::Cs,address::SegmentRegister::Ss,address::SegmentRegister::Ds,address::SegmentRegister::Fs,address::SegmentRegister::Gs][segment],cache:m.segments[segment]};
                 let r=ram.as_deref().ok_or(ExecError::InvalidContext)?;
                 let loaded=c.translate(values[a].bits as u32,w,false,cpu.eip)
+                    .and_then(|at|{m.check_align(cpu.eflags,at,w.bytes(),cpu.eip)?;Ok(at)})
                     .and_then(|at|r.load_staged(at,w,&pending_stores[..store_index.min(MAX_STORES)],&extra_stores).map(|v|(at,v)).map_err(|f|access_error(cpu.eip,f)));
                 let (at,v)=match loaded{Ok(x)=>x,Err(e)=>effects_then_fault!(e)};
                 values[o]=value(v as u64,w.bits());
@@ -1944,6 +1960,7 @@ pub fn execute_state(p:&Program,cpu:&mut Cpu,dst:View,src:View,context:FlowConte
                 let c=address::MemoryContext{segment:[address::SegmentRegister::Es,address::SegmentRegister::Cs,address::SegmentRegister::Ss,address::SegmentRegister::Ds,address::SegmentRegister::Fs,address::SegmentRegister::Gs][segment],cache:m.segments[segment]};
                 let r=ram.as_deref().ok_or(ExecError::InvalidContext)?;
                 let checked=c.translate(values[a].bits as u32,w,true,cpu.eip)
+                    .and_then(|at|{m.check_align(cpu.eflags,at,w.bytes(),cpu.eip)?;Ok(at)})
                     .and_then(|at|r.check_write(at,w).map(|_|at).map_err(|f|access_error(cpu.eip,f)));
                 let at=match checked{Ok(at)=>at,Err(e)=>effects_then_fault!(e)};
                 if store_index<MAX_STORES{pending_stores[store_index]=Some((at,w,values[v].bits as u32));}else{extra_stores.push((at,w,values[v].bits as u32));}store_index+=1;
@@ -1964,7 +1981,7 @@ pub fn execute_state(p:&Program,cpu:&mut Cpu,dst:View,src:View,context:FlowConte
             Token::WriteControl(r,v)=>{let x=values[v].bits as u32;machine.as_deref().ok_or(ExecError::InvalidContext)?.validate_control(r,x,cpu.eflags,cpu.eip)?;pending_control=Some((r,x));},
             Token::WriteTable(t,l,b)=>{machine.as_deref().ok_or(ExecError::InvalidContext)?;pending_table=Some((t,values[l].bits as u16,values[b].bits as u32));},
             Token::ReadMsw(o)=>values[o]=value(machine.as_deref().ok_or(ExecError::InvalidContext)?.machine_status() as u64,16),
-            Token::ReadMsw32(o)=>{let m=machine.as_deref().ok_or(ExecError::InvalidContext)?;values[o]=value(u64::from(m.machine_status())|(u64::from(m.paging)<<31),32)},
+            Token::ReadMsw32(o)=>values[o]=value(u64::from(machine.as_deref().ok_or(ExecError::InvalidContext)?.cr0()),32),
             Token::RequireProtectedMode=>if machine.as_deref().ok_or(ExecError::InvalidContext)?.real_mode||cpu.eflags&0x20000!=0{return Err(ExecError::InvalidContext);},
             Token::ReadTable(l,b,t)=>{let (limit,base)=machine.as_deref().ok_or(ExecError::InvalidContext)?.tables[t];values[l]=value(limit as u64,16);values[b]=value(base as u64,32);}
             Token::ReadSystem(o,t)=>values[o]=value(machine.as_deref().ok_or(ExecError::InvalidContext)?.ldt_tr[t].selector as u64,16),
@@ -1980,6 +1997,11 @@ pub fn execute_state(p:&Program,cpu:&mut Cpu,dst:View,src:View,context:FlowConte
                 if let Some((at,v))=busy{stage_accessed(ram.as_deref(),at,v,eip,&mut pending_stores,&mut extra_stores,&mut store_index)?;}
                 pending_system=Some((t,loaded));
             }
+            Token::Invlpg(a)=>{
+                let offset=values[a].bits as u32;
+                let linear=memory_context.map_or(offset,|c|c.cache.base.wrapping_add(offset));
+                pending_invlpg=Some(linear);
+            }
             Token::Require(c)=>if values[c].bits==0{return Err(ExecError::InvalidContext);},
             Token::RaiseUnless(c,v)=>if values[c].bits==0{return Err(if v==13{ExecError::GeneralProtection{eip:cpu.eip,error_code:0}}else{ExecError::Exception{eip:cpu.eip,vector:v}});},
             Token::ReadAddressAfter(o,reg,a)=>{
@@ -1991,7 +2013,9 @@ pub fn execute_state(p:&Program,cpu:&mut Cpu,dst:View,src:View,context:FlowConte
             Token::Load(o,a,w)=>{
                 let offset=values[a].bits as u32;
                 let m=ram.as_deref().ok_or(ExecError::InvalidContext)?;
+                let align=if p.has_read_table{w.bytes().min(2)}else{w.bytes()};
                 let loaded=match memory_context {Some(c)=>c.translate(offset,w,false,cpu.eip),None=>Ok(offset)}
+                    .and_then(|addr|{if let Some(s)=machine.as_deref(){s.check_align(cpu.eflags,addr,align,cpu.eip)?;}Ok(addr)})
                     .and_then(|addr|m.load(addr,w).map(|v|(addr,v)).map_err(|f|access_error(cpu.eip,f)));
                 let (addr,v)=match loaded{
                     Ok(x)=>x,
@@ -2004,7 +2028,9 @@ pub fn execute_state(p:&Program,cpu:&mut Cpu,dst:View,src:View,context:FlowConte
             Token::Store(a,v,w)|Token::StoreIf(a,v,_,w)=>{
                 let offset=values[a].bits as u32;
                 let m=ram.as_deref().ok_or(ExecError::InvalidContext)?;
+                let align=if p.has_read_table{w.bytes().min(2)}else{w.bytes()};
                 let checked=match memory_context {Some(c)=>c.translate(offset,w,true,cpu.eip),None=>Ok(offset)}
+                    .and_then(|addr|{if let Some(s)=machine.as_deref(){s.check_align(cpu.eflags,addr,align,cpu.eip)?;}Ok(addr)})
                     .and_then(|addr|m.check_write(addr,w).map(|_|addr).map_err(|f|access_error(cpu.eip,f)));
                 let addr=match checked{
                     Ok(addr)=>addr,
@@ -2019,6 +2045,7 @@ pub fn execute_state(p:&Program,cpu:&mut Cpu,dst:View,src:View,context:FlowConte
                 let m=machine.as_deref().ok_or(ExecError::InvalidContext)?;
                 let c=address::MemoryContext{segment:[address::SegmentRegister::Es,address::SegmentRegister::Cs,address::SegmentRegister::Ss,address::SegmentRegister::Ds,address::SegmentRegister::Fs,address::SegmentRegister::Gs][reg],cache:m.segments[reg]};
                 let at=c.translate(values[a].bits as u32,w,true,cpu.eip)?;
+                m.check_align(cpu.eflags,at,w.bytes(),cpu.eip)?;
                 ram.as_deref().ok_or(ExecError::InvalidContext)?.check_write(at,w).map_err(|f|access_error(cpu.eip,f))?;
                 merge_probed_access(&mut probed,ProbedMemoryAccess{address:at,bytes:w.bytes(),write:true,is_stack:reg==2});
             }
@@ -2146,6 +2173,7 @@ pub fn execute_state(p:&Program,cpu:&mut Cpu,dst:View,src:View,context:FlowConte
                     if let Some((r,v))=pending_control{m.commit_control(r,v);}
                     if let Some((t,l,b))=pending_table{m.tables[t]=(l,b);}
                     if let Some((t,loaded))=pending_system{m.ldt_tr[t]=loaded;}
+                    if let Some(linear)=pending_invlpg{ram.as_deref_mut().ok_or(ExecError::InvalidContext)?.invlpg(linear);}
                     if !pending_resume{m.retired();}if pending_interrupt_shadow{m.sti_shadow=1;}if let Some((reg,selector,cache))=pending_segment{m.selectors[reg]=selector;m.segments[reg]=cache;if reg==2{m.ss_shadow=1;}}
                     if let Some(t)=pending_transfer{t.commit(&mut cpu.regs,&mut cpu.eflags,&mut cpu.undefined_flags,&mut cpu.eip,m,ram.as_deref_mut().ok_or(ExecError::InvalidContext)?)?;}
                 }
@@ -2165,6 +2193,7 @@ pub const SBB: &str = include_str!("../../../isa/i386/sbb.pil");
 pub const AND_DESC: &str = include_str!("../../../isa/i386/and.pil");
 pub const CONDITIONS: &str = include_str!("../../../isa/i386/conditions.pil");
 pub const SETCC: &str = include_str!("../../../isa/i386/setcc.pil");
+pub const CMOVCC: &str = include_str!("../../../isa/i686/cmovcc.pil");
 pub const LOAD_RAM: &str = include_str!("../../../isa/i386/load_ram.pil");
 pub const STORE_RAM: &str = include_str!("../../../isa/i386/store_ram.pil");
 pub const ADD_RAM: &str = include_str!("../../../isa/i386/add_ram.pil");
@@ -2249,6 +2278,11 @@ pub fn description(name: &str) -> R<String> {
         "store_ram"=>Some(STORE_RAM), "add_ram"=>Some(ADD_RAM), _ => None,
     };
     if let Some(text)=plain {return Ok(text.to_owned());}
+    if let Some(condition)=name.strip_prefix("cmov") {
+        if CONDITIONS_NAMES.contains(&condition) {
+            return Ok(format!("{}\n{}",CONDITIONS,CMOVCC.replace("$CONDITION", &format!("cond_{condition}"))));
+        }
+    }
     if let Some(condition)=name.strip_prefix("set") {
         if CONDITIONS_NAMES.contains(&condition) {
             return Ok(format!("{}\n{}",CONDITIONS,SETCC.replace("$CONDITION", &format!("cond_{condition}"))));
@@ -2274,6 +2308,7 @@ pub fn emit_rust_support() -> String {
     // The included module has an inner documentation comment; in the emitted
     // standalone body it must be an ordinary comment.
     out.push_str("\npub mod memory {\n");out.push_str(include_str!("memory.rs").split("#[cfg(test)]").next().unwrap());out.push_str("\n}\npub use memory::*;\n");
+    out.push_str("\npub mod svga_vram {\n");out.push_str(include_str!("svga_vram.rs").split("#[cfg(test)]").next().unwrap());out.push_str("\n}\n");
     out.push_str("\npub mod vga_planar {\n");out.push_str(include_str!("vga_planar.rs").split("#[cfg(test)]").next().unwrap());out.push_str("\n}\n");
     out.push_str("\npub mod address {\n");
     out.push_str(include_str!("address.rs").split("#[cfg(test)]").next().unwrap());
@@ -2341,6 +2376,7 @@ pub fn emit_rust_form(p:&Program,slots:&[Option<u64>])->String {
     let has_control=p.tokens.iter().any(|t|matches!(t,Token::WriteControl(..)));
     let has_table=p.tokens.iter().any(|t|matches!(t,Token::WriteTable(..)));
     let has_system=p.tokens.iter().any(|t|matches!(t,Token::LoadSystem(..)));
+    let has_invlpg=p.tokens.iter().any(|t|matches!(t,Token::Invlpg(..)));
     let has_segment=p.tokens.iter().any(|t|matches!(t,Token::WriteSegment(..)|Token::FarBranch(..)|Token::FarCall(..)));
     let has_transfer=p.tokens.iter().any(|t|matches!(t,Token::FarJump(..)|Token::FarReturn(..)));
     let has_eip_write=p.tokens.iter().any(|t|matches!(t,Token::ResumeIf(..)|Token::BranchIf(..)|Token::FarBranch(..)|Token::FarCall(..)));
@@ -2367,6 +2403,7 @@ pub fn emit_rust_form(p:&Program,slots:&[Option<u64>])->String {
     if has_control{out.push_str("let mut pending_control:Option<(usize,u32)>=None;\n");}
     if has_table{out.push_str("let mut pending_table:Option<(usize,u16,u32)>=None;\n");}
     if has_system{out.push_str("let mut pending_system:Option<(usize,address::SystemSegment)>=None;\n");}
+    if has_invlpg{out.push_str("let mut pending_invlpg:Option<u32>=None;\n");}
     if has_segment{out.push_str("let mut pending_segment:Option<(usize,u16,address::SegmentCache)>=None;\n");}
     if has_transfer{out.push_str("let mut pending_transfer:Option<privilege::Transfer>=None;\n");}
     if has_stores{out.push_str(&format!("let mut pending_stores:[Option<(u32,MemWidth,u32)>;{stores}]=[None;{stores}];let mut store_index=0;\n"));}
@@ -2397,10 +2434,10 @@ pub fn emit_rust_form(p:&Program,slots:&[Option<u64>])->String {
                 let binding=match b{Binding::Dst=>"dst",Binding::Src=>"src"};
                 format!("let v{o}:u64=((regs[{binding}.0] as u64)>>{binding}.1)&{}u64;",mask(w))
             }
-            Token::LoadSegment(o,a,w,segment) if effects_before_fault=>format!("let cache=machine.segments[{segment}];let loaded:Result<u64,ExecError>=(||{{let at=address::MemoryContext{{segment:address::SegmentRegister::{:?},cache}}.translate(v{a} as u32,MemWidth::{w:?},false,*eip)?;Ok(ram.load_staged(at,MemWidth::{w:?},{staged_slice},&[]).map_err(|f|f.error(*eip))? as u64)}})();let v{o}:u64=match loaded{{Ok(v)=>v,Err(e)=>{{{}return Err(e);}}}};",[address::SegmentRegister::Es,address::SegmentRegister::Cs,address::SegmentRegister::Ss,address::SegmentRegister::Ds,address::SegmentRegister::Fs,address::SegmentRegister::Gs][segment],effects_so_far_form(p,index,has_stores)),
-            Token::LoadSegment(o,a,w,segment)=>format!("let at=address::MemoryContext{{segment:address::SegmentRegister::{:?},cache:machine.segments[{segment}]}}.translate(v{a} as u32,MemWidth::{w:?},false,*eip)?;let v{o}:u64=ram.load_staged(at,MemWidth::{w:?},{staged_slice},&[]).map_err(|f|f.error(*eip))? as u64;",[address::SegmentRegister::Es,address::SegmentRegister::Cs,address::SegmentRegister::Ss,address::SegmentRegister::Ds,address::SegmentRegister::Fs,address::SegmentRegister::Gs][segment]),
-            Token::StoreSegment(a,v,w,segment) if effects_before_fault=>format!("let cache=machine.segments[{segment}];let checked:Result<u32,ExecError>=(||{{let at=address::MemoryContext{{segment:address::SegmentRegister::{:?},cache}}.translate(v{a} as u32,MemWidth::{w:?},true,*eip)?;ram.check_write(at,MemWidth::{w:?}).map_err(|f|f.error(*eip))?;Ok(at)}})();let at=match checked{{Ok(at)=>at,Err(e)=>{{{}return Err(e);}}}};pending_stores[store_index]=Some((at,MemWidth::{w:?},v{v} as u32));store_index+=1;",[address::SegmentRegister::Es,address::SegmentRegister::Cs,address::SegmentRegister::Ss,address::SegmentRegister::Ds,address::SegmentRegister::Fs,address::SegmentRegister::Gs][segment],effects_so_far_form(p,index,has_stores)),
-            Token::StoreSegment(a,v,w,segment)=>format!("let at=address::MemoryContext{{segment:address::SegmentRegister::{:?},cache:machine.segments[{segment}]}}.translate(v{a} as u32,MemWidth::{w:?},true,*eip)?;ram.check_write(at,MemWidth::{w:?}).map_err(|f|f.error(*eip))?;pending_stores[store_index]=Some((at,MemWidth::{w:?},v{v} as u32));store_index+=1;",[address::SegmentRegister::Es,address::SegmentRegister::Cs,address::SegmentRegister::Ss,address::SegmentRegister::Ds,address::SegmentRegister::Fs,address::SegmentRegister::Gs][segment]),
+            Token::LoadSegment(o,a,w,segment) if effects_before_fault=>{let align=w.bytes();let check=if align>1{format!("machine.check_align(*flags,at,{align},*eip)?;")}else{String::new()};format!("let cache=machine.segments[{segment}];let loaded:Result<u64,ExecError>=(||{{let at=address::MemoryContext{{segment:address::SegmentRegister::{:?},cache}}.translate(v{a} as u32,MemWidth::{w:?},false,*eip)?;{check}Ok(ram.load_staged(at,MemWidth::{w:?},{staged_slice},&[]).map_err(|f|f.error(*eip))? as u64)}})();let v{o}:u64=match loaded{{Ok(v)=>v,Err(e)=>{{{}return Err(e);}}}};",[address::SegmentRegister::Es,address::SegmentRegister::Cs,address::SegmentRegister::Ss,address::SegmentRegister::Ds,address::SegmentRegister::Fs,address::SegmentRegister::Gs][segment],effects_so_far_form(p,index,has_stores))}
+            Token::LoadSegment(o,a,w,segment)=>{let align=w.bytes();let check=if align>1{format!("machine.check_align(*flags,at,{align},*eip)?;")}else{String::new()};format!("let at=address::MemoryContext{{segment:address::SegmentRegister::{:?},cache:machine.segments[{segment}]}}.translate(v{a} as u32,MemWidth::{w:?},false,*eip)?;{check}let v{o}:u64=ram.load_staged(at,MemWidth::{w:?},{staged_slice},&[]).map_err(|f|f.error(*eip))? as u64;",[address::SegmentRegister::Es,address::SegmentRegister::Cs,address::SegmentRegister::Ss,address::SegmentRegister::Ds,address::SegmentRegister::Fs,address::SegmentRegister::Gs][segment])}
+            Token::StoreSegment(a,v,w,segment) if effects_before_fault=>{let align=w.bytes();let check=if align>1{format!("machine.check_align(*flags,at,{align},*eip)?;")}else{String::new()};format!("let cache=machine.segments[{segment}];let checked:Result<u32,ExecError>=(||{{let at=address::MemoryContext{{segment:address::SegmentRegister::{:?},cache}}.translate(v{a} as u32,MemWidth::{w:?},true,*eip)?;{check}ram.check_write(at,MemWidth::{w:?}).map_err(|f|f.error(*eip))?;Ok(at)}})();let at=match checked{{Ok(at)=>at,Err(e)=>{{{}return Err(e);}}}};pending_stores[store_index]=Some((at,MemWidth::{w:?},v{v} as u32));store_index+=1;",[address::SegmentRegister::Es,address::SegmentRegister::Cs,address::SegmentRegister::Ss,address::SegmentRegister::Ds,address::SegmentRegister::Fs,address::SegmentRegister::Gs][segment],effects_so_far_form(p,index,has_stores))}
+            Token::StoreSegment(a,v,w,segment)=>{let align=w.bytes();let check=if align>1{format!("machine.check_align(*flags,at,{align},*eip)?;")}else{String::new()};format!("let at=address::MemoryContext{{segment:address::SegmentRegister::{:?},cache:machine.segments[{segment}]}}.translate(v{a} as u32,MemWidth::{w:?},true,*eip)?;{check}ram.check_write(at,MemWidth::{w:?}).map_err(|f|f.error(*eip))?;pending_stores[store_index]=Some((at,MemWidth::{w:?},v{v} as u32));store_index+=1;",[address::SegmentRegister::Es,address::SegmentRegister::Cs,address::SegmentRegister::Ss,address::SegmentRegister::Ds,address::SegmentRegister::Fs,address::SegmentRegister::Gs][segment])}
             Token::RetireIf(c)=>format!("if v{c}!=0{{*eip=context.next_eip;machine.retired();return Ok(());}}"),
             Token::ResumeIf(c)=>format!("if v{c}!=0{{pending_eip=*eip;pending_resume=true;}}"),
             Token::ReadSegment(o,reg)=>format!("let v{o}:u64=machine.selectors[{reg}] as u64;"),
@@ -2411,25 +2448,26 @@ pub fn emit_rust_form(p:&Program,slots:&[Option<u64>])->String {
             Token::WriteControl(r,v)=>format!("machine.validate_control({r},v{v} as u32,*flags,*eip)?;pending_control=Some(({r},v{v} as u32));"),
             Token::WriteTable(t,l,b)=>format!("pending_table=Some(({t},v{l} as u16,v{b} as u32));"),
             Token::ReadMsw(o)=>format!("let v{o}:u64=machine.machine_status() as u64;"),
-            Token::ReadMsw32(o)=>format!("let v{o}:u64=u64::from(machine.machine_status())|(u64::from(machine.paging)<<31);"),
+            Token::ReadMsw32(o)=>format!("let v{o}:u64=u64::from(machine.cr0());"),
             Token::RequireProtectedMode=>"if machine.real_mode||*flags&0x20000!=0{return Err(ExecError::InvalidContext);}".into(),
             Token::ReadTable(l,b,t)=>format!("let (v{l},v{b}):(u64,u64)={{let (l,b)=machine.tables[{t}];(l as u64,b as u64)}};"),
             Token::ReadSystem(o,t)=>format!("let v{o}:u64=machine.ldt_tr[{t}].selector as u64;"),
             Token::ReadCpl(o)=>format!("let v{o}:u64=machine.cpl() as u64;"),
             Token::ReadDescriptor(r,f,a)=>format!("let (v{r},v{f}):(u64,u64)={{let e=*eip;let raw=machine.find_descriptor(v{a} as u16,&mut |at|privilege::read_descriptor(ram,at,e))?;(raw.unwrap_or(0),u64::from(raw.is_some()))}};"),
             Token::LoadSystem(t,a)=>format!("{{let e=*eip;let (loaded,busy)=machine.load_system({t},v{a} as u16,e,&mut |at|privilege::read_descriptor(ram,at,e))?;if let Some((at,v))=busy{{ram.check_write(at,MemWidth::Byte).map_err(|f|f.error(*eip))?;pending_stores[store_index]=Some((at,MemWidth::Byte,u32::from(v)));store_index+=1;}}pending_system=Some(({t},loaded));}}"),
+            Token::Invlpg(a)=>format!("pending_invlpg=Some(memory_context.map_or(v{a} as u32,|c|c.cache.base.wrapping_add(v{a} as u32)));"),
             Token::Require(c)=>format!("if v{c}==0{{return Err(ExecError::InvalidContext);}}"),
             Token::RaiseUnless(c,v)=>if v==13{format!("if v{c}==0{{return Err(ExecError::GeneralProtection{{eip:*eip,error_code:0}});}}")}else{format!("if v{c}==0{{return Err(ExecError::Exception{{eip:*eip,vector:{v}}});}}")},
             Token::ReadAddressAfter(o,reg,a)=>format!("let mut updated=*regs;updated[{reg}]=v{a} as u32;let v{o}:u64=effective.ok_or(ExecError::InvalidContext)?.resolve(&updated,None)?.offset as u64;"),
             Token::ReadAddress(o)=>format!("let v{o}:u64=address as u64;"),
-            Token::Load(o,a,w) if effects_before_fault=>format!("let loaded:Result<u64,ExecError>=(||{{let at=match memory_context{{Some(c)=>c.translate(v{a} as u32,MemWidth::{w:?},false,*eip)?,None=>v{a} as u32}};Ok(ram.load(at,MemWidth::{w:?}).map_err(|f|f.error(*eip))? as u64)}})();let v{o}:u64=match loaded{{Ok(v)=>v,Err(e)=>{{{}return Err(e);}}}};",effects_so_far_form(p,index,has_stores)),
-            Token::Load(o,a,w)=>format!("let addr{o}=match memory_context{{Some(c)=>c.translate(v{a} as u32,MemWidth::{w:?},false,*eip)?,None=>v{a} as u32}};let v{o}:u64=ram.load(addr{o},MemWidth::{w:?}).map_err(|f|f.error(*eip))? as u64;"),
-            Token::Store(a,v,w) if effects_before_fault=>format!("let checked:Result<u32,ExecError>=(||{{let at=match memory_context{{Some(c)=>c.translate(v{a} as u32,MemWidth::{w:?},true,*eip)?,None=>v{a} as u32}};ram.check_write(at,MemWidth::{w:?}).map_err(|f|f.error(*eip))?;Ok(at)}})();let store_addr=match checked{{Ok(at)=>at,Err(e)=>{{{}return Err(e);}}}};pending_stores[store_index]=Some((store_addr,MemWidth::{w:?},v{v} as u32));store_index+=1;",effects_so_far_form(p,index,has_stores)),
-            Token::Store(a,v,w)=>format!("let store_addr=match memory_context{{Some(c)=>c.translate(v{a} as u32,MemWidth::{w:?},true,*eip)?,None=>v{a} as u32}};ram.check_write(store_addr,MemWidth::{w:?}).map_err(|f|f.error(*eip))?;pending_stores[store_index]=Some((store_addr,MemWidth::{w:?},v{v} as u32));store_index+=1;"),
-            Token::StoreIf(a,v,c,w)=>format!("if v{c}!=0{{let store_addr=match memory_context{{Some(c)=>c.translate(v{a} as u32,MemWidth::{w:?},true,*eip)?,None=>v{a} as u32}};ram.check_write(store_addr,MemWidth::{w:?}).map_err(|f|f.error(*eip))?;pending_stores[store_index]=Some((store_addr,MemWidth::{w:?},v{v} as u32));store_index+=1;}}"),
+            Token::Load(o,a,w) if effects_before_fault=>{let align=if p.has_read_table{w.bytes().min(2)}else{w.bytes()};let check=if align>1{format!("machine.check_align(*flags,at,{align},*eip)?;")}else{String::new()};format!("let loaded:Result<u64,ExecError>=(||{{let at=match memory_context{{Some(c)=>c.translate(v{a} as u32,MemWidth::{w:?},false,*eip)?,None=>v{a} as u32}};{check}Ok(ram.load(at,MemWidth::{w:?}).map_err(|f|f.error(*eip))? as u64)}})();let v{o}:u64=match loaded{{Ok(v)=>v,Err(e)=>{{{}return Err(e);}}}};",effects_so_far_form(p,index,has_stores))}
+            Token::Load(o,a,w)=>{let align=if p.has_read_table{w.bytes().min(2)}else{w.bytes()};let check=if align>1{format!("machine.check_align(*flags,addr{o},{align},*eip)?;")}else{String::new()};format!("let addr{o}=match memory_context{{Some(c)=>c.translate(v{a} as u32,MemWidth::{w:?},false,*eip)?,None=>v{a} as u32}};{check}let v{o}:u64=ram.load(addr{o},MemWidth::{w:?}).map_err(|f|f.error(*eip))? as u64;")}
+            Token::Store(a,v,w) if effects_before_fault=>{let align=if p.has_read_table{w.bytes().min(2)}else{w.bytes()};let check=if align>1{format!("machine.check_align(*flags,at,{align},*eip)?;")}else{String::new()};format!("let checked:Result<u32,ExecError>=(||{{let at=match memory_context{{Some(c)=>c.translate(v{a} as u32,MemWidth::{w:?},true,*eip)?,None=>v{a} as u32}};{check}ram.check_write(at,MemWidth::{w:?}).map_err(|f|f.error(*eip))?;Ok(at)}})();let store_addr=match checked{{Ok(at)=>at,Err(e)=>{{{}return Err(e);}}}};pending_stores[store_index]=Some((store_addr,MemWidth::{w:?},v{v} as u32));store_index+=1;",effects_so_far_form(p,index,has_stores))}
+            Token::Store(a,v,w)=>{let align=if p.has_read_table{w.bytes().min(2)}else{w.bytes()};let check=if align>1{format!("machine.check_align(*flags,store_addr,{align},*eip)?;")}else{String::new()};format!("let store_addr=match memory_context{{Some(c)=>c.translate(v{a} as u32,MemWidth::{w:?},true,*eip)?,None=>v{a} as u32}};{check}ram.check_write(store_addr,MemWidth::{w:?}).map_err(|f|f.error(*eip))?;pending_stores[store_index]=Some((store_addr,MemWidth::{w:?},v{v} as u32));store_index+=1;")}
+            Token::StoreIf(a,v,c,w)=>{let align=if p.has_read_table{w.bytes().min(2)}else{w.bytes()};let check=if align>1{format!("machine.check_align(*flags,store_addr,{align},*eip)?;")}else{String::new()};format!("if v{c}!=0{{let store_addr=match memory_context{{Some(c)=>c.translate(v{a} as u32,MemWidth::{w:?},true,*eip)?,None=>v{a} as u32}};{check}ram.check_write(store_addr,MemWidth::{w:?}).map_err(|f|f.error(*eip))?;pending_stores[store_index]=Some((store_addr,MemWidth::{w:?},v{v} as u32));store_index+=1;}}")}
             Token::ReadIp(o,next,w)=>format!("let v{o}:u64=({} as u64)&{}u64;",if next{"context.next_eip"}else{"*eip"},mask(w)),
             Token::ReadDisp(o,w)=>format!("let v{o}:u64=(context.displacement as u32 as u64)&{}u64;",mask(w)),
-            Token::CheckWriteSegment(reg,a,w)=>format!("let at=address::MemoryContext{{segment:address::SegmentRegister::{:?},cache:machine.segments[{reg}]}}.translate(v{a} as u32,MemWidth::{w:?},true,*eip)?;ram.check_write(at,MemWidth::{w:?}).map_err(|f|f.error(*eip))?;",[address::SegmentRegister::Es,address::SegmentRegister::Cs,address::SegmentRegister::Ss,address::SegmentRegister::Ds,address::SegmentRegister::Fs,address::SegmentRegister::Gs][reg]),
+            Token::CheckWriteSegment(reg,a,w)=>{let align=w.bytes();let check=if align>1{format!("machine.check_align(*flags,at,{align},*eip)?;")}else{String::new()};format!("let at=address::MemoryContext{{segment:address::SegmentRegister::{:?},cache:machine.segments[{reg}]}}.translate(v{a} as u32,MemWidth::{w:?},true,*eip)?;{check}ram.check_write(at,MemWidth::{w:?}).map_err(|f|f.error(*eip))?;",[address::SegmentRegister::Es,address::SegmentRegister::Cs,address::SegmentRegister::Ss,address::SegmentRegister::Ds,address::SegmentRegister::Fs,address::SegmentRegister::Gs][reg])}
             Token::CheckSegment(reg,a,n)=>format!("address::MemoryContext{{segment:address::SegmentRegister::{:?},cache:machine.segments[{reg}]}}.translate_span(v{a},{n},false,*eip)?;",[address::SegmentRegister::Es,address::SegmentRegister::Cs,address::SegmentRegister::Ss,address::SegmentRegister::Ds,address::SegmentRegister::Fs,address::SegmentRegister::Gs][reg]),
             Token::FarBranch(a,b)=>format!("{}if v{b}>u64::from(cache.limit){{return Err(ExecError::GeneralProtection{{eip:*eip,error_code:0}});}}pending_segment=Some((1,selector,cache));pending_eip=v{b} as u32;",emit_segment_load_form("1",a)),
             Token::BranchIf(a,c)=>format!("if v{c}!=0{{if v{a} as u32>context.code_limit{{return Err(ExecError::GeneralProtection{{eip:*eip,error_code:0}});}}pending_eip=v{a} as u32;}}"),
@@ -2491,6 +2529,7 @@ pub fn emit_rust_form(p:&Program,slots:&[Option<u64>])->String {
                 if has_control{r.push_str("if let Some((r,v))=pending_control{machine.commit_control(r,v);}");}
                 if has_table{r.push_str("if let Some((t,l,b))=pending_table{machine.tables[t]=(l,b);}");}
                 if has_system{r.push_str("if let Some((t,loaded))=pending_system{machine.ldt_tr[t]=loaded;}");}
+                if has_invlpg{r.push_str("if let Some(linear)=pending_invlpg{ram.invlpg(linear);}");}
                 if has_resume{r.push_str("if !pending_resume{machine.retired();}");}else{r.push_str("machine.retired();");}
                 if has_interrupt_shadow{r.push_str("if pending_interrupt_shadow{machine.sti_shadow=1;}");}
                 if has_segment{r.push_str("if let Some((reg,selector,cache))=pending_segment{machine.selectors[reg]=selector;machine.segments[reg]=cache;if reg==2{machine.ss_shadow=1;}}");}
@@ -2532,6 +2571,7 @@ pub fn emit_rust_body(p:&Program,slots:Option<&[Option<u64>]>)->String {
          let mut pending_control: Option<(usize,u32)> = None;\n\
          let mut pending_table: Option<(usize,u16,u32)> = None;\n\
          let mut pending_system: Option<(usize,address::SystemSegment)> = None;\n\
+         let mut pending_invlpg: Option<u32> = None;\n\
          let mut pending_segment: Option<(usize,u16,address::SegmentCache)> = None;\n\
          let mut pending_transfer: Option<privilege::Transfer> = None;\n\
          let mut pending_stores: [Option<(u32,MemWidth,u32)>;{}] = [None;{}];let mut store_index=0;\n\
@@ -2564,10 +2604,10 @@ pub fn emit_rust_body(p:&Program,slots:Option<&[Option<u64>]>)->String {
                 let binding = match b { Binding::Dst => "dst", Binding::Src => "src" };
                 format!("let v{o}: u64 = ((regs[{binding}.0] as u64) >> {binding}.1) & {}u64;",mask(w))
             }
-            Token::LoadSegment(o,a,w,segment) if effects_before_fault=>format!("let cache=machine.as_deref().ok_or(ExecError::InvalidContext)?.segments[{segment}];let loaded:Result<u64,ExecError>=(||{{let at=address::MemoryContext{{segment:address::SegmentRegister::{:?},cache}}.translate(v{a} as u32,MemWidth::{w:?},false,*eip)?;Ok(ram.as_deref().ok_or(ExecError::InvalidContext)?.load_staged(at,MemWidth::{w:?},&pending_stores[..store_index],&[]).map_err(|f|f.error(*eip))? as u64)}})();let v{o}:u64=match loaded{{Ok(v)=>v,Err(e)=>{{{}return Err(e);}}}};",[address::SegmentRegister::Es,address::SegmentRegister::Cs,address::SegmentRegister::Ss,address::SegmentRegister::Ds,address::SegmentRegister::Fs,address::SegmentRegister::Gs][segment],effects_so_far(p,index)),
-            Token::LoadSegment(o,a,w,segment)=>format!("let cache=machine.as_deref().ok_or(ExecError::InvalidContext)?.segments[{segment}];let at=address::MemoryContext{{segment:address::SegmentRegister::{:?},cache}}.translate(v{a} as u32,MemWidth::{w:?},false,*eip)?;let v{o}:u64=ram.as_deref().ok_or(ExecError::InvalidContext)?.load_staged(at,MemWidth::{w:?},&pending_stores[..store_index],&[]).map_err(|f|f.error(*eip))? as u64;",[address::SegmentRegister::Es,address::SegmentRegister::Cs,address::SegmentRegister::Ss,address::SegmentRegister::Ds,address::SegmentRegister::Fs,address::SegmentRegister::Gs][segment]),
-            Token::StoreSegment(a,v,w,segment) if effects_before_fault=>format!("let cache=machine.as_deref().ok_or(ExecError::InvalidContext)?.segments[{segment}];let checked:Result<u32,ExecError>=(||{{let at=address::MemoryContext{{segment:address::SegmentRegister::{:?},cache}}.translate(v{a} as u32,MemWidth::{w:?},true,*eip)?;ram.as_deref().ok_or(ExecError::InvalidContext)?.check_write(at,MemWidth::{w:?}).map_err(|f|f.error(*eip))?;Ok(at)}})();let at=match checked{{Ok(at)=>at,Err(e)=>{{{}return Err(e);}}}};pending_stores[store_index]=Some((at,MemWidth::{w:?},v{v} as u32));store_index+=1;",[address::SegmentRegister::Es,address::SegmentRegister::Cs,address::SegmentRegister::Ss,address::SegmentRegister::Ds,address::SegmentRegister::Fs,address::SegmentRegister::Gs][segment],effects_so_far(p,index)),
-            Token::StoreSegment(a,v,w,segment)=>format!("let cache=machine.as_deref().ok_or(ExecError::InvalidContext)?.segments[{segment}];let at=address::MemoryContext{{segment:address::SegmentRegister::{:?},cache}}.translate(v{a} as u32,MemWidth::{w:?},true,*eip)?;ram.as_deref().ok_or(ExecError::InvalidContext)?.check_write(at,MemWidth::{w:?}).map_err(|f|f.error(*eip))?;pending_stores[store_index]=Some((at,MemWidth::{w:?},v{v} as u32));store_index+=1;",[address::SegmentRegister::Es,address::SegmentRegister::Cs,address::SegmentRegister::Ss,address::SegmentRegister::Ds,address::SegmentRegister::Fs,address::SegmentRegister::Gs][segment]),
+            Token::LoadSegment(o,a,w,segment) if effects_before_fault=>{let align=w.bytes();let check=if align>1{format!("m.check_align(*flags,at,{align},*eip)?;")}else{String::new()};format!("let m=machine.as_deref().ok_or(ExecError::InvalidContext)?;let cache=m.segments[{segment}];let loaded:Result<u64,ExecError>=(||{{let at=address::MemoryContext{{segment:address::SegmentRegister::{:?},cache}}.translate(v{a} as u32,MemWidth::{w:?},false,*eip)?;{check}Ok(ram.as_deref().ok_or(ExecError::InvalidContext)?.load_staged(at,MemWidth::{w:?},&pending_stores[..store_index],&[]).map_err(|f|f.error(*eip))? as u64)}})();let v{o}:u64=match loaded{{Ok(v)=>v,Err(e)=>{{{}return Err(e);}}}};",[address::SegmentRegister::Es,address::SegmentRegister::Cs,address::SegmentRegister::Ss,address::SegmentRegister::Ds,address::SegmentRegister::Fs,address::SegmentRegister::Gs][segment],effects_so_far(p,index))}
+            Token::LoadSegment(o,a,w,segment)=>{let align=w.bytes();let check=if align>1{format!("m.check_align(*flags,at,{align},*eip)?;")}else{String::new()};format!("let m=machine.as_deref().ok_or(ExecError::InvalidContext)?;let cache=m.segments[{segment}];let at=address::MemoryContext{{segment:address::SegmentRegister::{:?},cache}}.translate(v{a} as u32,MemWidth::{w:?},false,*eip)?;{check}let v{o}:u64=ram.as_deref().ok_or(ExecError::InvalidContext)?.load_staged(at,MemWidth::{w:?},&pending_stores[..store_index],&[]).map_err(|f|f.error(*eip))? as u64;",[address::SegmentRegister::Es,address::SegmentRegister::Cs,address::SegmentRegister::Ss,address::SegmentRegister::Ds,address::SegmentRegister::Fs,address::SegmentRegister::Gs][segment])}
+            Token::StoreSegment(a,v,w,segment) if effects_before_fault=>{let align=w.bytes();let check=if align>1{format!("m.check_align(*flags,at,{align},*eip)?;")}else{String::new()};format!("let m=machine.as_deref().ok_or(ExecError::InvalidContext)?;let cache=m.segments[{segment}];let checked:Result<u32,ExecError>=(||{{let at=address::MemoryContext{{segment:address::SegmentRegister::{:?},cache}}.translate(v{a} as u32,MemWidth::{w:?},true,*eip)?;{check}ram.as_deref().ok_or(ExecError::InvalidContext)?.check_write(at,MemWidth::{w:?}).map_err(|f|f.error(*eip))?;Ok(at)}})();let at=match checked{{Ok(at)=>at,Err(e)=>{{{}return Err(e);}}}};pending_stores[store_index]=Some((at,MemWidth::{w:?},v{v} as u32));store_index+=1;",[address::SegmentRegister::Es,address::SegmentRegister::Cs,address::SegmentRegister::Ss,address::SegmentRegister::Ds,address::SegmentRegister::Fs,address::SegmentRegister::Gs][segment],effects_so_far(p,index))}
+            Token::StoreSegment(a,v,w,segment)=>{let align=w.bytes();let check=if align>1{format!("m.check_align(*flags,at,{align},*eip)?;")}else{String::new()};format!("let m=machine.as_deref().ok_or(ExecError::InvalidContext)?;let cache=m.segments[{segment}];let at=address::MemoryContext{{segment:address::SegmentRegister::{:?},cache}}.translate(v{a} as u32,MemWidth::{w:?},true,*eip)?;{check}ram.as_deref().ok_or(ExecError::InvalidContext)?.check_write(at,MemWidth::{w:?}).map_err(|f|f.error(*eip))?;pending_stores[store_index]=Some((at,MemWidth::{w:?},v{v} as u32));store_index+=1;",[address::SegmentRegister::Es,address::SegmentRegister::Cs,address::SegmentRegister::Ss,address::SegmentRegister::Ds,address::SegmentRegister::Fs,address::SegmentRegister::Gs][segment])}
             Token::RetireIf(c)=>format!("if v{c}!=0 {{*eip=context.next_eip;if let Some(m)=machine.as_deref_mut(){{m.retired();}}return Ok(());}}"),
             Token::ResumeIf(c)=>format!("if v{c}!=0 {{pending_eip=*eip;pending_resume=true;}}"),
             Token::ReadSegment(o,reg)=>format!("let v{o}: u64 = machine.as_deref().ok_or(ExecError::InvalidContext)?.selectors[{reg}] as u64;"),
@@ -2578,25 +2618,26 @@ pub fn emit_rust_body(p:&Program,slots:Option<&[Option<u64>]>)->String {
             Token::WriteControl(r,v)=>format!("machine.as_deref().ok_or(ExecError::InvalidContext)?.validate_control({r},v{v} as u32,*flags,*eip)?;pending_control=Some(({r},v{v} as u32));"),
             Token::WriteTable(t,l,b)=>format!("machine.as_deref().ok_or(ExecError::InvalidContext)?;pending_table=Some(({t},v{l} as u16,v{b} as u32));"),
             Token::ReadMsw(o)=>format!("let v{o}:u64=machine.as_deref().ok_or(ExecError::InvalidContext)?.machine_status() as u64;"),
-            Token::ReadMsw32(o)=>format!("let m=machine.as_deref().ok_or(ExecError::InvalidContext)?;let v{o}:u64=u64::from(m.machine_status())|(u64::from(m.paging)<<31);"),
+            Token::ReadMsw32(o)=>format!("let v{o}:u64=u64::from(machine.as_deref().ok_or(ExecError::InvalidContext)?.cr0());"),
             Token::RequireProtectedMode=>"if machine.as_deref().ok_or(ExecError::InvalidContext)?.real_mode||*flags&0x20000!=0 {return Err(ExecError::InvalidContext);}".into(),
             Token::ReadTable(l,b,t)=>format!("let (v{l},v{b}):(u64,u64)={{let (l,b)=machine.as_deref().ok_or(ExecError::InvalidContext)?.tables[{t}];(l as u64,b as u64)}};"),
             Token::ReadSystem(o,t)=>format!("let v{o}:u64=machine.as_deref().ok_or(ExecError::InvalidContext)?.ldt_tr[{t}].selector as u64;"),
             Token::ReadCpl(o)=>format!("let v{o}:u64=machine.as_deref().ok_or(ExecError::InvalidContext)?.cpl() as u64;"),
             Token::ReadDescriptor(r,f,a)=>format!("let (v{r},v{f}):(u64,u64)={{let m=machine.as_deref().ok_or(ExecError::InvalidContext)?;let raw=m.find_descriptor(v{a} as u16,&mut |at|{}(at))?;(raw.unwrap_or(0),u64::from(raw.is_some()))}};",EMIT_DESCRIPTOR_READ),
             Token::LoadSystem(t,a)=>format!("{{let m=machine.as_deref().ok_or(ExecError::InvalidContext)?;let (loaded,busy)=m.load_system({t},v{a} as u16,*eip,&mut |at|{}(at))?;if let Some((at,v))=busy{{ram.as_deref().ok_or(ExecError::InvalidContext)?.check_write(at,MemWidth::Byte).map_err(|f|f.error(*eip))?;pending_stores[store_index]=Some((at,MemWidth::Byte,u32::from(v)));store_index+=1;}}pending_system=Some(({t},loaded));}}",EMIT_DESCRIPTOR_READ),
+            Token::Invlpg(a)=>format!("pending_invlpg=Some(memory_context.map_or(v{a} as u32,|c|c.cache.base.wrapping_add(v{a} as u32)));"),
             Token::Require(c)=>format!("if v{c}==0{{return Err(ExecError::InvalidContext);}}"),
             Token::RaiseUnless(c,v)=>if v==13{format!("if v{c}==0{{return Err(ExecError::GeneralProtection{{eip:*eip,error_code:0}});}}")}else{format!("if v{c}==0{{return Err(ExecError::Exception{{eip:*eip,vector:{v}}});}}")},
             Token::ReadAddressAfter(o,reg,a)=>format!("let mut updated=*regs;updated[{reg}]=v{a} as u32;let v{o}:u64=effective.ok_or(ExecError::InvalidContext)?.resolve(&updated,None)?.offset as u64;"),
             Token::ReadAddress(o)=>format!("let v{o}: u64 = address as u64;"),
-            Token::Load(o,a,w) if effects_before_fault=>format!("let loaded:Result<u64,ExecError>=(||{{let at=match memory_context {{Some(c)=>c.translate(v{a} as u32,MemWidth::{w:?},false,*eip)?,None=>v{a} as u32}};Ok(ram.as_deref().ok_or(ExecError::InvalidContext)?.load(at,MemWidth::{w:?}).map_err(|f|f.error(*eip))? as u64)}})();let v{o}:u64=match loaded{{Ok(v)=>v,Err(e)=>{{{}return Err(e);}}}};",effects_so_far(p,index)),
-            Token::Load(o,a,w)=>format!("let addr{o}=match memory_context {{Some(c)=>c.translate(v{a} as u32,MemWidth::{w:?},false,*eip)?,None=>v{a} as u32}}; let v{o}: u64 = ram.as_deref_mut().ok_or(ExecError::InvalidContext)?.load(addr{o},MemWidth::{w:?}).map_err(|f|f.error(*eip))? as u64;"),
-            Token::Store(a,v,w) if effects_before_fault=>format!("let checked:Result<u32,ExecError>=(||{{let at=match memory_context {{Some(c)=>c.translate(v{a} as u32,MemWidth::{w:?},true,*eip)?,None=>v{a} as u32}};ram.as_deref().ok_or(ExecError::InvalidContext)?.check_write(at,MemWidth::{w:?}).map_err(|f|f.error(*eip))?;Ok(at)}})();let store_addr=match checked{{Ok(at)=>at,Err(e)=>{{{}return Err(e);}}}}; pending_stores[store_index]=Some((store_addr,MemWidth::{w:?},v{v} as u32));store_index+=1;",effects_so_far(p,index)),
-            Token::Store(a,v,w)=>format!("let store_addr=match memory_context {{Some(c)=>c.translate(v{a} as u32,MemWidth::{w:?},true,*eip)?,None=>v{a} as u32}}; ram.as_deref_mut().ok_or(ExecError::InvalidContext)?.check_write(store_addr,MemWidth::{w:?}).map_err(|f|f.error(*eip))?; pending_stores[store_index]=Some((store_addr,MemWidth::{w:?},v{v} as u32));store_index+=1;"),
-            Token::StoreIf(a,v,c,w)=>format!("if v{c}!=0{{let store_addr=match memory_context {{Some(c)=>c.translate(v{a} as u32,MemWidth::{w:?},true,*eip)?,None=>v{a} as u32}}; ram.as_deref_mut().ok_or(ExecError::InvalidContext)?.check_write(store_addr,MemWidth::{w:?}).map_err(|f|f.error(*eip))?; pending_stores[store_index]=Some((store_addr,MemWidth::{w:?},v{v} as u32));store_index+=1;}}"),
+            Token::Load(o,a,w) if effects_before_fault=>{let align=if p.has_read_table{w.bytes().min(2)}else{w.bytes()};let check=if align>1{format!("if let Some(m)=machine.as_deref(){{m.check_align(*flags,at,{align},*eip)?;}}")}else{String::new()};format!("let loaded:Result<u64,ExecError>=(||{{let at=match memory_context {{Some(c)=>c.translate(v{a} as u32,MemWidth::{w:?},false,*eip)?,None=>v{a} as u32}};{check}Ok(ram.as_deref().ok_or(ExecError::InvalidContext)?.load(at,MemWidth::{w:?}).map_err(|f|f.error(*eip))? as u64)}})();let v{o}:u64=match loaded{{Ok(v)=>v,Err(e)=>{{{}return Err(e);}}}};",effects_so_far(p,index))}
+            Token::Load(o,a,w)=>{let align=if p.has_read_table{w.bytes().min(2)}else{w.bytes()};let check=if align>1{format!("if let Some(m)=machine.as_deref(){{m.check_align(*flags,addr{o},{align},*eip)?;}}")}else{String::new()};format!("let addr{o}=match memory_context {{Some(c)=>c.translate(v{a} as u32,MemWidth::{w:?},false,*eip)?,None=>v{a} as u32}};{check} let v{o}: u64 = ram.as_deref_mut().ok_or(ExecError::InvalidContext)?.load(addr{o},MemWidth::{w:?}).map_err(|f|f.error(*eip))? as u64;")}
+            Token::Store(a,v,w) if effects_before_fault=>{let align=if p.has_read_table{w.bytes().min(2)}else{w.bytes()};let check=if align>1{format!("if let Some(m)=machine.as_deref(){{m.check_align(*flags,at,{align},*eip)?;}}")}else{String::new()};format!("let checked:Result<u32,ExecError>=(||{{let at=match memory_context {{Some(c)=>c.translate(v{a} as u32,MemWidth::{w:?},true,*eip)?,None=>v{a} as u32}};{check}ram.as_deref().ok_or(ExecError::InvalidContext)?.check_write(at,MemWidth::{w:?}).map_err(|f|f.error(*eip))?;Ok(at)}})();let store_addr=match checked{{Ok(at)=>at,Err(e)=>{{{}return Err(e);}}}}; pending_stores[store_index]=Some((store_addr,MemWidth::{w:?},v{v} as u32));store_index+=1;",effects_so_far(p,index))}
+            Token::Store(a,v,w)=>{let align=if p.has_read_table{w.bytes().min(2)}else{w.bytes()};let check=if align>1{format!("if let Some(m)=machine.as_deref(){{m.check_align(*flags,store_addr,{align},*eip)?;}}")}else{String::new()};format!("let store_addr=match memory_context {{Some(c)=>c.translate(v{a} as u32,MemWidth::{w:?},true,*eip)?,None=>v{a} as u32}};{check} ram.as_deref_mut().ok_or(ExecError::InvalidContext)?.check_write(store_addr,MemWidth::{w:?}).map_err(|f|f.error(*eip))?; pending_stores[store_index]=Some((store_addr,MemWidth::{w:?},v{v} as u32));store_index+=1;")}
+            Token::StoreIf(a,v,c,w)=>{let align=if p.has_read_table{w.bytes().min(2)}else{w.bytes()};let check=if align>1{format!("if let Some(m)=machine.as_deref(){{m.check_align(*flags,store_addr,{align},*eip)?;}}")}else{String::new()};format!("if v{c}!=0{{let store_addr=match memory_context {{Some(c)=>c.translate(v{a} as u32,MemWidth::{w:?},true,*eip)?,None=>v{a} as u32}};{check} ram.as_deref_mut().ok_or(ExecError::InvalidContext)?.check_write(store_addr,MemWidth::{w:?}).map_err(|f|f.error(*eip))?; pending_stores[store_index]=Some((store_addr,MemWidth::{w:?},v{v} as u32));store_index+=1;}}")}
             Token::ReadIp(o,next,w) => format!("let v{o}: u64 = ({} as u64) & {}u64;",if next {"context.next_eip"} else {"*eip"},mask(w)),
             Token::ReadDisp(o,w) => format!("let v{o}: u64 = (context.displacement as u32 as u64) & {}u64;",mask(w)),
-            Token::CheckWriteSegment(reg,a,w)=>format!("let m=machine.as_deref().ok_or(ExecError::InvalidContext)?;let at=address::MemoryContext{{segment:address::SegmentRegister::{:?},cache:m.segments[{reg}]}}.translate(v{a} as u32,MemWidth::{w:?},true,*eip)?;ram.as_deref().ok_or(ExecError::InvalidContext)?.check_write(at,MemWidth::{w:?}).map_err(|f|f.error(*eip))?;",[address::SegmentRegister::Es,address::SegmentRegister::Cs,address::SegmentRegister::Ss,address::SegmentRegister::Ds,address::SegmentRegister::Fs,address::SegmentRegister::Gs][reg]),
+            Token::CheckWriteSegment(reg,a,w)=>{let align=w.bytes();let check=if align>1{format!("m.check_align(*flags,at,{align},*eip)?;")}else{String::new()};format!("let m=machine.as_deref().ok_or(ExecError::InvalidContext)?;let at=address::MemoryContext{{segment:address::SegmentRegister::{:?},cache:m.segments[{reg}]}}.translate(v{a} as u32,MemWidth::{w:?},true,*eip)?;{check}ram.as_deref().ok_or(ExecError::InvalidContext)?.check_write(at,MemWidth::{w:?}).map_err(|f|f.error(*eip))?;",[address::SegmentRegister::Es,address::SegmentRegister::Cs,address::SegmentRegister::Ss,address::SegmentRegister::Ds,address::SegmentRegister::Fs,address::SegmentRegister::Gs][reg])}
             Token::CheckSegment(reg,a,n)=>format!("let m=machine.as_deref().ok_or(ExecError::InvalidContext)?;address::MemoryContext{{segment:address::SegmentRegister::{:?},cache:m.segments[{reg}]}}.translate_span(v{a},{n},false,*eip)?;",[address::SegmentRegister::Es,address::SegmentRegister::Cs,address::SegmentRegister::Ss,address::SegmentRegister::Ds,address::SegmentRegister::Fs,address::SegmentRegister::Gs][reg]),
             Token::FarBranch(a,b)=>format!("{}if v{b}>u64::from(cache.limit){{return Err(ExecError::GeneralProtection{{eip:*eip,error_code:0}});}}pending_segment=Some((1,selector,cache));pending_eip=v{b} as u32;",emit_segment_load("1",a)),
             Token::BranchIf(a,c) => format!("if v{c} != 0 {{ if v{a} as u32 > context.code_limit {{ return Err(ExecError::GeneralProtection{{eip:*eip,error_code:0}}); }} pending_eip = v{a} as u32; }}"),
@@ -2639,7 +2680,7 @@ pub fn emit_rust_body(p:&Program,slots:Option<&[Option<u64>]>)->String {
             Token::WriteSourceIf(a,c)=>format!("if v{c} != 0 {{pending_src=Some(v{a});}}"),
             Token::Flag(f,a) => format!("pending_undefined &= !{}u32; pending_flags = (pending_flags & !{}u32) | ((v{a} as u32) << {});",1u32 << f.bit(),1u32 << f.bit(),f.bit()),
             Token::Retire => format!(
-                "if let(Some(a),Some(b))=(pending_dst,pending_src) {{ let overlap=({}u64<<dst.1)&({}u64<<src.1); if dst.0==src.0&&((a<<dst.1)^(b<<src.1))&overlap!=0 {{return Err(ExecError::InvalidBinding);}} }}\nfor (addr,w,v) in pending_stores.into_iter().flatten() {{ ram.as_deref_mut().ok_or(ExecError::InvalidContext)?.store(addr,w,v).map_err(|f|f.error(*eip))?; }}\nif let Some(value) = pending_dst {{ let m = {}u64 << dst.1;\nregs[dst.0] = (((regs[dst.0] as u64) & !m) | ((value << dst.1) & m)) as u32; }}\nif let Some(value)=pending_src {{let m={}u64<<src.1;regs[src.0]=(((regs[src.0] as u64)&!m)|((value<<src.1)&m)) as u32;}}\n{register_commits}\n*flags = pending_flags;\n*undefined = pending_undefined;\n*eip = pending_eip;\nif let Some(m)=machine.as_deref_mut(){{if let Some((r,v))=pending_control{{m.commit_control(r,v);}}if let Some((t,l,b))=pending_table{{m.tables[t]=(l,b);}}if let Some((t,loaded))=pending_system{{m.ldt_tr[t]=loaded;}}if !pending_resume{{m.retired();}}if pending_interrupt_shadow{{m.sti_shadow=1;}}if let Some((reg,selector,cache))=pending_segment{{m.selectors[reg]=selector;m.segments[reg]=cache;if reg==2{{m.ss_shadow=1;}}}}if let Some(t)=pending_transfer{{t.commit(regs,flags,undefined,eip,m,ram.as_deref_mut().ok_or(ExecError::InvalidContext)?)?;}}}}\nOk(())",mask(p.operand_width),mask(p.source_width),mask(p.operand_width),mask(p.source_width)),
+                "if let(Some(a),Some(b))=(pending_dst,pending_src) {{ let overlap=({}u64<<dst.1)&({}u64<<src.1); if dst.0==src.0&&((a<<dst.1)^(b<<src.1))&overlap!=0 {{return Err(ExecError::InvalidBinding);}} }}\nfor (addr,w,v) in pending_stores.into_iter().flatten() {{ ram.as_deref_mut().ok_or(ExecError::InvalidContext)?.store(addr,w,v).map_err(|f|f.error(*eip))?; }}\nif let Some(linear)=pending_invlpg {{ ram.as_deref_mut().ok_or(ExecError::InvalidContext)?.invlpg(linear); }}\nif let Some(value) = pending_dst {{ let m = {}u64 << dst.1;\nregs[dst.0] = (((regs[dst.0] as u64) & !m) | ((value << dst.1) & m)) as u32; }}\nif let Some(value)=pending_src {{let m={}u64<<src.1;regs[src.0]=(((regs[src.0] as u64)&!m)|((value<<src.1)&m)) as u32;}}\n{register_commits}\n*flags = pending_flags;\n*undefined = pending_undefined;\n*eip = pending_eip;\nif let Some(m)=machine.as_deref_mut(){{if let Some((r,v))=pending_control{{m.commit_control(r,v);}}if let Some((t,l,b))=pending_table{{m.tables[t]=(l,b);}}if let Some((t,loaded))=pending_system{{m.ldt_tr[t]=loaded;}}if !pending_resume{{m.retired();}}if pending_interrupt_shadow{{m.sti_shadow=1;}}if let Some((reg,selector,cache))=pending_segment{{m.selectors[reg]=selector;m.segments[reg]=cache;if reg==2{{m.ss_shadow=1;}}}}if let Some(t)=pending_transfer{{t.commit(regs,flags,undefined,eip,m,ram.as_deref_mut().ok_or(ExecError::InvalidContext)?)?;}}}}\nOk(())",mask(p.operand_width),mask(p.source_width),mask(p.operand_width),mask(p.source_width)),
         };
         out.push_str(&line); out.push('\n');
     }
@@ -2719,5 +2760,106 @@ mod jcc32_packing_tests {
             packed.iter().any(|op| matches!(op, PackedOp::Jcc16 { cond: 5, w: 32 })),
             "expected PackedOp::Jcc16 {{ cond: 5, w: 32 }}, got {packed:?}"
         );
+    }
+}
+
+#[cfg(test)]
+mod pil_ir_parity_tests {
+    use super::*;
+    use std::process::Command;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    #[test]
+    fn shared_pil_ir_matches_x86_descriptions_and_codegen() {
+        let ops_all_widths = [
+            "add", "adc", "sub", "sbb", "cmp", "and", "or", "xor", "test", "not", "neg", "inc",
+            "dec", "shl", "shr", "sar", "rol", "ror", "rcl", "rcr", "xchg",
+        ];
+        let ops_8 = ["daa", "das", "clc", "stc", "cmc"];
+
+        let cases: &[(u32, u32, u32, u32)] = &[
+            (0x0000_0000, 0x0000_0000, 0x002, 0x000),
+            (0x1234_567f, 0x9abc_de01, 0x8d5, 0x000),
+            (0xffff_ff80, 0x0000_0081, 0x003, 0x8d5),
+            (0x0000_009a, 0x0000_0007, 0x011, 0x000),
+            (0x8000_0000, 0x0000_001f, 0x041, 0x000),
+        ];
+
+        let mut rust_src = String::new();
+        let mut main_calls = String::new();
+        let mut fn_id = 0usize;
+
+        for (op, widths) in ops_all_widths
+            .iter()
+            .map(|&o| (o, &[8u8, 16, 32][..]))
+            .chain(ops_8.iter().map(|&o| (o, &[8u8][..])))
+        {
+            let raw = description(op).unwrap();
+            for &w in widths {
+                let text = instantiate(&raw, w);
+                let x86_prog = compile(&text, w).unwrap();
+                let ir_prog = pil_ir::compile(&X86_ISA, &text, w).unwrap();
+                let fn_name = format!("x86_{op}_{w}_{fn_id}");
+                fn_id += 1;
+                rust_src.push_str(&pil_ir::codegen::emit_rust(&X86_ISA, &ir_prog, &fn_name));
+
+                let dst_view = View { register: 0, low: 0, width: w };
+                let src_view = View { register: 1, low: 0, width: w };
+                let ir_dst = pil_ir::RegView::new(0, 0, w);
+                let ir_src = pil_ir::RegView::new(1, 0, w);
+
+                for &(a, b, fl, uf) in cases {
+                    let mut x86_cpu = Cpu { regs: [a, b, 3, 4, 5, 6, 7, 8], eflags: fl, undefined_flags: uf, eip: 0x100 };
+                    execute(&x86_prog, &mut x86_cpu, dst_view, src_view).unwrap();
+
+                    let mut ir_regs = [a, b, 3, 4, 5, 6, 7, 8];
+                    let mut ir_flags = fl;
+                    let mut ir_undef = uf;
+                    let mut ir_pc = 0x100u32;
+                    let mut ir_state = pil_ir::exec::CoreState {
+                        regs: &mut ir_regs,
+                        flags: &mut ir_flags,
+                        undefined_flags: &mut ir_undef,
+                        pc: &mut ir_pc,
+                    };
+                    pil_ir::exec::execute(&X86_ISA, &ir_prog, &mut ir_state, ir_dst, ir_src, None, None, 0).unwrap();
+
+                    assert_eq!(ir_regs, x86_cpu.regs, "{op}/{w} regs mismatch for ({a:#x},{b:#x})");
+                    assert_eq!(ir_flags, x86_cpu.eflags, "{op}/{w} flags mismatch for ({a:#x},{b:#x})");
+                    assert_eq!(ir_undef, x86_cpu.undefined_flags, "{op}/{w} undef mismatch for ({a:#x},{b:#x})");
+
+                    main_calls.push_str(&format!(
+                        "{{ let mut r = [{a}u32, {b}, 3, 4, 5, 6, 7, 8]; let mut f = {fl}u32; let mut u = {uf}u32; let mut pc = 0x100u32; let mut m = []; \
+                        {fn_name}(&mut r, &mut f, &mut u, &mut pc, (0, 0), (1, 0), 0x100, 0, 0, &mut m).unwrap(); \
+                        assert_eq!(r, {:?}, \"{op}/{w} codegen regs\"); \
+                        assert_eq!(f, {:#x}u32, \"{op}/{w} codegen flags\"); \
+                        assert_eq!(u, {:#x}u32, \"{op}/{w} codegen undef\"); }}\n",
+                        x86_cpu.regs, x86_cpu.eflags, x86_cpu.undefined_flags
+                    ));
+                }
+            }
+        }
+
+        let dir = std::env::temp_dir().join(format!(
+            "pil-x86-ir-parity-{}-{}",
+            std::process::id(),
+            SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos()
+        ));
+        std::fs::create_dir(&dir).unwrap();
+        let rs = dir.join("parity.rs");
+        let bin = dir.join(if cfg!(windows) { "parity.exe" } else { "parity" });
+        let full = format!("{rust_src}\nfn main() {{\n{main_calls}}}\n");
+        std::fs::write(&rs, full).unwrap();
+        let rustc = std::env::var_os("RUSTC").unwrap_or_else(|| "rustc".into());
+        let out = Command::new(rustc)
+            .args(["--edition=2021", "-Dwarnings", "-O"])
+            .arg(&rs)
+            .arg("-o")
+            .arg(&bin)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        assert!(Command::new(&bin).status().unwrap().success());
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }

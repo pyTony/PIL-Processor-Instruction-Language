@@ -4,8 +4,29 @@ use pil_cpu::Cpu;
 use pil_cpu::guest::{Image,SYSTEM_RANGES};
 use pil_pc::disks::Disk;
 
+/// Minimum, default, and maximum physical RAM sizes in MiB.
+pub const MIN_RAM_MB:u32=2;
+pub const DEFAULT_RAM_MB:u32=16;
+pub const MAX_RAM_MB:u32=1024;
 /// Default physical RAM installed in a PC session (16 MiB).
-pub const DEFAULT_RAM:usize=16*1024*1024;
+pub const DEFAULT_RAM:usize=(DEFAULT_RAM_MB as usize)*1024*1024;
+
+/// Parse a physical RAM size in MiB (`2..=1024`, optional `M`, `MB` or `MiB` suffix).
+pub fn parse_ram_mb(text:&str)->Result<u32,String>{
+    let trimmed=text.trim();
+    let lower=trimmed.to_ascii_lowercase();
+    let digits=lower.strip_suffix("mib")
+        .or_else(||lower.strip_suffix("mb"))
+        .or_else(||lower.strip_suffix('m'))
+        .unwrap_or(&lower)
+        .trim();
+    let mb=(!digits.is_empty()&&digits.bytes().all(|b|b.is_ascii_digit()))
+        .then(||digits.parse::<u32>().ok())
+        .flatten()
+        .filter(|v|(MIN_RAM_MB..=MAX_RAM_MB).contains(v))
+        .ok_or_else(||format!("RAM size {text:?} must be {MIN_RAM_MB}..={MAX_RAM_MB} MiB (e.g. 16, 64 or 64M)"))?;
+    Ok(mb)
+}
 
 /// Vectors the BIOS itself serves after POST: timer and keyboard IRQs,
 /// video, equipment, memory size, disk, serial, system services, keyboard,
@@ -16,11 +37,36 @@ pub const BIOS:[u8;14]=[0x08,0x09,0x10,0x11,0x12,0x13,0x14,0x15,0x16,0x17,0x19,0
 /// master PIC's IRQs 2-7 (0Ah-0Fh) and the slave PIC's IRQs 70h-77h.
 pub fn dummy(n:u8)->bool{n<8||(0x0a..=0x0f).contains(&n)||(0x70..=0x77).contains(&n)}
 
+/// Give a machine that did not boot (Dine's DOS) a fixed disk: INT 13h, the
+/// AT controller, the parameter table and the BIOS data area see it as on a
+/// booted machine. The next free fixed unit (80h, then 81h) is used.
+pub fn attach_fixed_disk<F>(p:&mut Machine<F>,disk:Disk)->Result<(),String>{
+    let unit=u8::try_from(p.disks.fixed_count()).map_err(|_|"too many fixed disks")?;
+    if unit>=2{return Err("the AT controller takes two fixed disks".into());}
+    p.disks.attach(0x80+unit,disk)?;
+    disk::install_fixed_table(p)?;
+    if !p.booted{vectors::hook_disk_irq(p)?;}
+    Ok(())
+}
+
 /// Attach BIOS drives, clear conventional memory above the BDA, set POST IVT
-/// vectors, parameter tables and equipment word, and read sector 0 to 0000:7C00.
+/// vectors, parameter tables and equipment word, and read sector 0 (or the El
+/// Torito boot image on drive E0h) to 0000:7C00.
 pub fn setup_boot<F>(p:&mut Machine<F>,floppy:Option<(u8,Disk)>,fixed:Vec<Disk>,drive:u8)->Result<(),String>{
+    setup_boot_with_cdrom(p,floppy,fixed,None,drive)
+}
+pub fn setup_boot_with_cdrom<F>(p:&mut Machine<F>,floppy:Option<(u8,Disk)>,fixed:Vec<Disk>,cdrom:Option<Disk>,drive:u8)->Result<(),String>{
     if let Some((at,disk))=floppy{p.disks.attach(at,disk)?;}
     for(unit,disk)in fixed.into_iter().enumerate(){p.disks.attach(0x80+unit as u8,disk)?;}
+    if let Some(cd)=cdrom{
+        if drive==0xe0{
+            if let Some(boot_floppy)=cd.boot_floppy()?{
+                if p.disks.has_floppy(0){return Err("El Torito floppy boot requires drive A:".into());}
+                p.disks.attach(0,boot_floppy)?;
+            }
+        }
+        p.disks.attach(0xe0,cd)?;
+    }
     p.booted=true;
     p.vga.free=true;
     p.ram.write_bytes(0x500,&vec![0;0xa0000-0x500]).map_err(|e|format!("clearing conventional memory: {e:?}"))?;
@@ -38,6 +84,7 @@ pub fn setup_boot<F>(p:&mut Machine<F>,floppy:Option<(u8,Disk)>,fixed:Vec<Disk>,
     let equipment=p.ram.load(0x410,MemWidth::Word).map_err(|e|format!("BIOS equipment read: {e:?}"))? as u16;
     let equipment=(equipment&!0x00c1)|if floppies>0{1|((floppies-1)&3)<<6}else{0};
     p.ram.store(0x410,MemWidth::Word,u32::from(equipment)).map_err(|e|format!("BIOS equipment write: {e:?}"))?;
+    p.ram.store(0x413,MemWidth::Word,0x0280).map_err(|e|format!("BIOS base memory write: {e:?}"))?;
     p.image.fetch_base=0;p.image.start=0;p.image.end=p.ram.bytes().len() as u32;
     disk::load_boot_sector(p,drive)
 }
@@ -62,6 +109,9 @@ pub fn prepare<F>(dos:F,ram_bytes:usize,floppy:Option<(u8,Disk)>,fixed:Vec<Disk>
             tables:[(0,0),pil_cpu::interrupt::RESET_IDTR],controls:[0;2],
             flag_checkpoint:None,ldt_tr:[Default::default(),pil_cpu::address::TR_RESET],
             paging:false,debug:pil_cpu::address::DEBUG_RESET,
+            cpu_model:pil_cpu::address::CpuModel::I386,
+            cr0_hi:0,
+            cr4:0,
         },
         selectors,timer_ticks:0,timer_tick_adjust:0,
         speaker:pil_pc::ports::Speaker::default(),
@@ -74,7 +124,7 @@ pub fn prepare<F>(dos:F,ram_bytes:usize,floppy:Option<(u8,Disk)>,fixed:Vec<Disk>
         history:pil_pc::history::History::from_env(),
         services_trace:pil_pc::history::ServiceTrace::default(),
         disks:Default::default(),booted:true,
-        fdc:Default::default(),ata:Default::default(),
+        fdc:Default::default(),ata:Default::default(),halted:false,nic:None,
     };
     setup_boot(&mut p,floppy,fixed,drive)?;
     Ok(p)

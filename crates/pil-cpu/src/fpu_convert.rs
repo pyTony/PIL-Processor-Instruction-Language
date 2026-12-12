@@ -111,24 +111,34 @@ pub fn to_i64(value:Extended80,control:u16)->Result<(i64,bool,bool),()>{
     Ok((val,rounded.inexact,rounded.rounded_up))
 }
 
-fn round_even(significand:u64,shift:u32)->(u64,bool){
+fn round_narrow(significand:u64,shift:u32,negative:bool,rc:u16)->(u64,bool){
     if shift==0{return (significand,false);}
     if shift<64 {
         let base=significand>>shift;
         let lost=significand&((1u64<<shift)-1);
         let half=1u64<<(shift-1);
-        let up=lost>half||(lost==half&&base&1!=0);
-        return (base+u64::from(up),lost!=0);
+        let inexact=lost!=0;
+        let up=match rc&3{
+            0=>lost>half||(lost==half&&base&1!=0),
+            1=>negative&&inexact,
+            2=>!negative&&inexact,
+            _=>false,
+        };
+        return (base+u64::from(up),inexact);
     }
-    if shift==64 {
-        let half=1u64<<63;
-        return (u64::from(significand>half),significand!=0);
-    }
-    (0,significand!=0)
+    let inexact=significand!=0;
+    let up=match rc&3{
+        0=>shift==64&&significand>(1u64<<63),
+        1=>negative&&inexact,
+        2=>!negative&&inexact,
+        _=>false,
+    };
+    (u64::from(up),inexact)
 }
 fn narrow(value:Extended80,fractional:u32,exponent_bits:u32,bias:i32,control:u16)
     ->Result<Narrowed,ConversionError>{
-    let sign=u64::from(value.sign_exponent>>15)<<(fractional+exponent_bits);
+    let negative=value.sign_exponent&0x8000!=0;
+    let sign=u64::from(negative)<<(fractional+exponent_bits);
     let exp=u32::from(value.sign_exponent&0x7fff);
     let all_exp=(1u64<<exponent_bits)-1;
     if exp==0&&value.significand==0 {
@@ -138,7 +148,6 @@ fn narrow(value:Extended80,fractional:u32,exponent_bits:u32,bias:i32,control:u16
         if value.significand!=1u64<<63{return Err(ConversionError::UnsupportedSpecial);}
         return Ok(Narrowed{bits:sign|(all_exp<<fractional),inexact:false,underflow:false});
     }
-    if control&0x0c00!=0{return Err(ConversionError::UnsupportedRounding);}
     if exp==0||value.significand&(1u64<<63)==0{
         return Err(ConversionError::UnsupportedSpecial);
     }
@@ -147,7 +156,8 @@ fn narrow(value:Extended80,fractional:u32,exponent_bits:u32,bias:i32,control:u16
     let max_e=((1<<exponent_bits)-2)as i32-bias;
     if e>max_e{return Err(ConversionError::OutOfRange);}
     let shift=(63-fractional)+(min_e-e).max(0)as u32;
-    let(mut significand,inexact)=round_even(value.significand,shift);
+    let rc=(control>>10)&3;
+    let(mut significand,inexact)=round_narrow(value.significand,shift,negative,rc);
     let exp_field;
     let fraction_mask=(1u64<<fractional)-1;
     if e<min_e {
@@ -208,7 +218,14 @@ mod tests{
         assert_eq!(from_f32_bits(0x7fc00000),Err(ConversionError::UnsupportedSpecial));
         assert_eq!(to_f32_bits(Extended80::from_bits(0xC000000000000001,0x7fff),0x037f),
                    Err(ConversionError::UnsupportedSpecial));
-        assert_eq!(to_f64_bits(Extended80::from_bits(1u64<<63,0x3fff),0x0b7f),
-                   Err(ConversionError::UnsupportedRounding));
+        // Non-default rounding modes (down/up/toward-zero) narrow deterministically.
+        let one_plus=Extended80::from_bits((1u64<<63)+1,0x3fff);
+        assert_eq!(to_f32_bits(one_plus,0x0f7f).unwrap().bits,0x3f800000); // truncate
+        assert_eq!(to_f32_bits(one_plus,0x0b7f).unwrap().bits,0x3f800001); // round up (+inf)
+        assert_eq!(to_f32_bits(one_plus,0x077f).unwrap().bits,0x3f800000); // round down (-inf)
+        let neg_one_plus=Extended80::from_bits((1u64<<63)+1,0xbfff);
+        assert_eq!(to_f32_bits(neg_one_plus,0x0f7f).unwrap().bits,0xbf800000); // truncate
+        assert_eq!(to_f32_bits(neg_one_plus,0x0b7f).unwrap().bits,0xbf800000); // round up (+inf)
+        assert_eq!(to_f32_bits(neg_one_plus,0x077f).unwrap().bits,0xbf800001); // round down (-inf)
     }
 }

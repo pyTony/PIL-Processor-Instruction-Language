@@ -80,20 +80,22 @@ pub(crate) fn run(session:&mut Session,options:&host_console::Options,plain:bool
     }
 }
 pub(crate) fn cli(args:&[String],text_alias:bool,log_path:&str)->Result<i32,String>{
-    let(mut config,mut mount,mut tail,mut fpu,mut program)=(None,None,None,None,None);
-    let mut options=host_console::Options{window:cfg!(windows)&&!text_alias,mouse:false,ansi:false,country:None,utc_offset:None,host_pointer:Default::default(),speaker_volume:host_console::speaker::DEFAULT_VOLUME,rtc_year:None,guest_keymap:None};
+    let(mut config,mut mount,mut tail,mut fpu,mut cpu,mut ram_mb,mut program)=(None,None,None,None,None,None,None);
+    let mut options=host_console::Options{window:cfg!(windows)&&!text_alias,mouse:false,ansi:false,country:None,utc_offset:None,host_pointer:Default::default(),speaker_volume:host_console::speaker::DEFAULT_VOLUME,rtc_year:None,guest_keymap:None,cpu_khz:None};
     let mut plain=false;
+    let mut net=false;
     let mut boot:Option<(String,u8)>=None;
     let mut hard_disk:Option<String>=None;
     let mut folder:Option<String>=None;
     let mut floppies:Vec<std::path::PathBuf>=Vec::new();
     let mut host_pointer=None;
     let mut speaker_volume=None;
+    let mut cpu_khz:Option<Option<u32>>=None;
     let mut at=0;
     while at<args.len(){
         match args[at].as_str(){
             "--tty"|"--rust-graphics"=>options.window=false,"--window"=>options.window=true,"--plain"=>{plain=true;options.window=false;},
-            "--ansi"=>options.ansi=true,"--mouse"=>options.mouse=true,
+            "--ansi"=>options.ansi=true,"--mouse"=>options.mouse=true,"--net"=>net=true,
             "--host-pointer"=>{
                 let value=args.get(at+1).ok_or("missing DOS console option value")?;
                 host_pointer=Some(crate::dos_config::HostPointer::parse(value).ok_or("--host-pointer takes auto, show or hide")?);at+=1;
@@ -101,6 +103,14 @@ pub(crate) fn cli(args:&[String],text_alias:bool,log_path:&str)->Result<i32,Stri
             "--speaker-volume"=>{
                 let value=args.get(at+1).ok_or("missing DOS console option value")?;
                 speaker_volume=Some(value.parse::<u8>().ok().filter(|v|*v<=100).ok_or("--speaker-volume takes 0..100")?);at+=1;
+            },
+            "--mhz"=>{
+                let value=args.get(at+1).ok_or("--mhz takes a number in MHz (0.1..1000) or max")?;
+                cpu_khz=Some(crate::dos_config::parse_mhz(value)?);at+=1;
+            },
+            "--ram"=>{
+                let value=args.get(at+1).ok_or("missing DOS console option value")?;
+                ram_mb=Some(crate::bios::boot::parse_ram_mb(value)?);at+=1;
             },
             "--floppy"=>{floppies.push(std::path::PathBuf::from(args.get(at+1).ok_or("--floppy takes a diskette image")?));at+=1;},
             "--hd-image"=>{hard_disk=Some(args.get(at+1).ok_or("--hd-image takes a fixed-disk image")?.clone());at+=1;},
@@ -117,9 +127,9 @@ pub(crate) fn cli(args:&[String],text_alias:bool,log_path:&str)->Result<i32,Stri
                 let value=args.get(at+1).ok_or("--boot takes a disk image")?;
                 boot=Some((value.clone(),if args[at]=="--boot-hd"{0x80}else{0}));at+=1;
             },
-            "--config"|"--mount"|"--args"|"--fpu"|"--country"|"--utc-offset"=>{
+            "--config"|"--mount"|"--args"|"--fpu"|"--cpu"|"--country"|"--utc-offset"=>{
                 let value=args.get(at+1).ok_or("missing DOS console option value")?.as_str();
-                match args[at].as_str(){"--config"=>config=Some(value),"--mount"=>mount=Some(value),"--args"=>tail=Some(value),"--fpu"=>fpu=Some(value),"--country"=>options.country=Some(value.parse().map_err(|_|"invalid country")?),_=>options.utc_offset=Some(value.parse().map_err(|_|"invalid UTC offset")?)}at+=1;
+                match args[at].as_str(){"--config"=>config=Some(value),"--mount"=>mount=Some(value),"--args"=>tail=Some(value),"--fpu"=>fpu=Some(value),"--cpu"=>cpu=Some(value),"--country"=>options.country=Some(value.parse().map_err(|_|"invalid country")?),_=>options.utc_offset=Some(value.parse().map_err(|_|"invalid UTC offset")?)}at+=1;
             },
             flag if flag.starts_with('-')=>return Err(format!("unknown DOS console option: {flag}")),
             path=>if program.replace(path.to_string()).is_some(){return Err("only one DOS program is allowed".into());},
@@ -130,6 +140,7 @@ pub(crate) fn cli(args:&[String],text_alias:bool,log_path:&str)->Result<i32,Stri
     options.utc_offset=options.utc_offset.or(defaults.utc_offset);
     options.host_pointer=host_pointer.or(defaults.host_pointer).unwrap_or_default();
     options.speaker_volume=speaker_volume.or(defaults.speaker_volume).unwrap_or(host_console::speaker::DEFAULT_VOLUME);
+    options.cpu_khz=cpu_khz.unwrap_or(defaults.cpu_khz);
     if let Some((image,drive))=boot{
         // A booted disk: the machine without Dine's DOS (no program, drives
         // or configuration file of its own).
@@ -139,7 +150,14 @@ pub(crate) fn cli(args:&[String],text_alias:bool,log_path:&str)->Result<i32,Stri
         if let Some((_,notes))=&folder{for note in notes{eprintln!("--hd-folder: {note}");}}
         let result=(||{
             let mut machine=dos::boot_command(&image,drive,hard_disk.as_deref(),folder.as_ref().map(|f|f.0.image.as_path()))?;
-            if fpu.or(defaults.fpu.map(|on|if on{"80387"}else{"none"}))==Some("80387"){machine.select_fpu(true)?;}
+            if let Some(mb)=ram_mb.or(defaults.ram_mb){machine.select_ram_mb(mb)?;}
+            let cpu=cpu.or(defaults.cpu.map(|c|c.name()));
+            let fpu=fpu.or(defaults.fpu.map(|on|if on{"80387"}else{"none"}));
+            if let Some(model)=cpu{machine.select_cpu(crate::address::CpuModel::parse(model)?)?;}
+            if let Some(mode)=fpu{
+                match mode{"none"=>machine.select_fpu(false)?,"80387"=>machine.select_fpu(true)?,_=>return Err("FPU must be none or 80387".into())}
+            }
+            if net{machine.nic=Some(crate::pc::rtl8139::Rtl8139::new(true));}
             let mut session=dos::session::Session::new(machine);
             if !floppies.is_empty(){
                 if drive!=0{return Err("--floppy changes the diskette a --boot started from".into());}
@@ -156,15 +174,17 @@ pub(crate) fn cli(args:&[String],text_alias:bool,log_path:&str)->Result<i32,Stri
         }
         return result;
     }
-    if hard_disk.is_some(){return Err("--hd-image needs --boot (a booted machine)".into());}
     if folder.is_some(){return Err("--hd-folder needs --boot (a booted machine); for DOS use --mount".into());}
     if !floppies.is_empty(){return Err("--floppy needs --boot (a booted machine)".into());}
     let startup=if program.is_none(){Some(crate::dos_config::startup(config)?)}else{None};
     let path=program.as_deref().or_else(||startup.as_ref().map(|s|s.0.as_str())).ok_or("DOS program required")?;
     let tail=tail.or_else(||startup.as_ref().and_then(|s|s.1.as_deref()));
-    let mut session=dos::session::open(path,mount,tail,config,fpu.or(defaults.fpu.map(|on|if on{"80387"}else{"none"})))?;
+    let mut session=dos::session::open(path,mount,tail,config,fpu.or(defaults.fpu.map(|on|if on{"80387"}else{"none"})),cpu.or(defaults.cpu.map(|c|c.name())),ram_mb.or(defaults.ram_mb))?;
+    // A fixed disk for the program's own INT 13h and ATA probes; DOS keeps
+    // its mounted drives.
+    if let Some(disk)=&hard_disk{session.attach_fixed_disk(crate::pc::disks::Disk::fixed_file(std::path::Path::new(disk))?)?;}
+    if net{if let Some(m)=session.machine_mut(){m.nic=Some(crate::pc::rtl8139::Rtl8139::new(true));}}
     let result=run(&mut session,&options,plain);
     session.log_stop(&mut dos::stoplog::Logger::new(log_path,path));
     result
 }
-

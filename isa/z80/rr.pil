@@ -1,0 +1,26 @@
+# Z80 CB RR: 8-bit rotate right through carry updating all flags.
+read a dst 8
+read_flag cin CF
+const one8 8 1
+const seven8 8 7
+const zero 1 0
+bit c a 0
+lshr lo a one8
+zext c8 cin 8
+shl hi c8 seven8
+or r lo hi
+bit sf r 7
+zero zf r
+parity pf r
+bit xf r 3
+bit yf r 5
+write dst r
+flag CF c
+flag NF zero
+flag PF pf
+flag XF xf
+flag HF zero
+flag YF yf
+flag ZF zf
+flag SF sf
+retire

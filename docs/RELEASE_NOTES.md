@@ -1,5 +1,17 @@
 # PIL 0.38.0-alpha.1
 
+Runtime refresh — 12 December 2026:
+
+- Connect programmable RTC periodic/update-ended interrupts to CMOS and IRQ8.
+  Status C reads clear its flags. RTC scheduling shares the existing bounded
+  timer polls and skips event calculations before the cached deadline.
+- Preserve PIC masks, interrupt shadows and remapped real/protected interrupt
+  delivery, including waking a halted CPU from RTC interrupts.
+- Include upstream BIOS responses for absent serial and parallel printer ports,
+  so standard hardware probes return status instead of stopping the session.
+- Refresh the complete portable runtime from the source commit recorded in
+  `DELIVERY.json`; development tests and historical reports remain on `dev`.
+
 - Refresh the runtime from current development, including the shared Rust DOS
   console, shared precompiled instruction forms and subsequent CPU/DOS fixes.
 - Run DOS with `pil --dos-text`, using configured startup and BIOS keys without

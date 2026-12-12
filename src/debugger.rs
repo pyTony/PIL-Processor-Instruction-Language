@@ -8,7 +8,7 @@ use super::serial::{MockSerial, SerialTransport};
 
 #[path="debug_service.rs"]
 mod service;
-pub use service::serve;
+pub use service::{serve, serve_dos};
 
 const MAX_RUN: usize = 10_000;
 const DEFAULT_RUN: usize = 100;
@@ -157,8 +157,8 @@ impl Debugger {
                 self.last_step_access=None;Stop::Advanced
             }
             Operation::Halt=>Stop::Halt(self.cpu.eip),
-            // The monitor has no interrupt table: an unmodelled context, not committed.
-            Operation::Interrupt{..}=>Stop::Fault(ExecError::InvalidContext),
+            // The monitor has no interrupt table or TSC/CPUID: an unmodelled context, not committed.
+            Operation::Interrupt{..}|Operation::Cpuid{..}|Operation::Rdtsc{..}|Operation::Rdmsr{..}|Operation::Wrmsr{..}=>Stop::Fault(ExecError::InvalidContext),
         }
     }
     fn reset(&mut self) {
@@ -482,6 +482,10 @@ impl Debugger {
                     super::guest::Operation::Output { next } => format!("Instruction: {}\nOperation: MOCK_OUT <- AL (next EIP={:08x}){mem_line}", d.label, next),
                     super::guest::Operation::Halt => format!("Instruction: {}\nOperation: HLT (monitor stop){mem_line}", d.label),
                     super::guest::Operation::Interrupt { vector, .. } => format!("Instruction: {}\nOperation: interrupt {vector:02x}h (not delivered by the monitor){mem_line}", d.label),
+                    super::guest::Operation::Cpuid { .. } => format!("Instruction: {}\nOperation: CPUID{mem_line}", d.label),
+                    super::guest::Operation::Rdtsc { .. } => format!("Instruction: {}\nOperation: RDTSC{mem_line}", d.label),
+                    super::guest::Operation::Rdmsr { .. } => format!("Instruction: {}\nOperation: RDMSR{mem_line}", d.label),
+                    super::guest::Operation::Wrmsr { .. } => format!("Instruction: {}\nOperation: WRMSR{mem_line}", d.label),
                 },
                 Err(e) => format!("Decode error at EIP={:08x}: {e:?}{mem_line}", self.cpu.eip),
             }

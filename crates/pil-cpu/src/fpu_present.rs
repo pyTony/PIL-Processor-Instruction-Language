@@ -2,7 +2,7 @@
 //! and finite register/memory arithmetic. Unsupported exceptional/rounding
 //! behaviours stop explicitly rather than fabricating successful execution.
 use super::{address, classify, convert, math, Arithmetic, Cpu, Extended80, Instruction, Operation, Outcome, Ram, StackError, X87State};
-use crate::{guest::Image, memory::MemWidth};
+use crate::{flow::ExecError, guest::Image, memory::{AccessFault, MemWidth}};
 use std::cmp::Ordering;
 
 /// FLD/FSTP m80 is an exact, non-rounded transfer. Do not treat pseudo-
@@ -27,13 +27,53 @@ pub struct PresentFpu {
     /// or the coprocessor reset (OUT F1h). While it is set the CPU waits on
     /// BUSY# before the next coprocessor instruction.
     pub busy: bool,
+    /// Latch for CR0.NE on 486+: true when native #MF reporting is active
+    /// for the executing instruction instead of the AT IRQ13/busy-latch path.
+    pub native_ne: bool,
 }
 impl PresentFpu {
+    fn reports_errors(&self) -> bool { self.error_irq || self.native_ne }
+
+    fn check_align(cpu: &Cpu, image: &Image, linear: u32, align_bytes: u8) -> bool {
+        image.segment_state().check_align(cpu.eflags, linear, align_bytes, cpu.eip).is_ok()
+    }
+
+    fn map_exec_fault(error: ExecError) -> Outcome {
+        if crate::interrupt::vector(&error).is_some() {
+            Outcome::Fault(error)
+        } else {
+            Outcome::MemoryFault
+        }
+    }
+
+    fn map_access_fault(error: AccessFault, eip: u32) -> Outcome {
+        Self::map_exec_fault(error.error(eip))
+    }
+
+    fn resolve_operand(instruction: &Instruction, cpu: &Cpu, image: &Image,
+                       bytes: u32, write: bool, align: u8) -> Result<u32, Outcome> {
+        let (offset, context) = address::resolve(instruction, cpu, image).map_err(Self::map_exec_fault)?;
+        let linear = context.translate_span(u64::from(offset), bytes, write, cpu.eip).map_err(Self::map_exec_fault)?;
+        if !Self::check_align(cpu, image, linear, align) {
+            return Err(Outcome::AlignmentCheck);
+        }
+        Ok(linear)
+    }
+
+    fn check_write_bytes(ram: &mut Ram, linear: u32, bytes: u32, eip: u32) -> Result<(), Outcome> {
+        for i in 0..bytes {
+            let address = linear.checked_add(i).ok_or(Outcome::MemoryFault)?;
+            ram.check_write(address, MemWidth::Byte).map_err(|e| Self::map_access_fault(e, eip))?;
+        }
+        Ok(())
+    }
+
     pub fn execute(&mut self, instruction: &Instruction, cpu: &mut Cpu,
                    ram: &mut Ram, image: &Image) -> Outcome {
         // The CPU owns #NM delivery. EM or TS forces #NM on ESC even with a
         // physically installed 80387; WAIT traps only if MP and TS are set.
         let msw = image.msw;
+        self.native_ne = image.cpu_model.is_486() && (msw & 0x0020 != 0);
         let trap = if instruction.opcode == 0x9b {
             msw & 0x0a == 0x0a
         } else {
@@ -41,6 +81,13 @@ impl PresentFpu {
         };
         if trap { return Outcome::NotAvailable; }
         if instruction.opcode == 0x9b {
+            if self.native_ne {
+                return if self.state.status & 0x0080 != 0 {
+                    Outcome::MathFault
+                } else {
+                    Outcome::Completed
+                };
+            }
             return if self.busy { Outcome::Busy } else { Outcome::Completed };
         }
 
@@ -48,9 +95,9 @@ impl PresentFpu {
         let Ok(operation) = classify(instruction.opcode, modrm) else {
             return Outcome::Unsupported;
         };
-        // The 386 does not sample BUSY# on the no-wait control/store-status
-        // forms (FNINIT, FNCLEX, FNSTSW, FNSTCW, FNSTENV, FNSAVE), so an IRQ13
-        // handler can clear or save 387 status before writing port F0h.
+        // The 386/486 does not sample ERROR#/BUSY# on the no-wait
+        // control/store-status forms (FNINIT, FNCLEX, FNSTSW, FNSTCW, FNSTENV,
+        // FNSAVE), so a fault handler can save or clear x87 status first.
         let no_wait = matches!(
             operation,
             Operation::Finit
@@ -61,8 +108,13 @@ impl PresentFpu {
                 | Operation::Fnstenv
                 | Operation::Fnsave
         );
-        if self.busy && !no_wait {
-            return Outcome::Busy;
+        if !no_wait {
+            if self.native_ne && self.state.status & 0x0080 != 0 {
+                return Outcome::MathFault;
+            }
+            if self.busy {
+                return Outcome::Busy;
+            }
         }
         let one = Extended80::from_bits(0x8000_0000_0000_0000, 0x3fff);
         let result: Result<(), StackError> = match operation {
@@ -70,7 +122,10 @@ impl PresentFpu {
             Operation::Fnclex => { self.state.fnclex(); Ok(()) },
             // These control instructions are genuine no-ops on 80387, even
             // with an empty register stack. #NM has already been checked.
-            Operation::LegacyControlNop => Ok(()),
+            Operation::LegacyControlNop | Operation::Fnop => Ok(()),
+            Operation::Fdecstp => { self.state.fdecstp(); Ok(()) },
+            Operation::Fincstp => { self.state.fincstp(); Ok(()) },
+            Operation::Ffree(i) => { self.state.ffree(usize::from(i)); Ok(()) },
             Operation::FnstswAx => {
                 cpu.regs[0] = (cpu.regs[0] & 0xffff_0000) | u32::from(self.state.status);
                 Ok(())
@@ -107,7 +162,7 @@ impl PresentFpu {
                     Err(_) => return Outcome::Unsupported,
                 };
                 let inexact_unmasked = computed.inexact && self.state.control & 0x0020 == 0;
-                if inexact_unmasked && !self.error_irq {
+                if inexact_unmasked && !self.reports_errors() {
                     return Outcome::Unsupported;
                 }
                 self.state.store(0, computed.value);
@@ -117,7 +172,83 @@ impl PresentFpu {
                 if inexact_unmasked { return self.signal_error(); }
                 return Outcome::Completed;
             },
-            Operation::F2xm1 => {
+            Operation::Fsincos => {
+                let Some(x) = self.state.st(0) else {
+                    return self.stack_fault(StackError::Underflow);
+                };
+                let sin_c = match math::sin_cos(x, false, self.state.control) {
+                    Ok(c) => c,
+                    Err(math::MathError::InvalidOperation) => return self.invalid_operation(),
+                    Err(math::MathError::Denormal) => return self.denormal_operand(),
+                    Err(_) => return Outcome::Unsupported,
+                };
+                let cos_c = match math::sin_cos(x, true, self.state.control) {
+                    Ok(c) => c,
+                    Err(math::MathError::InvalidOperation) => return self.invalid_operation(),
+                    Err(math::MathError::Denormal) => return self.denormal_operand(),
+                    Err(_) => return Outcome::Unsupported,
+                };
+                let inexact = sin_c.inexact || cos_c.inexact;
+                let inexact_unmasked = inexact && self.state.control & 0x0020 == 0;
+                if inexact_unmasked && !self.reports_errors() {
+                    return Outcome::Unsupported;
+                }
+                let mut next_state = self.state.clone();
+                next_state.store(0, sin_c.value);
+
+                if let Err(err) = next_state.push(cos_c.value) {
+                    return self.stack_fault(err);
+                }
+
+                self.state = next_state;
+                self.state.status &= !0x0600;
+                if cos_c.rounded_up { self.state.status |= 0x0200; }
+                if inexact { self.state.status |= 0x0020; }
+                if inexact_unmasked { return self.signal_error(); }
+                return Outcome::Completed;
+            },
+            Operation::Fptan => {
+                let Some(x) = self.state.st(0) else {
+                    return self.stack_fault(StackError::Underflow);
+                };
+                let computed = match math::fptan(x, self.state.control) {
+                    Ok(c) => c,
+                    Err(math::MathError::InvalidOperation) => return self.invalid_operation(),
+                    Err(math::MathError::Denormal) => return self.denormal_operand(),
+                    Err(_) => return Outcome::Unsupported,
+                };
+                let inexact_unmasked = computed.inexact && self.state.control & 0x0020 == 0;
+                if inexact_unmasked && !self.reports_errors() { return Outcome::Unsupported; }
+                let mut next_state = self.state.clone();
+                next_state.store(0, computed.value);
+                if let Err(err) = next_state.push(one) { return self.stack_fault(err); }
+                self.state = next_state;
+                self.state.status &= !0x0600;
+                if computed.rounded_up { self.state.status |= 0x0200; }
+                if computed.inexact { self.state.status |= 0x0020; }
+                if inexact_unmasked { return self.signal_error(); }
+                return Outcome::Completed;
+            },
+            Operation::Fpatan => {
+                let (Some(x), Some(y)) = (self.state.st(0), self.state.st(1)) else {
+                    return self.stack_fault(StackError::Underflow);
+                };
+                let computed = match math::fpatan(y, x, self.state.control) {
+                    Ok(c) => c,
+                    Err(math::MathError::InvalidOperation) => return self.invalid_operation(),
+                    Err(math::MathError::Denormal) => return self.denormal_operand(),
+                    Err(_) => return Outcome::Unsupported,
+                };
+                let inexact_unmasked = computed.inexact && self.state.control & 0x0020 == 0;
+                if inexact_unmasked && !self.reports_errors() { return Outcome::Unsupported; }
+                self.state.store(1, computed.value);
+                self.state.pop().expect("checked FPATAN ST(0)");
+                self.state.status &= !0x0600;
+                if computed.rounded_up { self.state.status |= 0x0200; }
+                if computed.inexact { self.state.status |= 0x0020; }
+                if inexact_unmasked { return self.signal_error(); }
+                return Outcome::Completed;
+            },            Operation::F2xm1 => {
                 let Some(x) = self.state.st(0) else {
                     return self.stack_fault(StackError::Underflow);
                 };
@@ -144,7 +275,7 @@ impl PresentFpu {
                     Err(_) => return Outcome::Unsupported,
                 };
                 let inexact_unmasked = computed.inexact && self.state.control & 0x0020 == 0;
-                if inexact_unmasked && !self.error_irq {
+                if inexact_unmasked && !self.reports_errors() {
                     return Outcome::Unsupported;
                 }
                 self.state.store(0, computed.value);
@@ -165,7 +296,7 @@ impl PresentFpu {
                     Err(_) => return Outcome::Unsupported,
                 };
                 let inexact_unmasked = computed.inexact && self.state.control & 0x0020 == 0;
-                if inexact_unmasked && !self.error_irq {
+                if inexact_unmasked && !self.reports_errors() {
                     return Outcome::Unsupported;
                 }
                 self.state.store(0, computed.value);
@@ -197,11 +328,111 @@ impl PresentFpu {
                 return Outcome::Completed;
             },
             Operation::Fld1 => self.state.push(one),
+            // 80387 ROM constants: exact 80-bit encodings, no host f64 rounding.
+            Operation::Fldl2t => self.state.push(Extended80::from_bits(0xd49a_784b_cd1b_8afe, 0x4000)),
+            Operation::Fldl2e => self.state.push(Extended80::from_bits(0xb8aa_3b29_5c17_f0bc, 0x3fff)),
             // 80387 FLDPI: exact 80-bit ROM constant, no host f64 rounding.
             Operation::Fldpi => self.state.push(Extended80::from_bits(0xc90f_daa2_2168_c235,0x4000)),
             // 80387 FLDLG2 (D9 EC): log10(2), exact extended-precision ROM constant.
             Operation::Fldlg2 => self.state.push(Extended80::from_bits(0x9a20_9a84_fbcf_f799,0x3ffd)),
+            // 80387 FLDLN2 (D9 ED): ln(2), exact extended-precision ROM constant.
+            Operation::Fldln2 => self.state.push(Extended80::from_bits(0xb172_17f7_d1cf_79ac,0x3ffe)),
             Operation::Fldz => self.state.push(Extended80::default()),
+            Operation::Fprem | Operation::Fprem1 => {
+                let (Some(st0), Some(st1)) = (self.state.st(0), self.state.st(1)) else {
+                    return self.stack_fault(StackError::Underflow);
+                };
+                let rem = match math::fprem(st0, st1, matches!(operation, Operation::Fprem1)) {
+                    Ok(r) => r,
+                    Err(math::MathError::InvalidOperation) => return self.invalid_operation(),
+                    Err(math::MathError::Denormal) => return self.denormal_operand(),
+                    Err(math::MathError::Underflow { value, inexact, rounded_up }) => {
+                        if !self.reports_errors() || self.state.control & 0x0010 != 0 {
+                            return Outcome::Unsupported;
+                        }
+                        self.state.store(0, value);
+                        self.state.status &= !0x0200;
+                        if rounded_up { self.state.status |= 0x0200; }
+                        self.state.status |= 0x0010 | if inexact { 0x0020 } else { 0 };
+                        return self.signal_error();
+                    }
+                    Err(_) => return Outcome::Unsupported,
+                };
+                self.state.store(0, rem.value);
+                self.state.status &= !0x4700;
+                if rem.incomplete {
+                    self.state.status |= 0x0400;
+                } else {
+                    if rem.quotient_low3 & 1 != 0 { self.state.status |= 0x0200; }
+                    if rem.quotient_low3 & 2 != 0 { self.state.status |= 0x4000; }
+                    if rem.quotient_low3 & 4 != 0 { self.state.status |= 0x0100; }
+                }
+                return Outcome::Completed;
+            },
+            Operation::Fscale => {
+                let (Some(st0), Some(st1)) = (self.state.st(0), self.state.st(1)) else {
+                    return self.stack_fault(StackError::Underflow);
+                };
+                let computed = match math::fscale(st0, st1, self.state.control) {
+                    Ok(c) => c,
+                    Err(math::MathError::InvalidOperation) => return self.invalid_operation(),
+                    Err(math::MathError::Denormal) => return self.denormal_operand(),
+                    Err(_) => return Outcome::Unsupported,
+                };
+                let inexact_unmasked = computed.inexact && self.state.control & 0x0020 == 0;
+                if inexact_unmasked && !self.reports_errors() {
+                    return Outcome::Unsupported;
+                }
+                self.state.store(0, computed.value);
+                self.state.status &= !0x0200;
+                if computed.rounded_up { self.state.status |= 0x0200; }
+                if computed.inexact { self.state.status |= 0x0020; }
+                if inexact_unmasked { return self.signal_error(); }
+                return Outcome::Completed;
+            },
+            Operation::Fsqrt => {
+                let Some(x) = self.state.st(0) else {
+                    return self.stack_fault(StackError::Underflow);
+                };
+                let computed = match math::fsqrt(x, self.state.control) {
+                    Ok(c) => c,
+                    Err(math::MathError::InvalidOperation) => return self.invalid_operation(),
+                    Err(math::MathError::Denormal) => return self.denormal_operand(),
+                    Err(_) => return Outcome::Unsupported,
+                };
+                let inexact_unmasked = computed.inexact && self.state.control & 0x0020 == 0;
+                if inexact_unmasked && !self.reports_errors() {
+                    return Outcome::Unsupported;
+                }
+                self.state.store(0, computed.value);
+                self.state.status &= !0x0200;
+                if computed.rounded_up { self.state.status |= 0x0200; }
+                if computed.inexact { self.state.status |= 0x0020; }
+                if inexact_unmasked { return self.signal_error(); }
+                return Outcome::Completed;
+            },
+            Operation::Fyl2x => {
+                let (Some(x), Some(y)) = (self.state.st(0), self.state.st(1)) else {
+                    return self.stack_fault(StackError::Underflow);
+                };
+                let computed = match math::fyl2x(y, x, self.state.control) {
+                    Ok(c) => c,
+                    Err(math::MathError::InvalidOperation) => return self.invalid_operation(),
+                    Err(math::MathError::Denormal) => return self.denormal_operand(),
+                    Err(_) => return Outcome::Unsupported,
+                };
+                let inexact_unmasked = computed.inexact && self.state.control & 0x0020 == 0;
+                if inexact_unmasked && !self.reports_errors() {
+                    return Outcome::Unsupported;
+                }
+                self.state.store(1, computed.value);
+                self.state.pop().expect("checked FYL2X ST(0)");
+                self.state.status &= !0x0200;
+                if computed.rounded_up { self.state.status |= 0x0200; }
+                if computed.inexact { self.state.status |= 0x0020; }
+                if inexact_unmasked { return self.signal_error(); }
+                return Outcome::Completed;
+            },
             Operation::Fyl2xp1 => {
                 let (Some(x), Some(y)) = (self.state.st(0), self.state.st(1)) else {
                     return self.stack_fault(StackError::Underflow);
@@ -213,7 +444,7 @@ impl PresentFpu {
                     Err(_) => return Outcome::Unsupported,
                 };
                 let inexact_unmasked = computed.inexact && self.state.control & 0x0020 == 0;
-                if inexact_unmasked && !self.error_irq {
+                if inexact_unmasked && !self.reports_errors() {
                     return Outcome::Unsupported;
                 }
                 self.state.store(1, computed.value);
@@ -235,6 +466,14 @@ impl PresentFpu {
                     .and_then(|value| {
                         self.state.store(usize::from(i), value);
                         self.state.pop().map(|_| ())
+                    })
+            },
+            Operation::FstSt(i) => {
+                // FST permits an empty destination register. The source ST0
+                // must exist. No modifications occur on an empty ST0.
+                self.state.st(0).ok_or(StackError::Underflow)
+                    .map(|value| {
+                        self.state.store(usize::from(i), value);
                     })
             },
             Operation::Arithmetic { kind, index, pop } =>
@@ -278,10 +517,13 @@ impl PresentFpu {
                 return self.compare_register(1, 2),
             Operation::CompareMemory { bytes, pop } =>
                 return self.compare_memory(bytes, pop, instruction, cpu, ram, image),
-            Operation::FldM32 | Operation::FstpM32 |
-            Operation::FldM64 | Operation::FstpM64 |
+            Operation::FldM32 | Operation::FstM32 | Operation::FstpM32 |
+            Operation::FldM64 | Operation::FstM64 | Operation::FstpM64 |
             Operation::FldM80 | Operation::FstpM80 |
-            Operation::FildM16 | Operation::FildM32 | Operation::FildM64 | Operation::FistpM16 | Operation::FistpM32 | Operation::FistpM64 | Operation::FbstpM80 | Operation::FbldM80 =>
+            Operation::FildM16 | Operation::FildM32 | Operation::FildM64 |
+            Operation::FistM16 | Operation::FistM32 |
+            Operation::FistpM16 | Operation::FistpM32 | Operation::FistpM64 |
+            Operation::FbstpM80 | Operation::FbldM80 =>
                 return self.execute_memory(operation,instruction,cpu,ram,image),
         };
         match result {
@@ -299,27 +541,26 @@ impl PresentFpu {
                            instruction:&Instruction, cpu:&Cpu,
                            ram:&mut Ram, image:&Image) -> Outcome {
         let write=matches!(operation,Operation::Fnstcw|Operation::FnstswM16);
-        let Ok((offset,context))=address::resolve(instruction,cpu,image) else {
-            return Outcome::MemoryFault;
-        };
-        let Ok(linear)=context.translate_span(u64::from(offset),2,write,cpu.eip) else {
-            return Outcome::MemoryFault;
+        let linear=match Self::resolve_operand(instruction,cpu,image,2,write,2) {
+            Ok(linear)=>linear,
+            Err(stop)=>return stop,
         };
         if write {
-            if ram.check_write(linear,MemWidth::Word).is_err() {
-                return Outcome::MemoryFault;
+            if let Err(e)=ram.check_write(linear,MemWidth::Word) {
+                return Self::map_access_fault(e,cpu.eip);
             }
             let value=match operation {
                 Operation::Fnstcw=>self.state.control,
                 Operation::FnstswM16=>self.state.status,
                 _=>unreachable!(),
             };
-            if ram.store(linear,MemWidth::Word,u32::from(value)).is_err() {
-                return Outcome::MemoryFault;
+            if let Err(e)=ram.store(linear,MemWidth::Word,u32::from(value)) {
+                return Self::map_access_fault(e,cpu.eip);
             }
         } else {
-            let Ok(control)=ram.load(linear,MemWidth::Word) else {
-                return Outcome::MemoryFault;
+            let control=match ram.load(linear,MemWidth::Word) {
+                Ok(v)=>v,
+                Err(e)=>return Self::map_access_fault(e,cpu.eip),
             };
             // Preserve the guest control word. The finite arithmetic backend
             // still explicitly rejects unsupported precision/rounding modes.
@@ -328,75 +569,90 @@ impl PresentFpu {
         Outcome::Completed
     }
 
+    fn read_env_words(wide: bool, linear: u32, ram: &Ram, eip: u32) -> Result<[u32; 7], Outcome> {
+        let width = if wide { MemWidth::Dword } else { MemWidth::Word };
+        let step = if wide { 4u32 } else { 2u32 };
+        let mut words = [0u32; 7];
+        for (i, slot) in words.iter_mut().enumerate() {
+            let addr = linear.checked_add((i as u32) * step).ok_or(Outcome::MemoryFault)?;
+            *slot = ram.load(addr, width).map_err(|e| Self::map_access_fault(e, eip))?;
+        }
+        Ok(words)
+    }
+
+    fn write_env_words(&self, wide: bool, linear: u32, ram: &mut Ram, eip: u32) -> Result<(), Outcome> {
+        let width = if wide { MemWidth::Dword } else { MemWidth::Word };
+        let step = if wide { 4u32 } else { 2u32 };
+        for i in 0..7u32 {
+            let addr = linear.checked_add(i * step).ok_or(Outcome::MemoryFault)?;
+            ram.check_write(addr, width).map_err(|e| Self::map_access_fault(e, eip))?;
+        }
+        let words: [u32; 7] = if wide {
+            [
+                u32::from(self.state.control),
+                u32::from(self.state.status),
+                u32::from(self.state.tag_word()),
+                self.state.instruction_pointer,
+                u32::from(self.state.instruction_selector) | (u32::from(self.state.last_opcode & 0x07ff) << 16),
+                self.state.operand_pointer,
+                u32::from(self.state.operand_selector),
+            ]
+        } else {
+            [
+                u32::from(self.state.control),
+                u32::from(self.state.status),
+                u32::from(self.state.tag_word()),
+                self.state.instruction_pointer & 0xffff,
+                u32::from(self.state.instruction_selector),
+                self.state.operand_pointer & 0xffff,
+                u32::from(self.state.operand_selector),
+            ]
+        };
+        for (i, &val) in words.iter().enumerate() {
+            let addr = linear.checked_add((i as u32) * step).ok_or(Outcome::MemoryFault)?;
+            ram.store(addr, width, val).map_err(|e| Self::map_access_fault(e, eip))?;
+        }
+        Ok(())
+    }
+
+    fn apply_env_words(&mut self, wide: bool, words: &[u32; 7]) {
+        self.state.control = words[0] as u16;
+        self.state.status = words[1] as u16;
+        self.state.set_tag_word(words[2] as u16);
+        if wide {
+            self.state.instruction_pointer = words[3];
+            self.state.instruction_selector = words[4] as u16;
+            self.state.last_opcode = ((words[4] >> 16) as u16) & 0x07ff;
+            self.state.operand_pointer = words[5];
+            self.state.operand_selector = words[6] as u16;
+        } else {
+            self.state.instruction_pointer = words[3] & 0xffff;
+            self.state.instruction_selector = words[4] as u16;
+            self.state.operand_pointer = words[5] & 0xffff;
+            self.state.operand_selector = words[6] as u16;
+        }
+    }
+
     /// FNSTENV/FLDENV m14/m28 store or restore the x87 environment atomically.
     fn execute_env(&mut self, store: bool, instruction: &Instruction, cpu: &Cpu,
                    ram: &mut Ram, image: &Image) -> Outcome {
         let wide = instruction.operand_32;
         let span = if wide { 28 } else { 14 };
-        let width = if wide { MemWidth::Dword } else { MemWidth::Word };
-        let Ok((offset, context)) = address::resolve(instruction, cpu, image) else {
-            return Outcome::MemoryFault;
+        let linear = match Self::resolve_operand(instruction, cpu, image, span, store, if wide { 4 } else { 2 }) {
+            Ok(linear) => linear,
+            Err(stop) => return stop,
         };
-        let Ok(linear) = context.translate_span(u64::from(offset), span, store, cpu.eip) else {
-            return Outcome::MemoryFault;
-        };
-        let step = if wide { 4u32 } else { 2u32 };
         if store {
-            for i in 0..7u32 {
-                if ram.check_write(linear + i * step, width).is_err() {
-                    return Outcome::MemoryFault;
-                }
-            }
-            let words: [u32; 7] = if wide {
-                [
-                    u32::from(self.state.control),
-                    u32::from(self.state.status),
-                    u32::from(self.state.tag_word()),
-                    self.state.instruction_pointer,
-                    u32::from(self.state.instruction_selector) | (u32::from(self.state.last_opcode & 0x07ff) << 16),
-                    self.state.operand_pointer,
-                    u32::from(self.state.operand_selector),
-                ]
-            } else {
-                [
-                    u32::from(self.state.control),
-                    u32::from(self.state.status),
-                    u32::from(self.state.tag_word()),
-                    self.state.instruction_pointer & 0xffff,
-                    u32::from(self.state.instruction_selector),
-                    self.state.operand_pointer & 0xffff,
-                    u32::from(self.state.operand_selector),
-                ]
-            };
-            for (i, &val) in words.iter().enumerate() {
-                if ram.store(linear + (i as u32) * step, width, val).is_err() {
-                    return Outcome::MemoryFault;
-                }
+            if let Err(stop) = self.write_env_words(wide, linear, ram, cpu.eip) {
+                return stop;
             }
             self.state.control |= 0x003f;
         } else {
-            let mut words = [0u32; 7];
-            for (i, slot) in words.iter_mut().enumerate() {
-                let Ok(val) = ram.load(linear + (i as u32) * step, width) else {
-                    return Outcome::MemoryFault;
-                };
-                *slot = val;
-            }
-            self.state.control = words[0] as u16;
-            self.state.status = words[1] as u16;
-            self.state.set_tag_word(words[2] as u16);
-            if wide {
-                self.state.instruction_pointer = words[3];
-                self.state.instruction_selector = words[4] as u16;
-                self.state.last_opcode = ((words[4] >> 16) as u16) & 0x07ff;
-                self.state.operand_pointer = words[5];
-                self.state.operand_selector = words[6] as u16;
-            } else {
-                self.state.instruction_pointer = words[3] & 0xffff;
-                self.state.instruction_selector = words[4] as u16;
-                self.state.operand_pointer = words[5] & 0xffff;
-                self.state.operand_selector = words[6] as u16;
-            }
+            let words = match Self::read_env_words(wide, linear, ram, cpu.eip) {
+                Ok(w) => w,
+                Err(stop) => return stop,
+            };
+            self.apply_env_words(wide, &words);
         }
         Outcome::Completed
     }
@@ -406,40 +662,49 @@ impl PresentFpu {
     /// written or loaded; FNSAVE ends in the FNINIT state.
     fn execute_save(&mut self, store: bool, instruction: &Instruction, cpu: &Cpu,
                     ram: &mut Ram, image: &Image) -> Outcome {
-        let env = if instruction.operand_32 { 28u32 } else { 14u32 };
-        let Ok((offset, context)) = address::resolve(instruction, cpu, image) else {
-            return Outcome::MemoryFault;
-        };
-        let Ok(linear) = context.translate_span(u64::from(offset), env + 80, store, cpu.eip) else {
-            return Outcome::MemoryFault;
+        let wide = instruction.operand_32;
+        let env = if wide { 28u32 } else { 14u32 };
+        let linear = match Self::resolve_operand(instruction, cpu, image, env + 80, store, if wide { 4 } else { 2 }) {
+            Ok(linear) => linear,
+            Err(stop) => return stop,
         };
         if store {
-            for i in 0..env + 80 {
-                if ram.check_write(linear + i, MemWidth::Byte).is_err() { return Outcome::MemoryFault; }
+            if let Err(stop) = Self::check_write_bytes(ram, linear, env + 80, cpu.eip) {
+                return stop;
             }
             let registers: Vec<[u8; 10]> = (0..8).map(|i| self.state.raw_st(i).to_le_bytes()).collect();
-            let outcome = self.execute_env(true, instruction, cpu, ram, image);
-            if outcome != Outcome::Completed { return outcome; }
+            if let Err(stop) = self.write_env_words(wide, linear, ram, cpu.eip) {
+                return stop;
+            }
+            self.state.control |= 0x003f;
             for (i, bytes) in registers.iter().enumerate() {
                 for (j, &b) in bytes.iter().enumerate() {
-                    if ram.store(linear + env + (i * 10 + j) as u32, MemWidth::Byte, u32::from(b)).is_err() {
-                        return Outcome::MemoryFault;
+                    let addr = linear + env + (i * 10 + j) as u32;
+                    if let Err(e) = ram.store(addr, MemWidth::Byte, u32::from(b)) {
+                        return Self::map_access_fault(e, cpu.eip);
                     }
                 }
             }
             self.state.finit();
         } else {
+            let words = match Self::read_env_words(wide, linear, ram, cpu.eip) {
+                Ok(w) => w,
+                Err(stop) => return stop,
+            };
             let mut registers = [[0u8; 10]; 8];
             for (i, value) in registers.iter_mut().enumerate() {
                 for (j, b) in value.iter_mut().enumerate() {
-                    let Ok(v) = ram.load(linear + env + (i * 10 + j) as u32, MemWidth::Byte) else {
+                    let Some(addr) = linear.checked_add(env + (i * 10 + j) as u32) else {
                         return Outcome::MemoryFault;
+                    };
+                    let v = match ram.load(addr, MemWidth::Byte) {
+                        Ok(v) => v,
+                        Err(e) => return Self::map_access_fault(e, cpu.eip),
                     };
                     *b = v as u8;
                 }
             }
-            let outcome = self.execute_env(false, instruction, cpu, ram, image);
-            if outcome != Outcome::Completed { return outcome; }
+            self.apply_env_words(wide, &words);
             for (i, bytes) in registers.iter().enumerate() {
                 self.state.set_raw(i, Extended80::from_le_bytes(*bytes));
             }
@@ -477,14 +742,12 @@ impl PresentFpu {
     /// Read an IEEE binary32 or binary64 memory operand, raising unmasked DE
     /// on subnormals and IE on SNaNs (or any NaN for ordered comparisons).
     fn read_ieee_memory(&mut self, bytes: u32, linear: u32, ordered_compare: bool,
-                        ram: &Ram) -> Result<Extended80, Outcome> {
-        let Ok(low) = ram.load(linear, MemWidth::Dword) else {
-            return Err(Outcome::MemoryFault);
-        };
+                        ram: &Ram, eip: u32) -> Result<Extended80, Outcome> {
+        let low = ram.load(linear, MemWidth::Dword).map_err(|e| Self::map_access_fault(e, eip))?;
         if bytes == 4 {
             let exp = low & 0x7f80_0000;
             let frac = low & 0x007f_ffff;
-            if exp == 0 && frac != 0 && self.error_irq && self.state.control & 0x0002 == 0 {
+            if exp == 0 && frac != 0 && self.reports_errors() && self.state.control & 0x0002 == 0 {
                 return Err(self.denormal_operand());
             }
             if exp == 0x7f80_0000 && frac != 0 {
@@ -495,16 +758,12 @@ impl PresentFpu {
             }
             convert::from_f32_bits(low).map_err(|_| Outcome::Unsupported)
         } else {
-            let Some(high) = linear.checked_add(4) else {
-                return Err(Outcome::MemoryFault);
-            };
-            let Ok(upper) = ram.load(high, MemWidth::Dword) else {
-                return Err(Outcome::MemoryFault);
-            };
+            let high = linear.checked_add(4).ok_or(Outcome::MemoryFault)?;
+            let upper = ram.load(high, MemWidth::Dword).map_err(|e| Self::map_access_fault(e, eip))?;
             let bits = u64::from(low) | (u64::from(upper) << 32);
             let exp = bits & 0x7ff0_0000_0000_0000;
             let frac = bits & 0x000f_ffff_ffff_ffff;
-            if exp == 0 && frac != 0 && self.error_irq && self.state.control & 0x0002 == 0 {
+            if exp == 0 && frac != 0 && self.reports_errors() && self.state.control & 0x0002 == 0 {
                 return Err(self.denormal_operand());
             }
             if exp == 0x7ff0_0000_0000_0000 && frac != 0 {
@@ -526,13 +785,11 @@ impl PresentFpu {
         let Some(lhs) = self.state.st(0) else {
             return self.stack_fault(StackError::Underflow);
         };
-        let Ok((offset, context)) = address::resolve(instruction, cpu, image) else {
-            return Outcome::MemoryFault;
+        let linear = match Self::resolve_operand(instruction, cpu, image, bytes, false, bytes as u8) {
+            Ok(linear) => linear,
+            Err(stop) => return stop,
         };
-        let Ok(linear) = context.translate_span(u64::from(offset), bytes, false, cpu.eip) else {
-            return Outcome::MemoryFault;
-        };
-        let rhs = match self.read_ieee_memory(bytes, linear, false, ram) {
+        let rhs = match self.read_ieee_memory(bytes, linear, false, ram, cpu.eip) {
             Ok(v) => v,
             Err(stop) => return stop,
         };
@@ -549,11 +806,8 @@ impl PresentFpu {
             4=>MemWidth::Dword,
             _=>return Err(Outcome::Unsupported),
         };
-        let (offset,context)=address::resolve(instruction,cpu,image)
-            .map_err(|_|Outcome::MemoryFault)?;
-        let linear=context.translate_span(u64::from(offset),bytes,false,cpu.eip)
-            .map_err(|_|Outcome::MemoryFault)?;
-        let raw=ram.load(linear,width).map_err(|_|Outcome::MemoryFault)?;
+        let linear=Self::resolve_operand(instruction,cpu,image,bytes,false,bytes as u8)?;
+        let raw=ram.load(linear,width).map_err(|e|Self::map_access_fault(e,cpu.eip))?;
         let value=if bytes==2 { i32::from(raw as u16 as i16) } else { raw as i32 };
         // Every m16int/m32int is representable exactly in x87 extended precision.
         Ok(convert::from_i32(value))
@@ -603,7 +857,7 @@ impl PresentFpu {
             Err(math::MathError::InvalidOperation) => return self.invalid_operation(),
             Err(math::MathError::Denormal) => return self.denormal_operand(),
             Err(math::MathError::Overflow { value, inexact, rounded_up }) => {
-                if !self.error_irq || self.state.control & 0x0008 != 0 {
+                if !self.reports_errors() || self.state.control & 0x0008 != 0 {
                     return Outcome::Unsupported;
                 }
                 self.state.store(dst, value);
@@ -614,7 +868,7 @@ impl PresentFpu {
                 return self.signal_error();
             }
             Err(math::MathError::Underflow { value, inexact, rounded_up }) => {
-                if !self.error_irq || self.state.control & 0x0010 != 0 {
+                if !self.reports_errors() || self.state.control & 0x0010 != 0 {
                     return Outcome::Unsupported;
                 }
                 self.state.store(dst, value);
@@ -628,7 +882,7 @@ impl PresentFpu {
         };
         let zero_unmasked = computed.zero_divide && self.state.control & 0x0004 == 0;
         let inexact_unmasked = computed.inexact && self.state.control & 0x0020 == 0;
-        if (zero_unmasked || inexact_unmasked) && !self.error_irq {
+        if (zero_unmasked || inexact_unmasked) && !self.reports_errors() {
             return Outcome::Unsupported;
         }
         if zero_unmasked {
@@ -647,7 +901,7 @@ impl PresentFpu {
     }
 
     fn stack_fault(&mut self, err: StackError) -> Outcome {
-        if self.error_irq && self.state.control & 0x0001 == 0 {
+        if self.reports_errors() && self.state.control & 0x0001 == 0 {
             self.state.status = (self.state.status & !0x0200) | 0x0041
                 | if err == StackError::Overflow { 0x0200 } else { 0 };
             return self.signal_error();
@@ -656,7 +910,7 @@ impl PresentFpu {
     }
 
     fn invalid_operation(&mut self) -> Outcome {
-        if self.error_irq && self.state.control & 0x0001 == 0 {
+        if self.reports_errors() && self.state.control & 0x0001 == 0 {
             self.state.status = (self.state.status & !0x0200) | 0x0001;
             return self.signal_error();
         }
@@ -664,7 +918,7 @@ impl PresentFpu {
     }
 
     fn denormal_operand(&mut self) -> Outcome {
-        if self.error_irq && self.state.control & 0x0002 == 0 {
+        if self.reports_errors() && self.state.control & 0x0002 == 0 {
             self.state.status = (self.state.status & !0x0200) | 0x0002;
             return self.signal_error();
         }
@@ -672,7 +926,7 @@ impl PresentFpu {
     }
 
     fn zero_divide(&mut self) -> Outcome {
-        if self.error_irq && self.state.control & 0x0004 == 0 {
+        if self.reports_errors() && self.state.control & 0x0004 == 0 {
             self.state.status = (self.state.status & !0x0200) | 0x0004;
             return self.signal_error();
         }
@@ -680,12 +934,17 @@ impl PresentFpu {
     }
 
     /// An unmasked exception: the error summary (ES) and busy (B) bits go
-    /// on and ERROR# is signalled; the AT busy latch holds BUSY# until the
-    /// IRQ13 handler writes port F0h.
+    /// on. On 486+ with CR0.NE=1 the instruction retires cleanly and the next
+    /// wait/numeric instruction delivers native #MF; otherwise ERROR# sets the
+    /// AT busy latch (IRQ13) until port F0h is written.
     fn signal_error(&mut self) -> Outcome {
         self.state.status |= 0x8080;
-        self.busy = true;
-        Outcome::ErrorSignalled
+        if self.native_ne {
+            Outcome::Completed
+        } else {
+            self.busy = true;
+            Outcome::ErrorSignalled
+        }
     }
 
     /// Comparisons change only C0/C1/C2/C3 and optionally pop the stack.
@@ -748,13 +1007,11 @@ impl PresentFpu {
         let Some(lhs)=self.state.st(0) else {
             return self.stack_fault(StackError::Underflow);
         };
-        let Ok((offset,context))=address::resolve(instruction,cpu,image) else {
-            return Outcome::MemoryFault;
+        let linear=match Self::resolve_operand(instruction,cpu,image,bytes,false,bytes as u8) {
+            Ok(linear)=>linear,
+            Err(stop)=>return stop,
         };
-        let Ok(linear)=context.translate_span(u64::from(offset),bytes,false,cpu.eip) else {
-            return Outcome::MemoryFault;
-        };
-        let rhs=match self.read_ieee_memory(bytes,linear,true,ram){
+        let rhs=match self.read_ieee_memory(bytes,linear,true,ram,cpu.eip){
             Ok(v)=>v,
             Err(stop)=>return stop,
         };
@@ -765,23 +1022,26 @@ impl PresentFpu {
     /// checked before RAM access; FSTP commits a pop only after a successful write.
     fn execute_memory(&mut self,operation:Operation,instruction:&Instruction,
                       cpu:&Cpu,ram:&mut Ram,image:&Image)->Outcome {
-        let write=matches!(operation,Operation::FstpM32|Operation::FstpM64|Operation::FstpM80|Operation::FistpM16|Operation::FistpM32|Operation::FistpM64|Operation::FbstpM80);
+        let write=matches!(operation,Operation::FstM32|Operation::FstM64|Operation::FstpM32|Operation::FstpM64|Operation::FstpM80|Operation::FistM16|Operation::FistM32|Operation::FistpM16|Operation::FistpM32|Operation::FistpM64|Operation::FbstpM80);
+        let pop=matches!(operation,Operation::FstpM32|Operation::FstpM64|Operation::FstpM80|Operation::FistpM16|Operation::FistpM32|Operation::FistpM64|Operation::FbstpM80);
         let bytes: u32=match operation {
-            Operation::FildM16|Operation::FistpM16=>2,
-            Operation::FldM32|Operation::FstpM32|Operation::FildM32|Operation::FistpM32=>4,
-            Operation::FldM64|Operation::FstpM64|Operation::FildM64|Operation::FistpM64=>8,
+            Operation::FildM16|Operation::FistM16|Operation::FistpM16=>2,
+            Operation::FldM32|Operation::FstM32|Operation::FstpM32|Operation::FildM32|Operation::FistM32|Operation::FistpM32=>4,
+            Operation::FldM64|Operation::FstM64|Operation::FstpM64|Operation::FildM64|Operation::FistpM64=>8,
             Operation::FldM80|Operation::FstpM80|Operation::FbstpM80|Operation::FbldM80=>10,
             _=>return Outcome::Unsupported,
         };
-        let Ok((offset,context))=address::resolve(instruction,cpu,image) else {
-            return Outcome::MemoryFault;
-        };
-        let Ok(linear)=context.translate_span(u64::from(offset),bytes,write,cpu.eip) else {
-            return Outcome::MemoryFault;
+        let align=if bytes==10 {
+            if matches!(operation,Operation::FbldM80|Operation::FbstpM80){1}else{2}
+        } else { bytes as u8 };
+        let linear=match Self::resolve_operand(instruction,cpu,image,bytes,write,align) {
+            Ok(linear)=>linear,
+            Err(stop)=>return stop,
         };
         if bytes==2 && !write {
-            let Ok(raw)=ram.load(linear,MemWidth::Word) else {
-                return Outcome::MemoryFault;
+            let raw=match ram.load(linear,MemWidth::Word) {
+                Ok(v)=>v,
+                Err(e)=>return Self::map_access_fault(e,cpu.eip),
             };
             let value=convert::from_i32(i32::from(raw as i16));
             return match self.state.push(value) {
@@ -793,14 +1053,17 @@ impl PresentFpu {
         if bytes==10 {
             let Some(top)=linear.checked_add(8) else {return Outcome::MemoryFault;};
             if !write {
-                let Ok(lo)=ram.load(linear,MemWidth::Dword) else {
-                    return Outcome::MemoryFault;
+                let lo=match ram.load(linear,MemWidth::Dword) {
+                    Ok(v)=>v,
+                    Err(e)=>return Self::map_access_fault(e,cpu.eip),
                 };
-                let Ok(hi)=ram.load(high,MemWidth::Dword) else {
-                    return Outcome::MemoryFault;
+                let hi=match ram.load(high,MemWidth::Dword) {
+                    Ok(v)=>v,
+                    Err(e)=>return Self::map_access_fault(e,cpu.eip),
                 };
-                let Ok(se)=ram.load(top,MemWidth::Word) else {
-                    return Outcome::MemoryFault;
+                let se=match ram.load(top,MemWidth::Word) {
+                    Ok(v)=>v,
+                    Err(e)=>return Self::map_access_fault(e,cpu.eip),
                 };
                 let value=if operation==Operation::FbldM80{
                     let mut raw=[0u8;10];raw[..4].copy_from_slice(&lo.to_le_bytes());
@@ -818,10 +1081,8 @@ impl PresentFpu {
             };
             // Validate every byte of the 10-byte destination before numeric
             // exceptions or writes, so protection failures take precedence.
-            for i in 0..10u32 {
-                if ram.check_write(linear+i,MemWidth::Byte).is_err() {
-                    return Outcome::MemoryFault;
-                }
+            if let Err(stop)=Self::check_write_bytes(ram,linear,10,cpu.eip) {
+                return stop;
             }
             if matches!(operation,Operation::FbstpM80) {
                 if (value.sign_exponent&0x7fff)==0 && value.significand!=0 {
@@ -834,16 +1095,16 @@ impl PresentFpu {
                     return self.invalid_operation();
                 };
                 let inexact_unmasked=inexact && self.state.control & 0x0020 == 0;
-                if inexact_unmasked && !self.error_irq {
+                if inexact_unmasked && !self.reports_errors() {
                     return Outcome::Unsupported;
                 }
                 let lo=u32::from_le_bytes([raw[0],raw[1],raw[2],raw[3]]);
                 let hi=u32::from_le_bytes([raw[4],raw[5],raw[6],raw[7]]);
                 let ex=u16::from_le_bytes([raw[8],raw[9]]);
-                if ram.store(linear,MemWidth::Dword,lo).is_err()
-                    ||ram.store(high,MemWidth::Dword,hi).is_err()
-                    ||ram.store(top,MemWidth::Word,u32::from(ex)).is_err() {
-                    return Outcome::MemoryFault;
+                for (addr,width,val) in [(linear,MemWidth::Dword,lo),(high,MemWidth::Dword,hi),(top,MemWidth::Word,u32::from(ex))] {
+                    if let Err(e)=ram.store(addr,width,val) {
+                        return Self::map_access_fault(e,cpu.eip);
+                    }
                 }
                 self.state.status &= !0x0200;
                 if rounded_up { self.state.status |= 0x0200; }
@@ -857,18 +1118,19 @@ impl PresentFpu {
             let lo=u32::from_le_bytes([raw[0],raw[1],raw[2],raw[3]]);
             let hi=u32::from_le_bytes([raw[4],raw[5],raw[6],raw[7]]);
             let ex=u16::from_le_bytes([raw[8],raw[9]]);
-            if ram.store(linear,MemWidth::Dword,lo).is_err()
-                ||ram.store(high,MemWidth::Dword,hi).is_err()
-                ||ram.store(top,MemWidth::Word,u32::from(ex)).is_err() {
-                return Outcome::MemoryFault;
+            for (addr,width,val) in [(linear,MemWidth::Dword,lo),(high,MemWidth::Dword,hi),(top,MemWidth::Word,u32::from(ex))] {
+                if let Err(e)=ram.store(addr,width,val) {
+                    return Self::map_access_fault(e,cpu.eip);
+                }
             }
             self.state.pop().expect("FSTP m80 checked ST(0)");
             return Outcome::Completed;
         }
         if !write {
             if matches!(operation,Operation::FildM32) {
-                let Ok(low)=ram.load(linear,MemWidth::Dword) else {
-                    return Outcome::MemoryFault;
+                let low=match ram.load(linear,MemWidth::Dword) {
+                    Ok(v)=>v,
+                    Err(e)=>return Self::map_access_fault(e,cpu.eip),
                 };
                 return match self.state.push(convert::from_i32(low as i32)) {
                     Ok(())=>Outcome::Completed,
@@ -876,11 +1138,13 @@ impl PresentFpu {
                 };
             }
             if matches!(operation,Operation::FildM64) {
-                let Ok(low)=ram.load(linear,MemWidth::Dword) else {
-                    return Outcome::MemoryFault;
+                let low=match ram.load(linear,MemWidth::Dword) {
+                    Ok(v)=>v,
+                    Err(e)=>return Self::map_access_fault(e,cpu.eip),
                 };
-                let Ok(upper)=ram.load(high,MemWidth::Dword) else {
-                    return Outcome::MemoryFault;
+                let upper=match ram.load(high,MemWidth::Dword) {
+                    Ok(v)=>v,
+                    Err(e)=>return Self::map_access_fault(e,cpu.eip),
                 };
                 let bits = u64::from(low)|(u64::from(upper)<<32);
                 return match self.state.push(convert::from_i64(bits as i64)) {
@@ -888,7 +1152,7 @@ impl PresentFpu {
                     Err(err)=>self.stack_fault(err),
                 };
             }
-            let value=match self.read_ieee_memory(bytes,linear,false,ram){
+            let value=match self.read_ieee_memory(bytes,linear,false,ram,cpu.eip){
                 Ok(v)=>v,
                 Err(stop)=>return stop,
             };
@@ -900,11 +1164,9 @@ impl PresentFpu {
         let Some(value)=self.state.st(0) else {
             return self.stack_fault(StackError::Underflow);
         };
-        if matches!(operation,Operation::FistpM16|Operation::FistpM32|Operation::FistpM64) {
-            for i in 0..bytes {
-                if ram.check_write(linear+i,MemWidth::Byte).is_err() {
-                    return Outcome::MemoryFault;
-                }
+        if matches!(operation,Operation::FistM16|Operation::FistM32|Operation::FistpM16|Operation::FistpM32|Operation::FistpM64) {
+            if let Err(stop)=Self::check_write_bytes(ram,linear,bytes,cpu.eip) {
+                return stop;
             }
             if (value.sign_exponent&0x7fff)==0 && value.significand!=0 {
                 return self.denormal_operand();
@@ -912,38 +1174,55 @@ impl PresentFpu {
             if (self.state.control&0x0300)==0x0100 {
                 return Outcome::Unsupported;
             }
-            let Ok((ival,inexact,rounded_up))=convert::to_i64(value,self.state.control) else {
+            let converted=convert::to_i64(value,self.state.control).ok().filter(|&(ival,_,_)|{
+                (bytes!=2 || i16::try_from(ival).is_ok()) && (bytes!=4 || i32::try_from(ival).is_ok())
+            });
+            let Some((ival,inexact,rounded_up))=converted else {
+                // Masked #IA (IM=1): store the integer indefinite (8000h /
+                // 80000000h / 8000000000000000h), set IE, clear C1, and pop
+                // for FISTP. Unmasked #IA leaves memory and stack untouched.
+                if self.state.control & 0x0001 != 0 {
+                    let width=if bytes==2{MemWidth::Word}else{MemWidth::Dword};
+                    let (lo,hi)=match bytes {
+                        2 => (0x8000u32, 0u32),
+                        4 => (0x8000_0000u32, 0u32),
+                        _ => (0u32, 0x8000_0000u32),
+                    };
+                    if ram.store(linear,width,lo).is_err()
+                        ||(bytes==8&&ram.store(high,MemWidth::Dword,hi).is_err()) {
+                        return Outcome::MemoryFault;
+                    }
+                    self.state.status = (self.state.status & !0x0200) | 0x0001;
+                    if pop { self.state.pop().expect("FISTP checked ST(0)"); }
+                    return Outcome::Completed;
+                }
                 return self.invalid_operation();
             };
-            // A narrower FISTP must fit the signed destination. Out-of-range
-            // values signal invalid-operation without writing or popping.
-            if (bytes==2 && i16::try_from(ival).is_err()) || (bytes==4 && i32::try_from(ival).is_err()) {
-                return self.invalid_operation();
-            }
             let inexact_unmasked=inexact && self.state.control & 0x0020 == 0;
-            if inexact_unmasked && !self.error_irq {
+            if inexact_unmasked && !self.reports_errors() {
                 return Outcome::Unsupported;
             }
             let bits=ival as u64;
             let width=if bytes==2{MemWidth::Word}else{MemWidth::Dword};
-            if ram.store(linear,width,bits as u32).is_err()
-                ||(bytes==8&&ram.store(high,MemWidth::Dword,(bits>>32) as u32).is_err()) {
-                return Outcome::MemoryFault;
+            if let Err(e)=ram.store(linear,width,bits as u32) {
+                return Self::map_access_fault(e,cpu.eip);
+            }
+            if bytes==8 {
+                if let Err(e)=ram.store(high,MemWidth::Dword,(bits>>32) as u32) {
+                    return Self::map_access_fault(e,cpu.eip);
+                }
             }
             self.state.status &= !0x0200;
             if rounded_up { self.state.status |= 0x0200; }
             if inexact { self.state.status |= 0x0020; }
-            self.state.pop().expect("FISTP checked ST(0)");
+            if pop { self.state.pop().expect("FISTP checked ST(0)"); }
             if inexact_unmasked { return self.signal_error(); }
             return Outcome::Completed;
         }
         // Check every destination byte first so memory protection faults take
         // precedence over numeric overflow/underflow/inexact exceptions.
-        for i in 0..bytes {
-            let Some(address)=linear.checked_add(i) else {return Outcome::MemoryFault;};
-            if ram.check_write(address,MemWidth::Byte).is_err(){
-                return Outcome::MemoryFault;
-            }
+        if let Err(stop)=Self::check_write_bytes(ram,linear,bytes,cpu.eip) {
+            return stop;
         }
         let converted=if bytes==4{
             convert::to_f32_bits(value,self.state.control)
@@ -953,7 +1232,7 @@ impl PresentFpu {
         let result=match converted {
             Ok(r)=>r,
             Err(convert::ConversionError::OutOfRange)=>{
-                if self.error_irq && self.state.control & 0x0008 == 0 {
+                if self.reports_errors() && self.state.control & 0x0008 == 0 {
                     self.state.status = (self.state.status & !0x0200) | 0x0008;
                     return self.signal_error();
                 }
@@ -971,7 +1250,7 @@ impl PresentFpu {
             Err(convert::ConversionError::UnsupportedRounding)=>return Outcome::Unsupported,
         };
         if result.underflow && self.state.control & 0x0010 == 0 {
-            if self.error_irq {
+            if self.reports_errors() {
                 self.state.status = (self.state.status & !0x0200) | 0x0010;
                 return self.signal_error();
             }
@@ -979,17 +1258,21 @@ impl PresentFpu {
         }
         let exceptions=u16::from(result.inexact)<<5 | u16::from(result.underflow)<<4;
         let inexact_unmasked=result.inexact && self.state.control & 0x0020 == 0;
-        if inexact_unmasked && !self.error_irq {
+        if inexact_unmasked && !self.reports_errors() {
             return Outcome::Unsupported;
         }
-        if ram.store(linear,MemWidth::Dword,result.bits as u32).is_err(){
-            return Outcome::MemoryFault;
+        if let Err(e)=ram.store(linear,MemWidth::Dword,result.bits as u32) {
+            return Self::map_access_fault(e,cpu.eip);
         }
-        if bytes==8&&ram.store(high,MemWidth::Dword,(result.bits>>32)as u32).is_err(){
-            return Outcome::MemoryFault;
+        if bytes==8 {
+            if let Err(e)=ram.store(high,MemWidth::Dword,(result.bits>>32)as u32) {
+                return Self::map_access_fault(e,cpu.eip);
+            }
         }
         self.state.status|=exceptions;
-        self.state.pop().expect("FSTP requires checked ST(0)");
+        if pop {
+            self.state.pop().expect("FSTP requires checked ST(0)");
+        }
         if inexact_unmasked { return self.signal_error(); }
         Outcome::Completed
     }

@@ -3,8 +3,11 @@
 //! Dine plans a block the first time execution reaches an address: it
 //! decodes straight-line PIL instructions from there (through the shared
 //! decode cache) and stops after any instruction that transfers control,
-//! stores, changes the machine context, or writes a flag the DOS loop
-//! watches between instructions (IF, TF, IOPL, NT, VM). A block runs only
+//! changes the machine context, or writes a flag the DOS loop watches between
+//! instructions (IF, TF, IOPL, NT, VM). Ordinary RAM/stack stores may stay
+//! inside a block; after a non-final store runs, the block re-checks its code
+//! and paging stamp and exits immediately if the store touched its lines or a
+//! page table. A block runs only
 //! when its entry guard holds: the segment state and fetch window are the
 //! ones it was planned for, and its code bytes are unchanged. Each
 //! instruction runs its precompiled native form (src/precompiled), or the
@@ -31,8 +34,8 @@ use super::sites::MAX_BLOCK_INSTRUCTIONS;
 pub const CAPACITY:usize=16_384;
 
 enum Step {
-    Pil(Rc<Decoded>),
-    Fpu(crate::fpu::Instruction),
+    Pil(Rc<Decoded>,bool),
+    Fpu(Box<crate::fpu::Instruction>),
 }
 
 pub struct BlockRun {
@@ -83,14 +86,29 @@ type Variants=[usize;VARIANTS];
 const NONE:usize=usize::MAX;
 type Map=HashMap<u32,Variants,std::hash::BuildHasherDefault<LinearHash>>;
 
-#[derive(Default)]
+const NON_BLOCK_SLOTS:usize=1024;
+#[derive(Clone,Copy)]
+struct NonBlockEntry{
+    linear:u32,
+    len:usize,
+    default_32:bool,
+    fpu_present:bool,
+    real_v86:bool,
+    window:(u32,u32,u32,[(u32,u32);guest::SYSTEM_RANGES]),
+    stamp:crate::memory::CodeStamp,
+}
+
 pub struct Blocks {
     /// Linear address to slot.
     map:Map,
     slots:Vec<(u64,Block)>,
+    /// Direct-mapped cache of addresses where `Self::plan` returned `None`,
+    /// avoiding repeated planning of loop-handled/unsupported instructions.
+    non_block:Box<[Option<NonBlockEntry>]>,
     /// Retired counts by mnemonic from blocks that were replaced or evicted
     /// before `report`.
     pending:BTreeMap<String,usize>,
+    collect_mnemonics:bool,
     /// Overrides `PIL_PRECOMPILED` for this machine (tests and tools).
     pub mode:Option<crate::precompiled::Mode>,
     /// Raw ROM execution (`--run-rom`): no DOS low-memory hooks or BIOS
@@ -110,6 +128,27 @@ pub struct Blocks {
     /// chain of blocks counts once).
     pub runs:u64,
     next_version:u64,
+}
+impl Default for Blocks {
+    fn default()->Self{
+        Self{
+            map:Map::default(),
+            slots:Vec::new(),
+            non_block:vec![None;NON_BLOCK_SLOTS].into_boxed_slice(),
+            pending:BTreeMap::new(),
+            collect_mnemonics:true,
+            mode:None,
+            rom:false,
+            blocks:0,
+            instructions:0,
+            native_instructions:0,
+            interpreted_instructions:0,
+            single_instructions:0,
+            compare_branches:0,
+            runs:0,
+            next_version:0,
+        }
+    }
 }
 impl Clone for Blocks { fn clone(&self)->Self{Self{rom:self.rom,..Self::default()}} }
 
@@ -151,12 +190,15 @@ fn excluded(image:&Image,ram:&Ram,linear:u32,rom:bool)->bool{
 /// Does `p` end a block after it runs?
 fn boundary(p:&crate::Program)->bool{
     p.uses_flow||p.tokens.iter().any(|t|match t{
-        Token::Store(..)|Token::StoreIf(..)|Token::StoreSegment(..)|Token::WriteSegment(..)|Token::WriteControl(..)|
-        Token::WriteTable(..)|Token::LoadSystem(..)|Token::FarBranch(..)|Token::FarJump(..)|Token::FarCall(..)|
+        Token::StoreSegment(..)|Token::WriteSegment(..)|Token::WriteControl(..)|
+        Token::WriteTable(..)|Token::LoadSystem(..)|Token::Invlpg(..)|Token::FarBranch(..)|Token::FarJump(..)|Token::FarCall(..)|
         Token::FarReturn(..)|Token::TaskReturnIf(..)|Token::InterruptShadowIf(..)|Token::CheckIo(..)|Token::CheckpointFlags=>true,
-        Token::Flag(f,_)|Token::FlagIf(f,..)=>matches!(f,Flag::TF|Flag::IF|Flag::IOPL0|Flag::IOPL1|Flag::NT|Flag::VM),
+        Token::Flag(f,_)|Token::FlagIf(f,..)=>matches!(f,Flag::TF|Flag::IF|Flag::IOPL0|Flag::IOPL1|Flag::NT|Flag::VM|Flag::AC),
         _=>false,
     })
+}
+fn writes_memory(p:&crate::Program)->bool{
+    p.tokens.iter().any(|t|matches!(t,Token::Store(..)|Token::StoreIf(..)))
 }
 
 /// Does `p` change what the DOS loop or a block's entry guard depends on:
@@ -165,18 +207,29 @@ fn boundary(p:&crate::Program)->bool{
 /// A near jump, CALL, RET or store does not.
 fn context(p:&crate::Program)->bool{
     p.partial||p.tokens.iter().any(|t|match t{
-        Token::WriteSegment(..)|Token::WriteControl(..)|Token::WriteTable(..)|Token::LoadSystem(..)|Token::FarBranch(..)|
+        Token::WriteSegment(..)|Token::WriteControl(..)|Token::WriteTable(..)|Token::LoadSystem(..)|Token::Invlpg(..)|Token::FarBranch(..)|
         Token::FarJump(..)|Token::FarCall(..)|Token::FarReturn(..)|Token::TaskReturnIf(..)|Token::InterruptShadowIf(..)|
         Token::CheckIo(..)|Token::CheckpointFlags|Token::ResumeIf(..)=>true,
-        Token::Flag(f,_)|Token::FlagIf(f,..)=>matches!(f,Flag::TF|Flag::IF|Flag::IOPL0|Flag::IOPL1|Flag::NT|Flag::VM),
+        Token::Flag(f,_)|Token::FlagIf(f,..)=>matches!(f,Flag::TF|Flag::IF|Flag::IOPL0|Flag::IOPL1|Flag::NT|Flag::VM|Flag::AC),
         _=>false,
     })
 }
 
 impl Blocks {
+    /// Interactive slices need retirement totals, not per-mnemonic histograms.
+    /// Clear old histogram samples when switching policy, retaining all guards
+    /// and lifetime retirement counters.
+    pub fn set_collect_mnemonics(&mut self,enabled:bool){
+        if self.collect_mnemonics==enabled{return;}
+        self.collect_mnemonics=enabled;
+        self.pending.clear();
+        for (_,b) in &mut self.slots{b.runs.fill(0);}
+    }
     pub fn clear(&mut self){
-        for (_,b) in self.slots.drain(..){count(&b,&mut self.pending);}
+        if self.collect_mnemonics{for (_,b) in self.slots.drain(..){count(&b,&mut self.pending);}}
+        else{self.slots.clear();}
         self.map.clear();
+        self.non_block.fill(None);
     }
 
     fn plan(cache:&mut DecodeCache,image:&Image,ram:&Ram,eip:u32,rom:bool,fpu_present:bool,required:bool)->Option<Block>{
@@ -189,16 +242,19 @@ impl Blocks {
         while steps.len()<MAX_BLOCK_INSTRUCTIONS {
             let at=base.checked_add(ip)?;
             if excluded(image,ram,at,rom){break;}
-            let numerics=crate::fpu::decode_with_default(|offset|{
-                let sig=image.fetch_signature(ram,ip,offset+1)?;
-                Ok::<u8,guest::GuestError>(sig[offset as usize])
-            },default_32);
+            let first=image.fetch_signature(ram,ip,1).ok().map(|s|s[0]);
+            let numerics=if first.is_some_and(|b|matches!(b,0x26|0x2e|0x36|0x3e|0x64..=0x67|0x9b|0xd8..=0xdf|0xf0|0xf2|0xf3)){
+                crate::fpu::decode_with_default(|offset|{
+                    let sig=image.fetch_signature(ram,ip,offset+1)?;
+                    Ok::<u8,guest::GuestError>(sig[offset as usize])
+                },default_32)
+            }else{Ok(None)};
             if let Ok(Some(ins))=numerics{
                 if image.paging&&(at>>12!=linear>>12||at.checked_add(ins.length-1).is_none_or(|end|end>>12!=linear>>12)){break;}
                 let last=fpu_writes_memory(&ins);
                 let Some(next)=ip.checked_add(ins.length)else{break};
                 bytes.extend_from_slice(&ins.bytes[..ins.length as usize]);
-                steps.push(Step::Fpu(ins));
+                steps.push(Step::Fpu(Box::new(ins)));
                 if last||next<=ip||next>wrap{break;}
                 ip=next;
                 continue;
@@ -214,21 +270,21 @@ impl Blocks {
             if required && decoded.native().is_none(){break;}
             if program.partial{break;}
             let last=boundary(program);let next=flow.next_eip;
-            bytes.extend_from_slice(code);steps.push(Step::Pil(decoded.clone()));
+            bytes.extend_from_slice(code);steps.push(Step::Pil(decoded.clone(),writes_memory(program)));
             if last||next<=ip||next>wrap{break;}
             ip=next;
         }
         if steps.is_empty(){return None;}
         let stamp=ram.watch_code(linear,bytes.len());
         let chains=steps.last().is_some_and(|s|match s{
-            Step::Pil(d)=>matches!(&d.operation,Operation::Pil{program,..} if !context(program)),
+            Step::Pil(d,_)=>matches!(&d.operation,Operation::Pil{program,..} if !context(program)),
             Step::Fpu(_)=>true,
         });
         let register_only = chains && steps.iter().all(|step| matches!(
-            step, Step::Pil(d) if matches!(&d.operation, Operation::Pil { program, address: None, .. } if !program.uses_memory)
+            step, Step::Pil(d, false) if matches!(&d.operation, Operation::Pil { program, address: None, .. } if !program.uses_memory)
         ));
         let compare_branch = match steps.as_slice() {
-            [.., Step::Pil(a), Step::Pil(b)] => super::compare_branch::CompareBranch::suffix(&[a.clone(), b.clone()]),
+            [.., Step::Pil(a, _), Step::Pil(b, _)] => super::compare_branch::CompareBranch::suffix(&[a.clone(), b.clone()]),
             _ => None,
         };
         Some(Block{compare_branch,register_only,eip,machine:image.segment_state(),window:window(image),fpu_present,linear,bytes,stamp,runs:vec![0;steps.len()+1],steps,chains,links:[None;2]})
@@ -283,13 +339,20 @@ impl Blocks {
         };
         if let Some(i)=slot{
             let b=&mut self.slots[i].1;
-            let same=b.stamp.is_some_and(|s|ram.code_unchanged(s,b.linear,b.bytes.len()))||
+            let same=b.stamp.as_mut().is_some_and(|s|ram.code_unchanged_sync(s,b.linear,b.bytes.len()))||
                 // A write reached the block's lines: compare its bytes, and
                 // trust them again from here if they are the same.
                 ram.contiguous_slice(b.linear,b.bytes.len()).is_some_and(|s|s==b.bytes)&&{b.stamp=ram.watch_code(b.linear,b.bytes.len());true};
             if same{
                 if linked.is_none(){self.link(from,eip,i);}
                 return Some(i);
+            }
+        }else{
+            let nb_idx=((linear^(linear>>8)) as usize)&(NON_BLOCK_SLOTS-1);
+            if let Some(nb)=self.non_block[nb_idx].as_mut(){
+                if nb.linear==linear&&nb.default_32==machine.segments[1].default_32()&&nb.fpu_present==fpu_present&&nb.real_v86==(image.real_mode||machine.v86())&&nb.window==window(image)&&ram.code_unchanged_sync(&mut nb.stamp,linear,nb.len){
+                    return None;
+                }
             }
         }
         // Plan anew. A replaced block keeps its slot under a new version,
@@ -298,11 +361,27 @@ impl Blocks {
         // none free the least recently planned one gives way.
         let mut from=from;let mut stale=slot;
         if self.slots.len()>=CAPACITY{self.clear();from=None;stale=None;}
-        let planned=Self::plan(cache,image,ram,eip,self.rom,fpu_present,self.mode.unwrap_or_else(crate::precompiled::mode)==crate::precompiled::Mode::Required)?;
+        let Some(planned)=Self::plan(cache,image,ram,eip,self.rom,fpu_present,self.mode.unwrap_or_else(crate::precompiled::mode)==crate::precompiled::Mode::Required) else {
+            let len=if image.paging{(0x1000-(linear as usize&0xfff)).min(15)}else{15};
+            let watched=ram.watch_code(linear,len).map(|s|(len,s)).or_else(||ram.watch_code(linear,1).map(|s|(1,s)));
+            if let Some((len,stamp))=watched{
+                let nb_idx=((linear^(linear>>8)) as usize)&(NON_BLOCK_SLOTS-1);
+                self.non_block[nb_idx]=Some(NonBlockEntry{
+                    linear,
+                    len,
+                    default_32:machine.segments[1].default_32(),
+                    fpu_present,
+                    real_v86:image.real_mode||machine.v86(),
+                    window:window(image),
+                    stamp,
+                });
+            }
+            return None;
+        };
         let mut variants=self.map.get(&linear).copied().unwrap_or([NONE;VARIANTS]);
         let reuse=stale.or_else(||variants.iter().copied().all(|v|v!=NONE).then(||variants[VARIANTS-1]));
         let i=match reuse{
-            Some(i)=>{let (version,old)=&mut self.slots[i];count(old,&mut self.pending);*old=planned;*version+=1;i},
+            Some(i)=>{let (version,old)=&mut self.slots[i];if self.collect_mnemonics{count(old,&mut self.pending);}*old=planned;*version+=1;i},
             None=>{self.slots.push((self.next_version,planned));self.next_version+=1;self.slots.len()-1},
         };
         // Most recently planned first.
@@ -324,23 +403,35 @@ impl Blocks {
     /// whether ERROR# was signalled, the PIL result, and whether the block
     /// ran to its end on an instruction after which another block may follow.
     fn enter(&mut self,cache:&mut DecodeCache,image:&Image,cpu:&mut Cpu,ram:&mut Ram,fpu:&mut crate::fpu::Fpu,machine:&mut SegmentState,budget:usize,from:Option<usize>,chain:bool,flags:&mut crate::LazyFlags)->Option<(usize,usize,usize,bool,Result<(),ExecError>,bool)>{
-        if budget==0||cpu.eflags&0x100!=0||machine.ss_shadow!=0||machine.sti_shadow!=0{return None;}
+        if budget==0||cpu.eflags&0x100!=0||machine.ss_shadow!=0||machine.sti_shadow!=0||machine.ac_active(cpu.eflags){return None;}
         let slot=self.find(cache,image,ram,fpu.available(),machine,cpu.eip,from)?;
         let block=&mut self.slots[slot].1;
+        let b_stamp=block.stamp;
         let mut total = 0;
         let mut pil_total = 0;
+        // Accumulate diagnostics across self-loop iterations; no guest code
+        // observes these counters until this block returns to its caller.
+        let mut native_total = 0u64;
+        let mut interpreted_total = 0u64;
+        let mut compare_total = 0u64;
+        let mut block_total = 0u64;
         let wrap = if machine.segments[1].default_32() { u32::MAX } else { 0xffff };
         loop {
-            let mut n=0usize;let mut pil_n=0usize;let mut failure=None;let mut error_signalled=false;let mut fpu_stop=false;
+            let mut n=0usize;let mut pil_n=0usize;let mut failure=None;let mut error_signalled=false;let mut fpu_stop=false;let mut early_exit=false;
             let available = (budget - total).min(block.steps.len());
             let pair = block.compare_branch.as_ref().filter(|_| available == block.steps.len());
             let prefix = available - if pair.is_some() { 2 } else { 0 };
             if prefix != 0 {
                 flags.flush(&mut cpu.eflags, &mut cpu.undefined_flags);
+            } else if pair.is_some_and(|p| p.keeps_carry()) {
+                // A block that is only the pair (`dec ecx; jnz loop`) has no
+                // prefix to flush the flags the previous block left pending,
+                // and INC/DEC must keep that block's CF.
+                flags.flush_cf_only(&mut cpu.eflags, &mut cpu.undefined_flags);
             }
             for step in &block.steps[..prefix]{
                 match step {
-                    Step::Pil(decoded)=>{
+                    Step::Pil(decoded,writes_mem)=>{
                         let Operation::Pil{program,dst,src,flow,address}=&decoded.operation else{unreachable!("blocks hold PIL operations")};
                         let native = decoded.native();
                         let result=match native{
@@ -348,8 +439,9 @@ impl Blocks {
                             None=>{let mut lazy=crate::LazyFlags::None;let r=crate::execute_machine_lazy(program,cpu,*dst,*src,*flow,ram,*address,machine,&mut lazy).map(|_|());lazy.flush(&mut cpu.eflags,&mut cpu.undefined_flags);r},
                         };
                         if let Err(e)=result{failure=Some(e);break;}
-                        if native.is_some(){self.native_instructions+=1;}else{self.interpreted_instructions+=1;}
+                        if native.is_some(){native_total+=1;}else{interpreted_total+=1;}
                         n+=1;pil_n+=1;
+                        if *writes_mem && n<available && !b_stamp.is_some_and(|s|ram.stamp_intact(s)){early_exit=true;break;}
                     }
                     Step::Fpu(ins)=>{
                         ram.set_paging(machine.ram_paging());
@@ -374,28 +466,33 @@ impl Blocks {
                     }
                 }
             }
-            if failure.is_none() && !error_signalled && !fpu_stop {
+            if failure.is_none() && !error_signalled && !fpu_stop && !early_exit {
                 if let Some(pair) = pair {
                     ram.set_paging(machine.ram_paging());
-                    // A pair overwrites all arithmetic flags before its branch.
+                    // A pair overwrites all arithmetic flags before its branch,
+                    // except CF for INC/DEC (flushed above).
                     *flags = pair.execute(cpu);
-                    self.compare_branches += 1;
-                    self.native_instructions += 2;
+                    compare_total += 1;
+                    native_total += 2;
                     machine.retired();
                     n += 2;
                     pil_n += 2;
                 }
             }
             if n > 0 || failure.is_some() {
-                block.runs[n] += 1;
-                self.blocks += 1;
-                self.instructions += n as u64;
+                if self.collect_mnemonics{block.runs[n] += 1;}
+                block_total += 1;
             }
             total += n;
             pil_total += pil_n;
-            let more = !error_signalled && !fpu_stop && n == block.steps.len() && block.chains;
+            let more = !error_signalled && !fpu_stop && (early_exit || (n == block.steps.len() && block.chains));
             if failure.is_some() || error_signalled || fpu_stop || !more || !chain || !block.register_only
                 || cpu.eip != block.eip || total == budget {
+                self.native_instructions += native_total;
+                self.interpreted_instructions += interpreted_total;
+                self.compare_branches += compare_total;
+                self.blocks += block_total;
+                self.instructions += total as u64;
                 return Some((slot, total, pil_total, error_signalled, failure.map_or(Ok(()), Err), more));
             }
         }
@@ -404,6 +501,7 @@ impl Blocks {
     /// Move the per-mnemonic counts of retired block instructions into the
     /// probe's instruction mix, keyed as the interpreter keys them.
     pub fn report(&mut self,mix:&mut BTreeMap<String,usize>){
+        if !self.collect_mnemonics{return;}
         for (_,block) in self.slots.iter_mut(){count(block,mix);block.runs.fill(0);}
         for (k,n) in std::mem::take(&mut self.pending){*mix.entry(k).or_insert(0)+=n;}
     }
@@ -415,10 +513,34 @@ fn count(block:&Block,mix:&mut BTreeMap<String,usize>){
         at_least+=block.runs[n];
         if at_least>0{
             let key=match &block.steps[n-1]{
-                Step::Pil(d)=>d.label.split_whitespace().next().unwrap_or("?"),
+                Step::Pil(d,_)=>d.label.split_whitespace().next().unwrap_or("?"),
                 Step::Fpu(_)=>fpu_key,
             };
             *mix.entry(key.to_string()).or_insert(0)+=at_least as usize;
         }
+    }
+}
+
+#[cfg(test)]
+mod mnemonic_policy_tests{
+    use super::*;
+    #[test]
+    fn disabled_histograms_do_not_change_retirement_totals(){
+        let mut blocks=Blocks::default();
+        blocks.instructions=42;
+        blocks.native_instructions=40;
+        blocks.pending.insert("MOV".into(),2);
+        blocks.set_collect_mnemonics(false);
+        let mut mix=BTreeMap::new();
+        blocks.report(&mut mix);
+        assert!(mix.is_empty());
+        assert_eq!(blocks.instructions,42);
+        assert_eq!(blocks.native_instructions,40);
+        blocks.set_collect_mnemonics(true);
+        blocks.report(&mut mix);
+        assert!(mix.is_empty());
+        blocks.pending.insert("ADD".into(),3);
+        blocks.report(&mut mix);
+        assert_eq!(mix.get("ADD"),Some(&3));
     }
 }

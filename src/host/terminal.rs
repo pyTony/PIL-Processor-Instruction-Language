@@ -32,7 +32,8 @@ impl Terminal{
                     KeyCode::Home=>Key::Home,KeyCode::End=>Key::End,KeyCode::PageUp=>Key::PageUp,KeyCode::PageDown=>Key::PageDown,
                     KeyCode::Insert=>Key::Insert,KeyCode::Delete=>Key::Delete,KeyCode::F(n)=>Key::F(n),_=>continue,
                 };
-                out.push(Event::Key(key,Mods{shift:m.shift||e.code==KeyCode::BackTab,..m}));
+                let event=if e.kind==KeyEventKind::Repeat{Event::KeyRepeat}else{Event::Key};
+                out.push(event(key,Mods{shift:m.shift||e.code==KeyCode::BackTab,..m}));
             }
         }
         Ok(())

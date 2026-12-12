@@ -28,10 +28,11 @@ impl AccessFault {
         }
     }
 }
-/// Paging state while CR0.PG is set: the page directory base (CR3) and
-/// whether accesses are user-level (CPL 3).
+/// Paging state while CR0.PG is set: the page directory base (CR3),
+/// whether accesses are user-level (CPL 3), and whether CR0.WP enforces
+/// read-only pages on supervisor writes (486+).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Paging {pub directory:u32,pub user:bool}
+pub struct Paging {pub directory:u32,pub user:bool,pub wp:bool}
 
 // Host cache metadata, never guest write protection. Every write to RAM
 // counts in its 64-byte line; a stamp holds the sum of the counts over the
@@ -45,12 +46,15 @@ pub struct CodeStamp {
     owner: u64,
     address: u32,
     bytes: usize,
-    /// The bus address the code was found at, and whether paging was on:
-    /// with paging the linear address is translated again at each check.
+    /// The bus address the code was found at, whether paging was on, and
+    /// whether accesses ran at user privilege along with the TLB epoch.
     bus: u32,
     paged: bool,
+    paged_user: bool,
+    tlb_epoch: u64,
     a20: bool,
     planar: bool,
+    svga_banked: bool,
     first_line: usize,
     last_line: usize,
     writes: u64,
@@ -120,6 +124,13 @@ impl VideoWatch{
             self.total,self.graphics,self.text,self.changed_known)
     }
 }
+/// Diagnostic: the first guest writes into planar memory at chosen byte
+/// columns and rows (stride 80), with the writing instruction's CS:IP and the
+/// VGA registers in force. Not architectural state.
+#[derive(Clone,Debug,Default)]
+struct PlanarTrace{site:(u16,u32),ss:u16,regs:[u32;8],columns:Vec<usize>,rows:(usize,usize),mask:Option<Vec<u8>>,total:u64,entries:Vec<String>,dumps:Vec<String>}
+impl PartialEq for PlanarTrace{fn eq(&self,_:&Self)->bool{true}}
+impl Eq for PlanarTrace{}
 /// Optional origin hints for code read from an immutable executable resource.
 /// A hint never authorizes execution: the application backend still checks its
 /// compiled bytes. Ordinary CPU writes can leave hints stale safely; changed
@@ -137,16 +148,32 @@ impl Eq for CodeOrigins{}
 /// them), so this TLB is never staler than the tables, only less stale
 /// than the 386's.
 #[derive(Clone,Debug)]
-struct Tlb{tags:Box<[u32;256]>,frames:Box<[u32;256]>,bits:Box<[u8;256]>,tables:Box<[u64;64]>,directory:Option<u32>,used:bool}
-impl Default for Tlb{fn default()->Self{Self{tags:Box::new([0;256]),frames:Box::new([0;256]),bits:Box::new([0;256]),tables:Box::new([0;64]),directory:None,used:false}}}
+struct Tlb{tags:Box<[u32;256]>,frames:Box<[u32;256]>,bits:Box<[u8;256]>,tables:Box<[u64]>,directory:Option<u32>,used:bool}
+impl Default for Tlb{fn default()->Self{Self::new(16*1024*1024)}}
 impl PartialEq for Tlb{fn eq(&self,_:&Self)->bool{true}}
 impl Eq for Tlb{}
 impl Tlb{
+    fn table_words(bytes:usize)->usize{bytes.div_ceil(4096).div_ceil(64).max(1)}
+    fn new(bytes:usize)->Self{Self{tags:Box::new([0;256]),frames:Box::new([0;256]),bits:Box::new([0;256]),tables:vec![0u64;Self::table_words(bytes)].into_boxed_slice(),directory:None,used:false}}
     fn flush(&mut self){if self.used{self.tags.fill(0);self.tables.fill(0);self.used=false;}}
-    /// Frames above 16 MiB are not tracked: their writes cannot be seen,
-    /// so their translations are not kept.
-    fn table(&mut self,physical:u32)->bool{let f=physical>>12;if f>=4096{return false;}self.tables[(f>>6)as usize]|=1<<(f&63);true}
-    fn holds_table(&self,index:usize)->bool{let f=index>>12;f<4096&&self.tables[f>>6]&(1<<(f&63))!=0}
+    fn resize(&mut self,bytes:usize){
+        self.flush();
+        self.tables=vec![0u64;Self::table_words(bytes)].into_boxed_slice();
+    }
+    /// Frames outside installed RAM are not tracked: their writes cannot be
+    /// seen, so their translations are not kept.
+    fn table(&mut self,physical:u32)->bool{
+        let f=(physical>>12) as usize;
+        let word=f>>6;
+        if word>=self.tables.len(){return false;}
+        self.tables[word]|=1<<(f&63);
+        true
+    }
+    fn holds_table(&self,index:usize)->bool{
+        let f=index>>12;
+        let word=f>>6;
+        word<self.tables.len()&&self.tables[word]&(1<<(f&63))!=0
+    }
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct MicroTlb {
@@ -155,30 +182,66 @@ struct MicroTlb {
     frame: u32,
     bits: u8,
 }
+#[derive(Clone, Debug)]
+struct MicroTlbCache {
+    slots: [std::cell::Cell<Option<MicroTlb>>; 32],
+    epoch: std::cell::Cell<u64>,
+}
+impl Default for MicroTlbCache {
+    fn default() -> Self {
+        Self { slots: Default::default(), epoch: std::cell::Cell::new(0) }
+    }
+}
+impl PartialEq for MicroTlbCache { fn eq(&self, _: &Self) -> bool { true } }
+impl Eq for MicroTlbCache {}
+impl MicroTlbCache {
+    #[inline]
+    fn slot(page: u32) -> usize { ((page ^ (page >> 5)) & 31) as usize }
+    #[inline]
+    fn get(&self, page: u32) -> Option<MicroTlb> { self.slots[Self::slot(page)].get() }
+    #[inline]
+    fn set(&self, page: u32, entry: MicroTlb) { self.slots[Self::slot(page)].set(Some(entry)); }
+    #[inline]
+    fn invalidate(&self, page: u32) {
+        let s = Self::slot(page);
+        if self.slots[s].get().is_some_and(|m| m.page == page) { self.slots[s].set(None); }
+    }
+    #[inline]
+    fn clear(&self) {
+        for slot in &self.slots { slot.set(None); }
+        self.epoch.set(self.epoch.get().wrapping_add(1));
+    }
+    #[inline]
+    fn bump_epoch(&self) { self.epoch.set(self.epoch.get().wrapping_add(1)); }
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Ram {
     data:Vec<u8>,
     readonly:Vec<std::ops::Range<usize>>,
+    readonly_end:usize,
     /// ROM: writes pass every check and change nothing, as a write to a
     /// ROM chip on the bus does. Unlike `readonly`, no fault is raised.
     rom:Vec<std::ops::Range<usize>>,
     a20_enabled:bool,
     planar:Option<Box<super::vga_planar::Planar>>,
+    svga:Option<Box<super::svga_vram::SvgaVram>>,
     /// A Cell so that `as_level` can make one access supervisor-level (a
     /// descriptor or TSS read at CPL 3) through `&self`.
     paging:std::cell::Cell<Option<Paging>>,
-    /// Lock-free 1-entry fast-path cache for the most recently translated page.
-    micro_tlb:std::cell::Cell<Option<MicroTlb>>,
+    /// 32-slot lock-free fast-path cache for recently translated pages + TLB flush epoch.
+    micro_tlb:MicroTlbCache,
     /// Accessed and dirty bits a page walk has set but `&self` methods could
     /// not yet write: (physical byte, bits to OR). Reads see them at once;
     /// `settle` writes them, and every `&mut` method settles first.
     marks:std::cell::RefCell<Vec<(usize,u8)>>,
+    has_marks:std::cell::Cell<bool>,
     /// Translations the page walk made, as the 386's TLB holds them.
     tlb:std::cell::RefCell<Tlb>,
     code_watch:CodeWatch,
     text_watch:Option<TextWatch>,
     video_watch:Option<VideoWatch>,
+    planar_trace:Option<PlanarTrace>,
     code_origins:CodeOrigins,
 }
 /// Host-only alias of the four planes (plane n at PLANE_ALIAS + n*10000h),
@@ -186,7 +249,21 @@ pub struct Ram {
 /// mode guest addresses end at 10FFEFh, so guests cannot reach it.
 pub const PLANE_ALIAS:u32=0xf000_0000;
 impl Ram {
-    pub fn new(bytes:usize)->Self {Self{data:vec![0;bytes],readonly:Vec::new(),rom:Vec::new(),a20_enabled:true,planar:None,paging:std::cell::Cell::new(None),micro_tlb:std::cell::Cell::new(None),marks:Default::default(),tlb:Default::default(),code_watch:CodeWatch::new(bytes),text_watch:None,video_watch:None,code_origins:Default::default()}}
+    pub fn new(bytes:usize)->Self {Self{data:vec![0;bytes],readonly:Vec::new(),readonly_end:0,rom:Vec::new(),a20_enabled:true,planar:None,svga:None,paging:std::cell::Cell::new(None),micro_tlb:Default::default(),marks:Default::default(),has_marks:std::cell::Cell::new(false),tlb:std::cell::RefCell::new(Tlb::new(bytes)),code_watch:CodeWatch::new(bytes),text_watch:None,video_watch:None,planar_trace:None,code_origins:Default::default()}}
+    /// Resize physical RAM cleanly before execution (preserving existing contents
+    /// below `bytes` and invalidating cached code/TLB state).
+    pub fn resize(&mut self,bytes:usize)->Result<(),String>{
+        self.settle();
+        if self.readonly.iter().chain(self.rom.iter()).any(|r|r.end>bytes){
+            return Err("cannot shrink RAM below existing ROM or read-only ranges".into());
+        }
+        self.data.resize(bytes,0);
+        self.code_watch=CodeWatch::new(bytes);
+        self.tlb.get_mut().resize(bytes);
+        self.micro_tlb.clear();
+        self.code_origins.ranges.clear();
+        Ok(())
+    }
     pub fn track_resource(&mut self,identity:usize){self.code_origins=CodeOrigins{identity:Some(identity),ranges:Default::default()};}
     pub fn resource_origin(&self,address:u32)->Option<(usize,u32)>{
         if self.paging.get().is_some(){return None;}
@@ -228,7 +305,7 @@ impl Ram {
             self.physical_address(address)as usize
         };
         let end=start+bytes;
-        if self.planar.is_some()&&start<0xb0000&&end>0xa0000{return None;}
+        if (self.planar.is_some()||self.svga_banked())&&start<0xb0000&&end>0xa0000{return None;}
         Some((start as u32,start/CODE_LINE..=(end-1)/CODE_LINE))
     }
     /// A stamp for code at `address`: valid until a write reaches one of
@@ -242,8 +319,11 @@ impl Ram {
             bytes,
             bus,
             paged: self.paging.get().is_some(),
+            paged_user: self.paging.get().is_some_and(|p| p.user),
+            tlb_epoch: self.micro_tlb.epoch.get(),
             a20: self.a20_enabled,
             planar: self.planar.is_some(),
+            svga_banked: self.svga_banked(),
             first_line: *lines.start(),
             last_line: *lines.end(),
             writes: self.code_watch.writes(lines),
@@ -251,18 +331,52 @@ impl Ram {
     }
     #[inline]
     pub fn code_unchanged(&self, stamp: CodeStamp, address: u32, bytes: usize) -> bool {
+        let paging = self.paging.get();
         if stamp.owner != self.code_watch.owner || stamp.address != address
             || stamp.bytes != bytes || stamp.a20 != self.a20_enabled
-            || stamp.planar != self.planar.is_some() || stamp.paged != self.paging.get().is_some()
+            || stamp.planar != self.planar.is_some()
+            || stamp.svga_banked != self.svga_banked()
+            || stamp.paged != paging.is_some()
         {
             return false;
         }
         // With paging the same linear page must still map to the same
-        // frame (a TLB hit, or a walk that sets the accessed bits a fetch
-        // would set).
-        if stamp.paged && self.locate(address,false).ok()!=Some(stamp.bus){return false;}
+        // frame (skip the TLB check when neither CR3 nor any page table changed).
+        if stamp.paged {
+            let user = paging.is_some_and(|p| p.user);
+            if stamp.paged_user != user { return false; }
+            if stamp.tlb_epoch != self.micro_tlb.epoch.get() && self.locate(address, false).ok() != Some(stamp.bus) {
+                return false;
+            }
+        }
         // The owner fixes the backing RAM and the stamp was issued for this
         // exact address, length, and mapping.
+        let writes = if stamp.first_line == stamp.last_line {
+            self.code_watch.lines[stamp.first_line].get()
+        } else {
+            self.code_watch.writes(stamp.first_line..=stamp.last_line)
+        };
+        writes == stamp.writes
+    }
+    /// Like `code_unchanged`, and synchronizes `stamp.tlb_epoch` when a
+    /// verified page translation still matches `stamp.bus`.
+    #[inline]
+    pub fn code_unchanged_sync(&self, stamp: &mut CodeStamp, address: u32, bytes: usize) -> bool {
+        if !self.code_unchanged(*stamp, address, bytes) {
+            return false;
+        }
+        if stamp.paged {
+            stamp.tlb_epoch = self.micro_tlb.epoch.get();
+        }
+        true
+    }
+    /// Fast intra-block check after a data/stack store: confirms no store wrote to
+    /// the remaining bytes of the current block and no page table was invalidated.
+    #[inline]
+    pub fn stamp_intact(&self, stamp: CodeStamp) -> bool {
+        if stamp.paged && stamp.tlb_epoch != self.micro_tlb.epoch.get() {
+            return false;
+        }
         let writes = if stamp.first_line == stamp.last_line {
             self.code_watch.lines[stamp.first_line].get()
         } else {
@@ -282,20 +396,49 @@ impl Ram {
     /// (`store` and `write_bytes` call `table_write` on both paths), and
     /// `set_paging` with the same directory turns it back on.
     pub fn host_access(&mut self){
-        if !self.marks.get_mut().is_empty(){self.settle();}
+        if self.has_marks.get(){self.settle();}
         self.paging.set(None);
     }
     /// A CPU write to a frame holding a page table the TLB has used.
-    fn table_write(&mut self,index:usize){let tlb=self.tlb.get_mut();if tlb.used&&tlb.holds_table(index){tlb.flush();self.micro_tlb.set(None);}}
+    fn table_write(&mut self,index:usize){let tlb=self.tlb.get_mut();if tlb.used&&tlb.holds_table(index){tlb.flush();self.micro_tlb.clear();}}
+    /// Evicts the single linear page containing `linear` from both the
+    /// micro-TLB and the 256-entry TLB, without faulting or walking page tables.
+    pub fn invlpg(&mut self,linear:u32){
+        if self.has_marks.get(){self.settle();}
+        let page=linear>>12;
+        self.micro_tlb.invalidate(page);
+        self.micro_tlb.bump_epoch();
+        let slot=(page&255)as usize;
+        let tlb=self.tlb.get_mut();
+        if tlb.tags[slot]==(page<<1|1){tlb.tags[slot]=0;}
+    }
+    /// Returns whether the page containing `linear` is currently cached in
+    /// the micro-TLB or 256-entry TLB.
+    pub fn tlb_contains(&self,linear:u32)->bool{
+        let page=linear>>12;
+        if self.micro_tlb.get(page).is_some_and(|m|m.page==page){return true;}
+        let slot=(page&255)as usize;
+        self.tlb.borrow().tags[slot]==(page<<1|1)
+    }
     /// Turns paging on or off (CR0.PG, CR3, CPL). Paging off, or another
     /// page directory, flushes the TLB.
     #[inline]
     pub fn set_paging(&mut self, paging: Option<Paging>) {
-        if !self.marks.get_mut().is_empty() {
+        if self.has_marks.get() {
             self.settle();
         }
+        // An already active, unchanged paging context has the same TLB
+        // directory. Do not take this shortcut for None: host_access()
+        // temporarily disables paging while deliberately retaining the TLB.
+        if paging.is_some() && self.paging.get() == paging {
+            return;
+        }
         let tlb=self.tlb.get_mut();
-        match paging{None=>{tlb.flush();self.micro_tlb.set(None);},Some(p) if tlb.directory!=Some(p.directory)=>{tlb.flush();tlb.directory=Some(p.directory);self.micro_tlb.set(None);},_=>{}}
+        match paging{
+            None=>{if tlb.directory.is_some()||tlb.used{tlb.flush();self.micro_tlb.clear();}},
+            Some(p) if tlb.directory!=Some(p.directory)=>{tlb.flush();tlb.directory=Some(p.directory);self.micro_tlb.clear();},
+            _=>{}
+        }
         self.paging.set(paging);
     }
     /// Runs `f` with accesses at user level (`user`) or supervisor level,
@@ -317,10 +460,15 @@ impl Ram {
         result
     }
     /// Writes the accessed and dirty bits that walks have marked.
-    pub fn settle(&mut self){for (at,bits) in self.marks.get_mut().drain(..){if let Some(b)=self.data.get_mut(at){self.code_watch.write(at,1);*b|=bits;}}}
+    pub fn settle(&mut self){
+        if self.has_marks.get(){
+            self.has_marks.set(false);
+            for (at,bits) in self.marks.get_mut().drain(..){if let Some(b)=self.data.get_mut(at){self.code_watch.write(at,1);*b|=bits;}}
+        }
+    }
     fn byte(&self,index:usize)->u8{
         let mut b=self.data[index];
-        for &(at,bits) in self.marks.borrow().iter(){if at==index{b|=bits;}}
+        if self.has_marks.get(){for &(at,bits) in self.marks.borrow().iter(){if at==index{b|=bits;}}}
         b
     }
     /// A page-table entry at a physical address, with marks applied.
@@ -340,11 +488,12 @@ impl Ram {
     pub fn translate(&self,linear:u32,write:bool)->Result<u32,AccessFault>{
         let Some(paging)=self.paging.get() else{return Ok(linear);};
         let code=(u8::from(write)<<1)|(u8::from(paging.user)<<2);
+        let write_blocked=write&&(paging.user||paging.wp);
         let fault=|p:u8|AccessFault{address:linear,bytes:1,write,page:Some(code|p)};
         let page=linear>>12;
-        if let Some(m)=self.micro_tlb.get(){
+        if let Some(m)=self.micro_tlb.get(page){
             if m.directory==paging.directory&&m.page==page{
-                if paging.user&&(m.bits&4==0||(write&&m.bits&2==0)){return Err(fault(1));}
+                if (paging.user&&m.bits&4==0)||(write_blocked&&m.bits&2==0){return Err(fault(1));}
                 if !write||m.bits&0x40!=0{return Ok(m.frame|(linear&0xfff));}
             }
         }
@@ -353,10 +502,10 @@ impl Ram {
             let tlb=self.tlb.borrow();
             if tlb.directory==Some(paging.directory)&&tlb.tags[slot]==(page<<1|1){
                 let bits=tlb.bits[slot];
-                if paging.user&&(bits&4==0||(write&&bits&2==0)){return Err(fault(1));}
+                if (paging.user&&bits&4==0)||(write_blocked&&bits&2==0){return Err(fault(1));}
                 // A write to a page not yet dirty walks, to set the D bit.
                 if !write||bits&0x40!=0{
-                    self.micro_tlb.set(Some(MicroTlb{directory:paging.directory,page,frame:tlb.frames[slot],bits}));
+                    self.micro_tlb.set(page,MicroTlb{directory:paging.directory,page,frame:tlb.frames[slot],bits});
                     return Ok(tlb.frames[slot]|(linear&0xfff));
                 }
             }
@@ -368,11 +517,12 @@ impl Ram {
         let pte=self.entry(pte_at,linear,write)?;
         if pte&1==0{return Err(fault(0));}
         let both=pde&pte;
-        if paging.user&&(both&4==0||(write&&both&2==0)){return Err(fault(1));}
+        if (paging.user&&both&4==0)||(write_blocked&&both&2==0){return Err(fault(1));}
         let mut marks=self.marks.borrow_mut();
         if pde&0x20==0{marks.push((self.physical_address(pde_at)as usize,0x20));}
         let bits:u8=0x20|if write{0x40}else{0};
         if pte&u32::from(bits)!=u32::from(bits){marks.push((self.physical_address(pte_at)as usize,bits));}
+        if !marks.is_empty(){self.has_marks.set(true);}
         let mut tlb=self.tlb.borrow_mut();
         if tlb.directory==Some(paging.directory)&&tlb.table(self.physical_address(pde_at))&&tlb.table(self.physical_address(pte_at)){
             tlb.tags[slot]=page<<1|1;tlb.frames[slot]=pte&!0xfff;
@@ -390,9 +540,48 @@ impl Ram {
     pub fn text_watch_enabled(&self)->bool{self.text_watch.is_some()}
     pub fn text_watch_site(&mut self,cs:u16,ip:u32){
         if let Some(w)=self.text_watch.as_mut(){w.site=(cs,ip);}
+        if let Some(t)=self.planar_trace.as_mut(){t.site=(cs,ip);}
     }
     pub fn text_watch_json(&self)->String{
         self.text_watch.as_ref().map_or_else(||r#"{"enabled":false}"#.into(),TextWatch::json)
+    }
+    /// Record writes to the given byte columns (stride 80) and row range of the planar window.
+    pub fn start_planar_trace(&mut self,columns:Vec<usize>,rows:(usize,usize)){self.planar_trace=Some(PlanarTrace{columns,rows,..Default::default()});}
+    /// Record cyan (set/reset colour 11, write mode 0) writes that land on a
+    /// pixel the 640x480 `mask` marks 2 (not meant to be drawn); any row/column.
+    pub fn start_planar_mask_trace(&mut self,mask:Vec<u8>){self.planar_trace=Some(PlanarTrace{mask:Some(mask),..Default::default()});}
+    /// Registers at the instruction being run, kept for the trace entries.
+    pub fn planar_trace_context(&mut self,ss:u16,regs:[u32;8]){if let Some(t)=self.planar_trace.as_mut(){t.ss=ss;t.regs=regs;}}
+    pub fn stop_planar_trace(&mut self){self.planar_trace=None;}
+    pub fn planar_trace_enabled(&self)->bool{self.planar_trace.is_some()}
+    pub fn planar_trace_json(&self)->String{
+        self.planar_trace.as_ref().map_or_else(||r#"{"enabled":false}"#.into(),|t|format!(r#"{{"enabled":true,"matching_writes":{},"first":[{}],"code_dumps":[{}]}}"#,t.total,t.entries.join(","),t.dumps.join(",")))
+    }
+    fn trace_planar_write(&mut self,at:usize,byte:u8){
+        let Some(p)=self.planar.as_deref() else{return;};
+        let Some(t)=self.planar_trace.as_ref() else{return;};
+        let off=p.bank()as usize*super::vga_planar::PLANE+at;
+        let (row,col)=(off/80,off%80);
+        if let Some(mask)=t.mask.as_ref(){
+            let cyan=p.gc[0]&15==11&&p.gc[1]&15==15&&p.gc[5]&3==0&&p.gc[3]&0x18==0;
+            let bits=if p.gc[5]&3==0{p.gc[8]}else{0xff};
+            let stray=(0..8).any(|b|bits&(0x80>>b)!=0&&mask.get(row*640+col*8+b)==Some(&2));
+            if !cyan||!stray||row>=480{return;}
+        }else if row<t.rows.0||row>=t.rows.1||!t.columns.contains(&col){return;}
+        let entry=format!(r#"{{"site":"{:04X}:{:X}","row":{row},"col":{col},"value":{byte},"seq_map":{},"gc":{:?},"latch":{:?},"regs_eax_ecx_edx_ebx_esp_ebp_esi_edi":"{}","ss":"{:04X}"}}"#,t.site.0,t.site.1,p.seq[2],p.gc,p.latch_bytes(),t.regs.map(|r|format!("{r:08X}")).join(" "),t.ss);
+        let (site,ss,sp)=(t.site,t.ss,t.regs[4]);
+        let new_dump=t.dumps.len()<4&&!t.dumps.iter().any(|d|d.contains(&format!(r#""site":"{:04X}:{:X}""#,site.0,site.1)));
+        let dump=if new_dump{
+            let hex=|lin:usize,n:usize|self.data.get(lin..lin+n).map_or(String::new(),|b|b.iter().map(|x|format!("{x:02X}")).collect());
+            let start=((site.0 as usize)<<4)+(site.1 as usize).saturating_sub(0xa0);
+            let from=(site.1 as usize).saturating_sub(0xa0);
+            let stack=((ss as usize)<<4)+(sp as usize&0xffff);
+            Some(format!(r#"{{"site":"{:04X}:{:X}","code_from_ip":"{from:X}","code":"{}","stack_words":"{}"}}"#,site.0,site.1,hex(start,0x100),hex(stack,0x40)))
+        }else{None};
+        let t=self.planar_trace.as_mut().unwrap();
+        t.total=t.total.saturating_add(1);
+        if t.entries.len()<48{t.entries.push(entry);}
+        if let Some(d)=dump{t.dumps.push(d);}
     }
     pub fn start_video_watch(&mut self){self.video_watch=Some(VideoWatch::default());}
     pub fn stop_video_watch(&mut self){self.video_watch=None;}
@@ -404,19 +593,53 @@ impl Ram {
         if let Some(w)=self.video_watch.as_mut(){w.note(index,changed);}
     }
     pub fn bytes(&self)->&[u8] {&self.data}
+    /// Physical limit below 0xA0000 (640 KiB conventional RAM) that has no
+    /// paging, readonly ranges, or ROM mappings, so reads and non-code writes
+    /// can access `data` directly without MMIO/ROM/fault handling.
+    pub fn fast_conventional_limit(&self) -> u32 {
+        if self.paging.get().is_some() {
+            return 0;
+        }
+        let mut limit = 0xa0000u32.min(self.data.len() as u32);
+        for r in self.readonly.iter().chain(self.rom.iter()) {
+            if r.start < limit as usize {
+                limit = r.start as u32;
+            }
+        }
+        limit
+    }
+    /// Settles pending page-table marks and returns `(ram_ptr, watch_ptr, fast_limit)`
+    /// for guarded direct conventional-RAM access on the current thread.
+    pub fn fast_conventional_mut(&mut self) -> (*mut u8, *mut u64, u32) {
+        self.settle();
+        let limit = self.fast_conventional_limit();
+        // `Cell<u64>` is `#[repr(transparent)]` over `u64`, and `code_watch.lines`
+        // covers the full `data` buffer in `CODE_LINE` (64-byte) increments.
+        (
+            self.data.as_mut_ptr(),
+            self.code_watch.lines.as_ptr() as *mut u64,
+            limit,
+        )
+    }
     /// Physical read-only spans, for reproducing an initialized guest snapshot.
     pub fn a20_enabled(&self)->bool{self.a20_enabled}
     pub fn planar(&self)->Option<&super::vga_planar::Planar>{self.planar.as_deref()}
     pub fn planar_mut(&mut self)->Option<&mut super::vga_planar::Planar>{self.planar.as_deref_mut()}
     pub fn set_planar(&mut self,planar:Option<super::vga_planar::Planar>){self.planar=planar.map(Box::new);}
+    pub fn svga(&self)->Option<&super::svga_vram::SvgaVram>{self.svga.as_deref()}
+    pub fn svga_mut(&mut self)->Option<&mut super::svga_vram::SvgaVram>{self.svga.as_deref_mut()}
+    pub fn set_svga(&mut self,svga:Option<super::svga_vram::SvgaVram>){self.svga=svga.map(Box::new);}
+    fn svga_banked(&self)->bool{self.svga.as_deref().is_some_and(|s|s.banked())}
+    fn svga_window(&self,index:usize)->Option<usize>{self.svga.as_deref()?.window_offset(index)}
+    fn svga_lfb(&self,bus:u32)->Option<usize>{self.svga.as_deref()?.lfb_offset(bus)}
+    fn svga_lfb_span(&self,bus:u32,bytes:usize)->Option<usize>{self.svga.as_deref()?.lfb_span(bus,bytes)}
     /// Plane offset of a physical byte in the planar window, while one is mapped.
     fn window(&self,index:usize)->Option<usize>{
-        let start=super::vga_planar::WINDOW as usize;
-        if self.planar.is_some()&&(start..start+super::vga_planar::PLANE).contains(&index){Some(index-start)}else{None}
+        self.planar.as_deref()?.aperture_offset(index)
     }
     fn alias(&self,address:u32,bytes:usize)->Option<usize>{
         let offset=address.checked_sub(PLANE_ALIAS)? as usize;
-        (self.planar.is_some()&&offset+bytes<=4*super::vga_planar::PLANE).then_some(offset)
+        (self.planar.as_deref().is_some_and(|p|offset+bytes<=4*p.plane_size())).then_some(offset)
     }
     pub fn set_a20_enabled(&mut self,enabled:bool){self.a20_enabled=enabled;}
     pub fn physical_address(&self,address:u32)->u32{if self.a20_enabled{address}else{address&!0x10_0000}}
@@ -434,13 +657,13 @@ impl Ram {
         if end>self.data.len() {return Err(fault);}
         // A 32-bit guest access cannot wrap to the beginning of RAM.
         if (address as u64)+(bytes as u64)>0x1_0000_0000 {return Err(fault);}
-        if write && bytes!=0 && self.readonly.iter().any(|r|start<r.end && end>r.start) {return Err(fault);}
+        if write && bytes!=0 && start<self.readonly_end && self.readonly.iter().any(|r|start<r.end && end>r.start) {return Err(fault);}
         Ok(start..end)
     }
     pub fn protect(&mut self,address:u32,bytes:usize)->Result<(),AccessFault> {
         self.settle();
         let range=self.range(address,bytes,false)?;
-        if !range.is_empty() {self.readonly.push(range);}
+        if !range.is_empty() {self.readonly_end=self.readonly_end.max(range.end);self.readonly.push(range);}
         Ok(())
     }
     /// Marks physical bytes as ROM: later stores to them are accepted and
@@ -471,10 +694,22 @@ impl Ram {
         let fault=AccessFault::bus(address,bytes,write);
         if u64::from(address).checked_add(bytes as u64).is_none_or(|end|end>0x1_0000_0000){return Err(fault);}
         if self.paging.get().is_some(){
+            // Same-page fast path: one translation and span check instead of byte-by-byte.
+            if self.a20_enabled&&bytes>0&&(address&0xfff)+bytes as u32<=0x1000{
+                let at=self.locate(address,write)?;
+                let index=at as usize;
+                if at<super::svga_vram::LFB_BASE{
+                    if let Some(end)=index.checked_add(bytes){
+                        if end<=self.data.len()&&(!write||index>=self.readonly_end){return Ok(());}
+                    }
+                }
+                if self.svga_lfb_span(at,bytes).is_none(){self.range(at,bytes,write).map_err(|_|fault)?;}
+                return Ok(());
+            }
             // Byte by byte: a page fault names the first byte that faults.
             for i in 0..bytes as u32{
                 let at=self.locate(address+i,write)?;
-                self.range(at,1,write).map_err(|_|fault)?;
+                if self.svga_lfb(at).is_none(){self.range(at,1,write).map_err(|_|fault)?;}
             }
             return Ok(());
         }
@@ -483,31 +718,102 @@ impl Ram {
         while done<bytes{
             let guest=address+done as u32;
             let chunk=if self.a20_enabled{bytes-done}else{(bytes-done).min(0x100000-(guest as usize&0xfffff))};
-            self.range(self.physical_address(guest),chunk,write).map_err(|_|fault)?;done+=chunk;
+            let phys=self.physical_address(guest);
+            if self.svga_lfb_span(phys,chunk).is_none(){self.range(phys,chunk,write).map_err(|_|fault)?;}
+            done+=chunk;
         }
-        if bytes==0{self.range(self.physical_address(address),0,write).map_err(|_|fault)?;}
+        if bytes==0{
+            let phys=self.physical_address(address);
+            if self.svga_lfb(phys).is_none(){self.range(phys,0,write).map_err(|_|fault)?;}
+        }
         Ok(())
     }
+    fn load_bus_byte(&self,bus:u32,paged:bool)->u8{
+        if let Some(off)=self.svga_lfb(bus){return self.svga.as_deref().unwrap().read_at(off);}
+        let index=bus as usize;
+        if let Some(at)=self.window(index){return self.planar.as_deref().unwrap().read(at);}
+        if let Some(off)=self.svga_window(index){return self.svga.as_deref().unwrap().read_at(off);}
+        if paged{self.byte(index)}else{self.data[index]}
+    }
+    fn store_bus_byte(&mut self,bus:u32,byte:u8,allow_planar:bool){
+        if let Some(off)=self.svga_lfb(bus){
+            let changed=self.video_watch.is_some().then(||self.svga.as_deref().unwrap().read_at(off)!=byte);
+            if let Some(c)=changed{self.note_video_write(0xa0000,Some(c));}
+            self.svga.as_deref_mut().unwrap().write_at(off,byte);
+            return;
+        }
+        let index=bus as usize;
+        if allow_planar{
+            if let Some(at)=self.window(index){
+                self.note_video_write(index,None);
+                self.trace_planar_write(at,byte);
+                self.planar.as_deref_mut().unwrap().write(at,byte);
+                return;
+            }
+        }
+        if let Some(off)=self.svga_window(index){
+            let changed=self.video_watch.is_some().then(||self.svga.as_deref().unwrap().read_at(off)!=byte);
+            if let Some(c)=changed{self.note_video_write(index,Some(c));}
+            self.svga.as_deref_mut().unwrap().write_at(off,byte);
+            return;
+        }
+        if !self.in_rom(index){
+            self.note_video_write(index,Some(self.data[index]!=byte));
+            if let Some(w)=self.text_watch.as_mut(){w.write(index,self.data[index],byte);}
+            self.code_watch.write(index,1);
+            self.data[index]=byte;
+            self.table_write(index);
+        }
+    }
     pub fn load(&self,address:u32,width:MemWidth)->Result<u32,AccessFault> {
-        let bytes=width.bytes()as usize;self.check_bus(address,bytes,false)?;
-        let mut value=0u32;
+        let bytes=width.bytes()as usize;
         if self.paging.get().is_some(){
+            // Same-page fast path: one TLB lookup instead of 2*bytes lookups.
+            if self.a20_enabled&&(address&0xfff)+bytes as u32<=0x1000{
+                let bus=self.locate(address,false)?;
+                let index=bus as usize;
+                if bus<super::svga_vram::LFB_BASE{
+                    if let Some(end)=index.checked_add(bytes){
+                        if end<=self.data.len()
+                            &&self.planar.is_none()
+                            &&!self.svga_banked()
+                            &&!self.has_marks.get()
+                        {
+                            let s=&self.data[index..end];
+                            return Ok(match width{
+                                MemWidth::Byte=>u32::from(s[0]),
+                                MemWidth::Word=>u32::from(u16::from_le_bytes([s[0],s[1]])),
+                                MemWidth::Dword=>u32::from_le_bytes([s[0],s[1],s[2],s[3]]),
+                            });
+                        }
+                    }
+                }else if let Some(off)=self.svga_lfb_span(bus,bytes){
+                    let v=&self.svga.as_deref().unwrap().bytes()[off..off+bytes];
+                    return Ok(match width{
+                        MemWidth::Byte=>u32::from(v[0]),
+                        MemWidth::Word=>u32::from(u16::from_le_bytes([v[0],v[1]])),
+                        MemWidth::Dword=>u32::from_le_bytes([v[0],v[1],v[2],v[3]]),
+                    });
+                }
+            }
+            self.check_bus(address,bytes,false)?;
+            let mut value=0u32;
             for shift in 0..bytes{
-                let index=self.locate(address+shift as u32,false)?as usize;
-                let byte=match self.window(index){Some(at)=>self.planar.as_deref().unwrap().read(at),None=>self.byte(index)};
-                value|=u32::from(byte)<<(shift*8);
+                let bus=self.locate(address+shift as u32,false)?;
+                value|=u32::from(self.load_bus_byte(bus,true))<<(shift*8);
             }
             return Ok(value);
         }
+        self.check_bus(address,bytes,false)?;
+        let mut value=0u32;
         if let Some(offset)=self.alias(address,bytes){
-            let p=self.planar.as_deref().unwrap();
-            for shift in 0..bytes{let at=offset+shift;value|=u32::from(p.peek(at/super::vga_planar::PLANE,at%super::vga_planar::PLANE))<<(shift*8);}
+            let p=self.planar.as_deref().unwrap();let ps=p.plane_size();
+            for shift in 0..bytes{let at=offset+shift;value|=u32::from(p.peek(at/ps,at%ps))<<(shift*8);}
             return Ok(value);
         }
         for shift in 0..bytes {
-            let index=self.physical_address(address+shift as u32)as usize;
-            let byte=match self.window(index){Some(at)=>self.planar.as_deref().unwrap().read(at),None=>self.data[index]};
-            value|=u32::from(byte)<<(shift*8);
+            let bus=self.physical_address(address+shift as u32);
+            value|=u32::from(self.load_bus_byte(bus,false))<<(shift*8);
         }
         Ok(value)
     }
@@ -529,43 +835,198 @@ impl Ram {
         Ok(value)
     }
     pub fn store(&mut self,address:u32,width:MemWidth,value:u32)->Result<(),AccessFault> {
-        self.settle();
-        let bytes=width.bytes()as usize;self.check_bus(address,bytes,true)?;
+        if self.has_marks.get(){self.settle();}
+        let bytes=width.bytes()as usize;
         if self.paging.get().is_some(){
-            for shift in 0..bytes{
-                let index=self.locate(address+shift as u32,true)?as usize;let byte=(value>>(shift*8)) as u8;
-                if self.video_watch.is_some() && !self.in_rom(index){self.note_video_write(index,if self.window(index).is_some(){None}else{Some(self.data[index]!=byte)});}
-                match self.window(index){Some(at)=>self.planar.as_deref_mut().unwrap().write(at,byte),None if self.in_rom(index)=>{},None=>{if let Some(w)=self.text_watch.as_mut(){w.write(index,self.data[index],byte);}self.code_watch.write(index,1);self.data[index]=byte;self.table_write(index);}}
+            // Same-page fast path: one TLB lookup and one slice write for ordinary
+            // RAM or SVGA LFB.
+            if self.a20_enabled&&(address&0xfff)+bytes as u32<=0x1000{
+                let bus=self.locate(address,true)?;
+                let index=bus as usize;
+                if bus<super::svga_vram::LFB_BASE{
+                    if let Some(end)=index.checked_add(bytes){
+                        if end<=self.data.len()
+                            &&self.planar.is_none()
+                            &&!self.svga_banked()
+                            &&self.text_watch.is_none()
+                            &&self.video_watch.is_none()
+                            &&(index>=self.readonly_end||self.readonly.iter().all(|r|end<=r.start||index>=r.end))
+                            &&(index>=0x10_0000||self.rom.iter().all(|r|end<=r.start||index>=r.end))
+                        {
+                            let s=&mut self.data[index..end];
+                            match width{
+                                MemWidth::Byte=>s[0]=value as u8,
+                                MemWidth::Word=>s.copy_from_slice(&(value as u16).to_le_bytes()),
+                                MemWidth::Dword=>s.copy_from_slice(&value.to_le_bytes()),
+                            }
+                            self.code_watch.write(index,bytes);
+                            self.table_write(index);
+                            if self.has_marks.get(){self.settle();}
+                            return Ok(());
+                        }
+                    }
+                }else if let Some(off)=self.svga_lfb_span(bus,bytes){
+                    if self.video_watch.is_none(){
+                        let v=&mut self.svga.as_deref_mut().unwrap().bytes_mut()[off..off+bytes];
+                        match width{
+                            MemWidth::Byte=>v[0]=value as u8,
+                            MemWidth::Word=>v.copy_from_slice(&(value as u16).to_le_bytes()),
+                            MemWidth::Dword=>v.copy_from_slice(&value.to_le_bytes()),
+                        }
+                        if self.has_marks.get(){self.settle();}
+                        return Ok(());
+                    }
+                }
             }
-            self.settle();
+            self.check_bus(address,bytes,true)?;
+            for shift in 0..bytes{
+                let bus=self.locate(address+shift as u32,true)?;
+                self.store_bus_byte(bus,(value>>(shift*8)) as u8,true);
+            }
+            if self.has_marks.get(){self.settle();}
             return Ok(());
         }
+        self.check_bus(address,bytes,true)?;
         if let Some(offset)=self.alias(address,bytes){
             if self.video_watch.is_some(){for shift in 0..bytes{self.note_video_write(0xa0000+(offset+shift)%super::vga_planar::PLANE,None);}}
-            let p=self.planar.as_deref_mut().unwrap();
-            for shift in 0..bytes{let at=offset+shift;p.poke(at/super::vga_planar::PLANE,at%super::vga_planar::PLANE,(value>>(shift*8))as u8);}
+            let p=self.planar.as_deref_mut().unwrap();let ps=p.plane_size();
+            for shift in 0..bytes{let at=offset+shift;p.poke(at/ps,at%ps,(value>>(shift*8))as u8);}
             return Ok(());
         }
         for shift in 0..bytes {
-            let index=self.physical_address(address+shift as u32)as usize;let byte=(value>>(shift*8)) as u8;
-            if self.video_watch.is_some() && !self.in_rom(index){self.note_video_write(index,if self.window(index).is_some(){None}else{Some(self.data[index]!=byte)});}
-                match self.window(index){Some(at)=>self.planar.as_deref_mut().unwrap().write(at,byte),None if self.in_rom(index)=>{},None=>{if let Some(w)=self.text_watch.as_mut(){w.write(index,self.data[index],byte);}self.code_watch.write(index,1);self.data[index]=byte;self.table_write(index);}}
+            let bus=self.physical_address(address+shift as u32);
+            self.store_bus_byte(bus,(value>>(shift*8)) as u8,true);
         }
         Ok(())
+    }
+    /// Bulk forward `REP STOS` within a single 4 KiB page (ordinary RAM or SVGA LFB).
+    /// Returns the number of elements stored (0 if the caller should fall back to
+    /// element-by-element execution for faults, watches, ROM/readonly, or page edges).
+    pub fn bulk_stos(&mut self,dst_linear:u32,elem_bytes:usize,value:u32,max_count:usize)->usize{
+        if max_count==0||!self.a20_enabled||self.planar.is_some()||self.svga_banked()
+            ||self.text_watch.is_some()||self.video_watch.is_some()
+        {
+            return 0;
+        }
+        let page_rem=0x1000usize-(dst_linear as usize&0xfff);
+        let count=(page_rem/elem_bytes).min(max_count);
+        if count==0{return 0;}
+        let n_bytes=count*elem_bytes;
+        if self.has_marks.get(){self.settle();}
+        let Ok(bus)=self.locate(dst_linear,true) else{return 0;};
+        let fill=|slice:&mut [u8]|match elem_bytes{
+            1=>slice.fill(value as u8),
+            2=>{let b=(value as u16).to_le_bytes();for c in slice.chunks_exact_mut(2){c.copy_from_slice(&b);}},
+            _=>{let b=value.to_le_bytes();for c in slice.chunks_exact_mut(4){c.copy_from_slice(&b);}},
+        };
+        if let Some(off)=self.svga_lfb_span(bus,n_bytes){
+            fill(&mut self.svga.as_deref_mut().unwrap().bytes_mut()[off..off+n_bytes]);
+            if self.has_marks.get(){self.settle();}
+            return count;
+        }
+        let index=bus as usize;
+        let Some(end)=index.checked_add(n_bytes) else{return 0;};
+        if end>self.data.len()
+            ||(index<self.readonly_end&&self.readonly.iter().any(|r|index<r.end&&end>r.start))
+            ||(index<0x10_0000&&self.rom.iter().any(|r|index<r.end&&end>r.start))
+        {
+            return 0;
+        }
+        fill(&mut self.data[index..end]);
+        self.code_watch.write(index,n_bytes);
+        self.table_write(index);
+        if self.has_marks.get(){self.settle();}
+        count
+    }
+    /// Bulk forward `REP MOVS` within a single 4 KiB page on both source and destination
+    /// (ordinary RAM and/or SVGA LFB). Returns the number of elements copied (0 to fall back).
+    pub fn bulk_movs(&mut self,dst_linear:u32,src_linear:u32,elem_bytes:usize,max_count:usize)->usize{
+        if max_count==0||!self.a20_enabled||self.planar.is_some()||self.svga_banked()
+            ||self.text_watch.is_some()||self.video_watch.is_some()
+        {
+            return 0;
+        }
+        let dst_rem=0x1000usize-(dst_linear as usize&0xfff);
+        let src_rem=0x1000usize-(src_linear as usize&0xfff);
+        let count=(dst_rem.min(src_rem)/elem_bytes).min(max_count);
+        if count==0{return 0;}
+        let n_bytes=count*elem_bytes;
+        if self.has_marks.get(){self.settle();}
+        let Ok(src_bus)=self.locate(src_linear,false) else{return 0;};
+        let Ok(dst_bus)=self.locate(dst_linear,true) else{return 0;};
+        if self.has_marks.get(){self.settle();}
+        let src_lfb=self.svga_lfb_span(src_bus,n_bytes);
+        let dst_lfb=self.svga_lfb_span(dst_bus,n_bytes);
+        match (src_lfb,dst_lfb){
+            (None,Some(doff))=>{
+                let si=src_bus as usize;
+                let Some(se)=si.checked_add(n_bytes) else{return 0;};
+                if se>self.data.len(){return 0;}
+                let vram=self.svga.as_deref_mut().unwrap().bytes_mut();
+                vram[doff..doff+n_bytes].copy_from_slice(&self.data[si..se]);
+                count
+            },
+            (Some(soff),None)=>{
+                let di=dst_bus as usize;
+                let Some(de)=di.checked_add(n_bytes) else{return 0;};
+                if de>self.data.len()
+                    ||self.readonly.iter().any(|r|di<r.end&&de>r.start)
+                    ||(di<0x10_0000&&self.rom.iter().any(|r|di<r.end&&de>r.start))
+                {
+                    return 0;
+                }
+                let vram=self.svga.as_deref().unwrap().bytes();
+                self.data[di..de].copy_from_slice(&vram[soff..soff+n_bytes]);
+                self.code_watch.write(di,n_bytes);
+                self.table_write(di);
+                count
+            },
+            (Some(soff),Some(doff))=>{
+                if soff<doff+n_bytes&&doff<soff+n_bytes{return 0;}
+                self.svga.as_deref_mut().unwrap().bytes_mut().copy_within(soff..soff+n_bytes,doff);
+                count
+            },
+            (None,None)=>{
+                let (si,di)=(src_bus as usize,dst_bus as usize);
+                let (Some(se),Some(de))=(si.checked_add(n_bytes),di.checked_add(n_bytes)) else{return 0;};
+                if se>self.data.len()||de>self.data.len()
+                    ||self.readonly.iter().any(|r|di<r.end&&de>r.start)
+                    ||(di<0x10_0000&&self.rom.iter().any(|r|di<r.end&&de>r.start))
+                {
+                    return 0;
+                }
+                // Overlapping forward copy where dst > src has element-wise semantics.
+                if di>si&&di<se{return 0;}
+                self.data.copy_within(si..se,di);
+                self.code_watch.write(di,n_bytes);
+                self.table_write(di);
+                count
+            },
+        }
     }
     // Debugger bulk writes have the same full-range permission check.
     pub fn write_bytes(&mut self,address:u32,data:&[u8])->Result<(),AccessFault> {
         self.settle();
         self.check_bus(address,data.len(),true)?;
         if self.paging.get().is_some(){
-            for (i,&b) in data.iter().enumerate(){let index=self.locate(address+i as u32,true)?as usize;if !self.in_rom(index){self.note_video_write(index,Some(self.data[index]!=b));if let Some(w)=self.text_watch.as_mut(){w.write(index,self.data[index],b);}self.code_watch.write(index,1);self.data[index]=b;self.table_write(index);}}
+            for (i,&b) in data.iter().enumerate(){
+                let bus=self.locate(address+i as u32,true)?;
+                self.store_bus_byte(bus,b,false);
+            }
             self.settle();
             return Ok(());
         }
-        let mut done=0;while done<data.len(){let guest=address+done as u32;let chunk=if self.a20_enabled{data.len()-done}else{(data.len()-done).min(0x100000-(guest as usize&0xfffff))};let start=self.physical_address(guest)as usize;self.code_watch.write(start,chunk);
-            // ROM bytes stay as they are, as for `store`.
-            for i in 0..chunk{if !self.in_rom(start+i){self.note_video_write(start+i,Some(self.data[start+i]!=data[done+i]));if let Some(w)=self.text_watch.as_mut(){w.write(start+i,self.data[start+i],data[done+i]);}self.data[start+i]=data[done+i];self.table_write(start+i);}}
-            done+=chunk;}Ok(())
+        let mut done=0;
+        while done<data.len(){
+            let guest=address+done as u32;
+            let chunk=if self.a20_enabled{data.len()-done}else{(data.len()-done).min(0x100000-(guest as usize&0xfffff))};
+            for i in 0..chunk{
+                let bus=self.physical_address(guest+i as u32);
+                self.store_bus_byte(bus,data[done+i],false);
+            }
+            done+=chunk;
+        }
+        Ok(())
     }
 }
 
@@ -587,26 +1048,123 @@ mod micro_tlb_tests {
         let pte4_initial: u32 = 0x5023;
         ram.data[0x2010..0x2014].copy_from_slice(&pte4_initial.to_le_bytes());
 
-        ram.set_paging(Some(Paging { directory: 0x1000, user: false }));
+        ram.set_paging(Some(Paging { directory: 0x1000, user: false, wp: false }));
         // First walk populates Tlb; second access on same page hits Tlb and populates MicroTlb; third hits MicroTlb.
         assert_eq!(ram.translate(0x4123, false).unwrap(), 0x5123);
         assert_eq!(ram.translate(0x4456, false).unwrap(), 0x5456);
-        assert!(ram.micro_tlb.get().is_some());
+        assert!(ram.micro_tlb.get(4).is_some());
         assert_eq!(ram.translate(0x4789, false).unwrap(), 0x5789);
 
         // Changing page directory flushes MicroTlb
-        ram.set_paging(Some(Paging { directory: 0x1800, user: false }));
-        assert!(ram.micro_tlb.get().is_none());
+        ram.set_paging(Some(Paging { directory: 0x1800, user: false, wp: false }));
+        assert!(ram.micro_tlb.get(4).is_none());
 
         // Re-enable paging on 0x1000, populate MicroTlb, then overwrite PTE[4] -> frame 0x6000
-        ram.set_paging(Some(Paging { directory: 0x1000, user: false }));
+        ram.set_paging(Some(Paging { directory: 0x1000, user: false, wp: false }));
         assert_eq!(ram.translate(0x4010, false).unwrap(), 0x5010);
         assert_eq!(ram.translate(0x4020, false).unwrap(), 0x5020);
-        assert!(ram.micro_tlb.get().is_some());
+        assert!(ram.micro_tlb.get(4).is_some());
 
         let pte4_updated: u32 = 0x6023;
         ram.store(0x2010, MemWidth::Dword, pte4_updated).unwrap();
-        assert!(ram.micro_tlb.get().is_none());
+        assert!(ram.micro_tlb.get(4).is_none());
         assert_eq!(ram.translate(0x4010, false).unwrap(), 0x6010);
+    }
+
+    #[test]
+    fn fast_conventional_limit_clamps_below_readonly_rom_and_paging() {
+        let mut ram = Ram::new(1024 * 1024);
+        assert_eq!(ram.fast_conventional_limit(), 0xa0000);
+        let (_, _, lim) = ram.fast_conventional_mut();
+        assert_eq!(lim, 0xa0000);
+
+        ram.protect(0x50000, 0x1000).unwrap();
+        assert_eq!(ram.fast_conventional_limit(), 0x50000);
+
+        ram.rom(0x20000, 0x100).unwrap();
+        assert_eq!(ram.fast_conventional_limit(), 0x20000);
+
+        ram.set_paging(Some(Paging { directory: 0x1000, user: false, wp: false }));
+        assert_eq!(ram.fast_conventional_limit(), 0);
+    }
+
+    #[test]
+    fn tlb_tracks_and_flushes_page_tables_above_16_mib_and_resize_checks_bounds() {
+        let mut ram = Ram::new(32 << 20);
+        assert!(ram.resize(64 << 20).is_ok());
+        assert_eq!(ram.bytes().len(), 64 << 20);
+        // Put page directory and page table above 16 MiB (at 20 MiB and 20 MiB + 4 KiB).
+        let pd = 0x0140_0000u32;
+        let pt = 0x0140_1000u32;
+        ram.store(pd, MemWidth::Dword, pt | 0x23).unwrap();
+        ram.store(pd + (pt >> 22) * 4, MemWidth::Dword, pt | 0x23).unwrap();
+        // Identity map the page table itself and map linear 0x4000 -> physical 0x0150_0000.
+        ram.store(pt + ((pt >> 12) & 0x3ff) * 4, MemWidth::Dword, pt | 0x23).unwrap();
+        ram.store(pt + 4 * 4, MemWidth::Dword, 0x0150_0023).unwrap();
+
+        ram.set_paging(Some(Paging { directory: pd, user: false, wp: false }));
+        assert_eq!(ram.translate(0x4123, false).unwrap(), 0x0150_0123);
+        assert!(ram.tlb_contains(0x4123), "TLB should track tables above 16 MiB");
+
+        // Writing into the page-table frame at 20 MiB must flush the TLB.
+        ram.store(pt + 4 * 4, MemWidth::Dword, 0x0160_0023).unwrap();
+        assert!(!ram.tlb_contains(0x4123), "TLB should flush when table above 16 MiB changes");
+        assert_eq!(ram.translate(0x4123, false).unwrap(), 0x0160_0123);
+
+        // Resizing below a ROM range is refused.
+        ram.set_paging(None);
+        ram.rom(0x0200_0000, 0x1000).unwrap();
+        assert!(ram.resize(16 << 20).is_err());
+    }
+
+    #[test]
+    fn unchanged_active_paging_settles_marks_and_preserves_tlb() {
+        let mut ram = Ram::new(0x10000);
+        ram.store(0x1000, MemWidth::Dword, 0x2007).unwrap();
+        ram.store(0x200c, MemWidth::Dword, 0x3007).unwrap();
+        let paging = Some(Paging { directory: 0x1000, user: false, wp: false });
+        ram.set_paging(paging);
+        assert_eq!(ram.translate(0x3000, true).unwrap(), 0x3000);
+        assert!(ram.has_marks.get());
+        let epoch = ram.micro_tlb.epoch.get();
+        ram.set_paging(paging);
+        assert!(!ram.has_marks.get());
+        assert_eq!(ram.micro_tlb.epoch.get(), epoch);
+        ram.host_access();
+        assert_eq!(ram.load(0x1000, MemWidth::Dword).unwrap() & 0x20, 0x20);
+        assert_eq!(ram.load(0x200c, MemWidth::Dword).unwrap() & 0x60, 0x60);
+        ram.set_paging(None);
+        assert_ne!(ram.micro_tlb.epoch.get(), epoch);
+    }
+
+    #[test]
+    fn code_unchanged_sync_and_stamp_intact_and_same_page_readonly_boundary() {
+        let mut ram = Ram::new(0x1_0000);
+        ram.store(0x1000, MemWidth::Dword, 0x2027).unwrap();
+        ram.store(0x2000 + 3 * 4, MemWidth::Dword, 0x3027).unwrap();
+        ram.store(0x2000 + 4 * 4, MemWidth::Dword, 0x4027).unwrap();
+        // Watch a non-paged code line, then trigger an epoch bump via set_paging.
+        let unpaged = ram.watch_code(0x5000, 4).unwrap();
+        ram.set_paging(Some(Paging { directory: 0x1000, user: false, wp: false }));
+        let mut paged = ram.watch_code(0x3000, 4).unwrap();
+        assert!(ram.stamp_intact(unpaged));
+        assert!(ram.stamp_intact(paged));
+
+        // Bumping CR3 invalidates paged stamp_intact until code_unchanged_sync verifies and refreshes epoch.
+        ram.set_paging(Some(Paging { directory: 0x1800, user: false, wp: false }));
+        ram.set_paging(Some(Paging { directory: 0x1000, user: false, wp: false }));
+        assert!(!ram.stamp_intact(paged));
+        assert!(ram.code_unchanged_sync(&mut paged, 0x3000, 4));
+        assert!(ram.stamp_intact(paged));
+
+        // Same-line code store invalidates stamp_intact immediately.
+        ram.store(0x3008, MemWidth::Byte, 0x90).unwrap();
+        assert!(!ram.stamp_intact(paged));
+
+        // Protecting a single interior byte inside a 4-byte dword span still causes check_write to fail.
+        ram.protect(0x4002, 1).unwrap();
+        let err = ram.check_write(0x4000, MemWidth::Dword).unwrap_err();
+        assert!(err.write);
+        assert!(ram.check_write(0x4004, MemWidth::Dword).is_ok());
     }
 }

@@ -43,7 +43,7 @@ tail unless `--args` is given.
 
 On Windows, terminal mode opens the existing separate graphics window when
 needed; `--rust-graphics` is accepted as an alias for `--tty`. No Python process
-is involved. `PILdos.vbs --rust-text` and `sh PILdos.sh --rust-text` use this route,
+is involved. `tools/PILdos.vbs --rust-text` and `sh tools/PILdos.sh --rust-text` use this route,
 forwarding remaining options. `PILDOS_ENGINE` selects another executable;
 otherwise the shortcuts use `target/release/pil`. Ordinary shortcut launches
 retain the existing Python/COM1 behavior. Existing `headless`, `com1`, `shell`,
@@ -87,7 +87,7 @@ as `--dos-session`: the same drives, `--config`, `--mount`, `--args`, `--fpu`
 and stop log. Nothing in it depends on which program runs.
 
 ```text
-pil --dos-console [--tty|--window] [--mouse] [--ansi] [--host-pointer auto|show|hide] [--speaker-volume 0..100] [--country 1|358]
+pil --dos-console [--tty|--window] [--mouse] [--ansi] [--mhz MHz|max] [--host-pointer auto|show|hide] [--speaker-volume 0..100] [--country 1|358]
                   [--utc-offset SECONDS] [--config FILE] [--mount HOST_FOLDER]
                   [--args COMMAND_LINE] [--fpu none|80387] [PROGRAM]
 ```
@@ -318,3 +318,15 @@ Local Linux:
 
 The Windows front ends type-check for x86_64-pc-windows-gnu. Neither has
 been run on Windows yet.
+
+## A fixed disk for a DOS program
+
+`pil --dos-console PROGRAM --hd-image DISK` attaches the image as fixed disk
+80h beside Dine's DOS, for programs that read the disk themselves (benchmarks
+that call INT 13h or probe the AT controller). It is not a DOS drive: DOS
+keeps its own (`--mount`, `C=`), so the two never write the same file system.
+Written sectors go back to the image file. Images of up to 16383 cylinders
+(about 7.8 GiB) work; the image is held in memory. INT 13h reports a disk over
+1024 cylinders with the usual head translation and reaches all of it through
+the extensions (AH=41h, 42h, 43h, 48h). `pil --new-hd-image FILE MEGABYTES`
+makes an empty image.

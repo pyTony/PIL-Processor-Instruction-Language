@@ -4,8 +4,8 @@ For ordered floppy sets and the Rust window's **Ctrl+Shift+M** host drive
 menu, see [multi-disk installation media](DOS_INSTALL_MEDIA.md).
 
 The Python-free Rust route is `pil --dos-text` (Windows:
-`.\target\release\pil.exe --dos-text`), or `PILdos.vbs --rust-text` /
-`sh PILdos.sh --rust-text`. It reads the same startup and drive configuration.
+`.\target\release\pil.exe --dos-text`), or `tools/PILdos.vbs --rust-text` /
+`sh tools/PILdos.sh --rust-text`. It reads the same startup and drive configuration.
 See [Rust DOS console](DOS_CONSOLE.md) for options and redirected I/O behavior.
 
 ## Build once, start without parameters
@@ -21,12 +21,12 @@ On Linux or Termux, use `cp pildos.conf.example pildos.conf`. Edit the paths
 before starting. The example requires your local FreeDOS image, `driveD` folder
 and `D:\AUTOEXEC.BAT`; the config file does not supply these files.
 
-`PILdos.vbs` on Windows and `sh PILdos.sh` on Linux/Termux open the Rust
+`tools/PILdos.vbs` on Windows and `sh tools/PILdos.sh` on Linux/Termux open the Rust
 PILdos start page below (`pil --pildos`): Enter starts the configured
 program, S opens the setup screen. The
 older Python/Tk terminal is `python tools/dos_terminal.py`, or
-`PILdos.vbs --python` / `sh PILdos.sh --python` (Linux/Termux needs a
-graphical display for it). `freedos.cmd` also uses the Python terminal and
+`tools/PILdos.vbs --python` / `sh tools/PILdos.sh --python` (Linux/Termux needs a
+graphical display for it). `tools/freedos.cmd` also uses the Python terminal and
 connects COM1 to its launching console. For a headless terminal, run
 `python tools/dos_terminal.py --headless --shell` for a command shell such as
 COMMAND.COM (it starts with `/K CTTY COM1` and keeps running after Esc), or
@@ -43,7 +43,7 @@ When the desktop shortcut needs to rebuild the shared runtime, an **Updating
 PIL DOS** progress console remains visible until the build finishes. Keep it
 open; the PILdos start window opens after the update succeeds.
 
-The `PILdos.vbs` and `PILdos.sh` desktop launchers prefer `target/release/pil`,
+The `tools/PILdos.vbs` and `tools/PILdos.sh` desktop launchers prefer `target/release/pil`,
 then `target/debug/pil`, and only use a root-level `pil` as a fallback (`.exe`
 on Windows). Thus a stale root executable cannot shadow a newly built Cargo
 release. `PILDOS_ENGINE` overrides this order when set. The Python debugger
@@ -87,7 +87,7 @@ Without a file or a program the setup screen opens directly.
 | --- | --- |
 | Up, Down, Tab | Select a setting |
 | Enter, or typing | Edit a text setting; Enter accepts, Esc cancels |
-| Enter, Space, Left, Right | Change a choice (country, fpu, host_pointer, own_programs) or turn a switch on or off |
+| Enter, Space, Left, Right | Change a choice (country, fpu, host_pointer, own_programs, forms_model) or turn a switch on or off |
 | Del | Remove the setting (its default applies) |
 | F2 | Save |
 | F10 | Save and start the program; a key after it ends returns to the start page (or this screen, when there is none) |
@@ -137,6 +137,8 @@ country=358
 | `shell` | Boolean (`true`/`false` or `1`/`0`). Marks the startup program as a command shell for `headless` mode (`/K CTTY COM1`, keeps running after Esc). |
 | `com1` | `console` or `tcp:PORT`. Connects COM1 to the console or a TCP port. |
 | `speaker_volume` / `speaker-volume` | PC speaker volume `0..100` (`0` mutes; frontend default `5`). |
+| `forms_model` / `forms-model` | Precompiled PIL instruction form table: `full` (default, all precompiled forms), `compact` (`common-forms` Cargo feature, smaller build with the most used forms), or `none` (`compact-interpreter` Cargo feature, no precompiled forms; also disables precompiled forms at runtime even on a `full` or `compact` build unless `PIL_PRECOMPILED` overrides it). |
+| `ram` / `ram_mb` | Physical RAM size in MiB (`2..=1024`, optional `M`, `MB`, or `MiB` suffix; default `16`). |
 | `host_pointer` / `host-pointer` | `auto` (default), `show` or `hide`: the Windows pointer over the `pil --dos-console`/`--pildos` window. `auto` hides it while the program's INT 33h cursor is on screen, so only one arrow shows; `show` keeps it for programs that draw their own pointer without the driver's; `hide` always hides it over the window. The Python terminal ignores it. |
 | `own_programs` / `own-programs` | Drive letter `A`..`E` (default `D`) or `none`. At every start (`pil --pildos` screen, F10, `pil --dos-console`, `--dos-session`, the Python terminal with this file), when that drive is a host folder, the programs in `programs/dos` next to this file (COM, EXE, BAT and BAS files; no sources or notes) are copied into its `PIL` folder, which is created when missing: a missing program is added, and a file of the same name is replaced only when it is an earlier version of ours (its SHA-256 is in `programs/dos/versions.sha256`). Anything else is kept. Copies of ours that earlier starts left in the drive's root are removed. When the drive is mounted, the first program's environment has `PATH=D:\PIL` (that drive's letter). The setup screen's status line says what changed. See `docs/DRIVE_D.md` on dev. |
 | `utc_offset` / `utc-offset` | Time zone of the DOS clock: hours such as `2`, `-5`, `5.5`, or `+02:00`, within -12:00..+14:00. (The engine's own `--utc-offset` and session `clock` take seconds.) |
@@ -227,7 +229,7 @@ python tools/dos_terminal.py --config profiles\home.conf
 
 # Select the same profile through the Windows launchers:
 $env:PILDOS_CONFIG = 'profiles\home.conf'
-.\freedos.cmd
+.\tools\freedos.cmd
 ```
 
 ```sh

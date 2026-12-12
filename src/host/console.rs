@@ -30,13 +30,19 @@ pub(crate) struct Mods{pub(crate) shift:bool,pub(crate) ctrl:bool,pub(crate) alt
 #[cfg_attr(not(any(windows,all(unix,feature="x11"))),allow(dead_code))]
 pub(crate) enum Event{
     Key(Key,Mods),
+    /// Held-key auto-repeat from a terminal front end.
+    KeyRepeat(Key,Mods),
     /// Physical set-1 identity plus optional layout-translated BIOS key.
-    NativeKey{scan:u8,extended:bool,down:bool,key:Option<(Key,Mods)>},
+    NativeKey{scan:u8,extended:bool,down:bool,repeat:bool,key:Option<(Key,Mods)>},
+    /// Host NumLock toggle state reported by a window front end.
+    HostNumLock(bool),
     /// Ctrl+Break.
     Break,
     /// The pointer at a fraction of the drawn screen: x/width, y/height;
     /// `shift` when Shift is held (a drag then selects host text).
-    Mouse{x:i32,y:i32,width:i32,height:i32,buttons:u16,shift:bool},
+    Mouse{x:i32,y:i32,width:i32,height:i32,buttons:u16,shift:bool,raw_deltas:bool},
+    /// Raw relative hardware motion from the window (continues past screen edges).
+    MouseDelta{dx:i32,dy:i32,shift:bool},
     /// Ctrl+Shift+C: copy the selection, or the whole screen.
     Copy,
     /// Ctrl+Shift+V or Shift+Insert: type the host clipboard.
@@ -322,9 +328,10 @@ pub(crate) fn cursor_shape(p:&Loaded)->Option<(u32,u32)>{
     super::vga_text::cursor_lines(start,end)
 }
 pub(crate) fn graphics_mode(p:&Loaded)->bool{
-    super::console::shown_mode(p).is_ok_and(|d|!matches!(d.mode&0x7f,0..=3|7))
+    p.vga.vbe.active.is_some()||super::console::shown_mode(p).is_ok_and(|d|!matches!(d.mode&0x7f,0..=3|7))
 }
 fn serial_mouse_range(p:&Loaded)->(i32,i32){
+    if let Some(vbe)=p.vga.vbe.active{return (i32::from(vbe.width),i32::from(vbe.height));}
     match super::console::shown_mode(p).map_or(3,|d|d.mode&0x7f){
         4|5|0x0d|0x13=>(320,200),
         6|0x0e=>(640,200),
@@ -333,12 +340,15 @@ fn serial_mouse_range(p:&Loaded)->(i32,i32){
         _=>(640,200),
     }
 }
+fn relative_mouse_active(p:&Loaded)->bool{
+    p.booted&&(p.com1.as_ref().is_some_and(crate::pc::serial::Serial::mouse_active)||p.speaker.ps2_mouse_active())
+}
 fn serial_mouse_active(session:&Session)->bool{
-    session.machine().is_some_and(|p|p.booted&&p.com1.as_ref().is_some_and(crate::pc::serial::Serial::mouse_active))
+    session.machine().is_some_and(relative_mouse_active)
 }
 #[cfg(any(windows,all(unix,feature="x11"),test))]
 fn guest_mouse_visible(p:&Loaded)->bool{
-    p.dos.mouse.view().visible||(p.booted&&p.com1.as_ref().is_some_and(crate::pc::serial::Serial::mouse_active))
+    p.dos.mouse.view().visible||relative_mouse_active(p)
 }
 
 /// Options of `pil --dos-console`.
@@ -351,7 +361,9 @@ pub(crate) struct Options{pub(crate) window:bool,pub(crate) mouse:bool,pub(crate
     pub(crate) rtc_year:Option<u32>,
     /// The guest's keyboard layout for a paste into a booted machine
     /// (`--guest-keymap`), else US.
-    pub(crate) guest_keymap:Option<super::guest_keymap::Keymap>}
+    pub(crate) guest_keymap:Option<super::guest_keymap::Keymap>,
+    /// Optional CPU speed throttle in kHz (`--mhz`, `mhz = ...`); `None` runs at max host speed.
+    pub(crate) cpu_khz:Option<u32>}
 
 /// Run the session until the program ends, it stops, or the user quits.
 /// Returns the closing text for the host terminal: when the program ended
@@ -390,9 +402,11 @@ pub(crate) fn configure(session:&mut Session,options:&Options)->Result<(),String
 /// Run on the setup screen's already-open frontend.
 pub(crate) fn run_on(session:&mut Session,options:&Options,front:&mut Front,rx:&mpsc::Receiver<Event>)->Result<String,String>{
     configure(session,options)?;
+    if std::env::var_os("PIL_SERVICE_TRACE").is_some(){let _=session.enable_service_trace();}
     front.reset();
     front.title(window_title(session.machine().is_some_and(|p|p.booted)));
     front.host_pointer=options.host_pointer;
+    front.cpu_khz=options.cpu_khz;
     // Changes from before this run (a setup screen, an earlier program) are not sounded.
     if let Some(p)=session.machine_mut(){p.speaker.take_sound();p.sb.take_pcm();}
     let mut sound=speaker::Sound::host(options.speaker_volume);
@@ -402,29 +416,168 @@ pub(crate) fn run_on(session:&mut Session,options:&Options,front:&mut Front,rx:&
     result
 }
 
+/// Minimum interval between delivered host auto-repeats, matching classic
+/// PC/AT typematic pacing and preventing multi-key overshoot in slower UIs.
+const REPEAT_INTERVAL:Duration=Duration::from_millis(80);
+#[derive(Default)]
+struct RepeatPacer{last:Option<Instant>}
+impl RepeatPacer{
+    fn note_press(&mut self,now:Instant){self.last=Some(now);}
+    fn accept(&mut self,now:Instant,pending_empty:bool,guest_busy:bool)->bool{
+        if !pending_empty||guest_busy{return false;}
+        if self.last.is_some_and(|t|now.saturating_duration_since(t)<REPEAT_INTERVAL){return false;}
+        self.last=Some(now);
+        true
+    }
+}
+
+/// Approximate x86 cycles per retired instruction for MHz throttling (386 average).
+const CYCLES_PER_STEP:f64=4.0;
+/// Cap accumulated throttle budget so pauses, window drags or menus do not cause catch-up bursts.
+const PACER_MAX_BACKLOG:Duration=Duration::from_millis(50);
+
+pub(crate) struct CpuPacer{khz:Option<u32>,last:Instant,budget:f64}
+impl CpuPacer{
+    pub(crate) fn new(khz:Option<u32>,now:Instant)->Self{Self{khz,last:now,budget:0.0}}
+    #[cfg(test)]
+    pub(crate) fn is_throttled(&self)->bool{self.khz.is_some()}
+    pub(crate) fn set_khz(&mut self,khz:Option<u32>,now:Instant){self.khz=khz;self.last=now;self.budget=0.0;}
+    pub(crate) fn reset(&mut self,now:Instant){self.last=now;self.budget=0.0;}
+    pub(crate) fn refill(&mut self,now:Instant){
+        let Some(khz)=self.khz else{self.last=now;return;};
+        let elapsed=now.saturating_duration_since(self.last).min(PACER_MAX_BACKLOG);
+        self.last=now;
+        let rate=(f64::from(khz)*1_000.0)/CYCLES_PER_STEP;
+        let cap=rate*PACER_MAX_BACKLOG.as_secs_f64();
+        self.budget=(self.budget+elapsed.as_secs_f64()*rate).min(cap);
+    }
+    pub(crate) fn take_slice(&self,max_slice:usize)->usize{
+        if self.khz.is_none(){return max_slice;}
+        (self.budget.floor().max(0.0) as usize).min(max_slice)
+    }
+    pub(crate) fn spend(&mut self,steps:usize){
+        if self.khz.is_some(){self.budget=(self.budget-steps as f64).max(0.0);}
+    }
+}
+
+pub(crate) fn format_mhz(khz:u32)->String{
+    if khz%1000==0{format!("{} MHz",khz/1000)}
+    else if khz%10==0{format!("{:.2} MHz",f64::from(khz)/1000.0)}
+    else{format!("{:.3} MHz",f64::from(khz)/1000.0)}
+}
+
+/// Synchronizes the guest keyboard controller's NumLock state (`EDh` LED bit 1)
+/// with the host window's NumLock toggle so numeric keypad keys match the host
+/// state even when a booted OS starts with NumLock OFF.
+#[derive(Default)]
+struct NumLockSync{
+    host:Option<bool>,
+    cooldown:Option<Instant>,
+    attempted:Option<(u8,bool)>,
+    hold_keypad_until:Option<Instant>,
+}
+impl NumLockSync{
+    fn note_host(&mut self,on:bool){self.host=Some(on);}
+    fn note_user_numlock(&mut self,now:Instant){
+        self.cooldown=Some(now);
+        self.attempted=None;
+        self.hold_keypad_until=None;
+    }
+    fn sync(&mut self,session:&mut Session,now:Instant)->Result<bool,String>{
+        let Some(want)=self.host else{return Ok(false);};
+        let Some(p)=session.machine_mut() else{return Ok(false);};
+        if !crate::pc::keyboard::hooked(p)?{return Ok(false);}
+        let Some(leds)=p.speaker.kbd.leds else{return Ok(false);};
+        if (leds&2!=0)==want{
+            self.attempted=None;
+            self.hold_keypad_until=None;
+            return Ok(false);
+        }
+        if self.cooldown.is_some_and(|at|now.saturating_duration_since(at)<Duration::from_millis(250)){
+            return Ok(false);
+        }
+        if self.hold_keypad_until.is_some_and(|until|now<until){return Ok(true);}
+        if self.attempted==Some((leds,want)){return Ok(false);}
+        if p.speaker.kbd.pending()||p.speaker.kbd.disabled{return Ok(false);}
+        if crate::pc::keyboard::tap_scan(p,0x45)?{
+            self.attempted=Some((leds,want));
+            let until=now+Duration::from_millis(50);
+            self.hold_keypad_until=Some(until);
+            return Ok(true);
+        }
+        Ok(false)
+    }
+    fn is_keypad(key:&PendingKey)->bool{
+        matches!(key,PendingKey::Native{scan:0x47..=0x53,extended:false,..})
+    }
+}
+
+/// Host-only periodic sample. Steps include machine services; native share
+/// uses only classified PIL instruction retirements, not all machine steps.
+#[derive(Clone,Copy,Debug,PartialEq,Eq)]
+struct PerfSample{steps:u64,native:u64,interpreted:u64,hits:u64,misses:u64,single:u64,block_steps:u64,blocks:u64,runs:u64}
+#[derive(Debug,PartialEq)]
+struct PerfRates{steps:f64,native:Option<f64>,cache:Option<f64>,block_share:Option<f64>,block_length:Option<f64>,chain_length:Option<f64>}
+impl PerfSample{
+    fn read(session:&Session)->Option<Self>{
+        let p=session.machine()?;
+        let cache=p.cache.stats();
+        Some(Self{steps:session.steps() as u64,native:p.blocks.native_instructions+p.blocks.single_instructions,
+            interpreted:p.blocks.interpreted_instructions,hits:cache.hits,misses:cache.misses,
+            single:p.blocks.single_instructions,block_steps:p.blocks.instructions,blocks:p.blocks.blocks,runs:p.blocks.runs})
+    }
+    fn rates(self,previous:Self,elapsed:Duration)->Option<PerfRates>{
+        if elapsed.is_zero(){return None;}
+        let steps=self.steps.checked_sub(previous.steps)?;
+        let native=self.native.checked_sub(previous.native)?;
+        let interpreted=self.interpreted.checked_sub(previous.interpreted)?;
+        let hits=self.hits.checked_sub(previous.hits)?;
+        let misses=self.misses.checked_sub(previous.misses)?;
+        let ratio=|n:u64,d:u64|(d!=0).then(||100.0*n as f64/d as f64);
+        let single=self.single.checked_sub(previous.single)?;
+        let block_native=native.checked_sub(single)?;
+        let block_steps=self.block_steps.checked_sub(previous.block_steps)?;
+        let blocks=self.blocks.checked_sub(previous.blocks)?;
+        let runs=self.runs.checked_sub(previous.runs)?;
+        let average=|n:u64,d:u64|(d!=0).then(||n as f64/d as f64);
+        Some(PerfRates{steps:steps as f64/elapsed.as_secs_f64(),native:ratio(native,native+interpreted),
+            cache:ratio(hits,hits+misses),block_share:ratio(block_native,native),
+            block_length:average(block_steps,blocks),chain_length:average(blocks,runs)})
+    }
+}
+fn perf_percent(value:Option<f64>)->String{value.map_or_else(||"n/a".into(),|v|format!("{v:.1}%"))}
+fn perf_average(value:Option<f64>)->String{value.map_or_else(||"n/a".into(),|v|format!("{v:.1}"))}
+
 fn drive(session:&mut Session,front:&mut Front,rx:&mpsc::Receiver<Event>,sound:&mut speaker::Sound,sb_sound:&mut sb_audio::Sound)->Result<String,String>{
+    let _timer_period=TimerPeriod::new();
     // Normal native blocks should run in sufficiently large batches to
     // preserve Mandelbrot throughput. Host input is checked at each outer
     // frame; a short traced batch is used only while history is active.
     // The target is <=100 ms pause responsiveness, not 1,024-step polling.
-    const NORMAL_SLICE:usize=20_000;
+    const NORMAL_SLICE:usize=50_000;
     const TRACED_SLICE:usize=128;
+    const FRAME:Duration=Duration::from_millis(16);
     let mut pending=std::collections::VecDeque::<PendingKey>::new();
+    let mut pacer=RepeatPacer::default();
+    let mut cpu_pacer=CpuPacer::new(front.cpu_khz,Instant::now());
     let mut last_present=Instant::now()-Duration::from_secs(1);
     let mut note=None::<String>;
     let mut host_menu_open=false;
+    let mut numlock_sync=NumLockSync::default();
     let mut right_down=false;
     let mut last_serial_mouse:Option<(i32,i32,u16)>=None;
     // Host-side pause: never inject a guest keyboard event or retire a DOS
     // instruction while paused. Device state remains available for snapshots.
     let mut paused=false;
+    let mut perf:Option<(Instant,PerfSample)>=None;
     loop{
         // Input first: keys wait while the BIOS ring is full.
+        let now=Instant::now();
         let mut events:Vec<Event>=rx.try_iter().collect();
         front.poll(&mut events)?;
         for event in events{
             match event{
-                Event::Quit=>return Ok("DOS console closed by the user".into()),
+                Event::Quit=>{trace_snapshot_at_end(session);return Ok("DOS console closed by the user".into());},
                 Event::Break=>{if !paused{if let Err(refused)=session.ctrl_break()?{note=Some(refused);}}}, 
                 // Ctrl+Shift+F12 is reserved for the host debugger and never
                 // reaches BIOS INT 09h. Also available from the host menu.
@@ -437,11 +590,30 @@ fn drive(session:&mut Session,front:&mut Front,rx:&mpsc::Receiver<Event>,sound:&
                     let letter=if n%2==1{b'A'}else{b'B'};
                     note=Some(session.disk(letter,Some(if n<=2{"next"}else{"prev"})).unwrap_or_else(|e|e));
                 },
-                Event::Key(key,mods)=>{front.clear_selection();pending.extend(typed(session,key,mods));},
-                Event::NativeKey{scan,extended,down,key}=>{
+                Event::KeyRepeat(Key::F(12),mods)|Event::KeyRepeat(Key::F(1..=4),mods) if mods.ctrl&&mods.shift&&!mods.alt=>{},
+                Event::Key(key,mods)=>{front.clear_selection();pacer.note_press(now);pending.extend(typed(session,key,mods));},
+                Event::KeyRepeat(key,mods)=>{
                     front.clear_selection();
-                    pending.push_back(PendingKey::Native{scan,extended,down,word:native_bios_word(scan,key)});
+                    let keys=typed(session,key,mods);
+                    let has_word=keys.iter().any(|k|matches!(k,PendingKey::Tap(_)|PendingKey::Native{word:Some(_),..}));
+                    if !keys.is_empty()&&pacer.accept(now,pending.is_empty(),session.repeat_busy(has_word)){
+                        pending.extend(keys);
+                    }
                 },
+                Event::NativeKey{scan,extended,down,repeat,key}=>{
+                    front.clear_selection();
+                    if scan==0x45&&!extended{numlock_sync.note_user_numlock(now);}
+                    let word=native_bios_word(scan,key);
+                    if down&&repeat{
+                        if pacer.accept(now,pending.is_empty(),session.repeat_busy(word.is_some())){
+                            pending.push_back(PendingKey::Native{scan,extended,down,word});
+                        }
+                    }else{
+                        if down{pacer.note_press(now);}
+                        pending.push_back(PendingKey::Native{scan,extended,down,word});
+                    }
+                },
+                Event::HostNumLock(on)=>numlock_sync.note_host(on),
                 Event::Copy=>front.copy(session)?,
                 Event::Paste=>pending.extend(pasted(session,front.paste())),
                 Event::HostMenu=>{host_menu_open=front.media_menu();},
@@ -461,10 +633,17 @@ fn drive(session:&mut Session,front:&mut Front,rx:&mpsc::Receiver<Event>,sound:&
                     else if id==8{note=Some(session.stop_text_write_watch().map(|_|"Text memory write watch disabled".to_string()).unwrap_or_else(|e|e));}
                     else if id==9{note=Some(session.enable_service_trace().map(|_|"INT 10h/16h/21h service trace enabled".to_string()).unwrap_or_else(|e|e));}
                     else if id==10{note=Some(session.disable_service_trace().map(|_|"Service trace disabled".to_string()).unwrap_or_else(|e|e));}
+                    else if id==11{note=Some(session.start_planar_trace().map(|_|"Planar write trace enabled (slow; columns 6,22,38,49,65 rows 370-429)".to_string()).unwrap_or_else(|e|e));}
+                    else if id==12{note=Some(session.stop_planar_trace().map(|_|"Planar write trace disabled".to_string()).unwrap_or_else(|e|e));}
+                    else if id==30{
+                        if perf.is_some(){perf=None;front.title(window_title(session.machine().is_some_and(|p|p.booted)));}
+                        else if let Some(sample)=PerfSample::read(session){perf=Some((now,sample));front.title("PIL performance monitor: sampling");}
+                    }
                     else if let Some((mode,msg))=host_pointer_command(id){front.host_pointer=mode;note=Some(msg.into());}
+                    else if let Some((khz,msg))=cpu_speed_command(id){front.cpu_khz=khz;cpu_pacer.set_khz(khz,now);note=Some(msg);}
                     else if id!=0{note=front.media_command(session,id);}
                 },
-                Event::Mouse{x,y,width,height,buttons,shift}=>{
+                Event::Mouse{x,y,width,height,buttons,shift,raw_deltas}=>{
                     let pressed=buttons&2!=0&&!right_down;right_down=buttons&2!=0;
                     let serial_active=serial_mouse_active(session);
                     if !serial_active{last_serial_mouse=None;}
@@ -483,26 +662,43 @@ fn drive(session:&mut Session,front:&mut Front,rx:&mpsc::Receiver<Event>,sound:&
                         if serial_active{
                             let p=session.machine().ok_or("session state lost")?;
                             let (mw,mh)=serial_mouse_range(p);
-                            let gx=(x.clamp(0,width-1) as i64*i64::from(mw)/i64::from(width)) as i32;
-                            let gy=(y.clamp(0,height-1) as i64*i64::from(mh)/i64::from(height)) as i32;
-                            let btns=buttons&3;
+                            let gx=(i64::from(x)*i64::from(mw)).div_euclid(i64::from(width)) as i32;
+                            let gy=(i64::from(y)*i64::from(mh)).div_euclid(i64::from(height)) as i32;
+                            let btns=buttons&7;
                             let (dx,dy,prev_btns)=last_serial_mouse.map_or((0,0,0),|(lx,ly,lb)|(gx-lx,gy-ly,lb));
-                            if dx!=0||dy!=0||btns!=prev_btns{
+                            if raw_deltas{
+                                if btns!=prev_btns{session.serial_mouse(0,0,btns)?;}
+                            }else if dx!=0||dy!=0||btns!=prev_btns{
                                 session.serial_mouse(dx,dy,btns)?;
                             }
                             last_serial_mouse=Some((gx,gy,btns));
                         }else{
                             let view=session.machine().map(|p|p.dos.mouse.view()).ok_or("session state lost")?;
-                            let fx=(x.clamp(0,width-1) as i64*(i64::from(view.max_x)+1)/i64::from(width)) as u16;
-                            let fy=(y.clamp(0,height-1) as i64*(i64::from(view.max_y)+1)/i64::from(height)) as u16;
-                            session.mouse(fx,fy,buttons)?;
+                            let fx=(i64::from(x)*(i64::from(view.max_x)+1)).div_euclid(i64::from(width)) as i32;
+                            let fy=(i64::from(y)*(i64::from(view.max_y)+1)).div_euclid(i64::from(height)) as i32;
+                            if raw_deltas{session.mouse_position(fx,fy,buttons)?;}else{session.mouse_signed(fx,fy,buttons)?;}
+                        }
+                    }
+                },
+                Event::MouseDelta{dx,dy,shift}=>{
+                    if !host_menu_open&&!paused&&(dx!=0||dy!=0){
+                        let serial_active=serial_mouse_active(session);
+                        let active=serial_active||session.machine().is_some_and(|p|p.dos.mouse.view().active);
+                        if active&&!front.selects(active,shift){
+                            if serial_active{
+                                let btns=last_serial_mouse.map_or(0,|(_,_,b)|b);
+                                session.serial_mouse(dx,dy,btns)?;
+                            }else{
+                                session.mouse_raw_delta(dx,dy)?;
+                            }
                         }
                     }
                 },
             }
         }
-        if host_menu_open{last_serial_mouse=None;std::thread::sleep(Duration::from_millis(10));continue;}
+        if host_menu_open{cpu_pacer.reset(Instant::now());last_serial_mouse=None;std::thread::sleep(Duration::from_millis(10));continue;}
         if paused{
+            cpu_pacer.reset(Instant::now());
             last_serial_mouse=None;
             // Keep pumping host events, but do not inject queued keys, poll
             // guest DMA, or execute an instruction. Snapshot and copy still work.
@@ -510,41 +706,81 @@ fn drive(session:&mut Session,front:&mut Front,rx:&mpsc::Receiver<Event>,sound:&
                 front.present(session,note.clone())?;
                 last_present=Instant::now();
             }
-            if front.closed(){return Ok("DOS console window closed".into());}
+            if front.closed(){trace_snapshot_at_end(session);return Ok("DOS console window closed".into());}
             std::thread::sleep(Duration::from_millis(10));
             continue;
         }
+        let hold_keypad=numlock_sync.sync(session,Instant::now())?;
         while let Some(&key)=pending.front(){
+            if hold_keypad&&NumLockSync::is_keypad(&key){break;}
             if key.send(session)?{pending.pop_front();}else{break;}
         }
-        // Run for about one frame.
-        let until=Instant::now()+Duration::from_millis(15);
+        // Run for about one frame (throttled when a target MHz is selected).
+        let until=Instant::now()+FRAME;
+        let mut throttled_sleep=false;
         loop{
+            cpu_pacer.refill(Instant::now());
             let traced=session.machine().is_some_and(|p|p.history.enabled());
-            session.run(if traced{TRACED_SLICE}else{NORMAL_SLICE})?;
+            let max_slice=if traced{TRACED_SLICE}else{NORMAL_SLICE};
+            let slice=cpu_pacer.take_slice(max_slice);
+            if slice==0{throttled_sleep=true;break;}
+            let before=session.steps();
+            session.run(slice)?;
+            cpu_pacer.spend(session.steps().saturating_sub(before));
+            let new_ud=session.drain_new_ud();
+            if !new_ud.is_empty(){
+                let prog=session.machine().map_or_else(||"BOOT".into(),|p|String::from_utf8_lossy(&p.dos.own_name).into_owned());
+                let mut logger=crate::dos::stoplog::Logger::new("PILdos-stops.jsonl",&prog);
+                let steps=session.steps();
+                for site in &new_ud{logger.record_exception(site,steps);}
+            }
             // Both PC speaker and Sound Blaster PCM follow guest execution.
             if let Some(p)=session.machine_mut(){sound.take(&mut p.speaker);sb_sound.take(&mut p.sb);}
             if session.status().0!="running"||Instant::now()>=until{break;}
         }
         if let Some(p)=session.machine_mut(){if let Some(com1)=p.com1.as_mut(){com1.tx.clear();}}
+        if let Some((at,previous))=perf{
+            let now=Instant::now();
+            let elapsed=now.saturating_duration_since(at);
+            if elapsed>=Duration::from_secs(1){
+                if let Some(sample)=PerfSample::read(session){
+                    perf=Some((now,sample));
+                    if let Some(rate)=sample.rates(previous,elapsed){
+                        if let Some(p)=session.machine(){
+                            front.title(&format!("{} | {:.2} Msteps/s | native {} | block/native {} | ins/block {} | blocks/run {} | decode {} | {:04X}:{:08X}",
+                                window_title(p.booted),rate.steps/1_000_000.0,perf_percent(rate.native),perf_percent(rate.block_share),
+                                perf_average(rate.block_length),perf_average(rate.chain_length),perf_percent(rate.cache),p.selectors[1],p.cpu.eip));
+                        }
+                    }
+                }
+            }
+        }
         let (status,detail)=session.status();
+        let halted=session.machine().is_some_and(|p|p.halted);
         let waiting=status=="waiting_input";
-        if waiting||last_present.elapsed()>=Duration::from_millis(16){
+        if (waiting&&!halted)||last_present.elapsed()>=FRAME{
             front.present(session,note.take())?;
             last_present=Instant::now();
         }
         match status{
-            "running"=>{},
-            "waiting_input"=>{
-                // Nothing to do until a key arrives (or the timer advances).
-                if pending.is_empty(){
-                    if let Ok(event)=rx.recv_timeout(Duration::from_millis(10)){front.unpoll(event);}
+            "running"=>{
+                if throttled_sleep{
+                    let rem=until.saturating_duration_since(Instant::now());
+                    if !rem.is_zero(){std::thread::sleep(rem.min(Duration::from_millis(2)));}
                 }
             },
-            "exit"=>{front.present(session,None)?;return Ok(format!("DOS program ended: {detail}"));},
-            _=>{front.present(session,None)?;return Ok(format!("DOS session stopped after {} steps: {detail}",session.steps()));},
+            "waiting_input"=>{
+                cpu_pacer.reset(Instant::now());
+                // Nothing to do until a key/mouse event arrives or the host timer advances.
+                if pending.is_empty()||hold_keypad{
+                    let wait_ms=if halted{2}else{10};
+                    if let Ok(event)=rx.recv_timeout(Duration::from_millis(wait_ms)){front.unpoll(event);}
+                }
+            },
+            "exit"=>{front.present(session,None)?;trace_snapshot_at_end(session);return Ok(format!("DOS program ended: {detail}"));},
+            _=>{front.present(session,None)?;trace_snapshot_at_end(session);return Ok(format!("DOS session stopped after {} steps: {detail}",session.steps()));},
         }
-        if front.closed(){return Ok("DOS console window closed".into());}
+        if front.closed(){trace_snapshot_at_end(session);return Ok("DOS console window closed".into());}
     }
 }
 
@@ -570,9 +806,19 @@ pub(crate) struct Front{
     /// Whether the window hides the host pointer; the setup screen and
     /// `reset` go back to Show (the screen has no DOS cursor).
     host_pointer:HostPointer,
+    /// Optional CPU speed throttle in kHz (`None` = max host speed).
+    cpu_khz:Option<u32>,
 }
 /// Append one consistent guest-state sample; never stop or step the guest here.
 /// The host input event loop invokes this between its bounded run slices.
+/// PIL_SERVICE_TRACE=1 (for launches where the host menu is not at hand):
+/// the INT 10h/16h/21h/2Fh trace is on from the start and a snapshot goes to
+/// PILdos-snapshots.jsonl when the program ends or stops.
+fn trace_snapshot_at_end(session:&mut Session){
+    if std::env::var_os("PIL_SERVICE_TRACE").is_some(){
+        match save_live_snapshot(session,0){Ok(m)=>eprintln!("{m}"),Err(e)=>eprintln!("PIL_SERVICE_TRACE snapshot failed: {e}")}
+    }
+}
 fn save_live_snapshot(session:&mut Session,host_pending:usize)->Result<String,String>{
     use std::io::Write as _;
     let (json,started)=session.live_snapshot(host_pending)?;
@@ -617,6 +863,38 @@ pub(crate) fn host_pointer_command(id:u16)->Option<(HostPointer,&'static str)>{
     }
 }
 
+const CPU_SPEED_PRESETS:&[(u16,Option<u32>,&str)]=&[
+    (20,None,"Max (unlimited)"),
+    (21,Some(4_770),"4.77 MHz (PC/XT)"),
+    (22,Some(8_000),"8 MHz (AT)"),
+    (23,Some(16_000),"16 MHz (386SX)"),
+    (24,Some(33_000),"33 MHz (386DX)"),
+    (25,Some(66_000),"66 MHz (486DX2)"),
+];
+
+#[cfg(any(windows,all(unix,feature="x11"),test))]
+pub(crate) fn cpu_speed_menu_items(current:Option<u32>)->Vec<(u16,String)>{
+    let mut items:Vec<(u16,String)>=CPU_SPEED_PRESETS.iter().map(|&(id,khz,label)|{
+        (id,if current==khz{format!("* {label}")}else{label.into()})
+    }).collect();
+    if let Some(khz)=current{
+        if !CPU_SPEED_PRESETS.iter().any(|&(_,p,_)|p==Some(khz)){
+            items.push((26,format!("* {} (custom)",format_mhz(khz))));
+        }
+    }
+    items
+}
+
+pub(crate) fn cpu_speed_command(id:u16)->Option<(Option<u32>,String)>{
+    CPU_SPEED_PRESETS.iter().find(|&&(preset,_,_)|preset==id).map(|&(_,khz,_)|{
+        let msg=match khz{
+            None=>"CPU speed: max (unlimited)".to_string(),
+            Some(k)=>format!("CPU speed: {}",format_mhz(k)),
+        };
+        (khz,msg)
+    })
+}
+
 fn window_title(booted:bool)->&'static str{
     if booted{"PIL PC console"}else{"Dine DOS console"}
 }
@@ -652,6 +930,7 @@ impl Front{
                 groups.push((format!("Drive {drive}:"),items));
             }
             groups.push(("Mouse pointer".into(),host_pointer_menu_items(self.host_pointer)));
+            groups.push(("CPU speed".into(),cpu_speed_menu_items(self.cpu_khz)));
             groups.push(("Diagnostics".into(),vec![
                 (3,"Save live guest snapshot".into()),
                 (4,"Disable instruction history".into()),
@@ -661,6 +940,9 @@ impl Front{
                 (8,"Disable text video-memory watch".into()),
                 (9,"Trace BIOS video/keyboard and DOS calls".into()),
                 (10,"Disable BIOS/DOS service trace".into()),
+                (11,"Trace writes to planar video columns 6,22,38,49,65 (slow)".into()),
+                (12,"Disable planar write trace".into()),
+                (30,"Toggle live performance monitor (window title)".into()),
             ]));
             w.window.popup(groups);return true;
         }
@@ -718,7 +1000,7 @@ impl Front{
         let window=if window{Some(WindowFront::new(tx))}else{None};
         #[cfg(not(any(windows,all(unix,feature="x11"))))]
         let _=tx;
-        Ok(Self{tty,#[cfg(any(windows,all(unix,feature="x11")))]window,#[cfg(windows)]window_tx,held:Vec::new(),previous:None,previous_cursor:None,graphics_note:false,graphics_cache:None,selecting:select::Selecting::default(),grid:(0,0),host_pointer:HostPointer::Show})
+        Ok(Self{tty,#[cfg(any(windows,all(unix,feature="x11")))]window,#[cfg(windows)]window_tx,held:Vec::new(),previous:None,previous_cursor:None,graphics_note:false,graphics_cache:None,selecting:select::Selecting::default(),grid:(0,0),host_pointer:HostPointer::Show,cpu_khz:None})
     }
     pub(crate) fn poll(&mut self,events:&mut Vec<Event>)->Result<(),String>{
         events.splice(0..0,self.held.drain(..));
@@ -730,8 +1012,9 @@ impl Front{
     pub(crate) fn reset(&mut self){
         self.previous=None;self.previous_cursor=None;self.graphics_note=false;self.graphics_cache=None;self.held.clear();self.selecting.clear();
         self.host_pointer=HostPointer::Show;
+        self.cpu_khz=None;
         #[cfg(any(windows,all(unix,feature="x11")))]
-        if let Some(w)=self.window.as_mut(){w.last=None;w.window.hide_pointer(false);}
+        if let Some(w)=self.window.as_mut(){w.last=None;w.window.hide_pointer(false);w.window.confine_pointer(false);}
         if let Some(t)=self.tty.as_ref(){let _=t.write("\x1b[0m\x1b[2J");}
     }
     /// Show a text page that is not a DOS session's (the setup screen):
@@ -802,6 +1085,7 @@ impl Front{
                 let base=window_title(p.booted);
                 if let Some(ref note)=note{w.window.title(&format!("{base} - {note}"));}
                 w.window.hide_pointer(self.host_pointer.hides(guest_mouse_visible(p)));
+                w.window.confine_pointer(relative_mouse_active(p));
                 w.present(session,selection)?;
             }
         }
@@ -847,13 +1131,15 @@ impl Front{
 
 // Programs can upload an alternate CP437 glyph set to VGA plane 2. Preserve
 // the built-in ROM font for untouched glyphs: text font VRAM is initially zero.
-#[cfg(any(windows,all(unix,feature="x11"),test))]
-fn visible_text_font(p:&Loaded,rom:&[u8])->Vec<u8>{
+#[cfg(any(windows,unix,test))]
+pub(crate) fn visible_text_font(p:&Loaded,rom:&[u8])->Vec<u8>{
     let mut font=rom.to_vec();
     let Some(planes)=p.ram.planar().or(p.vga.font.as_ref()) else{return font;};
+    let non_empty=(0..256).filter(|&g|(0..16).any(|r|planes.peek(2,g*32+r)!=0)).count();
+    let full_set=non_empty>=32;
     for glyph in 0..256{
         let at=glyph*32;
-        if (0..16).any(|row|planes.peek(2,at+row)!=0){
+        if full_set||(0..16).any(|row|planes.peek(2,at+row)!=0){
             for row in 0..16{font[glyph*16+row]=planes.peek(2,at+row);}
         }
     }
@@ -892,12 +1178,40 @@ impl WindowFront{
     fn present(&mut self,session:&Session,selection:Option<(select::Selection,u32,u32)>)->Result<(),String>{
         let p=session.machine().ok_or("session state lost")?;
         let frame=if graphics_mode(p){desktop_vga_frame(p)}else{
-            let (cells,columns,(row,column))=session.screen()?;
+            let cell_width=if p.vga.idle.seq[1]&1!=0{8}else{super::vga_text::CELL_WIDTH};
+            let cell_height=(usize::from(p.vga.crtc()[9]&0x1f)+1).clamp(1,super::vga_text::CELL_HEIGHT);
+            let bright_bg=p.vga.attr[16]&8==0;
+            let pan_x=usize::from(p.vga.attr[0x13]&7);
+            let pan_y=usize::from(p.vga.crtc()[8]&0x1f).min(cell_height.saturating_sub(1));
+            let (cells,fetch_cols,columns,rows,(row,column))=session.screen_with_margin(pan_x>0,pan_y>0)?;
             let font=visible_text_font(p,&self.font);
             // The hardware cursor blinks at about 3.75 Hz (16 frames of 60).
             let on=self.started.elapsed().as_millis()/267%2==0;
             let cursor=cursor_shape(p).filter(|_|on).map(|(a,b)|(row,column,a,b));
-            Some(text_pixels(&cells,columns,&font,cursor))
+            let rgb=p.vga.planar_rgb();
+            let palette:[u32;16]=std::array::from_fn(|i|{
+                let [r,g,b]=rgb[i];
+                (u32::from(r)<<16)|(u32::from(g)<<8)|u32::from(b)
+            });
+            let mut top=super::vga_text::text_pixels_vga_panned(&cells,fetch_cols,columns,rows,&font,cursor,cell_width,cell_height,bright_bg,&palette,pan_x,pan_y);
+            // VGA CRTC Line Compare (18h + 07h bit 4 + 09h bit 6): below the
+            // split scanline, scanout resets to VRAM offset 0 (and pan_y = 0,
+            // plus pan_x = 0 when attribute mode control bit 5 is set).
+            let c=p.vga.crtc();
+            let lc=u32::from(c[0x18])|((u32::from(c[7])&0x10)<<4)|((u32::from(c[9])&0x40)<<3);
+            let double=if c[9]&0x80!=0{2}else{1};
+            let split_y=((lc+1)/double) as usize;
+            if split_y<top.1{
+                let bot_pan_x=if p.vga.attr[16]&0x20!=0{0}else{pan_x};
+                let (bcells,bfetch,bcols,brows,(brow,bcol))=session.screen_at_origin(0,bot_pan_x>0,false)?;
+                let bcursor=cursor_shape(p).filter(|_|on).map(|(a,b)|(brow,bcol,a,b));
+                let bottom=super::vga_text::text_pixels_vga_panned(&bcells,bfetch,bcols,brows,&font,bcursor,cell_width,cell_height,bright_bg,&palette,bot_pan_x,0);
+                let copy_rows=top.1-split_y;
+                if bottom.0==top.0&&bottom.1>=copy_rows{
+                    top.2[split_y*top.0..].copy_from_slice(&bottom.2[..copy_rows*top.0]);
+                }
+            }
+            Some(top)
         };
         let Some(mut frame)=frame else{self.window.no_frame();return Ok(());};
         if let Some((s,columns,rows))=selection{select::highlight(&mut frame,columns,rows,s);}
@@ -935,8 +1249,10 @@ fn window_event(input:crate::dine_window::Input)->Option<Event>{
             Some(Event::Key(key,Mods{shift,ctrl,alt}))
         },
         Input::Key{vk,shift,ctrl,alt}=>windows_key(vk).map(|k|if k==Event::Break{k}else if let Event::Key(k,_)=k{Event::Key(k,Mods{shift,ctrl,alt})}else{k}),
-        Input::Mouse{x,y,width,height,buttons,shift}=>Some(Event::Mouse{x,y,width,height,buttons,shift}),
+        Input::Mouse{x,y,width,height,buttons,shift,raw_deltas}=>Some(Event::Mouse{x,y,width,height,buttons,shift,raw_deltas}),
+        Input::MouseDelta{dx,dy,shift}=>Some(Event::MouseDelta{dx,dy,shift}),
         Input::Menu{id}=>Some(Event::HostCommand(id)),
+        Input::NumLock(on)=>Some(Event::HostNumLock(on)),
         Input::Physical{..}|Input::Text{..}|Input::DeadKey|Input::FocusLost=>None,
     }
 }
@@ -953,6 +1269,33 @@ fn windows_key(vk:u16)->Option<Event>{
         _=>return None,
     },m))
 }
+
+/// Keeps Windows' 1 ms multimedia timer period active for interactive
+/// console waits (`recv_timeout(2ms)`) so HLT wakeups do not stall for 15.6 ms.
+#[cfg(windows)]
+struct TimerPeriod(bool);
+#[cfg(windows)]
+impl TimerPeriod{
+    fn new()->Self{
+        #[link(name="winmm")]
+        extern "system"{fn timeBeginPeriod(period:u32)->u32;}
+        Self(unsafe{timeBeginPeriod(1)==0})
+    }
+}
+#[cfg(windows)]
+impl Drop for TimerPeriod{
+    fn drop(&mut self){
+        if self.0{
+            #[link(name="winmm")]
+            extern "system"{fn timeEndPeriod(period:u32)->u32;}
+            unsafe{timeEndPeriod(1);}
+        }
+    }
+}
+#[cfg(not(windows))]
+struct TimerPeriod;
+#[cfg(not(windows))]
+impl TimerPeriod{fn new()->Self{Self}}
 
 /// The host's offset from UTC in seconds, for the DOS clock.
 fn local_utc_offset()->i64{
@@ -1026,6 +1369,16 @@ mod text_cursor_font_regressions {
         let font=visible_text_font(&p,&rom);
         assert_eq!(font[0xc4*16+7],0x55);
         assert_eq!(&font[0xb3*16..0xb3*16+16],&rom[0xb3*16..0xb3*16+16]);
+    }
+
+    #[test]
+    fn performance_sample_rates_are_interval_based(){
+        let a=PerfSample{steps:100,native:10,interpreted:20,hits:30,misses:10,single:2,block_steps:8,blocks:2,runs:1};
+        let b=PerfSample{steps:300,native:70,interpreted:40,hits:60,misses:20,single:22,block_steps:48,blocks:12,runs:6};
+        assert_eq!(b.rates(a,Duration::from_secs(2)),Some(PerfRates{steps:100.0,native:Some(75.0),cache:Some(75.0),block_share:Some(100.0*40.0/60.0),block_length:Some(4.0),chain_length:Some(2.0)}));
+        assert_eq!(a.rates(a,Duration::from_secs(1)),Some(PerfRates{steps:0.0,native:None,cache:None,block_share:None,block_length:None,chain_length:None}));
+        assert_eq!(b.rates(a,Duration::ZERO),None);
+        assert_eq!(a.rates(b,Duration::from_secs(1)),None);
     }
 
     #[test]

@@ -65,4 +65,3 @@ impl DiskSet{
         format!("{}: disk {}/{} - {}",char::from(letter),self.current+1,self.images.len(),self.images[self.current].display())
     }
 }
-

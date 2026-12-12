@@ -1,0 +1,15 @@
+# Z80 SCF: set CF, clear HF and NF, copy X/Y from A, preserve SF/ZF/PF.
+read a dst 8
+const one 1 1
+const zero 1 0
+bit xf a 3
+bit yf a 5
+preserve_flag SF
+preserve_flag ZF
+preserve_flag PF
+flag CF one
+flag HF zero
+flag NF zero
+flag XF xf
+flag YF yf
+retire

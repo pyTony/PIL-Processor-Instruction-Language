@@ -55,7 +55,7 @@ fn prepare_image(data: &[u8], name: &str, tail: &str, config: Option<&str>, comp
     let drives = vec![crate::dos::Source::Host(cwd.clone()),crate::dos::Source::Memory(crate::dos::MemDir::default())];
     let loaded = if let Some((image_len, offset)) = compiled { crate::dos::load_compiled_com(data, image_len, offset, name, drives)? }
         else { crate::dos::load_with_drives(data, name, drives, None)? };
-    let mut session=crate::dos::session::configured(loaded,None,config,None,defaults.fpu.map(|on|if on{"80387"}else{"none"}))?;
+    let mut session=crate::dos::session::configured(loaded,None,config,None,defaults.fpu.map(|on|if on{"80387"}else{"none"}),defaults.cpu.map(|c|c.name()),defaults.ram_mb)?;
     // The launch folder stays the current directory (next to the configured
     // drives), and the program finds its support files
     // beside the host executable, as DOS programs do beside themselves.
@@ -63,7 +63,7 @@ fn prepare_image(data: &[u8], name: &str, tail: &str, config: Option<&str>, comp
     crate::dos::place_host_program(session.machine_mut().ok_or("session state lost")?,&cwd,&folder,name)?;
     let translated=dos_tail(session.machine().ok_or("session state lost")?,tail)?;
     crate::dos::set_command_tail(session.machine_mut().ok_or("session state lost")?,&translated)?;
-    let options=crate::dos::host_console::Options{window:false,mouse:defaults.mouse,ansi:defaults.ansi,country:None,utc_offset:defaults.utc_offset,host_pointer:defaults.host_pointer.unwrap_or_default(),speaker_volume:defaults.speaker_volume.unwrap_or(crate::dos::host_console::speaker::DEFAULT_VOLUME),rtc_year:None,guest_keymap:None};
+    let options=crate::dos::host_console::Options{window:false,mouse:defaults.mouse,ansi:defaults.ansi,country:None,utc_offset:defaults.utc_offset,host_pointer:defaults.host_pointer.unwrap_or_default(),speaker_volume:defaults.speaker_volume.unwrap_or(crate::dos::host_console::speaker::DEFAULT_VOLUME),rtc_year:None,guest_keymap:None,cpu_khz:defaults.cpu_khz};
     Ok((session,options))
 }
 fn interpreted(guest: &[u8], name: &str, tail: &str,timed:bool) -> Result<i32, String> {
@@ -117,7 +117,7 @@ unsafe fn run_inner(guest:*const u8,guest_len:usize,name:*const c_char,tail:*con
             return Err("null argument to dine_run".into());
         }
         if guest_len == 0 || guest_len > crate::dos::MAX_FILE {
-            return Err("DOS program must contain 1..1048576 bytes".into());
+            return Err(format!("DOS program must contain 1..{} bytes", crate::dos::MAX_FILE));
         }
         let guest = unsafe { std::slice::from_raw_parts(guest, guest_len) };
         let name = unsafe { CStr::from_ptr(name) }

@@ -280,4 +280,3 @@ fn copy_a20(p:&mut Loaded,src:u32,dst:u32,length:u32)->Result<(),String>{
         p.ram.write_bytes(dst,&bytes).map_err(|e|format!("XMS move destination write: {e:?}"))
     }
 }
-

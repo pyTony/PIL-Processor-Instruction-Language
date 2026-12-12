@@ -1,0 +1,21 @@
+# Z80 8-bit AND: sets HF=1, clears CF and NF, sets P/V from even parity.
+read a dst 8
+read b src 8
+and r a b
+const clear 1 0
+const one 1 1
+bit sf r 7
+zero zf r
+parity pf r
+bit xf r 3
+bit yf r 5
+write dst r
+flag CF clear
+flag NF clear
+flag PF pf
+flag XF xf
+flag HF one
+flag YF yf
+flag ZF zf
+flag SF sf
+retire

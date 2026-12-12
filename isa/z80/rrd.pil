@@ -1,0 +1,29 @@
+# Z80 ED RRD: rotate nibbles right between A (dst) and (HL) (src).
+read a dst 8
+read m src 8
+const four 8 4
+const mask_hi 8 0xf0
+const mask_lo 8 0x0f
+shl a_to_m a four
+lshr m_hi m four
+or new_m a_to_m m_hi
+and a_hi a mask_hi
+and m_lo m mask_lo
+or new_a a_hi m_lo
+const zero 1 0
+bit sf new_a 7
+zero zf new_a
+parity pf new_a
+bit xf new_a 3
+bit yf new_a 5
+write dst new_a
+write src new_m
+preserve_flag CF
+flag NF zero
+flag PF pf
+flag XF xf
+flag HF zero
+flag YF yf
+flag ZF zf
+flag SF sf
+retire

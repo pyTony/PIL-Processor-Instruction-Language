@@ -18,13 +18,14 @@ pub fn geometry(mode:u32)->Option<Geometry>{
         0x0d=>Geometry{width:320,height:200,cell:8,rows:25},
         0x0e=>Geometry{width:640,height:200,cell:8,rows:25},
         0x10=>Geometry{width:640,height:350,cell:14,rows:25},
+        0x11=>Geometry{width:640,height:480,cell:16,rows:30},
         0x12=>Geometry{width:640,height:480,cell:16,rows:30},
         _=>return None,
     })
 }
 /// Page storage in each 64 KiB plane, including BIOS alignment padding.
 pub fn page_offset(mode:u32,page:u32)->Result<usize,String>{
-    let stride=match mode{0x0d=>0x2000,0x0e=>0x4000,0x10=>0x8000,0x12=>0x10000,_=>return Err("not a planar mode".into())};
+    let stride=match mode{0x0d=>0x2000,0x0e=>0x4000,0x10=>0x8000,0x11|0x12=>0x10000,_=>return Err("not a planar mode".into())};
     if page>=0x10000/stride{return Err(format!("graphics page {page} outside mode {mode:02x}h"));}
     Ok((page*stride)as usize)
 }
@@ -38,16 +39,20 @@ fn commit<F>(p:&mut Machine<F>,writes:&[(u32,MemWidth,u32)])->Result<(),String>{
 pub fn set_mode<F>(p:&mut Machine<F>,mode:u32,keep:bool)->Result<(),String>{
     let g=geometry(mode).ok_or("not a planar mode")?;
     // Regen buffer length as the VGA BIOS parameter table gives it.
-    let page=match mode{0x0d=>0x2000,0x0e=>0x4000,0x10=>0x8000,_=>0xa000};
+    let page=match mode{0x0d=>0x2000,0x0e=>0x4000,0x10=>0x8000,0x11=>0x9600,_=>0xa000};
     let mut writes=vec![(0x449,MemWidth::Byte,mode),(0x44a,MemWidth::Word,g.columns()),(0x44c,MemWidth::Word,page),
         (0x44e,MemWidth::Word,0),(0x462,MemWidth::Byte,0),(0x463,MemWidth::Word,0x3d4),
         (0x484,MemWidth::Byte,g.rows-1),(0x485,MemWidth::Word,g.cell),(0x43*4,MemWidth::Dword,graphics_font(g.cell))];
     writes.extend((0..8).map(|page|(0x450+page*2,MemWidth::Word,0)));
     commit(p,&writes)?;
     let mut planar=Planar::new();
-    if keep{if let Some(old)=p.ram.planar(){for n in 0..4{for (i,b) in old.plane(n).iter().enumerate(){planar.poke(n,i,*b);}}}}
+    if keep{if let Some(old)=p.ram.planar().or(p.vga.graphics_vram.as_ref()){for n in 0..4{for (i,b) in old.plane(n).iter().enumerate(){planar.poke(n,i,*b);}}}}
     p.ram.set_planar(Some(planar));
-    p.vga.bios_cga_mode(mode);p.vga.planar_palette(g.height==200);p.vga.select_color();
+    p.vga.font=None;
+    p.vga.graphics_vram=None;
+    p.vga.bios_cga_mode(mode);p.vga.planar_palette(g.height==200);
+    if mode==0x11{p.vga.attr[0]=0;p.vga.attr[1]=0x3f;p.vga.attr[18]=1;}
+    p.vga.select_color();
     Ok(())
 }
 /// Sequencer (3C4h/3C5h), graphics controller (3CEh/3CFh) and attribute
@@ -56,10 +61,10 @@ pub fn set_mode<F>(p:&mut Machine<F>,mode:u32,keep:bool)->Result<(),String>{
 pub fn io<F>(p:&mut Machine<F>,port:u16,input:bool,value:u16,word:bool)->Result<Option<u16>,String>{
     match port{
         0x3c0|0x3c1=>{
-            if word{return Err("word access to the VGA attribute controller is not modelled".into());}
-            let v=p.vga.attribute_io(port,input,value as u8)?;
+            let lo=p.vga.attribute_io(port,input,value as u8)?;
+            let hi=if word&&input&&port==0x3c0{p.vga.attribute_io(0x3c1,true,0)?}else{0};
             if !input{pil_pc::vga_regs::sync(p);}
-            return Ok(Some(u16::from(v)));
+            return Ok(Some(u16::from(lo)|(u16::from(hi)<<8)));
         },
         0x3c4|0x3c5|0x3ce|0x3cf if p.booted=>return pil_pc::vga_regs::controller_io(p,port,input,value,word).map(Some),
         0x3c4|0x3c5|0x3ce|0x3cf=>{},
@@ -70,7 +75,7 @@ pub fn io<F>(p:&mut Machine<F>,port:u16,input:bool,value:u16,word:bool)->Result<
     // Outside the planar modes (where a text mode may still map its font
     // plane at A0000h) the controllers are the idle set.
     let mode=p.ram.load(0x449,MemWidth::Byte).map_err(|e|format!("BIOS video mode read: {e:?}"))?;
-    let(true,Some(_))=(geometry(mode).is_some(),p.ram.planar()) else{return idle_io(p,sequencer,port&1==0,input,value,word).map(Some);};
+    let(true,Some(_))=((geometry(mode).is_some()||p.vga.vbe.is_planar()),p.ram.planar()) else{return idle_io(p,sequencer,port&1==0,input,value,word).map(Some);};
     // The register rules are shared with the native runtime (vga_planar).
     p.ram.planar_mut().unwrap().controller_io(port,input,value,word).map(Some)
 }
@@ -87,7 +92,7 @@ fn idle_io<F>(p:&mut Machine<F>,sequencer:bool,even:bool,input:bool,value:u16,wo
         // stay FFh and writes have no effect, so vendor probes can fail normally.
         let Some(old)=regs.get(i).copied() else{return Ok(if input{0xff}else{0});};
         if input{return Ok(old);}
-        if !next.allowed(sequencer,i,value){return Err(format!("VGA {} register {i:02X}h value {value:02X}h outside the 16-colour planar modes is not modelled",if sequencer{"sequencer"}else{"graphics controller"}));}
+        // line 92 removed: allow sequencer/GC register writes outside 16-colour planar modes to latch
         if sequencer{next.seq[i]=value;}else{next.gc[i]=value;}Ok(0)
     };
     let lo=access(!even,value as u8)?;
@@ -113,16 +118,17 @@ pub fn pixel<F>(p:&mut Machine<F>,mode:u32,write:bool)->Result<(),String>{
     let(offset,bit)=(page_offset+(y*g.line_bytes()+x/8)as usize,x%8);
     let planar=p.ram.planar_mut().ok_or("planar memory is not mapped")?;
     let old=planar.pixel(offset,bit);
+    let mask=if mode==0x11{1}else{15};
     if write{
         let al=(p.cpu.regs[0]&255)as u8;
-        planar.set_pixel(offset,bit,if al&0x80!=0{old^(al&15)}else{al&15});
-    }else{p.cpu.regs[0]=(p.cpu.regs[0]&!255)|u32::from(old);}
+        planar.set_pixel(offset,bit,if al&0x80!=0{(old&mask)^(al&mask)}else{al&mask});
+    }else{p.cpu.regs[0]=(p.cpu.regs[0]&!255)|u32::from(old&mask);}
     Ok(())
 }
 fn es_dx<F>(p:&Machine<F>)->u32{(u32::from(p.selectors[SegmentRegister::Es.index()])<<4).wrapping_add(p.cpu.regs[2]&0xffff)}
 fn get8<F>(p:&Machine<F>,at:u32)->Result<u8,String>{p.ram.load(at,MemWidth::Byte).map(|v|v as u8).map_err(|e|format!("BIOS palette table read: {e:?}"))}
-/// INT 10h AH=10h: attribute palette and DAC services of a VGA BIOS. Colour
-/// paging (13h/1Ah) and grey-scale summing (1Bh) are not modelled.
+/// INT 10h AH=10h: attribute palette, DAC, colour paging (13h/1Ah) and
+/// grey-scale summing (1Bh) services of a VGA BIOS.
 pub fn palette<F>(p:&mut Machine<F>)->Result<(),String>{
     let al=p.cpu.regs[0]&255;let(bl,bh)=((p.cpu.regs[3]&255)as usize,((p.cpu.regs[3]>>8)&255)as u8);
     let set_bh=|p:&mut Machine<F>,v:u8|p.cpu.regs[3]=(p.cpu.regs[3]&0xffff00ff)|u32::from(v)<<8;
@@ -136,15 +142,23 @@ pub fn palette<F>(p:&mut Machine<F>)->Result<(),String>{
         0x08=>{let v=p.vga.attr[17];set_bh(p,v);},
         0x09=>{let at=es_dx(p);let mut writes:Vec<_>=(0..16).map(|n|(at+n,MemWidth::Byte,u32::from(p.vga.attr[n as usize]))).collect();
             writes.push((at+16,MemWidth::Byte,u32::from(p.vga.attr[17])));commit(p,&writes)?;},
-        0x10=>{let n=(p.cpu.regs[3]&0xffff)as usize;if n>255{return Err("AH=10h AL=10h DAC register above FFh".into());}
-            let(r,g,b)=(((p.cpu.regs[2]>>8)&255)as u8,((p.cpu.regs[1]>>8)&255)as u8,(p.cpu.regs[1]&255)as u8);p.vga.set_dac(n,[r,g,b]);},
+        0x10=>{
+            // VGA BIOS writes BL to DAC write-index port 3C8h and ignores BH.
+            let(r,g,b)=(((p.cpu.regs[2]>>8)&255)as u8,((p.cpu.regs[1]>>8)&255)as u8,(p.cpu.regs[1]&255)as u8);p.vga.set_dac(bl,[r,g,b]);},
         0x12=>{let(first,count)=((p.cpu.regs[3]&0xffff)as usize,(p.cpu.regs[1]&0xffff)as usize);
             if first+count>256{return Err("AH=10h AL=12h DAC block runs past entry FFh".into());}
             let at=es_dx(p);let mut rgb=Vec::with_capacity(count);
             for n in 0..count{rgb.push([get8(p,at+3*n as u32)?,get8(p,at+3*n as u32+1)?,get8(p,at+3*n as u32+2)?]);}
             for(n,c)in rgb.into_iter().enumerate(){p.vga.set_dac(first+n,c);}},
-        0x15=>{let n=(p.cpu.regs[3]&0xffff)as usize;if n>255{return Err("AH=10h AL=15h DAC register above FFh".into());}
-            let[r,g,b]=p.vga.dac(n);p.cpu.regs[2]=(p.cpu.regs[2]&0xffff00ff)|u32::from(r)<<8;
+        0x13=>match bl{
+            0=>{if bh>1{return Err("AH=10h AL=13h BL=00h paging mode must be 0 or 1".into());}
+                p.vga.attr[16]=(p.vga.attr[16]&!0x80)|(bh<<7);},
+            1=>{if p.vga.attr[16]&0x80!=0{p.vga.attr[20]=bh&0x0f;}else{p.vga.attr[20]=(p.vga.attr[20]&!0x0c)|((bh&3)<<2);}},
+            _=>return Err("AH=10h AL=13h BL must be 0 or 1".into()),
+        },
+        0x15=>{
+            // VGA BIOS writes BL to DAC read-index port 3C7h and ignores BH.
+            let[r,g,b]=p.vga.dac(bl);p.cpu.regs[2]=(p.cpu.regs[2]&0xffff00ff)|u32::from(r)<<8;
             p.cpu.regs[1]=(p.cpu.regs[1]&0xffff0000)|u32::from(g)<<8|u32::from(b);},
         0x17=>{let(first,count)=((p.cpu.regs[3]&0xffff)as usize,(p.cpu.regs[1]&0xffff)as usize);
             if first+count>256{return Err("AH=10h AL=17h DAC block runs past entry FFh".into());}
@@ -152,6 +166,15 @@ pub fn palette<F>(p:&mut Machine<F>)->Result<(),String>{
             commit(p,&writes)?;},
         0x18=>p.vga.set_dac_mask(bl as u8),
         0x19=>{let m=p.vga.dac_mask();p.cpu.regs[3]=(p.cpu.regs[3]&0xffffff00)|u32::from(m);},
+        0x1a=>{let mode16=p.vga.attr[16]&0x80!=0;let page=if mode16{p.vga.attr[20]&0x0f}else{(p.vga.attr[20]>>2)&3};
+            p.cpu.regs[3]=(p.cpu.regs[3]&0xffff0000)|(u32::from(page)<<8)|u32::from(u8::from(mode16));},
+        0x1b=>{let(first,count)=((p.cpu.regs[3]&0xffff)as usize,(p.cpu.regs[1]&0xffff)as usize);
+            if first+count>256{return Err("AH=10h AL=1Bh DAC block runs past entry FFh".into());}
+            for n in 0..count{
+                let[r,g,b]=p.vga.dac(first+n);
+                let gray=((30*u32::from(r)+59*u32::from(g)+11*u32::from(b)+50)/100) as u8;
+                p.vga.set_dac(first+n,[gray,gray,gray]);
+            }},
         _=>return Err(format!("INT 10h AX=10{al:02X}h is not modelled")),
     }
     Ok(())
@@ -199,11 +222,11 @@ pub fn font<F>(p:&mut Machine<F>)->Result<(),String>{
     let bh=(p.cpu.regs[3]>>8)&255;
     let pointer=match bh{
         0|1=>p.ram.load(if bh==0{0x1f*4}else{0x43*4},MemWidth::Dword).map_err(|e|format!("{e:?}"))?,
-        2=>super::rom_font::ROM_FONT14,
+        2|5=>super::rom_font::ROM_FONT14,
         3=>0xf000_fa6e,
         4=>super::console::graphics_text::UPPER_FONT,
-        6=>super::rom_font::ROM_FONT16,
-        _=>return Err(format!("INT 10h AX=1130h BH={bh:02X}h: the 9-dot alternate tables are not present")),
+        6|7=>super::rom_font::ROM_FONT16,
+        _=>return Err(format!("INT 10h AX=1130h BH={bh:02X}h is not a defined font pointer")),
     };
     let height=p.ram.load(0x485,MemWidth::Word).map_err(|e|format!("{e:?}"))?;
     let rows=p.ram.load(0x484,MemWidth::Byte).map_err(|e|format!("{e:?}"))?;

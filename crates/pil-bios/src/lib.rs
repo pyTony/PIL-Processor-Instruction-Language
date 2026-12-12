@@ -18,6 +18,7 @@ pub mod int14;
 pub mod planar;
 pub mod rom_font;
 pub mod services;
+pub mod vbe;
 pub mod vectors;
 
 pub use rom_font::rom;
@@ -62,12 +63,20 @@ mod tests{
         m.cpu.regs[0]=0x0e42;
         assert_eq!(dispatch(&mut m,0x10).unwrap(),Some(None));
         assert_eq!(m.ram.load(color_text::VIDEO,MemWidth::Byte).unwrap(),u32::from(b'B'));
-        // INT 12h reports 640 KiB conventional memory; INT 15h AH=88h reports 15 MiB extended.
+        // INT 12h and BDA 0040:0013 report 640 KiB conventional memory; INT 15h AH=88h reports 15 MiB extended.
+        assert_eq!(m.ram.load(0x0413,MemWidth::Word).unwrap(),640);
         assert_eq!(dispatch(&mut m,0x12).unwrap(),Some(None));
         assert_eq!(m.cpu.regs[0]&0xffff,640);
         m.cpu.regs[0]=0x8800;
         assert_eq!(dispatch(&mut m,0x15).unwrap(),Some(None));
         assert_eq!(m.cpu.regs[0]&0xffff,15*1024);
+        // INT 15h AH=C1h (EBDA) and AH=C3h (PS/2 watchdog) report not supported (CF=1, AH=86h).
+        for ah in [0xc100u32,0xc300]{
+            m.cpu.regs[0]=ah;m.cpu.eflags&=!1;
+            assert_eq!(dispatch(&mut m,0x15).unwrap(),Some(None));
+            assert_eq!((m.cpu.regs[0]>>8)&0xff,0x86);
+            assert_ne!(m.cpu.eflags&1,0);
+        }
         // INT 1Ah AH=01h sets the 32-bit BDA tick counter and clears midnight rollover.
         m.ram.store(0x0470,MemWidth::Byte,1).unwrap();
         m.cpu.regs[0]=0x0100;m.cpu.regs[1]=0x0012;m.cpu.regs[2]=0x3456;
@@ -84,5 +93,18 @@ mod tests{
         let plane=m.vga.font.as_ref().expect("font plane populated");
         assert_eq!(&plane.plane(2)[usize::from(b'A')*32..usize::from(b'A')*32+16],&expected[usize::from(b'A')*16..usize::from(b'A')*16+16]);
         assert_eq!(&plane.plane(2)[usize::from(b'A')*32+16..usize::from(b'A')*32+32],&[0;16]);
+    }
+
+    #[test]
+    fn rom_has_a_copyright_year_string_that_dos_rom_scanners_find(){
+        let disk_bytes=vec![0u8;1440*1024];
+        let m=boot::boot_bios(&disk_bytes,0).unwrap();
+        // Scanners look through F000:0000..FFFA for "198x," or "199x,"; one that
+        // does not find it skips a POP DS and leaves DS=F000.
+        let rom:Vec<u8>=(0..0xfffbu32).map(|i|m.ram.load(0xf0000+i,MemWidth::Byte).unwrap() as u8).collect();
+        let at=rom.windows(5).position(|w|w[0]==b'1'&&w[1]==b'9'&&(w[2]==b'8'||w[2]==b'9')&&w[3].is_ascii_digit()&&w[4]==b',');
+        let at=at.expect("copyright year string in F000:0000..FFFA");
+        // It must not sit on the fixed disk parameter tables (E401h, E411h).
+        assert!(!(0xe401..0xe421).contains(&at),"banner at {at:#x} overlaps the disk tables");
     }
 }

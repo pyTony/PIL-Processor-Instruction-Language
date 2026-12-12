@@ -1,0 +1,7 @@
+# Z80 CB SET: set bit using $MASK; preserves all flags.
+read v dst 8
+const m 8 $MASK
+or r v m
+write dst r
+preserve_flags all
+retire

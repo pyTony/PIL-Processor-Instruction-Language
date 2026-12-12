@@ -65,10 +65,29 @@ pub fn plane_window(v:&Vga)->bool{
 /// write in a booted machine.
 pub fn sync<F>(p:&mut Machine<F>){
     if !p.booted{return;}
+    if p.vga.vbe.active.is_some(){
+        if p.vga.vbe.is_planar(){
+            let(seq,gc)=(p.vga.idle.seq,p.vga.idle.gc);
+            if let Some(planes)=p.ram.planar_mut(){planes.seq=seq;planes.gc=gc;}
+        }
+        return;
+    }
     let want=plane_window(&p.vga);
     match(p.ram.planar().is_some(),want){
         (false,true)=>{
-            let mut planes=p.vga.font.take().unwrap_or_else(Planar::new);
+            let mode13_chain4=p.ram.load(0x449,crate::memory::MemWidth::Byte).ok()==Some(0x13)
+                &&p.vga.idle.seq[4]&0x08!=0;
+            let mut planes=if mode13_chain4{
+                let mut planes=Planar::new();
+                // BIOS mode 13h can leave its chain-4 framebuffer in ordinary
+                // A0000h RAM until the first direct VGA register write maps
+                // the planar aperture. That linear buffer takes precedence
+                // over a parked planar buffer from a preceding 16-colour mode.
+                if let Some(linear)=p.ram.bytes().get(0xa0000..0xb0000){
+                    for(i,b)in linear.iter().enumerate(){planes.poke(i&3,i>>2,*b);}
+                }
+                planes
+            }else{p.vga.graphics_vram.take().or_else(||p.vga.font.take()).unwrap_or_else(Planar::new)};
             planes.seq=p.vga.idle.seq;planes.gc=p.vga.idle.gc;p.ram.set_planar(Some(planes));
         },
         (true,true)=>{let(seq,gc)=(p.vga.idle.seq,p.vga.idle.gc);let planes=p.ram.planar_mut().unwrap();planes.seq=seq;planes.gc=gc;},
@@ -105,4 +124,3 @@ pub fn classify(v:&Vga)->Display{
     let cell=match height{480=>16,350=>14,_=>8};
     Display{mode,columns:width/8,rows:height/cell}
 }
-

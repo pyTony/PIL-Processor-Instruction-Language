@@ -209,4 +209,3 @@ fn transfer<F>(p:&mut Machine<F>,cmd:&[u8])->Result<(),String>{
     p.fdc.raise();
     Ok(())
 }
-

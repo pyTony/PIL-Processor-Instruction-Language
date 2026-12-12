@@ -1,5 +1,6 @@
 //! INT 15h extended-memory services beyond AH=88h: the AT BIOS block move
-//! (AH=87h) and the two-range memory size (AX=E801h).
+//! (AH=87h), the two-range memory size (AX=E801h) and the system address map
+//! (AX=E820h).
 //!
 //! The block move is a host-side copy. An AT BIOS enters protected mode with
 //! the caller's table at ES:SI as its GDT, loads the source descriptor (table
@@ -86,4 +87,40 @@ pub fn memory_size<F>(p:&mut Machine<F>){
     let high=(extended.saturating_sub(15<<20)/65536).min(0xffff)as u32;
     for (register,value) in [(0,low),(1,low),(2,high),(3,high)]{p.cpu.regs[register]=(p.cpu.regs[register]&0xffff0000)|value;}
     p.cpu.eflags&=!1;p.cpu.undefined_flags&=!1;
+}
+/// AX=E820h: BIOS system address map entry (`ES:DI`, 20-byte ARD).
+pub fn memory_map<F>(p:&mut Machine<F>)->Result<(),String>{
+    if !p.image.real_mode{return Err("INT 15h AX=E820h outside real mode is not modelled".into());}
+    const SMAP:u32=0x534d_4150;
+    let fail=|p:&mut Machine<F>|{
+        p.cpu.regs[0]=(p.cpu.regs[0]&0xffff_00ff)|0x8600;
+        p.cpu.eflags|=1;p.cpu.undefined_flags&=!1;
+    };
+    if p.cpu.regs[2]!=SMAP||p.cpu.regs[1]<20{fail(p);return Ok(());}
+    let ram_len=p.ram.bytes().len()as u64;
+    let mut entries=[(0u64,ram_len.min(0x000a_0000),1u32),(0x000a_0000u64,0x0006_0000u64,2u32),(0,0,0)];
+    let count=if ram_len>0x0010_0000{
+        entries[2]=(0x0010_0000u64,ram_len-0x0010_0000,1u32);
+        3
+    }else{2};
+    let index=p.cpu.regs[3]as usize;
+    if index>=count{fail(p);return Ok(());}
+    let (base,length,kind)=entries[index];
+    let mut buf=[0u8;20];
+    buf[0..8].copy_from_slice(&base.to_le_bytes());
+    buf[8..16].copy_from_slice(&length.to_le_bytes());
+    buf[16..20].copy_from_slice(&kind.to_le_bytes());
+    let dst=p.image.segments[SegmentRegister::Es.index()].base.wrapping_add(p.cpu.regs[7]&0xffff);
+    for i in 0..20u32{
+        let at=dst.checked_add(i).ok_or_else(||format!("INT 15h AX=E820h buffer {dst:08X}h overflows 32-bit address"))?;
+        p.ram.check_write(at,MemWidth::Byte).map_err(|e|format!("INT 15h AX=E820h buffer write check: {e:?}"))?;
+    }
+    for i in 0..20u32{
+        p.ram.store(dst+i,MemWidth::Byte,u32::from(buf[i as usize])).map_err(|e|format!("INT 15h AX=E820h buffer write: {e:?}"))?;
+    }
+    p.cpu.regs[0]=SMAP;
+    p.cpu.regs[1]=20;
+    p.cpu.regs[3]=if index+1<count{(index+1)as u32}else{0};
+    p.cpu.eflags&=!1;p.cpu.undefined_flags&=!1;
+    Ok(())
 }

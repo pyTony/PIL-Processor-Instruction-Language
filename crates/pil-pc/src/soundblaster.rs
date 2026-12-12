@@ -56,7 +56,7 @@ impl Dma1{
         Some(result)
     }
     fn take(&mut self,ram:&Ram,wanted:usize)->Result<Vec<u8>,String>{
-        if self.masked{return Err("Sound Blaster DMA channel 1 is masked".into());}
+        if self.masked{return Ok(Vec::new());}
         if self.mode&3!=1||self.mode>>2&3!=2{
             return Err(format!("Sound Blaster requires DMA channel 1 memory-to-device mode (got {:02X}h)",self.mode));
         }
@@ -89,6 +89,7 @@ pub struct SoundBlaster{
     speaker_on:bool,rate:u32,block_length:u16,
     mixer_index:u8,irq:u8,irq_pending:bool,test_byte:u8,
     playback:Option<Playback>,pcm:VecDeque<(u32,Vec<i16>)>,now:u64,
+    opl:super::opl2::Opl2,
 }
 impl Default for SoundBlaster{
     fn default()->Self{Self{
@@ -96,6 +97,7 @@ impl Default for SoundBlaster{
         speaker_on:false,rate:11_025,block_length:0,
         mixer_index:0,irq:5,irq_pending:false,test_byte:0,
         playback:None,pcm:VecDeque::new(),now:0,
+        opl:super::opl2::Opl2::default(),
     }}
 }
 impl SoundBlaster{
@@ -115,19 +117,27 @@ impl SoundBlaster{
     /// change DSP timing, DMA state, or the PIC.
     pub fn take_pcm(&mut self)->Vec<(u32,Vec<i16>)>{self.pcm.drain(..).collect()}
     fn start(&mut self,ram:&Ram,length:usize,auto:bool,at:u64)->Result<(),String>{
-        if self.playback.is_some(){return Err("Sound Blaster DMA playback already active".into());}
         let bytes=self.dma.take(ram,length)?;
-        if bytes.is_empty(){return Err("Sound Blaster DMA transfer has no samples".into());}
+        if bytes.is_empty(){return Ok(());}
         self.queue(&bytes);
         let duration=((bytes.len() as u64)*u64::from(PIT_HZ)/u64::from(self.rate)).max(1);
         self.playback=Some(Playback{deadline:at.saturating_add(duration),remaining:None,auto});
         Ok(())
     }
+
+    /// Audio blocks already prepared for the host; removing them does not
+    /// change DSP timing, DMA state, or the PIC.
+    pub fn take_opl(&mut self)->(u32,Vec<i16>){
+        (super::opl2::OPL_RATE, self.opl.take_samples())
+    }
+
     /// Poll completion and make a *single edge* of IRQ5/IRQ7 for each
     /// completed DMA block. Automatic initialization reuses the DMA base
     /// and count, but never queues unbounded audio when a frontend stalls.
     pub fn tick(&mut self,clock:Option<u64>,ram:&Ram,pic:&mut Pair)->Result<(),String>{
         self.now=match clock{Some(t)=>self.now.max(t),None=>self.now.saturating_add(1024)};
+        self.now=match clock{Some(t)=>self.now.max(t),None=>self.now.saturating_add(1024)};
+        self.opl.tick(self.now);
         for _ in 0..8{
             let Some(play)=self.playback.as_ref() else{break};
             if play.remaining.is_some()||play.deadline>self.now{break;}
@@ -146,7 +156,8 @@ impl SoundBlaster{
                 let len=usize::from(u16::from_le_bytes([args[0],args[1]]))+1;
                 self.start(ram,len,false,self.now)?;
             },
-            0x1c=>self.start(ram,usize::from(self.block_length)+1,true,self.now)?,
+            0x1c|0x90=>self.start(ram,usize::from(self.block_length)+1,true,self.now)?,
+            0x91=>self.start(ram,usize::from(self.block_length)+1,false,self.now)?,
             0x20=>self.answer(0x80), // silent/unconnected ADC
             0x40=>{
                 self.rate=(1_000_000/(256-u32::from(args[0]))).clamp(4_000,44_100);
@@ -169,6 +180,7 @@ impl SoundBlaster{
             0xe0=>self.answer(!args[0]),
             0xe1=>{self.answer(2);self.answer(1);}, // Sound Blaster 2.01
             0xe4=>self.test_byte=args[0],
+            0xe7=>{}, // ESS AudioDrive identification probe; SB 2.01 does not answer
             0xe8=>self.answer(self.test_byte),
             0xf2=>self.raise(pic),
             _=>return Err(format!("Sound Blaster DSP command {command:02X}h is not modelled")),
@@ -197,12 +209,24 @@ impl SoundBlaster{
     /// instead of pretending the hardware accepted an operation.
     pub fn io(&mut self,port:u16,input:bool,value:u8,ram:&Ram,pic:&mut Pair)->Result<Option<u8>,String>{
         if let Some(result)=self.dma.io(port,input,value){return Ok(Some(result));}
+        if matches!(port,0x388|0x389){
+            let result=match(port,input){
+                (0x388,true)=>self.opl.read_status(self.now),
+                (0x388,false)=>{self.opl.write_index(value);0},
+                (0x389,true)=>0xff,
+                (0x389,false)=>{self.opl.write_data(value,self.now);0},
+                _=>unreachable!(),
+            };
+            return Ok(Some(result));
+        }
         if !(BASE..=BASE+15).contains(&port){return Ok(None);}
         let result=match(port-BASE,input){
             // SB 2.0 FM aliases follow the absent-OPL profile of 388h/389h.
             // They neither consume DSP replies nor claim an FM synthesizer.
-            (0x08|0x09,true)=>0xff,
-            (0x08|0x09,false)=>0,
+            (0x08,true)=>self.opl.read_status(self.now),
+            (0x08,false)=>{self.opl.write_index(value);0},
+            (0x09,true)=>0xff,
+            (0x09,false)=>{self.opl.write_data(value,self.now);0},
             (0x04,true)=>self.mixer_index,
             (0x04,false)=>{self.mixer_index=value;0},
             (0x05,true)=>match self.mixer_index{
@@ -262,16 +286,26 @@ mod tests{
         sb.io(port,true,0,ram,pic).unwrap().unwrap()
     }
     #[test]
-    fn fm_aliases_float_high_without_changing_dsp_or_dma_state(){
+    fn opl2_timer_detection_and_tone_generation(){
         let ram=Ram::new(1024);let mut sb=SoundBlaster::default();let mut pic=Pair::default();
-        write(&mut sb,&mut pic,&ram,0x226,1);write(&mut sb,&mut pic,&ram,0x226,0);
-        let before=format!("{sb:?}");
-        for port in [0x228,0x229]{
-            for value in [0,4,0x60,0xff]{write(&mut sb,&mut pic,&ram,port,value);}
-            assert_eq!(read(&mut sb,&mut pic,&ram,port),0xff);
+        // Standard AdLib detection on 388h/389h
+        write(&mut sb,&mut pic,&ram,0x388,0x04);write(&mut sb,&mut pic,&ram,0x389,0x60);
+        write(&mut sb,&mut pic,&ram,0x388,0x04);write(&mut sb,&mut pic,&ram,0x389,0x80);
+        assert_eq!(read(&mut sb,&mut pic,&ram,0x388)&0xe0,0x00);
+        write(&mut sb,&mut pic,&ram,0x388,0x02);write(&mut sb,&mut pic,&ram,0x389,0xff);
+        write(&mut sb,&mut pic,&ram,0x388,0x04);write(&mut sb,&mut pic,&ram,0x389,0x21);
+        sb.tick(Some(200),&ram,&mut pic).unwrap();
+        // Both 388h and SB alias 228h report IRQ + Timer 1 (0xC0)
+        assert_eq!(read(&mut sb,&mut pic,&ram,0x388)&0xe0,0xc0);
+        assert_eq!(read(&mut sb,&mut pic,&ram,0x228)&0xe0,0xc0);
+        // Key-on channel 0 and verify non-zero FM samples are generated
+        for (r,v) in [(0x20,0x01),(0x40,0x10),(0x60,0xf0),(0x80,0x77),(0x23,0x01),(0x43,0x00),(0x63,0xf0),(0x83,0x77),(0xa0,0x44),(0xb0,0x32)]{
+            write(&mut sb,&mut pic,&ram,0x388,r);write(&mut sb,&mut pic,&ram,0x389,v);
         }
-        assert_eq!(format!("{sb:?}"),before);
-        assert_eq!(read(&mut sb,&mut pic,&ram,0x22a),0xaa);
+        sb.tick(Some(50_000),&ram,&mut pic).unwrap();
+        let (rate,samples)=sb.take_opl();
+        assert_eq!(rate,22_050);
+        assert!(samples.iter().any(|&s|s!=0));
     }
     fn setup(sb:&mut SoundBlaster,pic:&mut Pair,ram:&Ram,count:u16,address:u16,page:u8,mode:u8){
         write(sb,pic,ram,0x0c,0);
@@ -296,6 +330,11 @@ mod tests{
         assert_eq!(read(&mut sb,&mut pic,&ram,0x22a),0xaa);
         write(&mut sb,&mut pic,&ram,0x22c,0xd1);write(&mut sb,&mut pic,&ram,0x22c,0xd8);
         assert_eq!(read(&mut sb,&mut pic,&ram,0x22a),0xff);
+        // ESS AudioDrive probe (E7h): SB 2.01 leaves the reply buffer empty.
+        write(&mut sb,&mut pic,&ram,0x22c,0xe7);
+        assert_eq!(read(&mut sb,&mut pic,&ram,0x22e),0);
+        write(&mut sb,&mut pic,&ram,0x22c,0xe1);
+        assert_eq!((read(&mut sb,&mut pic,&ram,0x22a),read(&mut sb,&mut pic,&ram,0x22a)),(2,1));
     }
     #[test]fn prince_of_persia_write_to_dsp_read_port_is_ignored(){
         let(mut sb,mut pic,ram)=(SoundBlaster::default(),Pair::default(),Ram::new(1<<20));
@@ -349,6 +388,19 @@ mod tests{
         assert!(!sb.take_pcm().is_empty());
         write(&mut sb,&mut pic,&ram,0x22c,0xda);
         sb.tick(Some(4000),&ram,&mut pic).unwrap();
+        assert!(sb.playback.is_none());
+        // SB 2.01 high-speed auto-init (90h) and single-cycle (91h) use the 48h block length.
+        write(&mut sb,&mut pic,&ram,0x22c,0x90);
+        assert!(!sb.take_pcm().is_empty());
+        sb.tick(Some(6000),&ram,&mut pic).unwrap();assert!(sb.pending_irq());
+        assert!(sb.playback.is_some());
+        write(&mut sb,&mut pic,&ram,0x226,1);write(&mut sb,&mut pic,&ram,0x226,0);
+        assert!(sb.playback.is_none());
+        write(&mut sb,&mut pic,&ram,0x22c,0xd1);
+        write(&mut sb,&mut pic,&ram,0x22c,0x48);write(&mut sb,&mut pic,&ram,0x22c,0);write(&mut sb,&mut pic,&ram,0x22c,0);
+        write(&mut sb,&mut pic,&ram,0x22c,0x91);
+        assert!(!sb.take_pcm().is_empty());
+        sb.tick(Some(8000),&ram,&mut pic).unwrap();
         assert!(sb.playback.is_none());
     }
     #[test]fn invalid_dma_mode_and_unknown_dsp_command_are_explicit(){

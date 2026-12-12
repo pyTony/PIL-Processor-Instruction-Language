@@ -49,4 +49,3 @@ impl SerialTransport for MockSerial {
         Ok(())
     }
 }
-
