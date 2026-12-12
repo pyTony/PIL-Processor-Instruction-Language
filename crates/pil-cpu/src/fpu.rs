@@ -39,6 +39,9 @@ impl Fpu {
     pub fn state(&self) -> Option<&X87State> {
         match self { Self::Absent(_) => None, Self::Present(fpu) => Some(&fpu.state) }
     }
+    pub fn state_mut(&mut self) -> Option<&mut X87State> {
+        match self { Self::Absent(_) => None, Self::Present(fpu) => Some(&mut fpu.state) }
+    }
     pub fn available(&self) -> bool { matches!(self, Self::Present(_)) }
     pub fn name(&self) -> &'static str {
         match self {
@@ -75,9 +78,17 @@ impl Fpu {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Outcome {
     Completed, NotAvailable, Unsupported, StackFault(StackError), MemoryFault,
+    /// An architectural CPU fault raised by operand addressing, segmentation,
+    /// or paging (#GP, #SS, #PF), to be delivered through the IVT/IDT.
+    Fault(crate::flow::ExecError),
     /// The instruction retired with an unmasked exception; ERROR# is
     /// signalled (IRQ13 through the AT busy latch).
     ErrorSignalled,
+    /// The instruction observed a pending unmasked x87 exception with CR0.NE=1
+    /// on 486+, raising native vector 16 (#MF) without retiring.
+    MathFault,
+    /// A memory operand failed a 486+ alignment check (#AC, vector 17).
+    AlignmentCheck,
     /// The AT busy latch is still set from an unmasked exception: the CPU
     /// waits on BUSY# before this instruction (taking interrupts) until
     /// port F0h is written; the instruction has not run.

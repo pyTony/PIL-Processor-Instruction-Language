@@ -13,11 +13,11 @@ pub(super) fn dispatch(p:&mut Loaded,vector:u8,out:&mut impl Output)->Result<Opt
 }
 fn dispatch_inner(p:&mut Loaded,vector:u8,out:&mut impl Output)->Result<Option<u8>,String>{
     let _span=crate::profile::span("dos_bios_service");
-    if vector==0x21&&aux_console(p)?{return Ok(None);}
     // DOS checks for Ctrl-C on entry to the character calls, and to every
     // call while BREAK is on (FreeDOS int21_service).
     let ah=(p.cpu.regs[0]>>8)as u8;
     if vector==0x21&&(p.dos.break_check||matches!(ah,1..=5|8..=0x0b)){console::dos_break_check(p)?;}
+    if vector==0x21&&aux_console(p)?{return Ok(None);}
     // DOS overlays on BIOS vectors: HIMEM claims extended memory from INT 15h
     // AH=88h, and CTTY COM1 mirrors horizontal cursor positioning to COM1.
     if (vector,ah)==(0x15,0x88)&&p.dos.xms.installed(){
@@ -157,8 +157,26 @@ fn dispatch_inner(p:&mut Loaded,vector:u8,out:&mut impl Output)->Result<Option<u
             p.cpu.regs[3]=(p.cpu.regs[3]&0xffff0000)|u32::from(if ah==0x34{INDOS}else{SYSVARS});
             Ok(None)
         },
+        (0x21,0x5d) if (p.cpu.regs[0]&0xff)==0x06=>{
+            // DOS 3.1+ Get Address of Swappable Data Area (SDA): DS:SI -> CritErr
+            // (+00h), InDOS (+01h), current PSP (+10h); CX/DX = swappable size.
+            let sda_base=u32::from(DOSDATA)*16;
+            p.ram.store(sda_base+0x10,MemWidth::Word,u32::from(p.dos.psp)).map_err(|e|format!("DOS SDA PSP write: {e:?}"))?;
+            let ds=SegmentRegister::Ds.index();
+            p.selectors[ds]=DOSDATA;p.image.selectors[ds]=DOSDATA;p.image.segments[ds]=p.image.segments[ds].real_mode_reload(DOSDATA);
+            p.cpu.regs[6]&=0xffff0000; // SI = 0000h
+            p.cpu.regs[1]=(p.cpu.regs[1]&0xffff0000)|0x0018; // CX = swappable size (clear of SYSVARS at 0024h)
+            p.cpu.regs[2]=(p.cpu.regs[2]&0xffff0000)|0x0018; // DX = always-swappable size
+            p.cpu.eflags&=!1;p.cpu.undefined_flags&=!1;
+            Ok(None)
+        },
         (0x21,0x59)=>{
-            if p.cpu.regs[3]&0xffff!=0{return Err("DOS extended error AH59 requires BX=0000h".into());}
+            // Accept ASCII "00" as a zero selector on AX=5900h only.
+            // Both forms read the same saved DOS error without consuming it.
+            let bx=p.cpu.regs[3] as u16;
+            if bx!=0 && !(p.cpu.regs[0] as u8==0 && bx==u16::from_le_bytes(*b"00")){
+                return Err("unsupported DOS extended error selector".into());
+            }
             // Match DOSBox-X's conservative classification: file/path-not-found
             // are class 8; other classes and the locus are unspecified.
             let class=if matches!(p.dos.dos_error,2|3){8}else{0};
@@ -194,9 +212,13 @@ fn dispatch_inner(p:&mut Loaded,vector:u8,out:&mut impl Output)->Result<Option<u
             Ok(None)
         },
         (0x21,0x44) if p.cpu.regs[0]as u8==1&&console_handle(p)=>{
-            // The console keeps its cooked mode: setting the information it
-            // already has (C3h, as CTTY CON does) is taken, raw mode is not.
-            if p.cpu.regs[2]&0xffff|0x80!=0xc3{return Err(format!("DOS console device information {:04x}h (raw mode) is not modelled",p.cpu.regs[2]&0xffff));}
+            if p.cpu.regs[2]&0xff00!=0{
+                p.cpu.regs[0]=(p.cpu.regs[0]&0xffff0000)|1;p.cpu.eflags|=1;p.cpu.undefined_flags&=!1;
+                return Ok(None);
+            }
+            if let Some(sft)=files::system_file(p,(p.cpu.regs[3]&0xffff)as u16)?{
+                p.dos.con_info[sft as usize]=0x83|(p.cpu.regs[2]as u8&0x60);
+            }
             p.cpu.eflags&=!1;p.cpu.undefined_flags&=!1;Ok(None)
         },
         (0x21,0x44) if p.cpu.regs[0]as u8==1&&aux_handle(p)=>{
@@ -208,7 +230,10 @@ fn dispatch_inner(p:&mut Loaded,vector:u8,out:&mut impl Output)->Result<Option<u
         (0x21,ah @ (0x48|0x49|0x4a))=>{
             let freed=p.image.selectors[SegmentRegister::Es.index()];
             memory_service(p,ah)?;
-            if ah==0x49&&p.cpu.eflags&1==0{exec::forget_loaded(p,freed);}
+            if ah==0x49&&p.cpu.eflags&1==0{
+                exec::forget_loaded(p,freed);
+                if p.dos.inactive_handles.remove(&freed).is_some(){files::drop_unreferenced(p)?;}
+            }
             Ok(None)
         },
         (0x21,9)=>{
@@ -253,7 +278,10 @@ fn dispatch_inner(p:&mut Loaded,vector:u8,out:&mut impl Output)->Result<Option<u
             let at=u32::from(segment)*16;
             let signature=p.ram.load(at,MemWidth::Word).map_err(|e|format!("DOS PSP read: {e:?}"))?;
             if signature!=0x20cd{return Err(format!("DOS set PSP to {segment:04x}h, which holds no PSP, is not modelled"));}
-            p.dos.psp=segment;
+            // The outgoing PSP still owns its open files while inactive.
+            p.dos.inactive_handles.insert(p.dos.psp,p.dos.open_handles);
+            p.dos.inactive_handles.remove(&segment);
+            set_psp(p,segment)?;
             let mut handles=0u32;
             for h in 0..20u16{
                 if let Ok(addr)=jft(p,h){
@@ -286,6 +314,8 @@ fn dispatch_inner(p:&mut Loaded,vector:u8,out:&mut impl Output)->Result<Option<u
             // No Quarterdeck RPCI handler claims this signed scan.
             Ok(None)
         },
+        // Unclaimed resident installation check. Leave registers and flags intact.
+        (0x2f,_) if p.cpu.regs[0] as u16==0xcafe && p.cpu.regs[3] as u16==0=>Ok(None),
         (0x2f,_) if p.cpu.regs[0]&0xffff==0xfb43 && p.cpu.regs[3]&0xffff==0x0100=>{
             // TDX debugger presence probe (RBIL INT 2F/AX=FB43h/BX=0100h).
             // TDX returns BX=FB43h when installed. With no resident TDX
@@ -293,21 +323,28 @@ fn dispatch_inner(p:&mut Loaded,vector:u8,out:&mut impl Output)->Result<Option<u
             // Do not claim the DPMILOAD/TDX protected-mode API is installed.
             Ok(None)
         },
+        (0x2f,_) if p.cpu.regs[0]&0xffff==0xfb42 && matches!(p.cpu.regs[3]&0xffff,0x0014|0x1001)=>{
+            // DPMILOAD / RTM 1.0 installation checks (RBIL INT 2F/AX=FB42h,
+            // BX=0014h and BX=1001h). An installed loader clears BX to 0; with no
+            // resident loader, the multiplex chain's IRET preserves BX nonzero.
+            Ok(None)
+        },
         (0x2f,0x43) if xms::multiplex(p)?=>Ok(None),
         (0x2f,_) if p.cpu.regs[0]&0xffff==0x4b02=>{
             // The default multiplex handler leaves the caller's state unchanged.
             Ok(None)
         },
-        (0x2f,_) if matches!(p.cpu.regs[0]&0xffff,0x0100|0x0600|0x1000|0x1100|0x1500|0x150b|0x1600|0x160a|0x1680..=0x168f|0x1700..=0x17ff|0x1a00|0x4300|0x4680|0x4a10|0x4a11|0x4a33|0xae00|0xb700|0xb706|0xb707|0xb710|0xb800|0xd44d|0xd44e|0xd44f|0xd701)=>{
+        (0x2f,_) if matches!(p.cpu.regs[0]&0xffff,0x0100|0x0600|0x1000|0x1100|0x1500|0x150b|0x1600|0x160a|0x1680..=0x168f|0x1700..=0x17ff|0x1a00|0x4000|0x4010|0x4300|0x4680|0x4a10|0x4a11|0x4a33|0x7a00|0x9900|0xae00|0xb700|0xb706|0xb707|0xb710|0xb800|0xd44d|0xd44e|0xd44f|0xd701)=>{
             // Nothing hooks the multiplex chain, so these installation checks
             // reach the kernel default, which returns AX unchanged (FreeDOS
-            // int2f.asm; RBIL): no PRINT, ASSIGN, APPEND, redirector, Windows, DPMI host, ANSI.SYS (unless loaded) or
+            // int2f.asm; RBIL): no PRINT, ASSIGN, APPEND, redirector, Windows, DPMI host, OS/2 (4000h/4010h), ANSI.SYS (unless loaded) or
             // XMS driver (4300h when it is removed: see dos_xms), and no installable command claims AX=AE00h (AL stays 00h).
             // AX=1680h leaves AL=80h (time slice not released). D44Dh is the
             // 4DOS installation check (no resident 4DOS answers 44DDh) and
             // 4680h the Windows 3.0 real/standard-mode check (AX=0 if running);
             // D44Eh/D44Fh are 4DOS broadcasts, which nothing takes.
             // 1700h leaves AX=1700h: Windows clipboard (WinOldAp) is not supported.
+            // 9900h leaves registers unchanged when no resident multiplex handler is installed at 99h.
             // B706h (APPEND state) keeps BX: no APPEND, so no functions on.
             // 1500h/150Bh keep BX (not ADADh): no MSCDEX, no CD-ROM drives.
             // 1000h keeps AL=00h: SHARE is not installed.
@@ -343,9 +380,7 @@ fn dispatch_inner(p:&mut Loaded,vector:u8,out:&mut impl Output)->Result<Option<u
         },
         (0x21,0x0d)=>Ok(None), // No disk buffers are modelled, so the flush has nothing to write.
         (0x21,0x31)=>{
-            // Terminate and stay resident: the run ends here, as for AH4C, and the
-            // report records the paragraphs kept (at least 6, as FreeDOS does).
-            p.dos.resident=Some((p.cpu.regs[2]as u16).max(6));
+            p.dos.resident=Some(memory_arena::stay_resident(p,p.cpu.regs[2]as u16)?);
             Ok(Some(p.cpu.regs[0]as u8))
         },
         (0x21,0x2a)=>{
@@ -419,10 +454,29 @@ fn dispatch_inner(p:&mut Loaded,vector:u8,out:&mut impl Output)->Result<Option<u
             // make for resident viruses that would answer them.
             p.cpu.regs[0]&=!255;Ok(None)
         },
+        (0x15, 0xc4) => {
+            p.cpu.regs[0] = (p.cpu.regs[0] & !0xff00) | 0x8600;
+            p.cpu.eflags |= 1;
+            p.cpu.undefined_flags &= !1;
+            Ok(None)
+        },
+        (0x10, 0x1f) => {
+            let al = p.cpu.regs[0] as u8;
+            if al == 0 {
+                p.cpu.regs[0] = (p.cpu.regs[0] & !0xff) | 0x1f;
+                p.cpu.regs[3] = (p.cpu.regs[3] & !0xffff) | 0x0008;
+            } else {
+                p.cpu.regs[0] &= !255;
+            }
+            Ok(None)
+        },
+        (0x10, 0xbf) => {
+            Ok(None)
+        },
         _=>Err(format!("unimplemented DOS/BIOS service INT {vector:02x}, AH={:02x}",(p.cpu.regs[0]>>8)&255)),
     }
 }
-pub(super) use crate::bios::{bios_timer,halt_tick,timer_interrupt};
+pub(super) use crate::bios::{bios_timer,timer_interrupt};
 #[cfg(test)]
 pub(super) use crate::bios::timer_interrupt_at;
 #[allow(unused_imports)]
@@ -463,7 +517,9 @@ fn write_handle(p:&mut Loaded,out:&mut impl Output)->Result<(),String>{
         }
         p.cpu.undefined_flags&=!1;return Ok(());
     }
-    console::dos_break_check(p)?;let screen=console::dos_screen(p,&text)?;
+    let raw=p.dos.con_info[sft as usize]&0x20!=0;
+    if !raw{console::dos_break_check(p)?;}
+    let screen=console::dos_screen(p,&text)?;
     out.write_atomic(&text).map_err(|e|format!("DOS handle output provider: {e:?}"))?;
     console::store(p,&screen)?;console::bells(p,&text);
     p.cpu.regs[0]=(p.cpu.regs[0]&0xffff0000)|count;p.cpu.eflags&=!1;p.cpu.undefined_flags&=!1;
@@ -734,7 +790,15 @@ fn console_read(p:&mut Loaded,out:&mut impl Output)->Result<(),String>{
     let wanted=(p.cpu.regs[1]&0xffff)as usize;let dx=p.cpu.regs[2]&0xffff;
     if wanted==0{p.cpu.regs[0]&=0xffff0000;p.cpu.eflags&=!1;p.cpu.undefined_flags&=!1;return Ok(());}
     if dx as usize+wanted>0x10000{return Err("DOS read buffer exceeds segment end".into());}
-    if p.dos.con_pending.is_empty(){
+    let handle=(p.cpu.regs[3]&0xffff)as u16;
+    let raw=matches!(files::system_file(p,handle)?,Some(sft @ 0..=2) if p.dos.con_info[sft as usize]&0x20!=0);
+    if raw{
+        while p.dos.con_pending.len()<wanted{
+            if !console::dos_available(p)?{p.dos.input_wait=true;return Ok(());}
+            let (b,writes,scan)=console::dos_take(p)?;
+            console::store(p,&writes)?;p.dos.pending_scan=scan;p.dos.con_pending.push(b);
+        }
+    }else if p.dos.con_pending.is_empty(){
         let base=u32::from(DOSDATA)*16+u32::from(CON_LINE);
         if p.dos.line.is_none(){p.ram.store(base,MemWidth::Byte,128).map_err(|e|format!("DOS console line write: {e:?}"))?;}
         let context=MemoryContext{segment:SegmentRegister::Ds,cache:SegmentCache::real_mode(DOSDATA)};

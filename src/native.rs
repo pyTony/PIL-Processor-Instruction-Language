@@ -503,7 +503,7 @@ fn emit_case(case:&Case,name:&str)->Result<String,String> {
             }
             Operation::Input{next}=>{let delta=next-ip;dispatch.push_str(&format!("if let Some(b)=s.rx.pop_front(){{s.regs[0]=(s.regs[0]&!255)|u32::from(b);s.eip=s.eip+{delta};s.machine.retired();[0,0,0,0,0]}}else{{[2,s.eip,0,0,0]}}"));},
             Operation::Output{next}=>{let delta=next-ip;dispatch.push_str(&format!("if s.tx.len()==256{{[3,s.eip,0,0,0]}}else{{s.tx.push_back(s.regs[0] as u8);s.eip=s.eip+{delta};s.machine.retired();[0,0,0,0,0]}}"));},
-            Operation::Halt|Operation::Interrupt{..}=>dispatch.push_str("[1,s.eip,0,0,0]"),
+            Operation::Halt|Operation::Interrupt{..}|Operation::Cpuid{..}|Operation::Rdtsc{..}|Operation::Rdmsr{..}|Operation::Wrmsr{..}=>dispatch.push_str("[1,s.eip,0,0,0]"),
         }
         dispatch.push_str("},\n");ip+=decoded.length;
     }
@@ -516,9 +516,10 @@ fn emit_case(case:&Case,name:&str)->Result<String,String> {
 fn runner_source()->String {
     let mut source=String::from("// Generated from validated PIL; fixed-image native Rust proof, not a JIT.\n#![allow(dead_code,unused_variables,unused_mut,unused_imports)]\nuse std::collections::VecDeque;\n");
     source.push_str("mod flow {\n");source.push_str(include_str!("../crates/pil-cpu/src/flow.rs"));source.push_str("\n}\nuse flow::{ExecError,FlowContext};\n");
+    source.push_str("mod svga_vram {\n");source.push_str(include_str!("../crates/pil-cpu/src/svga_vram.rs").split("#[cfg(test)]").next().unwrap());source.push_str("\n}\n");
     source.push_str("mod vga_planar {\n");source.push_str(include_str!("../crates/pil-cpu/src/vga_planar.rs").split("#[cfg(test)]").next().unwrap());source.push_str("\n}\n");
     source.push_str("mod memory {\n");source.push_str(include_str!("../crates/pil-cpu/src/memory.rs").split("#[cfg(test)]").next().unwrap());source.push_str("\n}\nuse memory::{Ram,MemWidth};\n");
-    source.push_str("mod address {\n");source.push_str(include_str!("../crates/pil-cpu/src/address.rs").split("#[cfg(test)]").next().unwrap());source.push_str("\n}\nuse address::*;\nuse address::{EffectiveAddress::*,Address16::*,Gpr::*,SegmentRegister::*,SegmentAccess::*};\n");
+    source.push_str("mod address {\n");source.push_str(include_str!("../crates/pil-cpu/src/address.rs").split("#[cfg(test)]").next().unwrap());source.push_str("\n}\nuse address::*;\nuse address::{EffectiveAddress::*,Address16::*,Gpr::*,SegmentRegister::*,SegmentAccess::*,CpuModel::*};\n");
     source.push_str("mod privilege {\n");source.push_str(include_str!("../crates/pil-cpu/src/privilege.rs").split("#[cfg(test)]").next().unwrap());source.push_str("\n}\n");source.push_str("mod task {\n");source.push_str(include_str!("../crates/pil-cpu/src/task.rs").split("#[cfg(test)]").next().unwrap());source.push_str("\n}\n");
     source.push_str("mod trace {\n");source.push_str(include_str!("../crates/pil-cpu/src/trace.rs"));source.push_str("\n}\n");
     source.push_str(RUNNER);
@@ -757,4 +758,3 @@ pub fn compare_mandelbrot(size:u32,iterations:u32)->Result<String,String>{
     let gate=verify_at(&directory.join("verification"))?;
     Ok(format!("{gate}\n{}",compare_mandelbrot_at(&directory.join("mandelbrot"),size,iterations)?))
 }
-

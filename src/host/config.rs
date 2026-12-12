@@ -4,7 +4,10 @@ use std::path::{Path,PathBuf};
 
 #[derive(Debug,Default)]
 struct Config{drives:Vec<(u8,PathBuf)>,disk_sets:Vec<(u8,PathBuf)>,country:Option<u16>,program:Option<String>,args:Option<String>,
-    fpu:Option<bool>,mouse:Option<bool>,ansi:Option<bool>,utc_offset:Option<i64>,host_pointer:Option<HostPointer>,speaker_volume:Option<u8>,
+    cpu:Option<crate::address::CpuModel>,fpu:Option<bool>,ram_mb:Option<u32>,mouse:Option<bool>,ansi:Option<bool>,utc_offset:Option<i64>,host_pointer:Option<HostPointer>,speaker_volume:Option<u8>,
+    forms_model:Option<FormsModel>,
+    /// `mhz`: Some(None) for max/unlimited, Some(Some(khz)) for a target MHz.
+    mhz:Option<Option<u32>>,
     /// `own_programs`: Some(None) for none, Some(Some(letter)) for a drive.
     own_programs:Option<Option<u8>>,
     /// The folder of the configuration file.
@@ -36,10 +39,43 @@ impl HostPointer{
     }
 }
 
+/// Which precompiled PIL instruction form table to build and run
+/// (`forms_model` in the configuration): `full` (default, all forms),
+/// `compact` (`common-forms` subset), or `none` (`compact-interpreter` /
+/// interpreter only).
+#[derive(Clone,Copy,Debug,Default,PartialEq,Eq)]
+pub(crate) enum FormsModel{
+    #[default]
+    Full,
+    Compact,
+    None,
+}
+impl FormsModel{
+    pub(crate) fn parse(text:&str)->Option<Self>{
+        match text.trim().to_ascii_lowercase().as_str(){
+            "full"=>Some(Self::Full),
+            "compact"=>Some(Self::Compact),
+            "none"=>Some(Self::None),
+            _=>None,
+        }
+    }
+}
+
 /// The settings `pil --dos-console` takes from a configuration besides the
 /// drives and country (which `apply` loads into the machine).
 #[derive(Debug,Default,PartialEq,Eq)]
-pub(crate) struct ConsoleSettings{pub(crate) fpu:Option<bool>,pub(crate) mouse:bool,pub(crate) ansi:bool,pub(crate) utc_offset:Option<i64>,pub(crate) host_pointer:Option<HostPointer>,pub(crate) speaker_volume:Option<u8>}
+pub(crate) struct ConsoleSettings{pub(crate) cpu:Option<crate::address::CpuModel>,pub(crate) fpu:Option<bool>,pub(crate) ram_mb:Option<u32>,pub(crate) mouse:bool,pub(crate) ansi:bool,pub(crate) utc_offset:Option<i64>,pub(crate) host_pointer:Option<HostPointer>,pub(crate) speaker_volume:Option<u8>,pub(crate) forms_model:Option<FormsModel>,pub(crate) cpu_khz:Option<u32>}
+
+/// Parse a CPU speed in MHz (`--mhz` / `mhz = ...`) into kHz (`None` for max/unlimited).
+pub(crate) fn parse_mhz(text:&str)->Result<Option<u32>,String>{
+    let t=text.trim().to_ascii_lowercase();
+    if matches!(t.as_str(),"max"|"full"|"unlimited"|"0"){return Ok(None);}
+    let mhz=t.parse::<f64>().map_err(|_|format!("invalid MHz value `{text}` (use max or 0.1..1000)"))?;
+    if !mhz.is_finite()||!(0.1..=1000.0).contains(&mhz){
+        return Err(format!("MHz value `{text}` must be max or within 0.1..1000"));
+    }
+    Ok(Some((mhz*1000.0).round() as u32))
+}
 
 /// A UTC offset as the frontends write it: hours ("2", "-5", "5.5") or
 /// "+HH:MM", in seconds; -12:00..+14:00.
@@ -107,6 +143,11 @@ fn parse(text:&str,parent:&Path)->Result<Config,String>{
             "mouse"=>{once(config.mouse.is_some())?;config.mouse=Some(boolean(key,value,i+1)?);continue;},
             "ansi"=>{once(config.ansi.is_some())?;config.ansi=Some(boolean(key,value,i+1)?);continue;},
             "headless"|"rust_graphics"|"shell"=>{boolean(key,value,i+1)?;continue;},
+            "cpu"=>{
+                once(config.cpu.is_some())?;
+                config.cpu=Some(crate::address::CpuModel::parse(value).map_err(|e|format!("{e} on config line {}",i+1))?);
+                continue;
+            },
             "fpu"=>{
                 once(config.fpu.is_some())?;
                 config.fpu=Some(match value.to_ascii_lowercase().as_str(){"none"=>false,"80387"=>true,_=>return Err(format!("invalid fpu on config line {}",i+1))});
@@ -136,6 +177,21 @@ fn parse(text:&str,parent:&Path)->Result<Config,String>{
                 config.speaker_volume=Some(value.parse::<u8>().ok().filter(|v|*v<=100).ok_or_else(||format!("speaker volume must be 0..100 on config line {}",i+1))?);
                 continue;
             },
+            "forms_model"=>{
+                once(config.forms_model.is_some())?;
+                config.forms_model=Some(FormsModel::parse(value).ok_or_else(||format!("forms_model must be full, compact or none on config line {}",i+1))?);
+                continue;
+            },
+            "mhz"=>{
+                once(config.mhz.is_some())?;
+                config.mhz=Some(parse_mhz(value).map_err(|e|format!("{e} on config line {}",i+1))?);
+                continue;
+            },
+            "ram"|"ram_mb"=>{
+                once(config.ram_mb.is_some())?;
+                config.ram_mb=Some(crate::bios::boot::parse_ram_mb(value).map_err(|e|format!("{e} on config line {}",i+1))?);
+                continue;
+            },
             "engine"|"com1"=>{
                 if value.is_empty(){return Err(format!("empty {key} on config line {}",i+1));}
                 continue;
@@ -157,6 +213,9 @@ fn parse(text:&str,parent:&Path)->Result<Config,String>{
     }
     if config.disk_sets.iter().any(|(letter,_)|config.drives.iter().any(|(d,_)|d==letter)){
         return Err("a drive cannot have both a mount and a disk set".into());
+    }
+    if config.cpu.is_some_and(|c|c.is_486())&&config.fpu==Some(false){
+        return Err("fpu cannot be none when cpu is 486dx".into());
     }
     Ok(config)
 }
@@ -188,10 +247,10 @@ pub(crate) fn startup_optional(explicit:Option<&str>)->Result<Option<(String,Opt
     let Some(config)=load(explicit)? else{return Ok(None)};
     Ok(config.program.map(|p|(p,config.args)))
 }
-/// FPU, mouse, ANSI driver, clock offset, host pointer and speaker volume for `pil --dos-console`.
+/// FPU, mouse, ANSI driver, clock offset, host pointer, speaker volume and forms model for `pil --dos-console`.
 pub(crate) fn console_settings(explicit:Option<&str>)->Result<ConsoleSettings,String>{
     let Some(config)=load(explicit)? else{return Ok(ConsoleSettings::default())};
-    Ok(ConsoleSettings{fpu:config.fpu,mouse:config.mouse==Some(true),ansi:config.ansi==Some(true),utc_offset:config.utc_offset,host_pointer:config.host_pointer,speaker_volume:config.speaker_volume})
+    Ok(ConsoleSettings{cpu:config.cpu,fpu:config.fpu,ram_mb:config.ram_mb,mouse:config.mouse==Some(true),ansi:config.ansi==Some(true),utc_offset:config.utc_offset,host_pointer:config.host_pointer,speaker_volume:config.speaker_volume,forms_model:config.forms_model,cpu_khz:config.mhz.flatten()})
 }
 /// The drive `own_programs` names (default D:) and the report of copying
 /// programs/dos next to the configuration into its host folder.
@@ -226,6 +285,9 @@ pub(crate) fn apply(p:&mut Loaded,explicit:Option<&str>,skip:Option<u8>)->Result
         dos::set_environment_path(p,&format!("{}:\\{}",char::from(letter),crate::dos_own_programs::FOLDER))?;
     }
     if let Some(country)=config.country{p.dos.country=country;}
+    if config.forms_model==Some(FormsModel::None)&&p.blocks.mode.is_none()&&std::env::var("PIL_PRECOMPILED").unwrap_or_default().is_empty(){
+        p.blocks.mode=Some(crate::precompiled::Mode::Off);
+    }
     Ok(())
 }
 /// Ordered installation media used by the persistent Dine session.
@@ -236,4 +298,3 @@ pub(crate) fn disk_sets(explicit:Option<&str>)->Result<Vec<(u8,PathBuf)>,String>
 /// Line-preserving editing of a configuration file, for `pil --pildos`.
 #[path="config_edit.rs"]
 pub(crate) mod edit;
-

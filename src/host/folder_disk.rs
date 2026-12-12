@@ -300,4 +300,3 @@ pub(crate) fn write_back(image:&[u8],snapshot:&Snapshot)->Result<String,String>{
     if !kept.is_empty(){report+=&format!("; changed on the host during the run, not overwritten: {}",kept.join(", "));}
     Ok(report)
 }
-

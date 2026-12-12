@@ -58,8 +58,8 @@ pub(super) const BREAK:&str="DOS Ctrl-C break";
 /// Ctrl-C (03h) at the head of the keyboard buffer. While standard input is
 /// COM1 (CTTY), the keyboard is not the console and is not checked.
 pub(super) fn dos_break_check(p:&Loaded)->Result<(),String>{
-    if super::services::stdin_aux(p){return Ok(());}
     if byte(p,0x471)?&0x80!=0{return Err(BREAK.into());}
+    if super::services::stdin_aux(p){return Ok(());}
     if p.dos.pending_scan.is_some(){return Ok(());}
     let(head,tail)=ring(p)?;
     if head!=tail&&read(p,0x400+head)?&255==3{return Err(BREAK.into());}

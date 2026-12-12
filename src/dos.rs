@@ -13,8 +13,8 @@ const DOS_COMPAT_VERSION:u16=0x1606; // major6, minor22 decimal
 const PSP:u16=0x1000;
 const LOAD:u16=PSP+0x10;
 const LIMIT:usize=0xa0000;
-/// Physical RAM; DOS MCB allocations still end at the 640 KiB LIMIT.
-const PHYSICAL_RAM:usize=16*1024*1024;
+/// Default physical RAM; DOS MCB allocations still end at the 640 KiB LIMIT.
+const PHYSICAL_RAM:usize=crate::bios::boot::DEFAULT_RAM;
 /// Paragraphs of the environment block the probe gives each program.
 const ENV_PARAS:u16=0x10;
 const ENV:u16=PSP-1-ENV_PARAS;
@@ -24,11 +24,15 @@ const ENV:u16=PSP-1-ENV_PARAS;
 const DOSDATA:u16=0x0070;
 const INDOS:u16=0x0001;
 const SYSVARS:u16=0x0026;
+/// Offset in DOSDATA of the single-block System File Table (AH52 +04h),
+/// and its DOS 4-6 entry count (59 bytes per entry, clear of XMS at 03D0h).
+const SFT:u16=0x0400;
+const SFT_COUNT:u16=40;
 /// Offset in DOSDATA of the 128-byte line buffer CON reads (AH3F) edit into.
 const CON_LINE:u16=0x0300;
 /// BIOS timer ticks in 24 hours (INT1A, BDA 0040:006C).
 use crate::pc::TICKS_PER_DAY;
-pub const MAX_FILE:usize=1024*1024;
+pub const MAX_FILE:usize=16*1024*1024;
 pub const MAX_STEPS:usize=1_000_000;
 /// test386 runs tens of millions of instructions (its LEA test alone).
 pub const MAX_ROM_STEPS:usize=1_000_000_000;
@@ -155,6 +159,8 @@ pub struct Dos{
     /// paragraphs kept resident when the program terminated that way.
     pub alloc_strategy:u8,
     pub resident:Option<u16>,
+    /// Handle masks for resident PSPs and processes switched out via AH50.
+    inactive_handles:BTreeMap<u16,u32>,
     /// The program's own file, which opens read-only by its upper-case base
     /// name from any directory, and the drive with the files AH3D opened.
     pub own_file:std::sync::Arc<Vec<u8>>,
@@ -170,6 +176,7 @@ pub struct Dos{
     load_only:Vec<exec::LoadedChild>,
     pub return_code:u16,
     con_pending:Vec<u8>,
+    pub(super) con_info:[u8;3],
     /// The BREAK setting of INT21/AH33 AL=00h-02h; DOS starts with it off.
     pub break_check:bool,
     /// The VERIFY setting of INT21/AH2E (set) and AH54 (get); off at start.
@@ -200,6 +207,12 @@ pub(crate) trait LoadedOps{
     /// Keep the BIOS equipment word consistent with INT 11h without replacing
     /// unrelated BDA bits. Commit the device only after the RAM write succeeds.
     fn select_fpu(&mut self,present:bool)->Result<(),String>;
+    /// Select the CPU model (`386` default, or `486dx`) before executing the
+    /// first guest instruction. Selecting `486dx` also enables the integrated FPU.
+    fn select_cpu(&mut self,model:crate::address::CpuModel)->Result<(),String>;
+    /// Select installed physical RAM in MiB (`2..=1024`, default 16) before
+    /// executing the first guest instruction.
+    fn select_ram_mb(&mut self,mb:u32)->Result<(),String>;
     /// Run the RTC and DOS's date in `year` (1980-2099), from today's month,
     /// day and time on the session clock: for systems that cannot read a
     /// date in this century (Linux 0.99 takes CMOS year 26 as 1926).
@@ -212,6 +225,9 @@ impl LoadedOps for Loaded{
         memory_arena::set_umbs(self,installed)?;self.dos.xms.set_installed(installed);Ok(())
     }
     fn select_fpu(&mut self,present:bool)->Result<(),String>{
+        if !present&&self.image.cpu_model.is_486(){
+            return Err("486DX has an integrated FPU; FPU cannot be set to none".into());
+        }
         let selected=if present{super::fpu::Fpu::present()}else{super::fpu::Fpu::default()};
         let equipment=self.ram.load(0x410,MemWidth::Word).map_err(|e|format!("FPU BIOS equipment read: {e:?}"))? as u16;
         self.ram.store(0x410,MemWidth::Word,u32::from(selected.equipment(equipment))).map_err(|e|format!("FPU BIOS equipment write: {e:?}"))?;
@@ -219,6 +235,29 @@ impl LoadedOps for Loaded{
         self.fpu=selected;
         // A booted operating system takes the 387's errors through IRQ13.
         self.fpu.set_error_irq(self.booted);
+        Ok(())
+    }
+    fn select_cpu(&mut self,model:crate::address::CpuModel)->Result<(),String>{
+        if model.is_486(){
+            self.select_fpu(true)?;
+        }
+        self.image.cpu_model=model;
+        self.cache.clear();
+        self.blocks.clear();
+        Ok(())
+    }
+    fn select_ram_mb(&mut self,mb:u32)->Result<(),String>{
+        if !(crate::bios::boot::MIN_RAM_MB..=crate::bios::boot::MAX_RAM_MB).contains(&mb){
+            return Err(format!("RAM size {mb} MiB must be {}..={} MiB",crate::bios::boot::MIN_RAM_MB,crate::bios::boot::MAX_RAM_MB));
+        }
+        let bytes=(mb as usize)*1024*1024;
+        if bytes!=self.ram.bytes().len(){
+            self.ram.resize(bytes)?;
+            self.image.system[2]=(0x100000,bytes as u32);
+            if self.booted{self.image.end=bytes as u32;}
+            self.cache.clear();
+            self.blocks.clear();
+        }
         Ok(())
     }
     fn set_rtc_year(&mut self,year:u32)->Result<(),String>{
@@ -232,22 +271,36 @@ fn word(bytes:&[u8],at:usize)->Result<u16,String>{
     let b=bytes.get(at..at+2).ok_or("truncated DOS header/relocation word")?;Ok(u16::from_le_bytes([b[0],b[1]]))
 }
 fn put_word(bytes:&mut[u8],at:usize,n:u16){bytes[at..at+2].copy_from_slice(&n.to_le_bytes());}
+/// Updates the active PSP and mirrors it into DOS's Swappable Data Area
+/// (SDA + 10h at DOSDATA:0010), which DPMI hosts and TSRs read directly.
+pub(super) fn set_psp(p:&mut Loaded,psp:u16)->Result<(),String>{
+    p.dos.psp=psp;
+    p.ram.store(u32::from(DOSDATA)*16+0x10,MemWidth::Word,u32::from(psp))
+        .map_err(|e|format!("DOS SDA PSP write: {e:?}"))
+}
 /// C000:0000..F000:FFFF reads as an empty bus (FFh, so no option-ROM 55AAh
 /// signature) and is read-only. The top 16 bytes carry what a PC/AT-class BIOS
 /// identifies itself with: the reset jump, a BIOS date at F000:FFF5 and model
 /// byte FCh at F000:FFFE. No BIOS code is present; services are answered by Dine.
 /// The list of lists holds only what Dine models: the first MCB, 512-byte
-/// sectors and a NUL device header ending the device chain. Pointers to
-/// structures Dine has no (DPB, SFT, CLOCK$, CON, buffers, CDS, FCBs) are
-/// FFFF:FFFF, and there are no block devices or drives yet.
+/// sectors, a single-block SFT header and a NUL device header ending the device
+/// chain. Pointers to structures Dine has no (DPB, CLOCK$, CON, buffers, CDS,
+/// FCBs) are FFFF:FFFF, and there are no block devices or drives yet.
 fn dos_data(ram:&mut Ram)->Result<(),String>{
     let mut data=vec![0u8;usize::from(brk::HANDLER)+brk::CODE.len()];
+    put_word(&mut data,0x10,PSP);
     put_word(&mut data,usize::from(SYSVARS)-2,ENV-1);
-    for field in [0x00,0x04,0x08,0x0c,0x12,0x16,0x1a]{data[usize::from(SYSVARS)+field..][..4].fill(0xff);}
+    for field in [0x00,0x08,0x0c,0x12,0x16,0x1a]{data[usize::from(SYSVARS)+field..][..4].fill(0xff);}
+    put_word(&mut data,usize::from(SYSVARS)+0x04,SFT);
+    put_word(&mut data,usize::from(SYSVARS)+0x06,DOSDATA);
     put_word(&mut data,usize::from(SYSVARS)+0x10,512);
     let nul=usize::from(SYSVARS)+0x22;data[nul..nul+4].fill(0xff);put_word(&mut data,nul+4,0x8004);data[nul+10..nul+18].copy_from_slice(b"NUL     ");
     data[usize::from(brk::HANDLER)..][..brk::CODE.len()].copy_from_slice(&brk::CODE);
     ram.write_bytes(u32::from(DOSDATA)*16,&data).map_err(|e|format!("DOS data area: {e:?}"))?;
+    let mut sft=vec![0u8;6+usize::from(SFT_COUNT)*59];
+    sft[0..4].fill(0xff);
+    put_word(&mut sft,4,SFT_COUNT);
+    ram.write_bytes(u32::from(DOSDATA)*16+u32::from(SFT),&sft).map_err(|e|format!("DOS SFT table: {e:?}"))?;
     // INT 23h starts at Dine's default Ctrl-C handler, which aborts the program.
     ram.store(0x23*4,MemWidth::Dword,u32::from(DOSDATA)<<16|u32::from(brk::HANDLER)).map_err(|e|format!("INT 23h vector: {e:?}"))?;
     xms::install(ram)?;
@@ -269,7 +322,7 @@ pub fn hello(format:&str)->Result<Vec<u8>,String>{
 pub fn read_file(path:&Path)->Result<Vec<u8>,String>{
     let file=std::fs::File::open(path).map_err(|e|e.to_string())?;let mut bytes=Vec::new();
     file.take((MAX_FILE+1)as u64).read_to_end(&mut bytes).map_err(|e|e.to_string())?;
-    if bytes.len()>MAX_FILE{return Err("DOS input exceeds 1 MiB file limit".into());}Ok(bytes)
+    if bytes.len()>MAX_FILE{return Err(format!("DOS input exceeds {} MiB file limit",MAX_FILE>>20));}Ok(bytes)
 }
 fn base_name(path:&[u8])->Vec<u8>{
     let start=path.iter().rposition(|&b|matches!(b,b'/'|b'\\'|b':')).map_or(0,|i|i+1);
@@ -407,6 +460,14 @@ pub fn set_command_tail(p:&mut Loaded,text:&str)->Result<(),String>{
 }
 /// Loads a program with no drives: A: is an empty read-only drive.
 pub fn load(bytes:&[u8],name:&str)->Result<Loaded,String>{load_with_drives(bytes,name,Vec::new(),None)}
+
+/// FreeDOS DosExeLoader counts resident paragraphs in a 16-bit word.
+/// Validate the full file declaration before calling this. The last page
+/// is read up to EOF, even when the declared byte count is smaller.
+fn mz_load_end(pages:usize,header:usize,file_len:usize)->Option<usize>{
+    let end=((pages & 0x7ff)*512).min(file_len);
+    (end>header).then_some(end)
+}
 /// Loads a program with `drives` as read-only C:, D:, ...; `path` is where the
 /// program lies on C: (else its base name in the root).
 pub fn load_with_drives(bytes:&[u8],name:&str,drives:Vec<Source>,path:Option<&str>)->Result<Loaded,String>{
@@ -430,7 +491,7 @@ fn load_program(bytes:&[u8],name:&str,drives:Vec<Source>,path:Option<&str>,compi
         Some(path)=>path.bytes().map(|b|if b==b'/'{b'\\'}else{b.to_ascii_uppercase()}).filter(|b|b.is_ascii_graphic()).take(64).collect(),
         None=>base_name(name.as_bytes()),
     };
-    if (!compiled&&bytes.is_empty())||bytes.len()>MAX_FILE{return Err("DOS input must contain 1..1048576 bytes".into());}
+    if (!compiled&&bytes.is_empty())||bytes.len()>MAX_FILE{return Err(format!("DOS input must contain 1..{MAX_FILE} bytes"));}
     let mz=!compiled&&(bytes.starts_with(b"MZ")||bytes.starts_with(b"ZM"));
     if !compiled&&!mz&&Path::new(name).extension().is_some_and(|x|x.to_str().is_some_and(|s|s.eq_ignore_ascii_case("exe"))){
         return Err(".EXE input requires a DOS MZ/ZM header; not a raw monitor image".into());
@@ -457,10 +518,7 @@ fn load_program(bytes:&[u8],name:&str,drives:Vec<Source>,path:Option<&str>,compi
         let min=usize::from(word(bytes,10)?);let max=usize::from(word(bytes,12)?);
         if max<min{return Err("MZ maximum allocation is below minimum".into());}
         if min==0&&max==0{return Err("MZ high-load convention (min=max=0) is not supported".into());}
-        // DOS (MS-DOS, FreeDOS, DOSBox) loads whole pages up to the end of the
-        // file and does not trim the last page to its byte count, so bytes
-        // past the declared size but inside the last page are loaded too.
-        let loaded=(pages*512).min(bytes.len());
+        let loaded=mz_load_end(pages,header_bytes,bytes.len()).ok_or("MZ resident pages do not extend past the header")?;
         module=bytes[header_bytes..loaded].to_vec();module_bytes=module.len();trailing=bytes.len()-loaded;
         let resident=(module_bytes+15)/16;let available=(LIMIT-usize::from(PSP)*16)/16;
         if 16+resident+min>available{return Err("MZ image/minimum allocation exceeds conventional probe memory".into());}
@@ -516,7 +574,7 @@ fn load_program(bytes:&[u8],name:&str,drives:Vec<Source>,path:Option<&str>,compi
     system[1]=(vectors::ENTRIES,vectors::END);
     // Raw DOS extenders load executable code above 1 MiB themselves.
     system[2]=(0x100000,PHYSICAL_RAM as u32);
-    with_upper_memory(Loaded{dos:Dos{arena,format,relocations,module_bytes,header_bytes,module_base,allocated_end:allocation_end as u32,trailing_bytes:trailing,open_handles:0x1f,dos_error:0,dta:(PSP,0x80),pending_scan:None,flushed:false,line:None,input_wait:false,alloc_strategy:0,resident:None,own_file:std::sync::Arc::new(if compiled { Vec::new() } else { bytes.to_vec() }),own_name:base_name(name.as_bytes()),drive,psp:PSP,exec:Vec::new(),in_memory:Vec::new(),load_only:Vec::new(),return_code:0,con_pending:Vec::new(),break_check:false,verify:false,dos_date_adjust:0,country:1,breaks:Vec::new(),mouse:mouse::Mouse::default(),xms:xms::Xms::default()},cpu,ram,image:Image{fetch_base:psp_base,start:0,end:allocation_end as u32-psp_base,system,segments,selectors,msw:0x10,real_mode:true,ss_shadow:0,sti_shadow:0,tables:[(0,0),crate::interrupt::RESET_IDTR],controls:[0;2],flag_checkpoint:None,ldt_tr:[Default::default(),super::address::TR_RESET],paging:false,debug:super::address::DEBUG_RESET},selectors,timer_ticks:0,timer_tick_adjust:0,speaker:ports::Speaker::default(),sb:soundblaster::SoundBlaster::default(),clock_offset:None,cmos_index:0,cmos_shutdown:0,rtc:rtc::Rtc::default(),com1:None,cache:super::cache::DecodeCache::default(),rom_mode:false,fpu:super::fpu::Fpu::default(),vga:vga::Vga::default(),blocks:Default::default(),history:history::History::from_env(),services_trace:history::ServiceTrace::default(),disks:Default::default(),booted:false,fdc:Default::default(),ata:Default::default()})
+    with_upper_memory(Loaded{dos:Dos{arena,format,relocations,module_bytes,header_bytes,module_base,allocated_end:allocation_end as u32,trailing_bytes:trailing,open_handles:0x1f,dos_error:0,dta:(PSP,0x80),pending_scan:None,flushed:false,line:None,input_wait:false,alloc_strategy:0,resident:None,inactive_handles:Default::default(),own_file:std::sync::Arc::new(if compiled { Vec::new() } else { bytes.to_vec() }),own_name:base_name(name.as_bytes()),drive,psp:PSP,exec:Vec::new(),in_memory:Vec::new(),load_only:Vec::new(),return_code:0,con_pending:Vec::new(),con_info:[0xc3;3],break_check:false,verify:false,dos_date_adjust:0,country:1,breaks:Vec::new(),mouse:mouse::Mouse::default(),xms:xms::Xms::default()},cpu,ram,image:Image{fetch_base:psp_base,start:0,end:allocation_end as u32-psp_base,system,segments,selectors,msw:0x10,real_mode:true,ss_shadow:0,sti_shadow:0,tables:[(0,0),crate::interrupt::RESET_IDTR],controls:[0;2],flag_checkpoint:None,ldt_tr:[Default::default(),super::address::TR_RESET],paging:false,debug:super::address::DEBUG_RESET,cpu_model:super::address::CpuModel::I386,cr0_hi:0,cr4:0},selectors,timer_ticks:0,timer_tick_adjust:0,speaker:ports::Speaker::default(),sb:soundblaster::SoundBlaster::default(),clock_offset:None,cmos_index:0,cmos_shutdown:0,rtc:rtc::Rtc::default(),com1:None,cache:super::cache::DecodeCache::default(),rom_mode:false,fpu:super::fpu::Fpu::default(),vga:vga::Vga::default(),blocks:Default::default(),history:history::History::from_env(),services_trace:history::ServiceTrace::default(),disks:Default::default(),booted:false,fdc:Default::default(),ata:Default::default(),halted:false,nic:None})
 }
 /// DOS=UMB comes with the XMS driver (dos_memory_arena::set_umbs).
 fn with_upper_memory(mut p:Loaded)->Result<Loaded,String>{
@@ -567,7 +625,7 @@ fn exception(p:&mut Loaded,e:&super::flow::ExecError,lazy:&mut super::LazyFlags)
     // A divide error with vector 0 still at its entry goes to the DOS
     // kernel's default handler there (services::divide_error).
     let kernel=vector==0&&vectors::at_own_entry(p,0)==Ok(true);
-    if !kernel&&vectors::answered(p,vector)!=Ok(false){return None;}
+    if !kernel&&(vectors::answered(p,vector)!=Ok(false)||vectors::is_default_irq(p,vector)==Ok(true)){return None;}
     lazy.flush(&mut p.cpu.eflags,&mut p.cpu.undefined_flags);
     let site=ExceptionSite::capture(p,vector,&format!("{e:?}"));
     let eip=p.cpu.eip;
@@ -589,6 +647,28 @@ pub fn run_with_output(p:Loaded,budget:usize,output:&mut impl crate::host_io::Ou
 /// shared VGA planar framebuffer, without reinterpreting guest code.
 #[cfg(windows)]
 pub(crate) fn ansi_graphics_preview(p:&Loaded)->Option<String>{
+    if p.vga.vbe.active.is_some(){
+        let(width,height,pixels)=desktop_vga_raw(p)?;
+        let(columns,rows)=(80usize,24usize);
+        let mut rendered=String::new();
+        for row in 0..rows{
+            let mut previous=None;
+            for col in 0..columns{
+                let x=col*width/columns;
+                let y=row*height/rows;
+                let px=pixels[y*width+x];
+                let current=[(px>>16)as u8,(px>>8)as u8,px as u8];
+                if previous!=Some(current){
+                    use std::fmt::Write as _;
+                    write!(rendered,"\x1b[48;2;{};{};{}m",current[0],current[1],current[2]).ok()?;
+                    previous=Some(current);
+                }
+                rendered.push(' ');
+            }
+            rendered.push_str("\x1b[0m\n");
+        }
+        return Some(rendered);
+    }
     let mode=p.ram.load(0x449,MemWidth::Byte).ok()?;
     let geometry=planar::geometry(mode)?;
     let planes=p.ram.planar()?;
@@ -725,27 +805,116 @@ pub(crate) fn desktop_vga_frame(p:&Loaded)->Option<(usize,usize,Vec<u32>)>{
     Some((width,height,pixels))
 }
 #[cfg(any(windows,unix,test))]
+fn desktop_vbe_frame(p:&Loaded,vbe:pil_pc::vga::VbeMode)->Option<(usize,usize,Vec<u32>)>{
+    use pil_pc::vga::PixelFormat;
+    let width=usize::from(vbe.width);
+    let height=usize::from(vbe.height);
+    let stride=usize::from(vbe.bytes_per_scanline);
+    let sx=usize::from(vbe.display_start_x);
+    let sy=usize::from(vbe.display_start_y);
+    let color=|rgb:[u8;3]|u32::from(rgb[0])<<16|u32::from(rgb[1])<<8|u32::from(rgb[2]);
+    if vbe.format==PixelFormat::Planar4{
+        let planes=p.ram.planar()?;
+        let colors=p.vga.planar_rgb().map(color);
+        let mut pixels=vec![0u32;width*height];
+        for y in 0..height{
+            let row_off=(sy+y)*stride;
+            for x in 0..width{
+                let bit_x=sx+x;
+                let offset=row_off+bit_x/8;
+                if offset>=planes.plane_size(){return None;}
+                let shift=7-(bit_x%8);
+                let index=(planes.peek(0,offset)>>shift&1)
+                    |((planes.peek(1,offset)>>shift&1)<<1)
+                    |((planes.peek(2,offset)>>shift&1)<<2)
+                    |((planes.peek(3,offset)>>shift&1)<<3);
+                pixels[y*width+x]=colors[usize::from(index)];
+            }
+        }
+        return Some((width,height,pixels));
+    }
+    let vram=p.ram.svga()?.bytes();
+    let mut pixels=Vec::with_capacity(width*height);
+    match vbe.format{
+        PixelFormat::Indexed8=>{
+            let mut colors=[0u32;256];
+            for(i,slot)in colors.iter_mut().enumerate(){*slot=color(p.vga.dac_rgb8(i));}
+            for y in 0..height{
+                let row=vram.get((sy+y)*stride+sx..(sy+y)*stride+sx+width)?;
+                for &idx in row{pixels.push(colors[usize::from(idx)]);}
+            }
+        }
+        PixelFormat::Rgb555|PixelFormat::Rgb565=>{
+            let is_565=vbe.format==PixelFormat::Rgb565;
+            for y in 0..height{
+                let off=(sy+y)*stride+sx*2;
+                let row=vram.get(off..off+width*2)?;
+                for pair in row.chunks_exact(2){
+                    let val=u16::from_le_bytes([pair[0],pair[1]]);
+                    let(r,g,b)=if is_565{
+                        let r5=((val>>11)&0x1f)as u32;
+                        let g6=((val>>5)&0x3f)as u32;
+                        let b5=(val&0x1f)as u32;
+                        ((r5<<3)|(r5>>2),(g6<<2)|(g6>>4),(b5<<3)|(b5>>2))
+                    }else{
+                        let r5=((val>>10)&0x1f)as u32;
+                        let g5=((val>>5)&0x1f)as u32;
+                        let b5=(val&0x1f)as u32;
+                        ((r5<<3)|(r5>>2),(g5<<3)|(g5>>2),(b5<<3)|(b5>>2))
+                    };
+                    pixels.push((r<<16)|(g<<8)|b);
+                }
+            }
+        }
+        PixelFormat::Rgb888=>{
+            for y in 0..height{
+                let off=(sy+y)*stride+sx*3;
+                let row=vram.get(off..off+width*3)?;
+                for bgr in row.chunks_exact(3){
+                    pixels.push(u32::from(bgr[2])<<16|u32::from(bgr[1])<<8|u32::from(bgr[0]));
+                }
+            }
+        }
+        PixelFormat::Xrgb8888=>{
+            for y in 0..height{
+                let off=(sy+y)*stride+sx*4;
+                let row=vram.get(off..off+width*4)?;
+                for bgra in row.chunks_exact(4){
+                    pixels.push(u32::from(bgra[2])<<16|u32::from(bgra[1])<<8|u32::from(bgra[0]));
+                }
+            }
+        }
+        PixelFormat::Planar4=>unreachable!(),
+    }
+    Some((width,height,pixels))
+}
+#[cfg(any(windows,unix,test))]
 fn desktop_vga_raw(p:&Loaded)->Option<(usize,usize,Vec<u32>)>{
+    if let Some(vbe)=p.vga.vbe.active{return desktop_vbe_frame(p,vbe);}
     let mode=u32::from(console::shown_mode(p).ok()?.mode);
+    if matches!(mode,0..=3|7){return desktop_text_frame(p);}
     if matches!(mode,4|5|6){return desktop_cga_frame(p,mode);}
     let color=|rgb:[u8;3]|u32::from(rgb[0])<<16|u32::from(rgb[1])<<8|u32::from(rgb[2]);
     if mode==0x13 {
         let (width,height)=(320usize,200usize);
         let mut colors=[0u32;256];
         for (i,slot) in colors.iter_mut().enumerate(){
-            let rgb=p.vga.dac(i&usize::from(p.vga.dac_mask()))
-                .map(|channel|(u16::from(channel)*255/63)as u8);
-            *slot=color(rgb);
+            *slot=color(p.vga.dac_rgb8(i));
         }
         let start=usize::from(p.vga.start());
         let bytes=p.ram.bytes();
         let planes=p.ram.planar();
         if planes.is_none()&&bytes.len()<0xa0000+width*height{return None;}
         let mut pixels=Vec::with_capacity(width*height);
+        let use_planes=planes.is_some_and(|pl|(0..4).any(|n|pl.plane(n).iter().any(|&b|b!=0)));
         for i in 0..width*height {
-            let index=if let Some(planes)=planes{
-                planes.peek(i&3,(start+(i>>2))&0xffff)
-            }else{bytes[0xa0000+i]};
+            let linear=if bytes.len()>0xa0000+i{bytes[0xa0000+i]}else{0};
+            let index=if use_planes{
+                let p=planes.unwrap().peek(i&3,(start+(i>>2))&0xffff);
+                if p!=0 { p } else { linear }
+            }else{
+                linear
+            };
             pixels.push(colors[usize::from(index)]);
         }
         return Some((width,height,pixels));
@@ -776,13 +945,35 @@ fn desktop_vga_raw(p:&Loaded)->Option<(usize,usize,Vec<u32>)>{
     Some((width,height,pixels))
 }
 
+#[cfg(any(windows,unix,test))]
+fn desktop_text_frame(p:&Loaded)->Option<(usize,usize,Vec<u32>)>{
+    let display=console::shown_mode(p).ok()?;
+    if !matches!(display.mode,0..=3|7){return None;}
+    let columns=display.columns.clamp(1,80) as usize;
+    let rows=usize::from(p.ram.load(0x484,MemWidth::Byte).ok()? as u8).saturating_add(1).clamp(1,60);
+    let page_start=usize::from(p.ram.load(0x44e,MemWidth::Word).ok()? as u16)*2;
+    let base:usize=if p.ram.load(0x463,MemWidth::Word).ok()? as u16==0x3b4{0xb0000}else{0xb8000};
+    let start=base.checked_add(page_start)?;
+    let len=columns.checked_mul(rows)?.checked_mul(2)?;
+    let cells=p.ram.bytes().get(start..start.checked_add(len)?)?;
+    let rom=vga_text::font().unwrap_or_else(|_|vec![0;256*vga_text::CELL_HEIGHT]);
+    let font=host_console::visible_text_font(p,&rom);
+    let page=p.ram.load(0x462,MemWidth::Byte).ok()? as u8;
+    let cursor_word=p.ram.load(0x450+u32::from(page)*2,MemWidth::Word).ok()? as u16;
+    let shape=p.ram.load(0x460,MemWidth::Word).ok()? as u16;
+    let cursor=vga_text::cursor_lines((shape>>8) as u8,shape as u8)
+        .filter(|_|((cursor_word>>8) as usize)<rows&&((cursor_word&255)as usize)<columns)
+        .map(|(top,bottom)|((cursor_word>>8)as u32,(cursor_word&255)as u32,top,bottom));
+    Some(vga_text::text_pixels(cells,columns as u32,&font,cursor))
+}
+
 #[cfg(test)]
 mod desktop_scanout_tests{
     use super::*;
     #[test]
     fn mode12_frame_preserves_graphics_pixels_and_existing_vga_palette(){
         let mut p=load(&[0xcd,0x20],"PIX.COM").unwrap();
-        assert!(desktop_vga_frame(&p).is_none());
+        assert_eq!(desktop_vga_frame(&p).map(|(w,h,_)|(w,h)),Some((720,400)));
         planar::set_mode(&mut p,0x12,false).unwrap();
         p.ram.planar_mut().unwrap().set_pixel(0,0,1);
         let (width,height,pixels)=desktop_vga_frame(&p).unwrap();
@@ -791,6 +982,32 @@ mod desktop_scanout_tests{
         let expected=(u32::from(rgb[0])<<16)|(u32::from(rgb[1])<<8)|u32::from(rgb[2]);
         assert_eq!(pixels[0],expected);
         assert_ne!(pixels[0],pixels[1]);
+    }
+    #[test]
+    fn desktop_scanout_round_trips_all_graphics_modes_through_text(){
+        let mut p=load(&[0xcd,0x20],"MODE-CYCLE.COM").unwrap();
+        for (mode,expected) in [
+            (4,(320,200)),(5,(320,200)),(6,(640,200)),
+            (0x0d,(320,200)),(0x0e,(640,200)),(0x10,(640,350)),
+            (0x12,(640,480)),(0x13,(320,200)),
+        ]{
+            p.cpu.regs[0]=mode;
+            console::display(&mut p,0).unwrap();
+            let frame=desktop_vga_frame(&p).unwrap_or_else(||panic!("mode {mode:02X}h has no graphics frame"));
+            assert_eq!((frame.0,frame.1),expected,"graphics mode {mode:02X}h");
+            for text_mode in [2,3]{
+                p.cpu.regs[0]=text_mode;
+                console::display(&mut p,0).unwrap();
+                p.ram.store(0xb8000,MemWidth::Word,0x0f54).unwrap();
+                let text=desktop_vga_frame(&p).unwrap_or_else(||panic!("text display missing after mode {mode:02X}h"));
+                assert_eq!((text.0,text.1),(720,400),"text mode {text_mode:02X}h after graphics mode {mode:02X}h");
+                assert!(text.2.iter().any(|pixel|*pixel==0xffffff),"text glyph missing after mode {mode:02X}h");
+                p.cpu.regs[0]=mode;
+                console::display(&mut p,0).unwrap();
+                let frame=desktop_vga_frame(&p).unwrap_or_else(||panic!("graphics frame missing after returning to mode {mode:02X}h"));
+                assert_eq!((frame.0,frame.1),expected,"graphics mode {mode:02X}h after text mode {text_mode:02X}h");
+            }
+        }
     }
     #[test]
     fn cga_banks_palette_intensity_monochrome_and_display_blank(){
@@ -839,6 +1056,24 @@ mod desktop_scanout_tests{
         let expected=(u32::from(rgb[0])*255/63)<<16|
             (u32::from(rgb[1])*255/63)<<8|(u32::from(rgb[2])*255/63);
         assert_eq!(pixels[0],expected);
+    }
+    #[test]
+    fn mode13_linear_frame_survives_kept_planar_and_text_mode_round_trip(){
+        let mut p=load(&[0xcd,0x20],"MODE13-ROUNDTRIP.COM").unwrap();
+        p.booted=true;
+        p.cpu.regs[0]=0x13;console::display(&mut p,0).unwrap();
+        p.ram.store(0xa0000,MemWidth::Byte,1).unwrap();
+        let before=desktop_vga_frame(&p).unwrap().2[0];
+        assert_ne!(before,0);
+        for mode in [0x8e,0x83,0x93]{
+            p.cpu.regs[0]=mode;console::display(&mut p,0).unwrap();
+        }
+        // FractInt's VGA driver selects 256-colour mode through the VGA
+        // registers after the BIOS returns to mode 13h.
+        p.vga.attr[16]|=0x40;
+        pil_pc::vga_regs::controller_io(&mut p,0x3ce,false,5,false).unwrap();
+        pil_pc::vga_regs::controller_io(&mut p,0x3cf,false,0x45,false).unwrap();
+        assert_eq!(p.ram.planar().unwrap().peek(0,0),1);
     }
     #[test]
     fn mode13_visible_mouse_draws_default_arrow_without_custom_shape(){
@@ -894,6 +1129,7 @@ pub(crate) trait InstructionBackend {
     fn reference_instruction(&mut self,_image:&Image,_ram:&Ram,_ip:u32,_decoded:&super::guest::Decoded){}
     fn reference_stats(&self)->Option<u64>{None}
     fn fallback_mode(&self)->Option<crate::precompiled::Mode>{None}
+    fn fallback_blocks(&self)->bool{false}
     fn diagnostics(&self)->String{String::new()}
     fn block(&mut self,_image:&Image,_cpu:&mut Cpu,_ram:&mut Ram,_machine:&mut super::address::SegmentState,_budget:usize,_chain:bool)->Option<(usize,Result<(),super::flow::ExecError>)>{None}
     fn execute(&mut self,image:&Image,decoded:&std::rc::Rc<super::guest::Decoded>,cpu:&mut Cpu,ram:&mut Ram,machine:&mut super::address::SegmentState)->Option<Result<(),super::flow::ExecError>>;
@@ -904,7 +1140,7 @@ pub(crate) trait InstructionBackend {
 /// state and any difference stops the session.
 fn precompiled_step(m:crate::precompiled::Mode,decoded:&super::guest::Decoded,p:&mut Loaded,machine:&mut super::address::SegmentState,lazy:&mut super::LazyFlags)->Option<Result<(),super::flow::ExecError>>{
     use crate::precompiled::Mode;
-    if m==Mode::Off{return None;}
+    if m==Mode::Off||machine.ac_active(p.cpu.eflags){return None;}
     let native=decoded.native()?;
     let Operation::Pil{program,dst,src,flow,address}=&decoded.operation else{return None};
     lazy.flush(&mut p.cpu.eflags,&mut p.cpu.undefined_flags);
@@ -937,10 +1173,11 @@ pub(crate) fn run_with_backend_session(p:Loaded,budget:usize,output:&mut impl cr
 fn run_with_backend_inner(mut p:Loaded,budget:usize,output:&mut impl crate::host_io::Output,mut backend:Option<&mut dyn InstructionBackend>,collect_mnemonic_mix:bool)->Result<Probe,String>{
     if !(1..=if p.rom_mode{MAX_ROM_STEPS}else{MAX_STEPS}).contains(&budget){return Err(if p.rom_mode{"ROM step budget must be 1..1000000000"}else{"DOS step budget must be 1..1000000"}.into());}
     let _profile_run=crate::profile::span("dos_run");
+    p.blocks.set_collect_mnemonics(collect_mnemonic_mix);
     // Between runs RAM is in host view (see Ram::host_access); the CPU's
     // paging comes back here.
     p.ram.set_paging(p.image.segment_state().ram_paging());
-    let(mut completed,mut pil_steps,mut dos_calls)=(0,0,0);let mut execution_steps=0;let mut instructions=BTreeMap::new();let mut native_block_count=0usize;
+    let(mut completed,mut pil_steps,mut dos_calls)=(0,0,0);let mut execution_steps=0;let mut next_timer_check=0usize;let mut instructions=BTreeMap::new();let mut native_block_count=0usize;
     let mut exceptions=Vec::new();let mut exception_count=0;
     let mut lazy=super::LazyFlags::None;
 
@@ -948,12 +1185,12 @@ fn run_with_backend_inner(mut p:Loaded,budget:usize,output:&mut impl crate::host
     // Native blocks would hide intermediate control flow from the trace.
     // The ordinary one-instruction interpreter still handles any DOS guest.
     let history_enabled=p.history.enabled();
-    let watched=p.ram.text_watch_enabled();
+    let watched=p.ram.text_watch_enabled()||p.ram.planar_trace_enabled();
     let blocks_enabled=matches!(mode,crate::precompiled::Mode::On|crate::precompiled::Mode::Required)&&!history_enabled&&!watched;
     let stop=loop{
         crate::profile::site(p.selectors[1],p.cpu.eip);
         if execution_steps==budget{break Stop::Budget;}
-        if watched{p.ram.text_watch_site(p.selectors[1],p.cpu.eip);}
+        if watched{p.ram.text_watch_site(p.selectors[1],p.cpu.eip);p.ram.planar_trace_context(p.selectors[2],p.cpu.regs);}
         if history_enabled{
             let entry=history::Dispatch::capture(&p);
             p.history.record(entry);
@@ -990,15 +1227,22 @@ fn run_with_backend_inner(mut p:Loaded,budget:usize,output:&mut impl crate::host
             Err(message)=>break Stop::Service(message),
         }
         }
-        // The host clock is checked every 256 steps (about 0.1 ms of work here).
-        if execution_steps%256==0{
+        // The host clock is checked every 256 steps (about 0.1 ms of work here),
+        // or immediately while the CPU is halted waiting for an interrupt.
+        if execution_steps>=next_timer_check||p.halted{
+            next_timer_check=execution_steps+256;
             // An asynchronous hook observes the flags of the interrupted instruction.
             lazy.flush(&mut p.cpu.eflags,&mut p.cpu.undefined_flags);
             if let Err(message)=services::timer_interrupt(&mut p){break Stop::Service(message);}
-            // Poll DSP DMA at a bounded cadence. Without a host clock,
-            // deterministic guest progress advances the device by one slice.
+            // Share one PIT-clock sample between RTC scheduling and DSP DMA.
+            // Without a host clock, deterministic progress advances one poll.
             let now=p.clock_offset.map(|_|p.speaker.pit_now(p.clock_offset));
+            p.rtc.tick(now,&mut p.speaker.pic);
             if let Err(message)=p.sb.tick(now,&p.ram,&mut p.speaker.pic){break Stop::Service(message);}
+            if let Some(mut nic)=p.nic.take(){
+                nic.tick(&mut p.ram,p.halted);
+                p.nic=Some(nic);
+            }
         }
         // A scan code waiting for a program's INT 09h handler (IRQ1).
         if p.speaker.kbd.pending(){
@@ -1007,6 +1251,41 @@ fn run_with_backend_inner(mut p:Loaded,budget:usize,output:&mut impl crate::host
                 Ok(true)=>{execution_steps+=1;*instructions.entry("IRQ1 to INT 09h".into()).or_insert(0)+=1;continue;},
                 Ok(false)=>{},
                 Err(message)=>break Stop::Service(message),
+            }
+        }
+        // IRQ8 from the RTC, through the slave PIC. Status C and PIC EOI
+        // are independent: the guest must read C to rearm the RTC pin.
+        if p.cpu.eflags&0x200!=0&&p.image.sti_shadow==0&&p.image.ss_shadow==0&&p.speaker.pic.slave_ready(0){
+            lazy.flush(&mut p.cpu.eflags,&mut p.cpu.undefined_flags);
+            let vector=p.speaker.pic.slave_vector(0);
+            match vectors::deliver_irq(&mut p,vector){
+                Ok(())=>{
+                    p.speaker.pic.acknowledge_slave(0);execution_steps+=1;
+                    *instructions.entry(format!("RTC IRQ8 to INT {vector:02X}h")).or_insert(0)+=1;continue;},
+                Err(message)=>break Stop::Service(message),
+            }
+        }
+        // IRQ12 (slave PIC IRQ 4) from the PS/2 auxiliary mouse port.
+        if p.speaker.ps2_mouse_irq_pending()
+            &&p.cpu.eflags&0x200!=0&&p.image.sti_shadow==0&&p.image.ss_shadow==0{
+            p.speaker.pic.raise_slave(4);
+            if p.speaker.pic.slave_ready(4){
+                let vector=p.speaker.pic.slave_vector(4);
+                let installed=if p.image.real_mode{vectors::reachable(&p,vector)}else{Ok(true)};
+                match installed{
+                    Ok(true)=>{
+                        lazy.flush(&mut p.cpu.eflags,&mut p.cpu.undefined_flags);
+                        match vectors::deliver_irq(&mut p,vector){
+                            Ok(())=>{
+                                p.speaker.ps2_mouse_irq_signalled=true;
+                                p.speaker.pic.acknowledge_slave(4);execution_steps+=1;
+                                *instructions.entry(format!("PS/2 IRQ12 to INT {vector:02X}h")).or_insert(0)+=1;continue;},
+                            Err(message)=>break Stop::Service(message),
+                        }
+                    },
+                    Ok(false)=>{},
+                    Err(message)=>break Stop::Service(message),
+                }
             }
         }
         // IRQ4 from COM1 (16450 UART), through the master PIC.
@@ -1090,6 +1369,29 @@ fn run_with_backend_inner(mut p:Loaded,budget:usize,output:&mut impl crate::host
                 Err(message)=>break Stop::Service(message),
             }
         }
+        // IRQ11 (slave PIC IR3) from the PCI RTL8139 Ethernet NIC.
+        if p.nic.as_ref().is_some_and(crate::pc::rtl8139::Rtl8139::irq_pending)
+            &&p.cpu.eflags&0x200!=0&&p.image.sti_shadow==0&&p.image.ss_shadow==0{
+            p.speaker.pic.raise_slave(crate::pc::rtl8139::SLAVE_IRQ_LINE);
+            if p.speaker.pic.slave_ready(crate::pc::rtl8139::SLAVE_IRQ_LINE){
+                let vector=p.speaker.pic.slave_vector(crate::pc::rtl8139::SLAVE_IRQ_LINE);
+                let installed=if p.image.real_mode{vectors::reachable(&p,vector)}else{Ok(true)};
+                match installed{
+                    Ok(true)=>{
+                        lazy.flush(&mut p.cpu.eflags,&mut p.cpu.undefined_flags);
+                        match vectors::deliver_irq(&mut p,vector){
+                            Ok(())=>{
+                                p.nic.as_mut().unwrap().mark_irq_signalled();
+                                p.speaker.pic.acknowledge_slave(crate::pc::rtl8139::SLAVE_IRQ_LINE);execution_steps+=1;
+                                *instructions.entry(format!("NIC IRQ11 to INT {vector:02X}h")).or_insert(0)+=1;continue;},
+                            Err(message)=>break Stop::Service(message),
+                        }
+                    },
+                    Ok(false)=>{},
+                    Err(message)=>break Stop::Service(message),
+                }
+            }
+        }
         // Mouse callbacks behave as asynchronous far calls, not hardware IRQ12.
         // Defer them while IF is clear, the interrupt shadow is active, or a
         // previous callback has not yet returned.
@@ -1102,6 +1404,9 @@ fn run_with_backend_inner(mut p:Loaded,budget:usize,output:&mut impl crate::host
                 Err(message)=>break Stop::Service(message),
             }
         }
+        // While halted with IF=1 under the host clock, stay asleep until a
+        // hardware interrupt (PIT, keyboard, mouse, disk, audio) wakes the CPU.
+        if p.halted{break Stop::WaitingForInput;}
         let linear=p.image.segments[SegmentRegister::Cs.index()].base.wrapping_add(p.cpu.eip);
         if (vectors::ENTRIES..vectors::END).contains(&linear){lazy.flush(&mut p.cpu.eflags,&mut p.cpu.undefined_flags);}
         // Dine's BIOS and DOS entries and its INT n services are real-mode
@@ -1131,11 +1436,11 @@ fn run_with_backend_inner(mut p:Loaded,budget:usize,output:&mut impl crate::host
                     Err(message)=>break Stop::Service(message),
                 }
             }
-            // A software INT 08h through the BIOS vector enters its entry with
-            // a frame, as any interrupt does, so the handler can IRET.
-            if vector==8&&vectors::answered(&p,8)==Ok(true){
-                match vectors::deliver(&mut p,8){
-                    Ok(())=>{execution_steps+=1;completed+=1;*instructions.entry("INT 08h to the BIOS handler".into()).or_insert(0)+=1;continue;},
+            // A software INT 08h or INT 09h through the BIOS vector enters its
+            // entry with a frame, as any interrupt does, so the handler can IRET.
+            if matches!(vector,8|9)&&vectors::answered(&p,vector)==Ok(true){
+                match vectors::deliver(&mut p,vector){
+                    Ok(())=>{execution_steps+=1;completed+=1;*instructions.entry(format!("INT {vector:02x}h to the BIOS handler")).or_insert(0)+=1;continue;},
                     Err(message)=>break Stop::Service(message),
                 }
             }
@@ -1149,6 +1454,21 @@ fn run_with_backend_inner(mut p:Loaded,budget:usize,output:&mut impl crate::host
                 Err(message)=>break Stop::Service(message),
             }
             let key=format!("DOS INT{vector:02x}/AH{:02x}",(p.cpu.regs[0]>>8)&255);
+            // Non-blocking BIOS INT 16h status polls (AH=01h/11h): IBM PC BIOS
+            // executes STI before sampling the ring, so when the ring is empty
+            // a pending IRQ1 reaches INT 09h first (e.g. when a protected-mode
+            // DOS extender reflects INT 16h AH=01h to real mode with IF=0).
+            if vector==0x16&&matches!((p.cpu.regs[0]>>8)as u8,0x01|0x11)&&p.speaker.kbd.pending(){
+                match console::ring(&p){
+                    Ok((head,tail)) if head==tail=>match keyboard::interrupt(&mut p,true){
+                        Ok(true)=>{execution_steps+=1;*instructions.entry("IRQ1 to INT 09h".into()).or_insert(0)+=1;continue;},
+                        Ok(false)=>{},
+                        Err(message)=>break Stop::Service(message),
+                    },
+                    Ok(_)=>{},
+                    Err(message)=>break Stop::Service(message),
+                }
+            }
             match console::waiting(&mut p,vector){
                 // The BIOS waits with interrupts on, so a scan code still on
                 // its way reaches INT 09h first; the read then runs again.
@@ -1171,9 +1491,14 @@ fn run_with_backend_inner(mut p:Loaded,budget:usize,output:&mut impl crate::host
                 p.selectors[3],p.selectors[0],
             ];
             let serviced=service(&mut p,vector,output);
-            if p.services_trace.enabled()&&matches!(vector,0x10|0x16|0x21){
+            if p.services_trace.enabled()&&matches!(vector,0x10|0x16|0x21|0x2f){
                 let mut trace=std::mem::take(&mut p.services_trace);
                 trace.record(&p,vector,call_site,input_regs);
+                let ax=input_regs[0];
+                if matches!((vector,ax),(0x21,0x4800..=0x4aff)|(0x2f,0x1687|0x4300|0x4310)){
+                    let largest=p.dos.arena.available(&p.ram,p.dos.alloc_strategy);
+                    trace.retain_memory_call(p.dos.psp,p.cpu.regs[3] as u16,largest,serviced.is_ok());
+                }
                 p.services_trace=trace;
             }
             match serviced{
@@ -1242,37 +1567,71 @@ fn run_with_backend_inner(mut p:Loaded,budget:usize,output:&mut impl crate::host
             Ok(None)=>{},
             Err(message)=>break Stop::Service(message),
         }
-        if backend.is_none()&&blocks_enabled{
+        if !history_enabled&&!watched{
             let mut machine=p.image.segment_state();
             if machine.ss_shadow==0&&machine.sti_shadow==0{
                 // Never step over a multiple of 256 steps: the timer check
                 // at the top of the loop runs there.
                 let block_budget=(budget-execution_steps).min(256-execution_steps%256);
-                lazy.flush(&mut p.cpu.eflags,&mut p.cpu.undefined_flags);
-                // Blocks may follow one another without coming back here
-                // only while nothing waits for the checks at the top of
-                // the loop: a scan code or mouse event could become
-                // deliverable at any boundary.
-                let chain=!p.speaker.kbd.pending()&&(p.rom_mode||!mouse::ready(&p));
-                if let Some(r)=p.blocks.run(&mut p.cache,&p.image,&mut p.cpu,&mut p.ram,&mut p.fpu,&mut machine,block_budget,chain){
-                    p.image.set_segment_state(machine);p.selectors=machine.selectors;
-                    execution_steps+=r.steps;completed+=r.steps;pil_steps+=r.pil_steps;
-                    if r.error_signalled{p.speaker.pic.raise_slave(5);}
-                    if let Err(e)=r.result{match exception(&mut p,&e,&mut lazy){Some(Ok(site))=>{exception_count+=1;*instructions.entry(format!("{} (vector {:02x}h)",crate::interrupt::name(site.vector),site.vector)).or_insert(0)+=1;if exceptions.len()<64{exceptions.push(site);}execution_steps+=1;continue;},Some(Err(message))=>break Stop::Fault(message),None=>break Stop::Fault(format!("{e:?}"))}}
-                    if r.steps>0{continue;}
+                if let Some(b)=backend.as_deref_mut(){
+                    let chain=!p.rom_mode&&!p.speaker.kbd.pending()&&!mouse::ready(&p)&&!p.sb.pending_irq();
+                    let may_compiled=b.may_block(&p.image,&p.ram,p.cpu.eip);
+                    let mut handled=false;
+                    if may_compiled{
+                        lazy.flush(&mut p.cpu.eflags,&mut p.cpu.undefined_flags);
+                        if let Some((n,result))=b.block(&p.image,&mut p.cpu,&mut p.ram,&mut machine,block_budget,chain){
+                            handled=true;
+                            p.image.set_segment_state(machine);p.selectors=machine.selectors;
+                            execution_steps+=n;completed+=n;pil_steps+=n;
+                            native_block_count+=n;
+                            if let Err(e)=result{match exception(&mut p,&e,&mut lazy){Some(Ok(site))=>{exception_count+=1;if exceptions.len()<64{exceptions.push(site);}execution_steps+=1;continue;},Some(Err(message))=>break Stop::Fault(message),None=>break Stop::Fault(format!("{e:?}"))}}
+                            if n>0{continue;}
+                        }
+                    }
+                    if !handled&&blocks_enabled&&b.fallback_blocks(){
+                        lazy.flush(&mut p.cpu.eflags,&mut p.cpu.undefined_flags);
+                        // One shared block per pass, so the next compiled block start is seen
+                        // (chaining kept hot loops in the shared engine for most slices).
+                        let fallback_chain=false;
+                        if let Some(r)=p.blocks.run(&mut p.cache,&p.image,&mut p.cpu,&mut p.ram,&mut p.fpu,&mut machine,block_budget,fallback_chain){
+                            p.image.set_segment_state(machine);p.selectors=machine.selectors;
+                            execution_steps+=r.steps;completed+=r.steps;pil_steps+=r.pil_steps;
+                            if r.error_signalled{p.speaker.pic.raise_slave(5);}
+                            if let Err(e)=r.result{match exception(&mut p,&e,&mut lazy){Some(Ok(site))=>{exception_count+=1;*instructions.entry(format!("{} (vector {:02x}h)",crate::interrupt::name(site.vector),site.vector)).or_insert(0)+=1;if exceptions.len()<64{exceptions.push(site);}execution_steps+=1;continue;},Some(Err(message))=>break Stop::Fault(message),None=>break Stop::Fault(format!("{e:?}"))}}
+                            if r.steps>0{continue;}
+                        }
+                    }
+                }else if blocks_enabled{
+                    lazy.flush(&mut p.cpu.eflags,&mut p.cpu.undefined_flags);
+                    // Blocks may follow one another without coming back here
+                    // only while nothing waits for the checks at the top of
+                    // the loop: a scan code or mouse event could become
+                    // deliverable at any boundary.
+                    let chain=!p.speaker.kbd.pending()&&(p.rom_mode||!mouse::ready(&p));
+                    if let Some(r)=p.blocks.run(&mut p.cache,&p.image,&mut p.cpu,&mut p.ram,&mut p.fpu,&mut machine,block_budget,chain){
+                        p.image.set_segment_state(machine);p.selectors=machine.selectors;
+                        execution_steps+=r.steps;completed+=r.steps;pil_steps+=r.pil_steps;
+                        if r.error_signalled{p.speaker.pic.raise_slave(5);}
+                        if let Err(e)=r.result{match exception(&mut p,&e,&mut lazy){Some(Ok(site))=>{exception_count+=1;*instructions.entry(format!("{} (vector {:02x}h)",crate::interrupt::name(site.vector),site.vector)).or_insert(0)+=1;if exceptions.len()<64{exceptions.push(site);}execution_steps+=1;continue;},Some(Err(message))=>break Stop::Fault(message),None=>break Stop::Fault(format!("{e:?}"))}}
+                        if r.steps>0{continue;}
+                    }
                 }
             }
         }
         // Numerics are a replaceable device, separate from integer PIL semantics.
         // Decode afresh so self-modifying code and changes to EM/TS are visible.
-        let numerics=super::fpu::decode_with_default(|offset|{
-            let bytes=p.image.fetch_signature(&p.ram,p.cpu.eip,offset+1)?;
-            Ok::<u8,GuestError>(bytes[offset as usize])
-        },p.image.segments[SegmentRegister::Cs.index()].default_32());
+        let first=p.image.fetch_signature(&p.ram,p.cpu.eip,1).ok().map(|s|s[0]);
+        let numerics=if first.is_some_and(|b|matches!(b,0x26|0x2e|0x36|0x3e|0x64..=0x67|0x9b|0xd8..=0xdf|0xf0|0xf2|0xf3)){
+            super::fpu::decode_with_default(|offset|{
+                let bytes=p.image.fetch_signature(&p.ram,p.cpu.eip,offset+1)?;
+                Ok::<u8,GuestError>(bytes[offset as usize])
+            },p.image.segments[SegmentRegister::Cs.index()].default_32())
+        }else{Ok(None)};
         match numerics {
             Ok(Some(instruction))=>{
                 lazy.flush(&mut p.cpu.eflags,&mut p.cpu.undefined_flags);
-                match p.fpu.execute(&instruction,&mut p.cpu,&mut p.ram,&p.image){
+                let outcome=p.fpu.execute(&instruction,&mut p.cpu,&mut p.ram,&p.image);
+                match outcome{
                     super::fpu::Outcome::Completed=>{
                         let mask=if p.image.segments[SegmentRegister::Cs.index()].default_32(){u32::MAX}else{0xffff};
                         p.cpu.eip=p.cpu.eip.wrapping_add(instruction.length)&mask;
@@ -1298,32 +1657,39 @@ fn run_with_backend_inner(mut p:Loaded,budget:usize,output:&mut impl crate::host
                         *instructions.entry("80387 BUSY# wait".into()).or_insert(0)+=1;
                         continue;
                     },
-                    super::fpu::Outcome::NotAvailable=>{
+                    super::fpu::Outcome::NotAvailable
+                    |super::fpu::Outcome::MathFault
+                    |super::fpu::Outcome::AlignmentCheck=>{
+                        let (vector,error_code,key,name)=match outcome{
+                            super::fpu::Outcome::NotAvailable=>(7u8,None,"#NM (vector 07h)","#NM"),
+                            super::fpu::Outcome::MathFault=>(16,None,"#MF (vector 10h)","#MF"),
+                            super::fpu::Outcome::AlignmentCheck=>(17,Some(0),"#AC (vector 11h)","#AC"),
+                            _=>unreachable!(),
+                        };
                         let fault_ip=p.cpu.eip;
-                        // #NM is a fault, not an unsupported x87 opcode. In
-                        // protected mode its handler is an IDT gate, not an
-                        // entry in the DOS real-mode IVT. In particular CR0.TS
-                        // may be set deliberately until the handler runs CLTS.
+                        // #NM, #MF, and #AC are CPU faults/traps. In protected
+                        // mode their handler is an IDT gate rather than a DOS
+                        // real-mode IVT entry.
                         let deliver=if p.image.real_mode{
-                            match vectors::answered(&p,7){
-                                Ok(false)=>vectors::deliver_fault(&mut p,7,fault_ip),
-                                Ok(true)=>Err("no guest #NM handler (vector 07h)".into()),
+                            match vectors::answered(&p,vector){
+                                Ok(false)=>vectors::deliver_fault(&mut p,vector,fault_ip),
+                                Ok(true)=>Err(format!("no guest {name} handler (vector {vector:02x}h)")),
                                 Err(message)=>Err(message),
                             }
                         }else{
                             vectors::deliver_protected(&mut p,crate::interrupt::Event{
-                                vector:7,error_code:None,return_eip:fault_ip,
+                                vector,error_code,return_eip:fault_ip,
                                 software:false,cr2:None,
                             })
                         };
                         match deliver{
                             Ok(())=>{
                                 execution_steps+=1;
-                                *instructions.entry("#NM (vector 07h)".into()).or_insert(0)+=1;
+                                *instructions.entry(key.into()).or_insert(0)+=1;
                                 continue;
                             },
                             Err(message)=>break Stop::Fault(format!(
-                                "{}; #NM (vector 07h); CS:IP={:04x}:{:08x}; MSW={:04x}; bytes={}; delivery: {message}",
+                                "{}; {key}; CS:IP={:04x}:{:08x}; MSW={:04x}; bytes={}; delivery: {message}",
                                 p.fpu.name(),p.selectors[1],fault_ip,p.image.msw,
                                 instruction.bytes[..instruction.length as usize].iter()
                                     .map(|b|format!("{b:02x}")).collect::<Vec<_>>().join(" "))),
@@ -1346,6 +1712,11 @@ fn run_with_backend_inner(mut p:Loaded,budget:usize,output:&mut impl crate::host
                             instruction.bytes[..instruction.length as usize].iter()
                                 .map(|b|format!("{b:02x}")).collect::<Vec<_>>().join(" ")));
                     },
+                    super::fpu::Outcome::Fault(e)=>match exception(&mut p,&e,&mut lazy){
+                        Some(Ok(site))=>{exception_count+=1;*instructions.entry(format!("{} (vector {:02x}h)",crate::interrupt::name(site.vector),site.vector)).or_insert(0)+=1;if exceptions.len()<64{exceptions.push(site);}execution_steps+=1;continue;},
+                        Some(Err(message))=>break Stop::Fault(message),
+                        None=>break Stop::Fault(format!("{e:?}")),
+                    },
                     super::fpu::Outcome::MemoryFault=>{
                         break Stop::Fault(format!(
                             "80387 memory operand address/access fault; CS:IP={:04x}:{:08x}; bytes={}",
@@ -1358,27 +1729,6 @@ fn run_with_backend_inner(mut p:Loaded,budget:usize,output:&mut impl crate::host
             // The ordinary decoder retains ownership of malformed/non-x87 fetches.
             Ok(None)|Err(_)=>{},
         }
-        if let Some(b)=backend.as_deref_mut().filter(|_|!history_enabled&&!watched){
-            if b.may_block(&p.image,&p.ram,p.cpu.eip){
-            // A clocked DOS session samples IRQ0 every 256 guest steps.
-            // Never batch across that boundary, even when a guest owns INT 08h:
-            // the next outer-loop iteration must get the same timer/pending-IRQ
-            // check as the interpreter. Interrupt shadows still forbid batching.
-            let mut machine=p.image.segment_state();
-            if machine.ss_shadow==0&&machine.sti_shadow==0{
-                let block_budget=(budget-execution_steps).min(256-execution_steps%256);
-                lazy.flush(&mut p.cpu.eflags,&mut p.cpu.undefined_flags);
-                let chain=!p.rom_mode&&!p.speaker.kbd.pending()&&!mouse::ready(&p)&&!p.sb.pending_irq();
-                if let Some((n,result))=b.block(&p.image,&mut p.cpu,&mut p.ram,&mut machine,block_budget,chain){
-                    p.image.set_segment_state(machine);p.selectors=machine.selectors;
-                    execution_steps+=n;completed+=n;pil_steps+=n;
-                    native_block_count+=n;
-                    if let Err(e)=result{match exception(&mut p,&e,&mut lazy){Some(Ok(site))=>{exception_count+=1;if exceptions.len()<64{exceptions.push(site);}execution_steps+=1;continue;},Some(Err(message))=>break Stop::Fault(message),None=>break Stop::Fault(format!("{e:?}"))}}
-                    if n>0{continue;}
-                }
-            }
-            }
-        }
         let prepared=backend.as_deref_mut().and_then(|b|b.decode(&p.image,&p.ram,p.cpu.eip));
         let decoded=match prepared.unwrap_or_else(||{let _span=crate::profile::span("decode_cache");p.cache.fetch(&p.image,&p.ram,p.cpu.eip)}){
             Ok(d)=>d,Err(GuestError::Execution(e))=>match exception(&mut p,&e,&mut lazy){
@@ -1387,6 +1737,59 @@ fn run_with_backend_inner(mut p:Loaded,budget:usize,output:&mut impl crate::host
                 None=>break Stop::Fault(format!("{e:?}")),
             },
             Err(GuestError::Decode(detail))=>{
+                if p.image.cpu_model.is_686()&&p.fpu.available(){
+                    if let Ok(Some(ins))=super::mmx::decode_with_default(|offset|{
+                        let bytes=p.image.fetch_signature(&p.ram,p.cpu.eip,offset+1)?;
+                        Ok::<u8,GuestError>(bytes[offset as usize])
+                    },p.image.segments[SegmentRegister::Cs.index()].default_32()){
+                        lazy.flush(&mut p.cpu.eflags,&mut p.cpu.undefined_flags);
+                        match super::mmx::execute(&ins,&mut p.fpu,&mut p.cpu,&mut p.ram,&p.image){
+                            Ok(super::mmx::Outcome::Completed)=>{
+                                let mask=if p.image.segments[SegmentRegister::Cs.index()].default_32(){u32::MAX}else{0xffff};
+                                p.cpu.eip=p.cpu.eip.wrapping_add(ins.length)&mask;
+                                p.image.retired();completed+=1;execution_steps+=1;
+                                *instructions.entry("MMX".into()).or_insert(0)+=1;
+                                continue;
+                            },
+                            Ok(out)=>{
+                                let (vector,key,name)=match out{
+                                    super::mmx::Outcome::NotAvailable=>(7u8,"#NM (vector 07h)","#NM"),
+                                    super::mmx::Outcome::Undefined=>(6u8,"#UD (vector 06h)","#UD"),
+                                    super::mmx::Outcome::MathFault=>(16u8,"#MF (vector 10h)","#MF"),
+                                    super::mmx::Outcome::Completed=>unreachable!(),
+                                };
+                                let fault_ip=p.cpu.eip;
+                                let site=ExceptionSite::capture(&p,vector,name);
+                                let deliver=if p.image.real_mode{
+                                    match vectors::answered(&p,vector){
+                                        Ok(false)=>vectors::deliver_fault(&mut p,vector,fault_ip),
+                                        Ok(true)=>Err(format!("no guest {name} handler (vector {vector:02x}h)")),
+                                        Err(message)=>Err(message),
+                                    }
+                                }else{
+                                    vectors::deliver_protected(&mut p,crate::interrupt::Event{
+                                        vector,error_code:None,return_eip:fault_ip,
+                                        software:false,cr2:None,
+                                    })
+                                };
+                                match deliver{
+                                    Ok(())=>{
+                                        exception_count+=1;if exceptions.len()<64{exceptions.push(site);}
+                                        execution_steps+=1;
+                                        *instructions.entry(key.into()).or_insert(0)+=1;
+                                        continue;
+                                    },
+                                    Err(message)=>break Stop::Fault(format!("MMX {key}: {message}")),
+                                }
+                            },
+                            Err(e)=>match exception(&mut p,&e,&mut lazy){
+                                Some(Ok(site))=>{exception_count+=1;*instructions.entry(format!("{} (vector {:02x}h)",crate::interrupt::name(site.vector),site.vector)).or_insert(0)+=1;if exceptions.len()<64{exceptions.push(site);}execution_steps+=1;continue;},
+                                Some(Err(message))=>break Stop::Fault(message),
+                                None=>break Stop::Fault(format!("{e:?}")),
+                            },
+                        }
+                    }
+                }
                 lazy.flush(&mut p.cpu.eflags,&mut p.cpu.undefined_flags);
                 if !detail.starts_with("fetch outside loaded image") && (!p.image.real_mode||vectors::answered(&p,6)==Ok(false)) {
                     let fault_eip=p.cpu.eip;
@@ -1437,6 +1840,52 @@ fn run_with_backend_inner(mut p:Loaded,budget:usize,output:&mut impl crate::host
                 // the loop looks at; a fault ends the batch where it was.
                 if program.partial&&result.is_ok()&&p.cpu.eip==old_ip&&!shadowed&&!p.rom_mode&&!history_enabled&&!watched{
                     let limit=(budget-execution_steps-1).min(255-execution_steps%256);
+                    if backend.is_none()&&mode==crate::precompiled::Mode::On&&p.cpu.eflags&0x400==0
+                        &&matches!(program.tokens.first(),Some(crate::Token::ReadGpr(_,1,32)))
+                    {
+                        let kind=match decoded.label.as_str(){
+                            "REP STOSB"=>Some((false,1usize)),"REP STOSW"=>Some((false,2)),"REP STOSD"=>Some((false,4)),
+                            "REP MOVSB"=>Some((true,1)),"REP MOVSW"=>Some((true,2)),"REP MOVSD"=>Some((true,4)),
+                            _=>None,
+                        };
+                        if let Some((is_movs,eb))=kind{
+                            let es=machine.segments[0];
+                            let es_ok=matches!(es.access,crate::address::SegmentAccess::Data{writable:true,expand_down:false,..});
+                            let src_seg=if is_movs{program.tokens.iter().find_map(|t|match t{crate::Token::LoadSegment(_,_,_,seg)=>Some(*seg),_=>None})}else{None};
+                            let src_ok=!is_movs||src_seg.is_some_and(|s|matches!(machine.segments[s].access,
+                                crate::address::SegmentAccess::Data{expand_down:false,..}|crate::address::SegmentAccess::Code{readable:true,..}));
+                            if es_ok&&src_ok{
+                                let bulk_limit=(budget-execution_steps-1).min(16_384);
+                                while repeated_elements<bulk_limit&&p.cpu.regs[1]>1{
+                                    let ecx=p.cpu.regs[1];
+                                    let edi=p.cpu.regs[7];
+                                    let es_lim=(u64::from(es.limit)+1).saturating_sub(u64::from(edi));
+                                    let Some(dst_lin)=es.base.checked_add(edi) else{break;};
+                                    let dst_no_wrap=0x1_0000_0000u64-u64::from(dst_lin);
+                                    let mut avail=(es_lim.min(dst_no_wrap)/(eb as u64))
+                                        .min(u64::from(ecx-1))
+                                        .min((bulk_limit-repeated_elements)as u64) as usize;
+                                    let done=if is_movs{
+                                        let sc=machine.segments[src_seg.unwrap()];
+                                        let esi=p.cpu.regs[6];
+                                        let s_lim=(u64::from(sc.limit)+1).saturating_sub(u64::from(esi));
+                                        let Some(src_lin)=sc.base.checked_add(esi) else{break;};
+                                        let src_no_wrap=0x1_0000_0000u64-u64::from(src_lin);
+                                        avail=avail.min((s_lim.min(src_no_wrap)/(eb as u64))as usize);
+                                        p.ram.bulk_movs(dst_lin,src_lin,eb,avail)
+                                    }else{
+                                        p.ram.bulk_stos(dst_lin,eb,p.cpu.regs[0],avail)
+                                    };
+                                    if done==0{break;}
+                                    let delta=(done*eb)as u32;
+                                    p.cpu.regs[1]=ecx.wrapping_sub(done as u32);
+                                    p.cpu.regs[7]=edi.wrapping_add(delta);
+                                    if is_movs{p.cpu.regs[6]=p.cpu.regs[6].wrapping_add(delta);}
+                                    repeated_elements+=done;
+                                }
+                            }
+                        }
+                    }
                     while repeated_elements<limit{
                         let r=element!();
                         if r.is_err(){result=r;break;}
@@ -1447,14 +1896,21 @@ fn run_with_backend_inner(mut p:Loaded,budget:usize,output:&mut impl crate::host
                 p.image.set_segment_state(machine);p.selectors=machine.selectors;result
             },
             Operation::Halt if p.cpu.eflags&0x200!=0=>{
-                // With IF=1 the timer interrupt ends HLT: one tick passes, then
-                // execution continues after it. Programs use this to idle.
-                // A program's own INT 08h handler takes that tick under the host clock.
+                // With IF=1 the timer or another hardware interrupt ends HLT.
+                // Under the host clock with an enabled RTC, guest IRQ0 handler
+                // or protected-mode IDT, sleep until a real IRQ arrives instead of
+                // manufacturing synthetic timer ticks on every HLT.
                 lazy.flush(&mut p.cpu.eflags,&mut p.cpu.undefined_flags);
-                let program_irq=!p.rom_mode&&p.clock_offset.is_some()&&vectors::answered(&p,p.speaker.pic.timer_vector())==Ok(false);
-                if !program_irq{p.timer_ticks=(p.timer_ticks+1)%TICKS_PER_DAY;}
-                p.cpu.eip=(p.cpu.eip+decoded.length)&0xffff;p.image.retired();
-                if program_irq{if let Err(message)=services::halt_tick(&mut p){break Stop::Service(message);}}
+                let protected=!p.image.real_mode&&!p.image.segment_state().v86();
+                let program_irq=!p.rom_mode&&p.clock_offset.is_some()
+                    &&(protected||p.rtc.status_b()&0x50!=0||vectors::answered(&p,p.speaker.pic.timer_vector())==Ok(false));
+                p.cpu.eip=if protected{p.cpu.eip.wrapping_add(decoded.length)}else{(p.cpu.eip+decoded.length)&0xffff};
+                p.image.retired();
+                if program_irq{
+                    p.halted=true;
+                }else{
+                    p.timer_ticks=(p.timer_ticks+1)%TICKS_PER_DAY;
+                }
                 completed+=1;execution_steps+=1;*instructions.entry("HLT (idle tick)".into()).or_insert(0)+=1;continue;
             },
             Operation::Halt=>break Stop::Monitor("HLT with IF=0 never resumes; monitor stop is not DOS process termination".into()),
@@ -1482,6 +1938,88 @@ fn run_with_backend_inner(mut p:Loaded,budget:usize,output:&mut impl crate::host
                     },
                     Ok(true)=>break Stop::Service(format!("{} with no program handler for INT {vector:02x}h",decoded.label)),
                     Err(message)=>break Stop::Service(message),
+                }
+            },
+            Operation::Cpuid{next}=>{
+                let next=if !p.image.real_mode&&!p.image.segment_state().v86(){*next}else{*next&0xffff};
+                match p.cpu.regs[0]{
+                    0=>{p.cpu.regs[0]=1;p.cpu.regs[3]=0x756e_6547;p.cpu.regs[2]=0x4965_6e69;p.cpu.regs[1]=0x6c65_746e;},
+                    1=>{
+                        let (sig,extra)=if p.image.cpu_model.is_686(){
+                            let mmx=if p.fpu.available(){1u32<<23}else{0};
+                            (0x0000_0611,(1u32<<15)|mmx)
+                        }else{(0x0000_052c,0)};
+                        p.cpu.regs[0]=sig;p.cpu.regs[3]=0;p.cpu.regs[1]=0;p.cpu.regs[2]=0x0000_0130|extra|u32::from(p.fpu.available());
+                    },
+                    _=>{p.cpu.regs[0]=0;p.cpu.regs[3]=0;p.cpu.regs[1]=0;p.cpu.regs[2]=0;},
+                }
+                p.cpu.eip=next;p.image.retired();completed+=1;execution_steps+=1;
+                *instructions.entry("CPUID".into()).or_insert(0)+=1;continue;
+            },
+            Operation::Rdtsc{next}=>{
+                let next=if !p.image.real_mode&&!p.image.segment_state().v86(){*next}else{*next&0xffff};
+                let tsc=if p.clock_offset.is_some(){
+                    let pit=p.speaker.pit_now(p.clock_offset);
+                    p.speaker.tsc.max(pit.saturating_mul(100)).wrapping_add(1)
+                }else{
+                    p.speaker.tsc.wrapping_add(1)
+                };
+                p.speaker.tsc=tsc;
+                p.cpu.regs[0]=tsc as u32;p.cpu.regs[2]=(tsc>>32)as u32;
+                p.cpu.eip=next;p.image.retired();completed+=1;execution_steps+=1;
+                *instructions.entry("RDTSC".into()).or_insert(0)+=1;continue;
+            },
+            Operation::Rdmsr{next}=>{
+                if !p.image.real_mode&&p.image.segment_state().cpl()!=0{
+                    Err(super::flow::ExecError::GeneralProtection{eip:old_ip,error_code:0})
+                }else{
+                    let next=if !p.image.real_mode&&!p.image.segment_state().v86(){*next}else{*next&0xffff};
+                    let val=match p.cpu.regs[1]{
+                        0x0000_0000|0x0000_0001=>Ok((0u32,0u32)),
+                        0x0000_0010=>{
+                            let tsc=if p.clock_offset.is_some(){
+                                let pit=p.speaker.pit_now(p.clock_offset);
+                                p.speaker.tsc.max(pit.saturating_mul(100))
+                            }else{
+                                p.speaker.tsc
+                            };
+                            p.speaker.tsc=tsc;
+                            Ok((tsc as u32,(tsc>>32)as u32))
+                        },
+                        0x0000_008b if p.image.cpu_model.is_686()=>Ok((0u32,0u32)),
+                        _=>Err(super::flow::ExecError::GeneralProtection{eip:old_ip,error_code:0}),
+                    };
+                    match val{
+                        Ok((lo,hi))=>{
+                            p.cpu.regs[0]=lo;p.cpu.regs[2]=hi;
+                            p.cpu.eip=next;p.image.retired();completed+=1;execution_steps+=1;
+                            *instructions.entry("RDMSR".into()).or_insert(0)+=1;continue;
+                        },
+                        Err(e)=>Err(e),
+                    }
+                }
+            },
+            Operation::Wrmsr{next}=>{
+                if !p.image.real_mode&&p.image.segment_state().cpl()!=0{
+                    Err(super::flow::ExecError::GeneralProtection{eip:old_ip,error_code:0})
+                }else{
+                    let next=if !p.image.real_mode&&!p.image.segment_state().v86(){*next}else{*next&0xffff};
+                    let res=match p.cpu.regs[1]{
+                        0x0000_0000|0x0000_0001=>Ok(()),
+                        0x0000_0010=>{
+                            p.speaker.tsc=(u64::from(p.cpu.regs[2])<<32)|u64::from(p.cpu.regs[0]);
+                            Ok(())
+                        },
+                        0x0000_008b if p.image.cpu_model.is_686()=>Ok(()),
+                        _=>Err(super::flow::ExecError::GeneralProtection{eip:old_ip,error_code:0}),
+                    };
+                    match res{
+                        Ok(())=>{
+                            p.cpu.eip=next;p.image.retired();completed+=1;execution_steps+=1;
+                            *instructions.entry("WRMSR".into()).or_insert(0)+=1;continue;
+                        },
+                        Err(e)=>Err(e),
+                    }
                 }
             },
             _=>break Stop::Monitor("monitor-port I/O is outside the DOS probe shim".into()),
@@ -1522,7 +2060,7 @@ fn ranked(counts:&BTreeMap<String,usize>)->Vec<(&String,&usize)>{let mut v:Vec<_
 pub fn report(paths:&[String],budget:usize)->Result<String,String>{
     if paths.is_empty()||paths.len()>256{return Err("DOS probe accepts 1..256 file paths".into());}
     if !(1..=MAX_STEPS).contains(&budget){return Err("DOS step budget must be 1..1000000".into());}
-    let mut report=format!("DOS executable probe v{}; step budget={} per program: concrete PIL interpreter plus minimal host DOS-call shim.\nSHIM PROFILE version6.22, OEM FF, serial0, no ROM; 80387 unavailable (no coprocessor installed); PSP:0040 supplies AH30 and AH33/06 version; default drive A: (empty, read-only; images and host folders become drives only in --dos-session); country 001 (358 Finland on request in --dos-session), code page 437; AH67 moves the handle table to an AH48 block when it grows; AH52 list of lists at 0070:0026 (first MCB, NUL device; no drives, DPB, SFT or CDS); AH34 InDOS at 0070:0001; Ctrl-C/Ctrl-Break at a DOS break check echoes ^C and calls INT 23h (default handler at 0070:0074 ends the program); INT1A/AH00 advances deterministic tick counter; PSP:002C environment with COMSPEC and the program path; INT21/AH3D validates DS:DX and returns file-not-found except for the program's own file, which opens read-only for AH3F/AH42; INT21/AH3E tracks open PSP handles 0..4; INT21/AH40 writes CON handles 0..2; INT21/AH31 ends the run as a TSR exit; date 1980-01-01 (no clock driver); first-fit allocation only; FFh read-only bus C000-C7FF and F000-FFFF (C800-EFFF too without XMS) with PC/AT model byte FCh and BIOS date 01/10/84 at F000:FFF5; vectors Dine answers start at entries at F000:F000+3n (a private HLT, n, IRET), caught by address, and INT n through a vector a program changed runs its handler; HLT with IF=1 idles one timer tick; PIT channel 0 latch reads 0 (time moves a tick at a time); NUL device; 16 MiB physical RAM (15 MiB extended: AX E801 and CMOS; INT15 AH87 block move); XMS 3.0 driver at 0070:03D0 (INT2F 4300h/4310h; 48 handles, HMA; INT15 AH88 then reports 0 KiB; PIL_XMS=off removes it) and DOS=UMB: C800-EFFF upper memory behind a system MCB at 9FFF, linked by AX=5803h; no LFN API; INT2F installation checks find no PRINT, ASSIGN, APPEND, redirector, Windows, DPMI or ANSI.SYS; colour VGA INT10 (AH10 palette/DAC, AX1130 8x8 font, AH12 BL10, AH1A; 16-colour planar modes 0D/0E/10/12; no VBE); INT33 reset finds no mouse driver; no serial port (COM1 only in --dos-session); CMOS at ports 70h/71h reads as an AT with 640K conventional and 15 MiB extended memory and no disks, its clock as AH2A/AH2C; MZ programs load whole 512-byte pages, as DOS does. Not a running DOS kernel.\n",env!("CARGO_PKG_VERSION"),budget);
+    let mut report=format!("DOS executable probe v{}; step budget={} per program: concrete PIL interpreter plus minimal host DOS-call shim.\nSHIM PROFILE version6.22, OEM FF, serial0, no ROM; 80387 unavailable (no coprocessor installed); PSP:0040 supplies AH30 and AH33/06 version; default drive A: (empty, read-only; images and host folders become drives only in --dos-session); country 001 (358 Finland on request in --dos-session), code page 437; AH67 moves the handle table to an AH48 block when it grows; AH52 list of lists at 0070:0026 (first MCB, 40-entry SFT, NUL device; no drives, DPB or CDS); AH34 InDOS at 0070:0001; Ctrl-C/Ctrl-Break at a DOS break check echoes ^C and calls INT 23h (default handler at 0070:0074 ends the program); INT1A/AH00 advances deterministic tick counter; PSP:002C environment with COMSPEC and the program path; INT21/AH3D validates DS:DX and returns file-not-found except for the program's own file, which opens read-only for AH3F/AH42; INT21/AH3E tracks open PSP handles 0..4; INT21/AH40 writes CON handles 0..2; INT21/AH31 ends the run as a TSR exit; date 1980-01-01 (no clock driver); first-fit allocation only; FFh read-only bus C000-C7FF and F000-FFFF (C800-EFFF too without XMS) with PC/AT model byte FCh and BIOS date 01/10/84 at F000:FFF5; vectors Dine answers start at entries at F000:F000+3n (a private HLT, n, IRET), caught by address, and INT n through a vector a program changed runs its handler; HLT with IF=1 idles one timer tick; PIT channel 0 latch reads 0 (time moves a tick at a time); NUL device; 16 MiB physical RAM (15 MiB extended: AX E801/E820 and CMOS; INT15 AH87 block move); XMS 3.0 driver at 0070:03D0 (INT2F 4300h/4310h; 48 handles, HMA; INT15 AH88 then reports 0 KiB; PIL_XMS=off removes it) and DOS=UMB: C800-EFFF upper memory behind a system MCB at 9FFF, linked by AX=5803h; no LFN API; INT2F installation checks find no PRINT, ASSIGN, APPEND, redirector, Windows, DPMI or ANSI.SYS; colour VGA INT10 (AH10 palette/DAC, AX1130 8x8 font, AH12 BL10, AH1A; 16-colour planar modes 0D/0E/10/12; VBE 2.0 SVGA with 4 MiB banked + LFB); INT33 reset finds no mouse driver; no serial port (COM1 only in --dos-session); CMOS at ports 70h/71h reads as an AT with 640K conventional and 15 MiB extended memory and no disks, its clock as AH2A/AH2C; MZ programs load whole 512-byte pages, as DOS does. Not a running DOS kernel.\n",env!("CARGO_PKG_VERSION"),budget);
     let mut inputs:Vec<(String,Result<Vec<u8>,String>)>=Vec::new();
     let mut fingerprints:BTreeMap<u64,Vec<Vec<u8>>>=BTreeMap::new();
     for path in paths{
@@ -1633,6 +2171,7 @@ pub fn format_rom_report(result: &Probe) -> String {
     }
     out
 }
+
 
 
 

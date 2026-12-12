@@ -11,10 +11,14 @@ pub fn read<F>(p:&Machine<F>,at:u32)->Result<u32,String>{
     p.ram.load(at,MemWidth::Word).map_err(|e|format!("BIOS console read: {e:?}"))
 }
 
+fn text_base<F>(p:&Machine<F>)->u32{if read(p,0x463).ok()==Some(0x3b4){0xb0000}else{VIDEO}}
+
 fn commit<F>(p:&mut Machine<F>,writes:&[(u32,MemWidth,u32)])->Result<(),String>{
     for &(at,width,_) in writes{p.ram.check_write(at,width).map_err(|e|format!("BIOS console write: {e:?}"))?;}
     for &(at,width,value) in writes{p.ram.store(at,width,value).map_err(|e|format!("BIOS console write: {e:?}"))?;}
-    if writes.iter().any(|(at,_,_)|*at==0x449){p.vga.select_color();}
+    if writes.iter().any(|(at,_,_)|*at==0x449){
+        if read(p,0x463).ok()==Some(0x3b4){p.vga.select_mono();}else{p.vga.select_color();}
+    }
     if writes.iter().any(|(at,_,_)|matches!(*at,0x44e|0x450..=0x45f|0x460|0x462)){
         let start=read(p,0x44e)?/2;let page=byte(p,0x462)?&7;let cursor=read(p,0x450+page*2)?;
         let cols=read(p,0x44a)?.clamp(1,80);
@@ -95,9 +99,22 @@ pub fn keyboard<F>(p:&mut Machine<F>,ah:u8)->Result<(),String>{
             else{p.cpu.eflags&=!0x40;p.cpu.undefined_flags&=!0x40;}
             p.cpu.regs[0]=(p.cpu.regs[0]&0xffff0000)|key;Ok(())
         },
-        2=>{
-            let flags=p.ram.load(0x417,MemWidth::Byte).map_err(|e|format!("keyboard flags: {e:?}"))?;
-            p.cpu.regs[0]=(p.cpu.regs[0]&!255)|flags;Ok(())
+        2|0x12=>{
+            let byte=|at|p.ram.load(at,MemWidth::Byte).map_err(|e|format!("keyboard flags: {e:?}"));
+            let flags=byte(0x417)?;
+            if ah==2{
+                p.cpu.regs[0]=(p.cpu.regs[0]&!255)|flags;
+            }else{
+                // Enhanced shift status. AH holds SysRq, pressed lock keys,
+                // right Alt/Ctrl and left Alt/Ctrl. Host input with no side
+                // information sets only the aggregate bits, treated as left.
+                let extra=byte(0x418)?;
+                let right=byte(0x496)?&0x0c;
+                let left=(extra&3)|((flags&!right&0x0c)>>2);
+                let high=((extra&4)<<5)|(extra&0x70)|right|left;
+                p.cpu.regs[0]=(p.cpu.regs[0]&0xffff0000)|(high<<8)|flags;
+            }
+            Ok(())
         },
         5=>{
             let inserted=enqueue(p,p.cpu.regs[1]as u16)?;
@@ -124,7 +141,7 @@ pub fn video<F>(p:&mut Machine<F>,ah:u8)->Result<(),String>{
     let position=read(p,0x450+page*2)?;
     let(row,col)=(position>>8,position&255);
     if row>=25||col>=80{return Err("BIOS video cursor outside 80x25 profile".into());}
-    let first=row*80+col;let base=VIDEO+page*PAGE;
+    let first=row*80+col;let base=text_base(p)+page*PAGE;
     if ah==8{
         let value=read(p,base+first*2)?;
         p.cpu.regs[0]=(p.cpu.regs[0]&0xffff0000)|value;return Ok(());
@@ -155,7 +172,8 @@ pub fn cursor<F>(p:&Machine<F>,page:u32)->Result<(u32,u32),String>{
 }
 
 pub fn page_cells<F>(p:&Machine<F>,page:u32)->Result<Vec<u32>,String>{
-    (0..CELLS).map(|cell|read(p,VIDEO+page*PAGE+cell*2)).collect()
+    let base=text_base(p)+page*PAGE;
+    (0..CELLS).map(|cell|read(p,base+cell*2)).collect()
 }
 
 /// Move rows inside an inclusive window; vacated rows become blanks in `attr`.
@@ -174,9 +192,12 @@ pub fn scroll(cells:&mut [u32],window:(u32,u32,u32,u32),lines:u32,attr:u32,up:bo
 }
 
 pub fn window_writes(page:u32,cells:&[u32],window:(u32,u32,u32,u32))->Writes{
+    window_writes_at(VIDEO,page,cells,window)
+}
+fn window_writes_at(video_base:u32,page:u32,cells:&[u32],window:(u32,u32,u32,u32))->Writes{
     let(top,left,bottom,right)=window;
     (top..=bottom).flat_map(|row|(left..=right).map(move|col|row*COLS+col))
-        .map(|cell|(VIDEO+page*PAGE+cell*2,MemWidth::Word,cells[cell as usize])).collect()
+        .map(|cell|(video_base+page*PAGE+cell*2,MemWidth::Word,cells[cell as usize])).collect()
 }
 
 /// Teletype bytes onto a copy of `page`. Text mode keeps cell attributes; a
@@ -203,8 +224,9 @@ pub fn teletype_plan<F>(p:&Machine<F>,page:u32,bytes:&[u8],dos_tabs:bool)->Resul
             }
         }
     }
-    let base=VIDEO+page*PAGE;
-    let mut writes=if scrolled{window_writes(page,&cells,(0,0,ROWS-1,COLS-1))}
+    let video_base=text_base(p);
+    let base=video_base+page*PAGE;
+    let mut writes=if scrolled{window_writes_at(video_base,page,&cells,(0,0,ROWS-1,COLS-1))}
         else{dirty.into_iter().map(|cell|(base+cell as u32*2,MemWidth::Byte,cells[cell]&255)).collect()};
     writes.push((0x450+page*2,MemWidth::Word,(row<<8)|col));
     Ok(writes)
@@ -253,23 +275,42 @@ fn scroll_service<F>(p:&mut Machine<F>,up:bool)->Result<(),String>{
     if top>bottom||left>right{return Ok(());}
     let mut cells=page_cells(p,page)?;
     scroll(&mut cells,(top,left,bottom,right),p.cpu.regs[0]&255,(p.cpu.regs[3]>>8)&255,up);
-    commit(p,&window_writes(page,&cells,(top,left,bottom,right)))
+    commit(p,&window_writes_at(text_base(p),page,&cells,(top,left,bottom,right)))
 }
 
 fn set_mode<F>(p:&mut Machine<F>)->Result<(),String>{
     let al=p.cpu.regs[0]&255;
-    if super::planar::geometry(al&0x7f).is_some(){
-        let result=super::planar::set_mode(p,al&0x7f,al&0x80!=0);
-        if result.is_ok(){program_display(p);}
+    if al&0x7f==0x6a{return super::vbe::set_mode_legacy_6a(p,al&0x80!=0);}
+    set_mode_num(p,al&0x7f,al&0x80!=0)
+}
+
+pub(crate) fn set_mode_num<F>(p:&mut Machine<F>,mode:u32,keep:bool)->Result<(),String>{
+    let al=mode|(if keep{0x80}else{0});
+    if super::planar::geometry(mode).is_some(){
+        let result=super::planar::set_mode(p,mode,keep);
+        if result.is_ok(){p.ram.set_svga(None);p.vga.vbe.clear_active(mode as u16);p.vga.mode_sets=p.vga.mode_sets.wrapping_add(1);program_display(p);}
         return result;
     }
     let result=set_other_mode(p,al);
-    if result.is_ok(){program_display(p);}
     if result.is_ok(){
-        p.vga.bios_cga_mode(al&0x7f);
-        if al&0xff!=0x93{p.ram.set_planar(None);}
-        p.vga.font=None;p.vga.idle=pil_pc::vga::Controllers::standard(al&0x7f);
-        if al&0xff==0x93{if let Some(planes)=p.ram.planar_mut(){planes.seq=p.vga.idle.seq;planes.gc=p.vga.idle.gc;}}
+        p.ram.set_svga(None);
+        p.vga.vbe.clear_active(mode as u16);
+        p.vga.mode_sets=p.vga.mode_sets.wrapping_add(1);program_display(p);
+        p.vga.bios_cga_mode(mode);
+        if matches!(mode,0..=3|7){
+            if let Some(planes)=p.ram.planar().cloned(){p.vga.graphics_vram=Some(planes);}
+            p.ram.set_planar(None);
+            p.vga.font=None;
+        }else if mode==0x13&&keep{
+            // Standard mode 13h is chain-4 linear memory. Keep any saved
+            // planar framebuffer parked separately; mapping it back here
+            // makes scanout prefer stale planes over the preserved A0000h
+            // linear pixels.
+        }else if mode!=0x13||!keep{
+            p.ram.set_planar(None);p.vga.font=None;p.vga.graphics_vram=None;
+        }
+        p.vga.idle=pil_pc::vga::Controllers::standard(mode);
+        if let Some(planes)=p.ram.planar_mut(){planes.seq=p.vga.idle.seq;planes.gc=p.vga.idle.gc;}
     }
     result
 }
@@ -294,14 +335,29 @@ fn set_other_mode<F>(p:&mut Machine<F>,al:u32)->Result<(),String>{
         commit(p,&writes)?;p.vga.reset_palette();p.vga.bios_sync(Some(0),None,None);return Ok(());
     }
     let mode=al&0x7f;
-    if !matches!(mode,2|3){return Err(format!("BIOS video mode {mode:02x} is outside the VGA BIOS profile (02h, 03h, 04h-06h, 0Dh, 0Eh, 10h, 12h, 13h)"));}
-    let mut writes=vec![(0x449,MemWidth::Byte,mode),(0x44a,MemWidth::Word,COLS),(0x44c,MemWidth::Word,PAGE),
-        (0x463,MemWidth::Word,0x3d4),(0x44e,MemWidth::Word,0),(0x460,MemWidth::Word,0x0607),(0x462,MemWidth::Byte,0),(0x484,MemWidth::Byte,ROWS-1),(0x465,MemWidth::Byte,0x29),(0x485,MemWidth::Word,16)];
+    // A VGA BIOS ignores a mode number it does not have (programs probe for
+    // vendor modes): the current mode and screen stay as they are. Mode 0Fh
+    // (EGA mono graphics) still stops the run.
+    if !matches!(mode,0..=7|0x0d..=0x13){return Ok(());}
+    if !matches!(mode,0..=3|7){return Err(format!("BIOS video mode {mode:02x} is outside the VGA BIOS profile (00h-07h, 0Dh, 0Eh, 10h-13h)"));}
+    let mono=mode==7;
+    let cols=if mode<2{40}else{COLS};
+    let page_size=if mode<2{0x800}else{PAGE};
+    let cells=cols*ROWS;
+    let cga_mode=if mode<2{0x28}else{0x29};
+    let video_base=if mono{0xb0000}else{VIDEO};
+    let crtc=if mono{0x3b4}else{0x3d4};
+    let cursor_shape=if mono{0x0b0c}else{0x0607};
+    let mut writes=vec![(0x449,MemWidth::Byte,mode),(0x44a,MemWidth::Word,cols),(0x44c,MemWidth::Word,page_size),
+        (0x463,MemWidth::Word,crtc),(0x44e,MemWidth::Word,0),(0x460,MemWidth::Word,cursor_shape),(0x462,MemWidth::Byte,0),(0x484,MemWidth::Byte,ROWS-1),(0x465,MemWidth::Byte,cga_mode),(0x485,MemWidth::Word,16)];
     writes.extend((0..8).map(|page|(0x450+page*2,MemWidth::Word,0)));
     if al&0x80==0{
-        writes.extend((0..8).flat_map(|page|(0..CELLS).map(move|cell|(VIDEO+page*PAGE+cell*2,MemWidth::Word,0x0720))));
+        writes.extend((0..8).flat_map(|page|(0..cells).map(move|cell|(video_base+page*page_size+cell*2,MemWidth::Word,0x0720))));
     }
-    commit(p,&writes)
+    commit(p,&writes)?;
+    p.vga.reset_text_mode(mode<2);
+    if mono{p.vga.select_mono();}
+    Ok(())
 }
 
 fn select_page<F>(p:&mut Machine<F>)->Result<(),String>{
@@ -309,8 +365,7 @@ fn select_page<F>(p:&mut Machine<F>)->Result<(),String>{
     if page>=8{return Err("BIOS video page must be 0..7".into());}
     let mode=byte(p,0x449)?;
     if matches!(mode,4|5|6|0x13)&&page!=0{return Ok(());}
-    let offset=if super::planar::geometry(mode).is_some(){super::planar::page_offset(mode,page)? as u32}else{page*PAGE};
-    commit(p,&[(0x462,MemWidth::Byte,page),(0x44e,MemWidth::Word,offset)])?;
+    let offset=if super::planar::geometry(mode).is_some(){super::planar::page_offset(mode,page)? as u32}else{page*(if mode<2{0x800}else{PAGE})};    commit(p,&[(0x462,MemWidth::Byte,page),(0x44e,MemWidth::Word,offset)])?;
     if super::planar::geometry(mode).is_some(){p.vga.bios_sync(Some(offset as u16),None,None);}
     Ok(())
 }
@@ -322,6 +377,7 @@ fn video_mode<F>(p:&mut Machine<F>)->Result<(),String>{
 }
 
 fn graphics_pixel<F>(p:&mut Machine<F>,write:bool)->Result<(),String>{
+    if p.vga.vbe.active.is_some(){return super::vbe::pixel(p,write);}
     let mode=byte(p,0x449)?;
     if super::planar::geometry(mode).is_some(){return super::planar::pixel(p,mode,write);}
     let x=p.cpu.regs[1]&0xffff;let y=p.cpu.regs[2]&0xffff;
@@ -396,5 +452,56 @@ mod video_mode_02_regressions {
         display(&mut p,0x00).unwrap();
         assert_eq!(p.ram.load(0x449,MemWidth::Byte).unwrap(),2);
         assert_eq!(p.ram.load(VIDEO,MemWidth::Word).unwrap(),0x1e58);
+    }
+
+    #[test]
+    fn graphics_vram_survives_text_mode_tab_round_trips(){
+        let mut disk=vec![0u8;1440*1024];disk[510..512].copy_from_slice(&[0x55,0xaa]);
+        let mut p=super::super::boot::boot_bios(&disk,0).unwrap();
+        for mode in [0x0d,0x0e,0x10,0x12]{
+            p.cpu.regs[0]=mode;
+            display(&mut p,0x00).unwrap();
+            p.ram.planar_mut().unwrap().set_pixel(0,0,9);
+            for text_mode in [2,3]{
+                // FractInt temporarily enters text mode for its Tab status screen.
+                p.cpu.regs[0]=text_mode;
+                display(&mut p,0x00).unwrap();
+                assert!(p.ram.planar().is_none());
+                assert!(p.vga.font.is_none());
+                assert!(p.vga.graphics_vram.is_some());
+                p.cpu.regs[0]=mode|0x80;
+                display(&mut p,0x00).unwrap();
+                assert_eq!(p.ram.planar().unwrap().pixel(0,0),9,"mode {mode:02X}h via text {text_mode:02X}h");
+            }
+        }
+
+        // Mode 13h uses the linear A0000h aperture instead of planar storage.
+        p.cpu.regs[0]=0x13;
+        display(&mut p,0x00).unwrap();
+        p.ram.store(0xa0000,MemWidth::Byte,0x5a).unwrap();
+        p.cpu.regs[0]=3;
+        display(&mut p,0x00).unwrap();
+        p.cpu.regs[0]=0x93;
+        display(&mut p,0x00).unwrap();
+        assert_eq!(p.ram.load(0xa0000,MemWidth::Byte).unwrap(),0x5a);
+    }
+
+    #[test]
+    fn mode_13_linear_vram_is_kept_when_tab_restore_maps_chain4_planes(){
+        let mut disk=vec![0u8;1440*1024];disk[510..512].copy_from_slice(&[0x55,0xaa]);
+        let mut p=super::super::boot::boot_bios(&disk,0).unwrap();
+        p.cpu.regs[0]=0x13;
+        display(&mut p,0x00).unwrap();
+        p.ram.store(0xa0000,MemWidth::Byte,5).unwrap();
+
+        p.cpu.regs[0]=3;
+        display(&mut p,0x00).unwrap();
+        p.cpu.regs[0]=0x93;
+        display(&mut p,0x00).unwrap();
+
+        // FractInt restores mode 13h by programming the VGA registers.
+        pil_pc::vga_regs::controller_io(&mut p,0x3c4,false,4,false).unwrap();
+        pil_pc::vga_regs::controller_io(&mut p,0x3c5,false,0x0e,false).unwrap();
+        assert_eq!(p.ram.planar().unwrap().peek(0,0),5);
     }
 }

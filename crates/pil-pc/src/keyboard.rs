@@ -29,6 +29,8 @@ pub struct Keyboard{
     pub latch:Option<Code>,pub unread:bool,pub signalled:bool,
     /// A keyboard command that waits for its data byte (EDh, F3h, F0h).
     expect:Option<u8>,
+    /// Last LED byte from command EDh (`Some(bits & 7)` once set by guest).
+    pub leds:Option<u8>,
     /// The controller's keyboard interface is off (8042 command ADh, until
     /// AEh): the keyboard holds its codes, so none enters the output buffer.
     pub disabled:bool,
@@ -52,14 +54,17 @@ impl Keyboard{
     /// handler owns IRQ1, as an OS keyboard driver does), else it waits there
     /// for a program polling port 64h. Further replies follow it.
     pub fn command(&mut self,value:u8,announce:bool){
-        let replies:&[u8]=if self.expect.take().is_some(){&[0xfa]}else{match value{
+        let replies:&[u8]=if let Some(cmd)=self.expect.take(){
+            if cmd==0xed{self.leds=Some(value&7);}
+            &[0xfa]
+        }else{match value{
             0xed|0xf3|0xf0=>{self.expect=Some(value);&[0xfa]},
             // Identify: an MF II keyboard (ABh 41h through the controller's
             // scan code translation).
             0xf2=>&[0xfa,0xab,0x41],
             0xee=>&[0xee],
             // Reset: the keyboard drops its buffer and passes its self-test.
-            0xff=>{self.queue.clear();&[0xfa,0xaa]},
+            0xff=>{self.queue.clear();self.leds=None;&[0xfa,0xaa]},
             0xf4..=0xfd=>&[0xfa],
             _=>&[0xfe],
         }};
@@ -122,6 +127,11 @@ pub fn physical<F>(p:&mut Machine<F>,scan:u8,extended:bool,down:bool,word:Option
     if scan==0||scan>=0x80{return Ok(true);}
     let code=Code{raw:scan|if down{0}else{0x80},word:if down{word}else{None}};
     if extended{push(p,&[Code{raw:0xe0,word:None},code])}else{push(p,&[code])}
+}
+/// Atomically push a non-extended set-1 make/break pair (e.g. NumLock 45h/C5h).
+pub fn tap_scan<F>(p:&mut Machine<F>,scan:u8)->Result<bool,String>{
+    if scan==0||scan>=0x80{return Ok(true);}
+    push(p,&[Code{raw:scan,word:None},Code{raw:scan|0x80,word:None}])
 }
 pub fn key<F>(p:&mut Machine<F>,word:u16)->Result<bool,String>{
     let raw=make((word>>8)as u8);

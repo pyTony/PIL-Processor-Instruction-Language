@@ -22,4 +22,17 @@ impl Logger{
         let line=format!("{{\"time_unix_ms\":{time},{body}}}\n");
         if let Err(e)=std::fs::OpenOptions::new().create(true).append(true).open(&self.path).and_then(|mut f|f.write_all(line.as_bytes())){eprintln!("Cannot write stop log {}: {e}",self.path);}
     }
+    /// Record a delivered architectural exception (such as `#UD` caught by a
+    /// protected-mode OS) without stopping the session.
+    pub fn record_exception(&mut self,site:&ExceptionSite,steps:usize){
+        if self.path.is_empty(){return;}
+        let name=crate::interrupt::name(site.vector);
+        let body=format!("\"status\":\"exception\",\"vector\":{},\"name\":{},\"detail\":{},\"steps\":{steps},\"program\":{},{}",
+            site.vector,quote(name),quote(&site.detail),quote(&self.program),site.diagnostic);
+        if self.last.as_ref()==Some(&body){return;}
+        self.last=Some(body.clone());
+        let time=std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis();
+        let line=format!("{{\"time_unix_ms\":{time},{body}}}\n");
+        if let Err(e)=std::fs::OpenOptions::new().create(true).append(true).open(&self.path).and_then(|mut f|f.write_all(line.as_bytes())){eprintln!("Cannot write stop log {}: {e}",self.path);}
+    }
 }

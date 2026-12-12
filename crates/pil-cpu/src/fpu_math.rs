@@ -77,24 +77,45 @@ fn shift_jam(value: u128, shift: u32) -> u128 {
     (value >> shift) | u128::from(value & ((1u128 << shift) - 1) != 0)
 }
 
+fn precision_drop_bits(control: u16) -> Result<u32, MathError> {
+    match control & 0x0300 {
+        0x0300 => Ok(0),
+        0x0200 => Ok(11),
+        0x0000 => Ok(40),
+        _ => Err(MathError::Unsupported),
+    }
+}
+
 fn finish(negative: bool, mut exponent: i32, mut significand: u64,
           rem_nonzero: bool, rem_gt_half: bool, rem_eq_half: bool,
-          drop_bits: u32) -> Result<Computed, MathError> {
+          drop_bits: u32, rc: u16) -> Result<Computed, MathError> {
     let (inexact, rounded_up) = if drop_bits == 0 {
-        let up = rem_gt_half || (rem_eq_half && (significand & 1 != 0));
+        let up = match rc & 3 {
+            0 => rem_gt_half || (rem_eq_half && (significand & 1 != 0)),
+            1 => negative && rem_nonzero,
+            2 => !negative && rem_nonzero,
+            _ => false,
+        };
         if up {
             let (value, carry) = significand.overflowing_add(1);
             significand = if carry { 1u64 << 63 } else { value };
             if carry { exponent += 1; }
         }
         (rem_nonzero, up)
+    } else if drop_bits >= 64 {
+        (significand != 0 || rem_nonzero, false)
     } else {
         let low_mask = (1u64 << drop_bits) - 1;
         let low = significand & low_mask;
         let half = 1u64 << (drop_bits - 1);
         let sig_trunc = significand & !low_mask;
         let inexact = low != 0 || rem_nonzero;
-        let up = low > half || (low == half && (rem_nonzero || ((sig_trunc >> drop_bits) & 1 != 0)));
+        let up = match rc & 3 {
+            0 => low > half || (low == half && (rem_nonzero || ((sig_trunc >> drop_bits) & 1 != 0))),
+            1 => negative && inexact,
+            2 => !negative && inexact,
+            _ => false,
+        };
         significand = sig_trunc;
         if up {
             let (value, carry) = significand.overflowing_add(1u64 << drop_bits);
@@ -139,13 +160,9 @@ fn finish(negative: bool, mut exponent: i32, mut significand: u64,
 /// committing either the destination or the x87 status word.
 pub fn calculate(operation: Arithmetic, a: Extended80, b: Extended80,
                  control: u16) -> Result<Computed, MathError> {
-    // PC=11 (64-bit), PC=10 (53-bit), PC=00 (24-bit), and RC=00 (nearest-even).
-    let drop_bits = match control & 0x0f00 {
-        0x0300 => 0,
-        0x0200 => 11,
-        0x0000 => 40,
-        _ => return Err(MathError::Unsupported),
-    };
+    // PC=11 (64-bit), PC=10 (53-bit), PC=00 (24-bit); all four x87 rounding modes (RC=0..3).
+    let drop_bits = precision_drop_bits(control)?;
+    let rc = (control >> 10) & 3;
     let (a, b, subtract, multiply, divide) = match operation {
         Arithmetic::Add => (a, b, false, false, false),
         Arithmetic::Multiply => (a, b, false, true, false),
@@ -194,7 +211,7 @@ pub fn calculate(operation: Arithmetic, a: Extended80, b: Extended80,
         debug_assert!((1u128 << 63..1u128 << 64).contains(&q));
         let doubled = rem * 2;
         return finish(asign ^ bsign, exponent, q as u64,
-                      rem != 0, doubled > u128::from(bv), doubled == u128::from(bv), drop_bits);
+                      rem != 0, doubled > u128::from(bv), doubled == u128::from(bv), drop_bits, rc);
     }
     if multiply {
         let negative = asign ^ bsign;
@@ -206,13 +223,13 @@ pub fn calculate(operation: Arithmetic, a: Extended80, b: Extended80,
         let discarded = product & ((1u128 << shift) - 1);
         let midpoint = 1u128 << (shift - 1);
         return finish(negative, exponent, significand,
-                      discarded != 0, discarded > midpoint, discarded == midpoint, drop_bits);
+                      discarded != 0, discarded > midpoint, discarded == midpoint, drop_bits, rc);
     }
 
     let bsign = bsign ^ subtract;
     if av == 0 && bv == 0 {
-        // Nearest-even cancellation yields +0; -0 + -0 remains -0.
-        return Ok(signed_zero(asign && bsign));
+        let neg = if asign == bsign { asign } else { rc == 1 };
+        return Ok(signed_zero(neg));
     }
     if av == 0 {
         return Ok(exact(Extended80::from_bits(bv,
@@ -239,7 +256,7 @@ pub fn calculate(operation: Arithmetic, a: Extended80, b: Extended80,
     } else {
         (right - left, small_sign)
     };
-    if magnitude == 0 { return Ok(signed_zero(false)); }
+    if magnitude == 0 { return Ok(signed_zero(rc == 1)); }
     // The hidden integer bit is at position 66 with three guard/round/sticky
     // bits below it. A carry out of bit 66 increases the exponent.
     if magnitude >= (1u128 << 67) {
@@ -252,7 +269,7 @@ pub fn calculate(operation: Arithmetic, a: Extended80, b: Extended80,
     }
     let significand = (magnitude >> 3) as u64;
     let discarded = magnitude & 7;
-    finish(negative, exponent, significand, discarded != 0, discarded > 4, discarded == 4, drop_bits)
+    finish(negative, exponent, significand, discarded != 0, discarded > 4, discarded == 4, drop_bits, rc)
 }
 
 fn split_comparable(value: Extended80) -> Result<(bool, i32, u64), MathError> {
@@ -291,7 +308,7 @@ fn int_to_ext80(value: i32) -> Extended80 {
 
 /// Compute `y * log2(1 + x)` for FYL2XP1 using pure integer x87 arithmetic.
 pub fn fyl2xp1(y: Extended80, x: Extended80, control: u16) -> Result<Computed, MathError> {
-    if (control & 0x0c00) != 0 || (control & 0x0300) == 0x0100 {
+    if (control & 0x0300) == 0x0100 {
         return Err(MathError::Unsupported);
     }
     let (y_neg, _, y_sig) = split(y)?;
@@ -338,13 +355,95 @@ pub fn fyl2xp1(y: Extended80, x: Extended80, control: u16) -> Result<Computed, M
     Ok(result)
 }
 
+/// Compute `y * log2(x)` for FYL2X using pure integer x87 arithmetic.
+pub fn fyl2x(y: Extended80, x: Extended80, control: u16) -> Result<Computed, MathError> {
+    if (control & 0x0300) == 0x0100 {
+        return Err(MathError::Unsupported);
+    }
+    let (y_neg, _, y_sig) = split(y)?;
+    let (x_neg, exp, x_sig) = split(x)?;
+    if x_neg || x_sig == 0 {
+        return Err(MathError::Unsupported);
+    }
+    if y_sig == 0 {
+        return Ok(signed_zero(y_neg));
+    }
+    const CW: u16 = 0x037f;
+    let one = Extended80::from_bits(1u64 << 63, 0x3fff);
+    let two = Extended80::from_bits(1u64 << 63, 0x4000);
+    let mut k = exp - 0x3fff;
+    let mut m_exp = 0x3fffu16;
+    if x_sig >= 0xb504_f333_f9de_6484 {
+        m_exp = 0x3ffe;
+        k += 1;
+    }
+    let m = Extended80::from_bits(x_sig, m_exp);
+    let t = calculate(Arithmetic::Subtract, m, one, CW)?.value;
+    let denom = calculate(Arithmetic::Add, two, t, CW)?.value;
+    let u = calculate(Arithmetic::Divide, t, denom, CW)?.value;
+    let u2 = calculate(Arithmetic::Multiply, u, u, CW)?.value;
+    let mut term = u;
+    let mut acc = u;
+    for n in 1..=14i32 {
+        term = calculate(Arithmetic::Multiply, term, u2, CW)?.value;
+        let part = calculate(Arithmetic::Divide, term, int_to_ext80(2 * n + 1), CW)?.value;
+        acc = calculate(Arithmetic::Add, acc, part, CW)?.value;
+    }
+    let ln_m = calculate(Arithmetic::Multiply, two, acc, CW)?.value;
+    let log2_e = Extended80::from_bits(0xb8aa_3b29_5c17_f0bc, 0x3fff);
+    let log2_m = calculate(Arithmetic::Multiply, ln_m, log2_e, CW)?.value;
+    let log2_x = if k == 0 {
+        log2_m
+    } else {
+        calculate(Arithmetic::Add, int_to_ext80(k), log2_m, CW)?.value
+    };
+    let mut result = calculate(Arithmetic::Multiply, y, log2_x, control)?;
+    result.inexact = true;
+    Ok(result)
+}
+/// Scale `st0` by `2^(truncate(st1))` for FSCALE (`D9 FD`), leaving `st1` unchanged.
+pub fn fscale(st0: Extended80, st1: Extended80, control: u16) -> Result<Computed, MathError> {
+    if (control & 0x0300) == 0x0100 {
+        return Err(MathError::Unsupported);
+    }
+    let (neg0, raw_exp0, sig0) = split(st0)?;
+    let (neg1, raw_exp1, sig1) = split(st1)?;
+    let exp0 = raw_exp0 & 0x7fff;
+    let exp1 = raw_exp1 & 0x7fff;
+    if sig0 == 0 {
+        return Ok(exact(Extended80::from_bits(0, if neg0 { 0x8000 } else { 0 })));
+    }
+    let trunc_n: i64 = if sig1 == 0 || exp1 < 0x3fff {
+        0
+    } else {
+        let unbiased1 = i64::from(exp1) - 16383;
+        if unbiased1 >= 63 {
+            return Err(MathError::Unsupported);
+        }
+        let mag = (sig1 >> (63 - unbiased1)) as i64;
+        if neg1 || (st1.sign_exponent & 0x8000) != 0 {
+            -mag
+        } else {
+            mag
+        }
+    };
+    if !(-16384..=16384).contains(&trunc_n) {
+        return Err(MathError::Unsupported);
+    }
+    let new_exp = i64::from(exp0) + trunc_n;
+    if !(1..=0x7ffe).contains(&new_exp) {
+        return Err(MathError::Unsupported);
+    }
+    let sign_bit = if neg0 { 0x8000 } else { 0 };
+    Ok(exact(Extended80::from_bits(sig0, (new_exp as u16) | sign_bit)))
+}
 /// x87 F2XM1: compute 2^x - 1 for -1 <= x <= 1, without host floats.
 /// Evaluate exp(x*ln(2))-1 directly to avoid subtracting nearly equal
 /// floating-point numbers near zero. The internal arithmetic is the existing
 /// 80-bit nearest-even engine; unsupported rounding/exceptions stay explicit.
 /// This is a finite-range approximation, not a correctly-rounded transcendental.
 pub fn f2xm1(x: Extended80, control: u16) -> Result<Computed, MathError> {
-    if control & 0x0c00 != 0 || control & 0x0300 == 0x0100 {
+    if control & 0x0300 == 0x0100 {
         return Err(MathError::Unsupported);
     }
     let (negative, exp, sig) = split(x)?;
@@ -439,10 +538,41 @@ pub fn frndint(x: Extended80, control: u16) -> Result<Computed, MathError> {
         zero_divide: false,
     })
 }
-
+/// x87 FSQRT (`D9 FA`): compute `sqrt(st0)` in-place on `ST(0)`.
+pub fn fsqrt(x: Extended80, control: u16) -> Result<Computed, MathError> {
+    let drop_bits = precision_drop_bits(control)?;
+    let rc = (control >> 10) & 3;
+    let (neg, raw_exp, sig) = split(x)?;
+    let exp = raw_exp & 0x7fff;
+    if exp == 0 && sig == 0 {
+        return Ok(signed_zero(neg));
+    }
+    if neg {
+        return Err(MathError::InvalidOperation);
+    }
+    if exp == 0x7fff {
+        return Err(MathError::Unsupported);
+    }
+    let unbiased = i32::from(exp) - 16383;
+    let odd = unbiased.rem_euclid(2) != 0;
+    let out_exp = 16383 + unbiased.div_euclid(2);
+    let radicand: u128 = u128::from(sig) << (63 + u32::from(odd));
+    let mut q: u64 = 0;
+    let mut rem: u128 = radicand;
+    for bit in (0..64).rev() {
+        let candidate_bit: u128 = 1u128 << bit;
+        let test_sub: u128 = ((u128::from(q) << 1) | candidate_bit) << bit;
+        if rem >= test_sub {
+            rem -= test_sub;
+            q |= 1u64 << bit;
+        }
+    }
+    let exact_sqrt = rem == 0;
+    finish(false, out_exp, q, !exact_sqrt, rem > u128::from(q), false, drop_bits, rc)
+}
 /// Compute `sin(x)` (`cos == false`) or `cos(x)` (`cos == true`) in pure integer x87 arithmetic.
 pub fn sin_cos(x: Extended80, cos: bool, control: u16) -> Result<Computed, MathError> {
-    if (control & 0x0c00) != 0 || (control & 0x0300) == 0x0100 {
+    if (control & 0x0300) == 0x0100 {
         return Err(MathError::Unsupported);
     }
     let (negative, exp, sig) = split(x)?;
@@ -502,6 +632,200 @@ pub fn sin_cos(x: Extended80, cos: bool, control: u16) -> Result<Computed, MathE
     Ok(result)
 }
 
+fn atan_series(x: Extended80, control: u16) -> Result<Computed, MathError> {
+    const CW: u16 = 0x037f;
+    let mut term = x;
+    let mut acc = x;
+    let x2 = calculate(Arithmetic::Multiply, x, x, CW)?.value;
+    for n in 1..=28i32 {
+        term = calculate(Arithmetic::Multiply, term, x2, CW)?.value;
+        let part = calculate(Arithmetic::Divide, term, int_to_ext80(2 * n + 1), CW)?.value;
+        acc = if n & 1 != 0 {
+            calculate(Arithmetic::Subtract, acc, part, CW)?.value
+        } else {
+            calculate(Arithmetic::Add, acc, part, CW)?.value
+        };
+    }
+    let mut result = calculate(Arithmetic::Multiply, acc, Extended80::from_bits(1u64 << 63, 0x3fff), control)?;
+    result.inexact = x.significand != 0;
+    Ok(result)
+}
+
+fn atan_positive(x: Extended80, control: u16) -> Result<Computed, MathError> {
+    const CW: u16 = 0x037f;
+    let one = Extended80::from_bits(1u64 << 63, 0x3fff);
+    let half = Extended80::from_bits(1u64 << 63, 0x3ffe);
+    let pi_half = Extended80::from_bits(0xc90f_daa2_2168_c235, 0x3fff);
+    let pi_quarter = Extended80::from_bits(0xc90f_daa2_2168_c235, 0x3ffe);
+    let mut z = x;
+    let mut above_one = false;
+    if compare(z, one)? == Ordering::Greater {
+        z = calculate(Arithmetic::Divide, one, z, CW)?.value;
+        above_one = true;
+    }
+    let local = if compare(z, half)? == Ordering::Greater {
+        let numerator = calculate(Arithmetic::Subtract, z, one, CW)?.value;
+        let denominator = calculate(Arithmetic::Add, z, one, CW)?.value;
+        let reduced = calculate(Arithmetic::Divide, numerator, denominator, CW)?.value;
+        calculate(Arithmetic::Add, pi_quarter, atan_series(reduced, CW)?.value, CW)?
+    } else {
+        atan_series(z, CW)?
+    };
+    let angle = if above_one {
+        calculate(Arithmetic::Subtract, pi_half, local.value, control)?
+    } else {
+        calculate(Arithmetic::Add, local.value, Extended80::from_bits(0, 0), control)?
+    };
+    Ok(Computed { inexact: true, ..angle })
+}
+
+/// Compute FPTAN for finite inputs supported by the sine/cosine reducer.
+pub fn fptan(x: Extended80, control: u16) -> Result<Computed, MathError> {
+    let sin = sin_cos(x, false, control)?;
+    let cos = sin_cos(x, true, control)?;
+    if cos.value.significand == 0 {
+        return Err(MathError::Unsupported);
+    }
+    let mut result = calculate(Arithmetic::Divide, sin.value, cos.value, control)?;
+    result.inexact |= sin.inexact || cos.inexact;
+    Ok(result)
+}
+
+/// Compute atan2(ST(1), ST(0)) for FPATAN, restricted to finite normalized operands.
+pub fn fpatan(y: Extended80, x: Extended80, control: u16) -> Result<Computed, MathError> {
+    if (control & 0x0300) == 0x0100 {
+        return Err(MathError::Unsupported);
+    }
+    let (y_negative, _, y_sig) = split(y)?;
+    let (x_negative, _, x_sig) = split(x)?;
+    let pi_half = Extended80::from_bits(0xc90f_daa2_2168_c235, 0x3fff);
+    let pi = Extended80::from_bits(0xc90f_daa2_2168_c235, 0x4000);
+    if y_sig == 0 {
+        if x_sig == 0 && x_negative || x_negative {
+            return Ok(Computed { value: Extended80::from_bits(pi.significand, pi.sign_exponent | if y_negative { 0x8000 } else { 0 }), inexact: true, rounded_up: false, zero_divide: false });
+        }
+        return Ok(signed_zero(y_negative));
+    }
+    if x_sig == 0 {
+        return Ok(Computed { value: Extended80::from_bits(pi_half.significand, pi_half.sign_exponent | if y_negative { 0x8000 } else { 0 }), inexact: true, rounded_up: false, zero_divide: false });
+    }
+    let y_abs = Extended80::from_bits(y.significand, y.sign_exponent & 0x7fff);
+    let x_abs = Extended80::from_bits(x.significand, x.sign_exponent & 0x7fff);
+    let ratio = calculate(Arithmetic::Divide, y_abs, x_abs, 0x037f)?.value;
+    let alpha = atan_positive(ratio, 0x037f)?.value;
+    let value = if x_negative {
+        if y_negative {
+            calculate(Arithmetic::Subtract, alpha, pi, control)?.value
+        } else {
+            calculate(Arithmetic::Subtract, pi, alpha, control)?.value
+        }
+    } else if y_negative {
+        Extended80::from_bits(alpha.significand, alpha.sign_exponent | 0x8000)
+    } else {
+        alpha
+    };
+    Ok(Computed { value, inexact: true, rounded_up: false, zero_divide: false })
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Remainder {
+    pub value: Extended80,
+    pub quotient_low3: u8,
+    pub incomplete: bool,
+}
+
+/// Compute FPREM (`ieee = false`) or FPREM1 (`ieee = true`) using exact integer
+/// significand reduction without host floating-point arithmetic.
+pub fn fprem(dividend: Extended80, divisor: Extended80, ieee: bool) -> Result<Remainder, MathError> {
+    if is_signaling_or_invalid_special(dividend) || is_signaling_or_invalid_special(divisor) {
+        return Err(MathError::InvalidOperation);
+    }
+    let x_exp = dividend.sign_exponent & 0x7fff;
+    let y_exp = divisor.sign_exponent & 0x7fff;
+    if (x_exp == 0 && dividend.significand != 0) || (y_exp == 0 && divisor.significand != 0) {
+        return Err(MathError::Denormal);
+    }
+    if (x_exp == 0x7fff && is_infinity(dividend).is_none())
+        || (y_exp == 0x7fff && is_infinity(divisor).is_none())
+    {
+        return Err(MathError::Unsupported);
+    }
+    if is_infinity(dividend).is_some() || (y_exp == 0 && divisor.significand == 0) {
+        return Err(MathError::InvalidOperation);
+    }
+    if (x_exp == 0 && dividend.significand == 0) || is_infinity(divisor).is_some() {
+        return Ok(Remainder { value: dividend, quotient_low3: 0, incomplete: false });
+    }
+    let (s_x, e_x, m_x) = split(dividend)?;
+    let (_s_y, e_y, m_y) = split(divisor)?;
+    let diff = e_x - e_y;
+    if diff < 0 {
+        if !ieee || diff < -1 || (diff == -1 && m_x <= m_y) {
+            return Ok(Remainder { value: dividend, quotient_low3: 0, incomplete: false });
+        }
+        let r = ((u128::from(m_y) << 1) - u128::from(m_x)) as u64;
+        let lz = r.leading_zeros();
+        let computed = finish(!s_x, (e_y - 1) - lz as i32, r << lz, false, false, false, 0, 0)?;
+        return Ok(Remainder { value: computed.value, quotient_low3: 1, incomplete: false });
+    }
+    let div = u128::from(m_y);
+    let mut rem = u128::from(m_x);
+    if diff >= 64 {
+        if rem >= div {
+            rem -= div;
+        }
+        for _ in 0..63 {
+            rem <<= 1;
+            if rem >= div {
+                rem -= div;
+            }
+        }
+        if rem == 0 {
+            return Ok(Remainder {
+                value: signed_zero(s_x).value,
+                quotient_low3: 0,
+                incomplete: true,
+            });
+        }
+        let r = rem as u64;
+        let lz = r.leading_zeros();
+        let computed = finish(s_x, (e_x - 63) - lz as i32, r << lz, false, false, false, 0, 0)?;
+        return Ok(Remainder { value: computed.value, quotient_low3: 0, incomplete: true });
+    }
+    let mut q_low = 0u8;
+    if rem >= div {
+        rem -= div;
+        q_low = 1;
+    }
+    for _ in 0..diff {
+        rem <<= 1;
+        q_low = (q_low << 1) & 7;
+        if rem >= div {
+            rem -= div;
+            q_low |= 1;
+        }
+    }
+    let mut neg_res = s_x;
+    if ieee && rem != 0 {
+        let twice = rem << 1;
+        if twice > div || (twice == div && (q_low & 1) != 0) {
+            rem = div - rem;
+            q_low = (q_low + 1) & 7;
+            neg_res = !neg_res;
+        }
+    }
+    if rem == 0 {
+        return Ok(Remainder {
+            value: signed_zero(s_x).value,
+            quotient_low3: q_low,
+            incomplete: false,
+        });
+    }
+    let r = rem as u64;
+    let lz = r.leading_zeros();
+    let computed = finish(neg_res, e_y - lz as i32, r << lz, false, false, false, 0, 0)?;
+    Ok(Remainder { value: computed.value, quotient_low3: q_low, incomplete: false })
+}
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -611,8 +935,17 @@ mod tests {
                    Err(MathError::Unsupported)); // reserved precision control PC=01
         let third_53 = calculate(Arithmetic::Divide, ONE, Extended80::from_bits(3u64 << 62, 0x4000), 0x027f).unwrap();
         assert_eq!(third_53.value.significand & ((1u64 << 11) - 1), 0);
-        assert_eq!(calculate(Arithmetic::Add, ONE, ONE, 0x0b7f),
-                   Err(MathError::Unsupported)); // directed rounding
+        // Directed rounding modes (down/up/truncate) round 1/3 and -1/3 deterministically.
+        let three = Extended80::from_bits(3u64 << 62, 0x4000);
+        let third_trunc = calculate(Arithmetic::Divide, ONE, three, 0x0f7f).unwrap();
+        let third_up = calculate(Arithmetic::Divide, ONE, three, 0x0b7f).unwrap();
+        let third_down = calculate(Arithmetic::Divide, ONE, three, 0x077f).unwrap();
+        assert_eq!(third_trunc.value.significand, third_down.value.significand);
+        assert_eq!(third_up.value.significand, third_trunc.value.significand + 1);
+        let neg_one = Extended80::from_bits(1u64 << 63, 0xbfff);
+        let neg_third_trunc = calculate(Arithmetic::Divide, neg_one, three, 0x0f7f).unwrap();
+        let neg_third_down = calculate(Arithmetic::Divide, neg_one, three, 0x077f).unwrap();
+        assert_eq!(neg_third_down.value.significand, neg_third_trunc.value.significand + 1);
         assert_eq!(calculate(Arithmetic::Add, ONE,
                    Extended80::from_bits(1u64 << 63, 0x7fff), CW),
                    Err(MathError::Unsupported)); // infinity
@@ -620,5 +953,64 @@ mod tests {
                    Extended80::from_bits(1u64 << 63, 1),
                    Extended80::from_bits(1u64 << 63, 0x3ffe), CW),
                    Err(MathError::Underflow { .. }))); // underflow
+    }
+    #[test]
+    fn fyl2x_exact_power_of_two_cases() {
+        let three = Extended80::from_bits(0xc000_0000_0000_0000, 0x4000);
+        assert_eq!(fyl2x(three, TWO, CW).unwrap().value, three);
+        assert_eq!(fyl2x(TWO, ONE, CW).unwrap().value, ZERO);
+    }
+
+    #[test]
+    fn fscale_uses_truncated_exponent() {
+        let one_and_half = Extended80::from_bits(0xc000_0000_0000_0000, 0x3fff);
+        let minus_two = Extended80::from_bits(ONE.significand, 0xc000);
+        assert_eq!(fscale(one_and_half, TWO, CW).unwrap().value,
+                   Extended80::from_bits(one_and_half.significand, 0x4001));
+        assert_eq!(fscale(one_and_half, minus_two, CW).unwrap().value,
+                   Extended80::from_bits(one_and_half.significand, 0x3ffd));
+    }
+
+    #[test]
+    fn fsqrt_exact_values() {
+        let four = Extended80::from_bits(ONE.significand, 0x4001);
+        assert_eq!(fsqrt(four, CW).unwrap().value, TWO);
+        assert_eq!(fsqrt(ZERO, CW).unwrap().value, ZERO);
+    }
+
+    #[test]
+    fn sin_cos_zero_are_exact() {
+        assert_eq!(sin_cos(ZERO, false, CW).unwrap().value, ZERO);
+        assert_eq!(sin_cos(ZERO, true, CW).unwrap().value, ONE);
+    }
+}
+#[test]
+fn finish_with_drop_bits_64_does_not_overflow_shift() {
+    let res = finish(false, 0x3fff, 1u64 << 63, true, false, false, 64, 0);
+    assert!(res.is_ok());
+
+}
+
+#[cfg(test)]
+mod added_trig_tests {
+    use super::*;
+    const CW: u16 = 0x037f;
+    const ONE: Extended80 = Extended80::from_bits(1u64 << 63, 0x3fff);
+    const ZERO: Extended80 = Extended80::from_bits(0, 0);
+    const PI_HALF: Extended80 = Extended80::from_bits(0xc90f_daa2_2168_c235, 0x3fff);
+    const PI_QUARTER: Extended80 = Extended80::from_bits(0xc90f_daa2_2168_c235, 0x3ffe);
+    #[test]
+    fn fptan_zero_is_exact_and_fpatan_covers_axes_and_quadrants() {
+        let tangent = fptan(ZERO, CW).unwrap();
+        assert_eq!(tangent.value, ZERO);
+        assert!(!tangent.inexact);
+        assert_eq!(fpatan(ONE, ONE, CW).unwrap().value, PI_QUARTER);
+        assert_eq!(fpatan(ONE, ZERO, CW).unwrap().value, PI_HALF);
+        assert_eq!(fpatan(ZERO, Extended80::from_bits(0, 0x8000), CW).unwrap().value,
+                   Extended80::from_bits(0xc90f_daa2_2168_c235, 0x4000));
+        let negative_quadrant = fpatan(
+            Extended80::from_bits(ONE.significand, ONE.sign_exponent | 0x8000),
+            Extended80::from_bits(ONE.significand, ONE.sign_exponent | 0x8000), CW).unwrap();
+        assert!(negative_quadrant.value.sign_exponent & 0x8000 != 0);
     }
 }

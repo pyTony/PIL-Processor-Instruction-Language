@@ -1,0 +1,7 @@
+# Z80 CB RES: clear bit using $MASK; preserves all flags.
+read v dst 8
+const m 8 $MASK
+and r v m
+write dst r
+preserve_flags all
+retire

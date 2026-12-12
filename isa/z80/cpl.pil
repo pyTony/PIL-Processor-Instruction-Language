@@ -1,0 +1,16 @@
+# Z80 CPL: complement A, set HF and NF, update X/Y from result, preserve SF/ZF/PF/CF.
+read a dst 8
+not r a
+const one 1 1
+bit xf r 3
+bit yf r 5
+write dst r
+preserve_flag CF
+flag NF one
+preserve_flag PF
+flag XF xf
+flag HF one
+flag YF yf
+preserve_flag ZF
+preserve_flag SF
+retire

@@ -3,7 +3,7 @@ Option Explicit
 Dim shell, files, root, engine, catalog, shellImage, command, result, checkOnly, runtimeFolder, runtimeCopy, checkCommand
 Set shell = CreateObject("WScript.Shell")
 Set files = CreateObject("Scripting.FileSystemObject")
-root = files.GetParentFolderName(WScript.ScriptFullName)
+root = files.GetParentFolderName(files.GetParentFolderName(WScript.ScriptFullName))
 shell.CurrentDirectory = root
 engine = root & "\target\release\pil.exe"
 shellImage = root & "\images\FD14LITE.img"

@@ -78,6 +78,23 @@ impl X87State {
     pub fn tag_word(&self) -> u16 {
         self.tags.iter().enumerate().fold(0u16, |w, (i, tag)| w | ((*tag as u16) << (i * 2)))
     }
+    /// Read physical MMX register `mm0..mm7` (low 64 bits of physical x87 register).
+    pub fn mm(&self, idx: usize) -> u64 { self.registers[idx & 7].significand }
+    /// Write physical MMX register `mm0..mm7`: sets exponent to 0xFFFF, TOP=0, all tags Valid.
+    pub fn set_mm(&mut self, idx: usize, value: u64) {
+        self.registers[idx & 7] = Extended80::from_bits(value, 0xffff);
+        self.set_top(0);
+        self.tags = [Tag::Valid; 8];
+    }
+    /// Enter MMX state without modifying a register (e.g. MOVD/MOVQ store).
+    pub fn enter_mmx(&mut self) {
+        self.set_top(0);
+        self.tags = [Tag::Valid; 8];
+    }
+    /// EMMS: empty the x87/MMX tag word.
+    pub fn emms(&mut self) {
+        self.tags = [Tag::Empty; 8];
+    }
     pub fn set_tag_word(&mut self, word: u16) {
         for (i, tag) in self.tags.iter_mut().enumerate() {
             *tag = match (word >> (i * 2)) & 3 {
@@ -127,5 +144,17 @@ impl X87State {
         self.registers.swap(a, b);
         self.tags.swap(a, b);
         Ok(())
+    }
+    pub fn fdecstp(&mut self) {
+        self.set_top((self.top() + 7) & 7);
+        self.status &= !0x0200;
+    }
+    pub fn fincstp(&mut self) {
+        self.set_top((self.top() + 1) & 7);
+        self.status &= !0x0200;
+    }
+    pub fn ffree(&mut self, logical: usize) {
+        let physical = self.physical(logical);
+        self.tags[physical] = Tag::Empty;
     }
 }

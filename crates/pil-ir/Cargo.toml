@@ -1,0 +1,11 @@
+[package]
+name = "pil-ir"
+version = "0.38.0-alpha.1"
+edition = "2021"
+publish = false
+
+# ISA-agnostic PIL core: data-driven ISA specification (FlagSpec / IsaSpec),
+# SSA bitvector parser & verifier, shared interpreter, and standalone Rust emitter.
+[lib]
+name = "pil_ir"
+path = "src/lib.rs"

@@ -1,0 +1,16 @@
+# Z80 CCF: invert CF, copy old CF to HF, clear NF, copy X/Y from A, preserve SF/ZF/PF.
+read a dst 8
+read_flag old_cf CF
+not new_cf old_cf
+const zero 1 0
+bit xf a 3
+bit yf a 5
+preserve_flag SF
+preserve_flag ZF
+preserve_flag PF
+flag CF new_cf
+flag HF old_cf
+flag NF zero
+flag XF xf
+flag YF yf
+retire

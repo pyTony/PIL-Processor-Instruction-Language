@@ -342,4 +342,3 @@ pub fn far_return(machine:&SegmentState,ram:&Ram,regs:&[u32;8],selector:u16,offs
     }
     Ok(transfer)
 }
-

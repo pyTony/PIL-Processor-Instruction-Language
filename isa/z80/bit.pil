@@ -1,0 +1,23 @@
+# Z80 CB BIT $BIT: dst is the tested byte; src is the X/Y flag source (dst or WZ>>8).
+read v dst 8
+read xy src 8
+bit b v $BIT
+zero zf b
+const one 1 1
+const zero 1 0
+const bit_idx 8 $BIT
+const seven 8 7
+xor diff bit_idx seven
+zero is7 diff
+and sf is7 b
+bit xf xy 3
+bit yf xy 5
+preserve_flag CF
+flag NF zero
+flag PF zf
+flag XF xf
+flag HF one
+flag YF yf
+flag ZF zf
+flag SF sf
+retire

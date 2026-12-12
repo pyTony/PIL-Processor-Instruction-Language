@@ -60,10 +60,10 @@ fn text_cells_hex(p:&Loaded,mode:Option<u32>)->Option<String>{
 /// One JSON object, with no embedded newlines, for the append-only log.
 /// The initial executable name belongs to the session; PSP and EXEC depth
 /// distinguish a running child from the original COMMAND.COM loader.
-pub(super) fn capture(p:&Loaded,steps:usize,host_pending:usize,status:&str)->String{
+pub(super) fn capture(p:&Loaded,steps:usize,host_pending:usize,status:&str,recent_exceptions:&[ExceptionSite])->String{
     let timestamp=SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_millis();
     let mode=bda(p,0x449,MemWidth::Byte).map(|n|n&0x7f);
-    let graphics=mode.is_some_and(|n|!matches!(n,0..=3|7));
+    let graphics=p.vga.vbe.active.is_some()||mode.is_some_and(|n|!matches!(n,0..=3|7));
     let video=format!(
         r#"{{"bios_mode":{},"graphics_mode":{graphics},"bios_columns":{},"bios_page_start":{},"crtc_start":{},"crtc_start_override":{},"cga_mode_control":{},"attribute_mode_control":{},"sequencer":{:?},"graphics_controller":{:?}}}"#,
         number(mode),number(bda(p,0x44a,MemWidth::Word)),
@@ -71,9 +71,28 @@ pub(super) fn capture(p:&Loaded,steps:usize,host_pending:usize,status:&str)->Str
         p.vga.start_override,p.vga.cga_mode(),p.vga.attr[16],
         p.vga.idle.seq,p.vga.idle.gc
     );
+    let scanout_frame=super::desktop_vga_raw(p).map(|(width,height,pixels)|{
+        let non_black=pixels.iter().filter(|&&pixel|pixel!=0).count();
+        let hash=pixels.iter().fold(0xcbf29ce484222325u64,|hash,pixel|(hash^u64::from(*pixel)).wrapping_mul(0x100000001b3));
+        format!(r#"{{"width":{width},"height":{height},"non_black_pixels":{non_black},"rgb_hash":"{hash:016x}"}}"#)
+    }).unwrap_or_else(||"null".into());
+    let mode13_memory=if mode==Some(0x13){
+        let linear=p.ram.bytes().get(0xa0000..0xb0000).unwrap_or(&[]);
+        let byte_hash=|bytes:&[u8]|bytes.iter().fold(0xcbf29ce484222325u64,|hash,byte|(hash^u64::from(*byte)).wrapping_mul(0x100000001b3));
+        let planar=p.ram.planar().map(|planes|format!("[{}]",(0..4).map(|n|{
+            let plane=planes.plane(n);let nonzero=plane.iter().filter(|&&byte|byte!=0).count();
+            format!(r#"{{"nonzero_bytes":{nonzero},"hash":"{:016x}"}}"#,byte_hash(plane))
+        }).collect::<Vec<_>>().join(","))).unwrap_or_else(||"null".into());
+        let dac_nonblack=(0..256).filter(|&n|p.vga.dac(n)!=[0,0,0]).count();
+        let dac_hash=(0..256).flat_map(|n|p.vga.dac(n)).fold(0xcbf29ce484222325u64,|hash,byte|(hash^u64::from(byte)).wrapping_mul(0x100000001b3));
+        let linear_nonzero=linear.iter().filter(|&&byte|byte!=0).count();
+        format!(r#"{{"linear_nonzero_bytes":{linear_nonzero},"linear_hash":"{:016x}","planar_planes":{planar},"dac_nonblack_entries":{dac_nonblack},"dac_hash":"{dac_hash:016x}","dac_mask":{}}}"#,byte_hash(linear),p.vga.dac_mask())
+    }else{"null".into()};
     let text_cells=text_cells_hex(p,mode).map_or_else(||"null".into(),|v|stoplog::quote(&v));
     let text_write_watch=p.ram.text_watch_json();
     let service_trace=p.services_trace.json();
+    let pit_trace=p.speaker.pit_trace_json();
+    let planar_trace=p.ram.planar_trace_json();
     let head=bda(p,0x41a,MemWidth::Word);
     let tail=bda(p,0x41c,MemWidth::Word);
     let valid=|n:u32|(0x1e..0x3e).contains(&n)&&n&1==0;
@@ -89,10 +108,15 @@ pub(super) fn capture(p:&Loaded,steps:usize,host_pending:usize,status:&str)->Str
     );
     let pc=history::Dispatch::capture(p).json();
     let recent=p.history.recent_json(16);
+    let exceptions_json=format!("[{}]",recent_exceptions.iter().map(|e|format!(
+        r#"{{"vector":{},"name":{},"location":"{:04X}:{:08X}","detail":{},"diagnostic":{}}}"#,
+        e.vector,stoplog::quote(crate::interrupt::name(e.vector)),e.cs,e.eip,
+        stoplog::quote(&e.detail),stoplog::quote(&e.diagnostic)
+    )).collect::<Vec<_>>().join(","));
     let program=stoplog::quote(&String::from_utf8_lossy(&p.dos.own_name));
     let active=current_program(p).map_or_else(||"null".into(),|s|stoplog::quote(&s));
     format!(
-        r#"{{"schema":1,"time_unix_ms":{timestamp},"status":{},"steps":{steps},"initial_executable":{program},"active_executable":{active},"current_psp":"{:04X}","exec_depth":{},"current_instruction":{pc},"history_enabled":{},"history_capacity":{},"recent_dispatches":{recent},"video":{video},"text_cells_first5_hex":{text_cells},"text_write_watch":{text_write_watch},"service_trace":{service_trace},"keyboard":{keyboard}}}"#,
+        r#"{{"schema":1,"time_unix_ms":{timestamp},"status":{},"steps":{steps},"initial_executable":{program},"active_executable":{active},"current_psp":"{:04X}","exec_depth":{},"current_instruction":{pc},"history_enabled":{},"history_capacity":{},"recent_dispatches":{recent},"recent_exceptions":{exceptions_json},"video":{video},"scanout_frame":{scanout_frame},"mode13_memory":{mode13_memory},"text_cells_first5_hex":{text_cells},"text_write_watch":{text_write_watch},"service_trace":{service_trace},"planar_trace":{planar_trace},"pit_trace":{pit_trace},"keyboard":{keyboard}}}"#,
         stoplog::quote(status),p.dos.psp,p.dos.exec.len(),p.history.enabled(),p.history.capacity()
     )
 }
@@ -115,6 +139,7 @@ mod tests{
         assert!(first.contains(r#""active_executable":"#));
         assert!(current_program(session.machine().unwrap()).unwrap().to_ascii_uppercase().ends_with("SPIN.COM"));
         assert!(first.contains(r#""bios_mode":3"#));
+        assert!(first.contains(r#""scanout_frame":{"width":720,"height":400"#));
         assert!(first.contains(r#""text_cells_first5_hex":"2007"#));
         assert!(first.contains(r#""recent_dispatches":[]"#));
         assert!(!first.contains('\n'));
@@ -124,7 +149,7 @@ mod tests{
         assert!(!started);
         assert!(second.contains(r#""recent_dispatches":[{"sequence":"#));
         assert!(second.contains(r#""steps":24"#));
-        let recent=second.split(r#""recent_dispatches":"#).nth(1).unwrap().split(r#","video":"#).next().unwrap();
+        let recent=second.split(r#""recent_dispatches":"#).nth(1).unwrap().split(r#","recent_exceptions":"#).next().unwrap();
         assert_eq!(recent.matches(r#""sequence":"#).count(),16);
         assert!(!second.contains('\n'));
         session.disable_live_trace().unwrap();
@@ -157,6 +182,26 @@ mod tests{
         assert_eq!(&hex[offset..offset+4],"3100");
         assert_eq!(hex.len(),80*5*4);
         assert_eq!(text_cells_hex(&p,Some(0x13)),None);
+    }
+    #[test]
+    fn graphics_snapshot_reports_framebuffer_content_summary(){
+        let mut p=load(&[0xcd,0x20],"FRAME.COM").unwrap();
+        p.ram.store(0x449,MemWidth::Byte,0x13).unwrap();
+        p.ram.store(0xa0000,MemWidth::Byte,1).unwrap();
+        let snapshot=capture(&p,0,0,"running",&[]);
+        assert!(snapshot.contains(r#""scanout_frame":{"width":320,"height":200,"non_black_pixels":1,"rgb_hash":""#),"{snapshot}");
+        assert!(snapshot.contains(r#""mode13_memory":{"linear_nonzero_bytes":1,"linear_hash":""#),"{snapshot}");
+    }
+    #[test]
+    fn service_trace_keeps_mode_sets_after_polling_evicts_general_ring(){
+        let p=load(&[0xcd,0x20],"TRACE.COM").unwrap();
+        let mut trace=history::ServiceTrace::default();trace.enable();
+        for mode in [0x13u16,0x03,0x13]{trace.record(&p,0x10,(0x1234,0x5678),[mode,0,0,0,0,0]);}
+        for _ in 0..300{trace.record(&p,0x16,(0x1234,0x567a),[0x0100,0,0,0,0,0]);}
+        let json=trace.json();
+        assert!(!json.split(r#""calls":["#).nth(1).unwrap().split(r#"],"video_mode_calls""#).next().unwrap().contains(r#""ax":19"#));
+        assert!(json.contains(r#""video_mode_calls":[{"sequence":0,"location":"1234:5678","ax":19"#),"{json}");
+        assert!(json.contains(r#"{"sequence":2,"location":"1234:5678","ax":19"#),"{json}");
     }
     #[test]
     fn whole_screen_text_write_watch_tracks_changed_bytes_and_runtime_site(){

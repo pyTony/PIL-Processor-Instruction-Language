@@ -9,12 +9,21 @@ use pil_pc::{sampled_ticks,timer_edge,TICKS_PER_DAY};
 pub fn dispatch<F>(p:&mut Machine<F>,vector:u8)->Result<Option<Option<u8>>,String>{
     let ah=(p.cpu.regs[0]>>8)as u8;
     let handled:Option<u8>=match(vector,ah){
+        // No parallel printer ports are installed. Standard printer calls
+        // report not selected/not ready and an I/O error (AH bit 3);
+        // printing also reports timeout (bit 0). Never discard a byte as
+        // if it were successfully printed. AL and other registers survive.
+        (0x17,0x00..=0x02)=>{
+            let status=if ah==0{0x09}else{0x08};
+            p.cpu.regs[0]=(p.cpu.regs[0]&0xffff00ff)|(status<<8);
+            None
+        },
         (0x14,ah) if p.com1.is_some()=>{int14::bios(p,ah)?;None},
         (0x10,ah @ (0x08|0x09|0x0a))=>{console::video(p,ah)?;None},
         // Everex/Trident, Video7 and Chips & Technologies / Realtek probes:
         // retain AL=00 / BX=0000 rather than claiming vendor extensions.
         (0x10,0x70) if p.cpu.regs[0]&0xffff==0x7000&&p.cpu.regs[3]&0xffff==0=>None,
-        (0x10,0x6f) if p.cpu.regs[0]&0xffff==0x6f00&&p.cpu.regs[3]&0xffff==0=>None,
+        (0x10,0x6f) if p.cpu.regs[0]&0xffff==0x6f00=>None,
         (0x10,0x5f) if p.cpu.regs[0]&0xffff==0x5f00&&p.cpu.regs[3]&0xffff==0=>None,
         (0x10,ah @ (0x00|0x05|0x06|0x07|0x0b|0x0c|0x0d|0x0e|0x0f))=>{console::display(p,ah)?;None},
         (0x10,0x01)=>{
@@ -40,7 +49,8 @@ pub fn dispatch<F>(p:&mut Machine<F>,vector:u8)->Result<Option<Option<u8>>,Strin
         (0x10,0x11)=>{planar::font(p)?;None},
         (0x10,0x12)=>{planar::alternate(p);None},
         (0x10,0x1a)=>{planar::combination(p)?;None},
-        (0x10,0x1b|0x1c|0x4f|0xfe|0xff)=>None,
+        (0x10,0x4f)=>{vbe::service(p)?;None},
+        (0x10,0x1b|0x1c|0xfe|0xff)=>None,
         (0x11,_)=>{
             p.cpu.regs[0]=(p.cpu.regs[0]&0xffff0000)|u32::from(p.fpu.equipment(0x0025));
             None
@@ -59,6 +69,13 @@ pub fn dispatch<F>(p:&mut Machine<F>,vector:u8)->Result<Option<Option<u8>>,Strin
             p.cpu.eflags|=1;p.cpu.undefined_flags&=!1;
             None
         },
+        // Seek, alternate reset, ready test, recalibrate and diagnostics need no
+        // data transfer: the AT disk BIOS reports success (AH=00h, CF=0).
+        (0x13,0x0c|0x0d|0x10|0x11|0x14)=>{
+            p.cpu.regs[0]&=!0xff00;
+            p.cpu.eflags&=!1;p.cpu.undefined_flags&=!1;
+            None
+        },
         (0x13,ah) if !matches!(ah,0x00..=0x05|0x08..=0x0d|0x10|0x11|0x14..=0x18)=>{
             let status=if p.cpu.regs[2]&0x80==0{0x441}else{0x474};
             p.ram.store(status,MemWidth::Byte,1).map_err(|e|format!("BIOS disk status write: {e:?}"))?;
@@ -73,6 +90,13 @@ pub fn dispatch<F>(p:&mut Machine<F>,vector:u8)->Result<Option<Option<u8>>,Strin
             p.cpu.regs[0]=(p.cpu.regs[0]&0xffff00ff)|0x8600;
             p.cpu.eflags|=1;p.cpu.undefined_flags&=!1;None
         },
+        // Optional external-event wait (Convertible/PS/2): this AT BIOS
+        // does not advertise it through AH=C0h. Report unsupported without
+        // accessing the caller's ES:DI byte or DX port and without waiting.
+        (0x15,0x41)=>{
+            p.cpu.regs[0]=(p.cpu.regs[0]&!0xff00)|0x8600;
+            p.cpu.eflags|=1;p.cpu.undefined_flags&=!1;None
+        },
         (0x15,0x24) if (p.cpu.regs[0]as u8)<=3=>{
             let op=p.cpu.regs[0]as u8;
             if op<=1{p.speaker.bios_a20(&mut p.ram,op==1);}
@@ -84,12 +108,15 @@ pub fn dispatch<F>(p:&mut Machine<F>,vector:u8)->Result<Option<Option<u8>>,Strin
             p.cpu.regs[0]=(p.cpu.regs[0]&0xffff00ff)|0x8600;
             p.cpu.eflags|=1;p.cpu.undefined_flags&=!1;None
         },
-        (0x15,0xc0|0xc2)=>{
+        // APM (53h), system configuration (C0h), EBDA segment (C1h), PS/2 mouse (C2h),
+        // and PS/2 watchdog timer (C3h): not present.
+        (0x15,0x53|0xc0|0xc1|0xc2|0xc3)=>{
             p.cpu.regs[0]=(p.cpu.regs[0]&0xffff00ff)|0x8600;
             p.cpu.eflags|=1;p.cpu.undefined_flags&=!1;None
         },
         (0x15,0x87)=>{block_move::block_move(p)?;None},
         (0x15,0xe8) if p.cpu.regs[0]as u8==0x01=>{block_move::memory_size(p);None},
+        (0x15,0xe8) if p.cpu.regs[0]as u8==0x20=>{block_move::memory_map(p)?;None},
         (0x15,0xe8)=>{
             p.cpu.regs[0]=(p.cpu.regs[0]&0xffff00ff)|0x8600;
             p.cpu.eflags|=1;p.cpu.undefined_flags&=!1;None
@@ -132,8 +159,18 @@ pub fn dispatch<F>(p:&mut Machine<F>,vector:u8)->Result<Option<Option<u8>>,Strin
             p.cpu.eflags&=!1;p.cpu.undefined_flags&=!1;None
         },
         (0x1a,0xb1)=>{
-            p.cpu.regs[0]=(p.cpu.regs[0]&0xffff00ff)|0x8600;
-            p.cpu.eflags|=1;p.cpu.undefined_flags&=!1;None
+            if (p.cpu.regs[0]&0xff)==0x01&&p.nic.is_some(){
+                // PCI BIOS Present (INT 1Ah AX=B101h): Mechanism #1, PCI 2.10, last bus 0.
+                p.cpu.regs[0]=(p.cpu.regs[0]&0xffff_0000)|0x0001;
+                p.cpu.regs[3]=(p.cpu.regs[3]&0xffff_0000)|0x0210;
+                p.cpu.regs[1]=p.cpu.regs[1]&0xffff_ff00;
+                p.cpu.regs[2]=0x2049_4350; // "PCI "
+                p.cpu.eflags&=!1;p.cpu.undefined_flags&=!1;
+            }else{
+                p.cpu.regs[0]=(p.cpu.regs[0]&0xffff00ff)|0x8600;
+                p.cpu.eflags|=1;p.cpu.undefined_flags&=!1;
+            }
+            None
         },
         (0x1a,ah @ (0x02|0x04))=>{
             let [century,year,month,day,hour,minute,second]=p.rtc.bios(p.clock_offset);

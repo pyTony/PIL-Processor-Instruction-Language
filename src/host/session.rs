@@ -22,10 +22,15 @@ pub(crate) fn open_mount_source(path:&str)->Result<Source,String>{
 }
 #[path="disk_set.rs"]
 mod disk_set;
-pub struct Session{loaded:Option<Loaded>,stop:Stop,steps:usize,started:bool,exceptions:Vec<ExceptionSite>,exception_count:usize,idle_hint:bool,native_video:bool,backend:Option<Box<dyn InstructionBackend>>,disk_sets:BTreeMap<u8,disk_set::DiskSet>,
+pub struct Session{loaded:Option<Loaded>,stop:Stop,steps:usize,started:bool,exceptions:Vec<ExceptionSite>,recent_exceptions:std::collections::VecDeque<ExceptionSite>,ud_seen:std::collections::HashSet<(u16,u32)>,ud_pending:Vec<ExceptionSite>,exception_count:usize,idle_hint:bool,native_video:bool,backend:Option<Box<dyn InstructionBackend>>,disk_sets:BTreeMap<u8,disk_set::DiskSet>,
     /// The guest's keyboard layout for pasted text in a booted machine.
     pub(crate) keymap:super::guest_keymap::Keymap}
 impl Session{
+    /// A fixed disk visible to the program through INT 13h and the AT
+    /// controller (not as a DOS drive).
+    pub(crate) fn attach_fixed_disk(&mut self,disk:crate::pc::disks::Disk)->Result<(),String>{
+        crate::bios::boot::attach_fixed_disk(self.loaded.as_mut().ok_or("session state lost")?,disk)
+    }
     pub(crate) fn mount_media(&mut self,letter:u8,path:&str)->Result<String,String>{
         let source=open_mount_source(path)?;
         self.loaded.as_mut().ok_or("session state lost")?.dos.drive.mount(letter,source)?;
@@ -35,7 +40,7 @@ impl Session{
         self.loaded.as_mut().ok_or("session state lost")?.dos.drive.unmount(letter)?;
         self.disk_sets.remove(&letter);Ok(format!("{}: unmounted",char::from(letter)))
     }
-    pub fn new(loaded:Loaded)->Self{Self{loaded:Some(loaded),stop:Stop::Budget,steps:0,started:false,exceptions:Vec::new(),exception_count:0,idle_hint:false,native_video:false,backend:None,disk_sets:BTreeMap::new(),keymap:Default::default()}}
+    pub fn new(loaded:Loaded)->Self{Self{loaded:Some(loaded),stop:Stop::Budget,steps:0,started:false,exceptions:Vec::new(),recent_exceptions:std::collections::VecDeque::new(),ud_seen:std::collections::HashSet::new(),ud_pending:Vec::new(),exception_count:0,idle_hint:false,native_video:false,backend:None,disk_sets:BTreeMap::new(),keymap:Default::default()}}
     pub(crate) fn set_backend(&mut self,backend:Box<dyn InstructionBackend>){self.backend=Some(backend);}
     /// Install disk one only after the manifest and media have been checked.
     pub(crate) fn disk_set(&mut self,letter:u8,manifest:&Path)->Result<String,String>{
@@ -103,7 +108,16 @@ impl Session{
         let polls=probe.instructions.get("DOS INT16/AH01").copied().unwrap_or(0)+probe.instructions.get("DOS INT16/AH11").copied().unwrap_or(0);
         self.idle_hint=probe.completed>=1000&&polls.saturating_mul(200)>probe.completed&&probe.output.is_empty();
         self.exception_count+=probe.exception_count;
-        self.exceptions.extend(probe.exceptions.into_iter().take(64-self.exceptions.len()));
+        for site in probe.exceptions{
+            if site.vector!=14{
+                if self.ud_seen.insert((site.cs,site.eip)){
+                    self.ud_pending.push(site.clone());
+                }
+                if self.recent_exceptions.len()>=16{self.recent_exceptions.pop_front();}
+                self.recent_exceptions.push_back(site.clone());
+            }
+            if self.exceptions.len()<64{self.exceptions.push(site);}
+        }
         self.steps+=probe.completed;self.stop=probe.stop;self.loaded=Some(probe.loaded);
         Ok(probe.output)
     }
@@ -123,7 +137,8 @@ impl Session{
         let p=self.loaded.as_mut().ok_or("session state lost")?;
         let started=!p.history.enabled();
         if started{p.history=history::History::new(32);}
-        Ok((super::live_diagnostics::capture(p,steps,host_pending,status),started))
+        let recent_exceptions:Vec<ExceptionSite>=self.recent_exceptions.iter().cloned().collect();
+        Ok((super::live_diagnostics::capture(p,steps,host_pending,status,&recent_exceptions),started))
     }
     /// Enable a bounded DOS dispatch ring without taking an initial snapshot.
     /// Native block execution can resume after the trace is disabled.
@@ -144,9 +159,28 @@ impl Session{
         p.ram.stop_text_watch();
         Ok(())
     }
+    /// Diagnostic: record writes to the planar columns and rows where stray
+    /// lines were seen (see docs/DOS_CONSOLE.md).
+    pub(crate) fn start_planar_trace(&mut self)->Result<(),String>{
+        let p=self.loaded.as_mut().ok_or("session state lost")?;
+        // PIL_PLANAR_MASK=FILE: 640x480 bytes, 2 = a pixel that must not get cyan.
+        match std::env::var_os("PIL_PLANAR_MASK"){
+            Some(path)=>{
+                let mask=std::fs::read(&path).map_err(|e|format!("PIL_PLANAR_MASK: {e}"))?;
+                if mask.len()!=640*480{return Err("PIL_PLANAR_MASK must be 307200 bytes (640x480)".into());}
+                p.ram.start_planar_mask_trace(mask);
+            }
+            None=>p.ram.start_planar_trace(vec![6,22,38,49,65],(370,430)),
+        }
+        Ok(())
+    }
+    pub(crate) fn stop_planar_trace(&mut self)->Result<(),String>{
+        let p=self.loaded.as_mut().ok_or("session state lost")?;
+        p.ram.stop_planar_trace();Ok(())
+    }
     pub(crate) fn enable_service_trace(&mut self)->Result<(),String>{
         let p=self.loaded.as_mut().ok_or("session state lost")?;
-        p.services_trace.enable();Ok(())
+        p.services_trace.enable();p.speaker.enable_pit_trace();Ok(())
     }
     pub(crate) fn disable_service_trace(&mut self)->Result<(),String>{
         let p=self.loaded.as_mut().ok_or("session state lost")?;
@@ -157,6 +191,11 @@ impl Session{
         let p=self.loaded.as_mut().ok_or("session state lost")?;
         p.history=history::History::default();
         Ok(())
+    }
+    /// Drain newly seen delivered `#UD` exceptions (deduplicated per CS:EIP)
+    /// so the host console can append them to `PILdos-stops.jsonl`.
+    pub(crate) fn drain_new_ud(&mut self)->Vec<ExceptionSite>{
+        std::mem::take(&mut self.ud_pending)
     }
     /// Record a stop in the stop log, as `--dos-session` does.
     pub(crate) fn log_stop(&self,logger:&mut stoplog::Logger){
@@ -174,18 +213,49 @@ impl Session{
         if vector!=0x09{return Err(format!("IRQ1 through INT {vector:02X}h (PIC base moved), which has no program handler, is not modelled"));}
         console::enqueue(p,word)
     }
+    /// Whether the guest still has unconsumed keyboard input waiting.
+    pub(crate) fn repeat_busy(&self,has_bios_word:bool)->bool{
+        let Some(p)=self.loaded.as_ref() else{return false;};
+        if p.speaker.kbd.pending(){return true;}
+        if has_bios_word&&(!p.booted||p.image.real_mode){
+            if let Ok((head,tail))=console::ring(p){if head!=tail{return true;}}
+        }
+        false
+    }
     /// The host mouse at Microsoft virtual coordinates X, Y; BUTTONS bit 0/1/2
     /// is left/right/middle.
     pub(crate) fn mouse(&mut self,x:u16,y:u16,buttons:u16)->Result<(),String>{
+        self.mouse_signed(i32::from(x),i32::from(y),buttons)
+    }
+    /// Unclamped signed host mouse coordinates in virtual screen space; keeps
+    /// relative mickeys continuous across window/pillarbox borders.
+    pub(crate) fn mouse_signed(&mut self,x:i32,y:i32,buttons:u16)->Result<(),String>{
         let p=self.loaded.as_mut().ok_or("session state lost")?;
         let mode=p.ram.load(0x449,MemWidth::Byte).map_err(|e|format!("mouse mode: {e:?}"))?as u8;
-        p.dos.mouse.host(x,y,buttons&7,mode);Ok(())
+        p.dos.mouse.set_vbe_bounds(p.vga.vbe.active.map(|v|(v.width.saturating_sub(1),v.height.saturating_sub(1))));
+        p.dos.mouse.host_signed(x,y,buttons&7,mode);Ok(())
+    }
+    /// Absolute virtual coordinates and button edges without computing mickeys
+    /// from coordinate diffs (used when `mouse_raw_delta` provides hardware motion).
+    pub(crate) fn mouse_position(&mut self,x:i32,y:i32,buttons:u16)->Result<(),String>{
+        let p=self.loaded.as_mut().ok_or("session state lost")?;
+        let mode=p.ram.load(0x449,MemWidth::Byte).map_err(|e|format!("mouse mode: {e:?}"))?as u8;
+        p.dos.mouse.set_vbe_bounds(p.vga.vbe.active.map(|v|(v.width.saturating_sub(1),v.height.saturating_sub(1))));
+        p.dos.mouse.host_position(x,y,buttons&7,mode);Ok(())
+    }
+    /// Relative hardware mouse deltas for INT 33h mickeys and motion callbacks.
+    pub(crate) fn mouse_raw_delta(&mut self,dx:i32,dy:i32)->Result<(),String>{
+        let p=self.loaded.as_mut().ok_or("session state lost")?;
+        let mode=p.ram.load(0x449,MemWidth::Byte).map_err(|e|format!("mouse mode: {e:?}"))?as u8;
+        p.dos.mouse.set_vbe_bounds(p.vga.vbe.active.map(|v|(v.width.saturating_sub(1),v.height.saturating_sub(1))));
+        p.dos.mouse.raw_motion(dx,dy,mode);Ok(())
     }
     /// Relative host pointer motion and buttons (`buttons`: bit 0 left, bit 1
     /// right) for a Microsoft serial mouse on COM1.
     pub(crate) fn serial_mouse(&mut self,dx:i32,dy:i32,buttons:u16)->Result<(),String>{
         let p=self.loaded.as_mut().ok_or("session state lost")?;
         if let Some(com1)=p.com1.as_mut(){com1.mouse_motion(dx,dy,buttons,&mut p.speaker.pic);}
+        p.speaker.ps2_mouse_motion(dx,dy,buttons);
         Ok(())
     }
     /// Ctrl+Break. The inner error is a refusal the frontend may show.
@@ -195,6 +265,30 @@ impl Session{
         if through_irq{
             Ok(if keyboard::ctrl_break(p)?{Ok(())}else{Err("keyboard scan codes still waiting for the program".into())})
         }else{Ok(brk::ctrl_break(p))}
+    }
+    /// Immediately terminate a running DOS child command as Ctrl-C (kind 1),
+    /// unless it hooked an interrupt vector inside its own memory.
+    pub(crate) fn stop_child(&mut self)->Result<Result<(),String>,String>{
+        let p=self.loaded.as_mut().ok_or("session state lost")?;
+        if p.booted||!exec::has_parent(p){return Ok(Err("no DOS child command running".into()));}
+        for vector in 0..=0x77u32{
+            if matches!(vector,0x22..=0x24){continue;}
+            let vec=p.ram.load(vector*4,MemWidth::Dword).map_err(|e|format!("IVT vector read: {e:?}"))?;
+            if vec==0{continue;}
+            let addr=((vec>>16)*16)+(vec&0xffff);
+            if p.dos.arena.owns_address(&p.ram,p.dos.psp,addr)?{
+                return Ok(Err("child hooked an interrupt vector; use break".into()));
+            }
+        }
+        let writes=console::flush_writes(p)?;
+        console::store(p,&writes)?;
+        let flag=p.ram.load(0x471,MemWidth::Byte).map_err(|e|format!("BIOS break flag: {e:?}"))?;
+        p.ram.store(0x471,MemWidth::Byte,flag&0x7f).map_err(|e|format!("BIOS break flag: {e:?}"))?;
+        p.dos.pending_scan=None;p.dos.line=None;p.dos.flushed=false;p.dos.input_wait=false;
+        exec::terminate(p,0,1)?;
+        if matches!(files::system_file(p,1),Ok(Some(3))){aux_device::write(p,b"^C\r\n")?;}
+        self.stop=Stop::Budget;
+        Ok(Ok(()))
     }
     fn key_edge(&mut self,ascii:u8,scan:u8,down:bool)->Result<bool,String>{
         let p=self.loaded.as_mut().ok_or("session state lost")?;
@@ -213,7 +307,23 @@ impl Session{
     }
     /// The active text page as character/attribute pairs, its width and the cursor.
     pub fn screen(&self)->Result<(Vec<u8>,u32,(u32,u32)),String>{
+        let (cells,_,columns,_,cursor)=self.screen_with_margin(false,false)?;
+        Ok((cells,columns,cursor))
+    }
+    /// Read the visible text grid, optionally including one extra column on the
+    /// right and/or one extra row at the bottom for sub-cell VGA pixel panning.
+    pub(crate) fn screen_with_margin(&self,extra_col:bool,extra_row:bool)->Result<(Vec<u8>,usize,u32,u32,(u32,u32)),String>{
         let p=self.loaded.as_ref().ok_or("session state lost")?;
+        Self::screen_from_margin(p,None,extra_col,extra_row)
+    }
+    /// Read the text grid from a specific VRAM byte offset (used by VGA CRTC
+    /// `LINE_COMPARE` split-screen, which resets the scanout address to 0).
+    #[cfg(any(windows,all(unix,feature="x11"),test))]
+    pub(crate) fn screen_at_origin(&self,origin_override:u32,extra_col:bool,extra_row:bool)->Result<(Vec<u8>,usize,u32,u32,(u32,u32)),String>{
+        let p=self.loaded.as_ref().ok_or("session state lost")?;
+        Self::screen_from_margin(p,Some(origin_override),extra_col,extra_row)
+    }
+    fn screen_from_margin(p:&Loaded,origin_override:Option<u32>,extra_col:bool,extra_row:bool)->Result<(Vec<u8>,usize,u32,u32,(u32,u32)),String>{
         let byte=|at|p.ram.load(at,MemWidth::Byte).map_err(|e|format!("screen read: {e:?}"));
         let word=|at|p.ram.load(at,MemWidth::Word).map_err(|e|format!("screen read: {e:?}"));
         let columns=super::console::shown_mode(p).map_err(|e|format!("screen read: {e:?}"))?.columns;
@@ -221,24 +331,46 @@ impl Session{
         // page and the cursor, as the display hardware does (the BIOS keeps
         // them in step with its data area at each call).
         let page=if p.booted{0}else{byte(0x462)?&7};
-        let origin=if p.booted||p.vga.start_override{u32::from(p.vga.start())*2}else{page*word(0x44c)?};
-        let base=0xb8000;
-        let cells=(0..columns*25*2).map(|i|byte(base+(origin+i)%32768).map(|b|b as u8)).collect::<Result<Vec<_>,_>>()?;
-        let cursor=if p.booted||p.vga.cursor_override{let cell=u32::from(p.vga.cursor()).wrapping_sub(origin/2)&0x3fff;((cell/columns)<<8)|(cell%columns)}else{word(0x450+page*2)?};
-        let mut cells=cells;
-        if let Some(at)=Self::mouse_cell(p,columns)?{
-            // The software text cursor: the cell's character/attribute word
-            // ANDed with the screen mask and XORed with the cursor mask
-            // (INT 33h AX=000Ah), on this copy only, never in B800h.
-            let (screen,cursor_mask)=p.dos.mouse.text_masks().unwrap();
-            let value=(u16::from(cells[at])|u16::from(cells[at+1])<<8)&screen^cursor_mask;
-            cells[at]=value as u8;cells[at+1]=(value>>8)as u8;
+        let frame_vblank=p.speaker.pit_peek().map(|now|crate::pc::ports::retrace_frame(now,p.vga.crtc()));
+        let start=p.vga.visible_start(frame_vblank);
+        let origin=origin_override.unwrap_or_else(||if p.booted||p.vga.start_override{u32::from(start)*2}else{page*word(0x44c).unwrap_or(0)});
+        let base=if word(0x463).unwrap_or(0x3d4)==0x3b4{0xb0000}else{0xb8000};
+        let c = p.vga.crtc();
+        let lines = (u32::from(c[0x12]) | ((u32::from(c[7]) & 0x02) << 7) | ((u32::from(c[7]) & 0x40) << 3)) + 1;
+        let scan = u32::from(c[9] & 0x1f) + 1;
+        let double = if c[9] & 0x80 != 0 { 2 } else { 1 };
+        let rows = (lines / (scan * double)).clamp(1, 60);
+        let fetch_cols = columns + u32::from(extra_col);
+        let fetch_rows = rows + u32::from(extra_row);
+        let stride = (u32::from(c[19]) * 4).max(columns * 2);
+        let stride_cols = (stride / 2).max(columns);
+        let mut cells = Vec::with_capacity((fetch_cols * fetch_rows * 2) as usize);
+        for row in 0..fetch_rows {
+            let row_start = origin + row * stride;
+            for i in 0..fetch_cols * 2 {
+                cells.push(byte(base + (row_start + i) % 32768)? as u8);
+            }
         }
-        Ok((cells,columns,(cursor>>8,cursor&0xff)))
+        let cursor=if p.booted||p.vga.cursor_override{let cell=u32::from(p.vga.cursor()).wrapping_sub(origin/2)&0x3fff;((cell/stride_cols)<<8)|(cell%stride_cols)}else{word(0x450+page*2)?};
+        if let Some(at)=Self::mouse_cell(p,columns)?{
+            let mr=at/(columns as usize*2);
+            let mc=(at/2)%(columns as usize);
+            let dst=(mr*fetch_cols as usize+mc)*2;
+            if dst+1<cells.len(){
+                // The software text cursor: the cell's character/attribute word
+                // ANDed with the screen mask and XORed with the cursor mask
+                // (INT 33h AX=000Ah), on this copy only, never in B800h.
+                let (screen,cursor_mask)=p.dos.mouse.text_masks().unwrap();
+                let value=(u16::from(cells[dst])|u16::from(cells[dst+1])<<8)&screen^cursor_mask;
+                cells[dst]=value as u8;cells[dst+1]=(value>>8)as u8;
+            }
+        }
+        Ok((cells,fetch_cols as usize,columns,rows,(cursor>>8,cursor&0xff)))
     }
     /// The byte offset in `screen` of the cell under a visible software text
     /// mouse cursor, in text modes only.
     fn mouse_cell(p:&Loaded,columns:u32)->Result<Option<usize>,String>{
+        if p.vga.vbe.active.is_some(){return Ok(None);}
         let view=p.dos.mouse.view();
         let mode=super::console::shown_mode(p).map_err(|e|format!("screen read: {e:?}"))?.mode&0x7f;
         if !view.visible||!matches!(mode,0..=3|7)||p.dos.mouse.text_masks().is_none(){return Ok(None);}
@@ -271,8 +403,8 @@ impl Session{
         // Native graphics sample VRAM directly; preserve JSON frames for other clients.
         let native_video=self.native_video;
         let native_graphics=native_video&&self.loaded.as_ref()
-            .and_then(|p|p.ram.load(0x449,MemWidth::Byte).ok())
-            .is_some_and(|mode|matches!(mode,4|5|6|0x0d|0x0e|0x10|0x12|0x13));
+            .is_some_and(|p|p.vga.vbe.active.is_some()
+                ||p.ram.load(0x449,MemWidth::Byte).is_ok_and(|mode|matches!(mode,4|5|6|0x0d|0x0e|0x10|0x12|0x13)));
         let graphics=if native_video{String::new()}else{self.loaded.as_ref().and_then(super::planar::mode13_snapshot).map_or(String::new(),|g|format!(",\"graphics13\":\"{g}\",\"palette\":\"{}\"",self.loaded.as_ref().unwrap().vga.palette_hex()))};
         let cga=if native_video{String::new()}else{self.loaded.as_ref().and_then(|p|match p.ram.load(0x449,MemWidth::Byte).ok(){
             Some(bios_mode @ (4|5|6))=>{let mode=if bios_mode==6{6}else if p.vga.cga_mode()&4!=0{5}else{4};Some(format!(",\"graphics_cga\":\"{}\",\"cga_mode\":{mode},\"cga_color\":{}",
@@ -286,17 +418,34 @@ impl Session{
         let eip=self.loaded.as_ref().map(|p|p.cpu.eip).unwrap_or(0);
         // The speaker: times it was switched on so far, and its tone now (0 off).
         let(beeps,tone)=self.loaded.as_ref().map_or((0,0),|p|(p.speaker.beeps,p.speaker.tone()));
-        let(blocks,native)=match(self.backend.as_ref(),self.loaded.as_ref()){(Some(b),_)=>b.block_stats(),(None,Some(p))=>(p.blocks.blocks,p.blocks.native_instructions),(None,None)=>(0,0)};
-        let single=match(self.backend.as_ref(),self.loaded.as_ref()){(Some(b),_)=>b.single_stats(),(None,Some(p))=>p.blocks.single_instructions,(None,None)=>0};
+        let(blocks,native)=match(self.backend.as_ref(),self.loaded.as_ref()){
+            (Some(b),Some(p))=>{let(bb,bn)=b.block_stats();(bb+p.blocks.blocks,bn+p.blocks.native_instructions)},
+            (Some(b),None)=>b.block_stats(),
+            (None,Some(p))=>(p.blocks.blocks,p.blocks.native_instructions),
+            (None,None)=>(0,0),
+        };
+        let single=match(self.backend.as_ref(),self.loaded.as_ref()){
+            (Some(b),Some(p))=>b.single_stats()+p.blocks.single_instructions,
+            (Some(b),None)=>b.single_stats(),
+            (None,Some(p))=>p.blocks.single_instructions,
+            (None,None)=>0,
+        };
         let interpreted=self.backend.as_ref().and_then(|b|b.reference_stats()).unwrap_or_else(||self.loaded.as_ref().map_or(0,|p|p.blocks.interpreted_instructions));
         let application=self.backend.as_ref().map_or_else(String::new,|b|b.diagnostics());
         // Returns from block chains to the DOS loop (no chains with a backend).
-        let block_runs=match(self.backend.as_ref(),self.loaded.as_ref()){(Some(_),_)=>blocks,(None,Some(p))=>p.blocks.runs,(None,None)=>0};
+        let block_runs=match(self.backend.as_ref(),self.loaded.as_ref()){
+            (Some(b),Some(p))=>b.block_stats().0+p.blocks.runs,
+            (Some(b),None)=>b.block_stats().0,
+            (None,Some(p))=>p.blocks.runs,
+            (None,None)=>0,
+        };
         let mode_control=self.loaded.as_ref().map_or(0x29,|p|p.vga.cga_mode());
         let native_total=native+single;
         let compare_branches=self.loaded.as_ref().map_or(0,|p|p.blocks.compare_branches);
         let diagnostic=format!("\"video_enabled\":{},\"text_blink\":{},\"cga_mode_control\":{mode_control},{diagnostic},\"native_blocks\":{blocks},\"native_compare_branches\":{compare_branches},\"native_block_runs\":{block_runs},\"native_block_instructions\":{native},\"native_single_instructions\":{single},\"native_total_instructions\":{native_total},\"interpreter_instructions\":{interpreted}{application}",mode_control&8!=0,mode_control&0x20!=0);
+        let cpu_model=self.loaded.as_ref().map_or("386",|p|p.image.cpu_model.name());
         let fpu_present=self.loaded.as_ref().is_some_and(|p|p.fpu.available());
+        let ram_mb=self.loaded.as_ref().map_or(crate::bios::boot::DEFAULT_RAM_MB as usize,|p|p.ram.bytes().len()/(1024*1024));
         let com1_wait=matches!(self.stop,Stop::WaitingForInput)&&self.loaded.as_ref().is_some_and(services::stdin_aux);
         let view=self.loaded.as_ref().map(|p|p.dos.mouse.view());
         let (present,active,visible,mx,my,max_x,max_y)=view.map_or((false,false,false,0,0,639,199),|v|(v.present,v.active,v.visible,v.x,v.y,v.max_x,v.max_y));
@@ -307,7 +456,8 @@ impl Session{
         let shape=self.loaded.as_ref().and_then(|p|p.dos.mouse.shape()).map_or(String::new(),|(hx,hy,rows)|
             format!(",\"mouse_hotspot\":[{hx},{hy}],\"mouse_shape\":\"{}\"",rows.iter().map(|w|format!("{:02x}{:02x}",w&0xff,w>>8)).collect::<String>()));
         let video_watch=self.loaded.as_ref().map_or_else(||r#"{\"enabled\":false}"#.to_string(),|p|p.ram.video_watch_json());
-        let diagnostic=format!("{diagnostic},\"video_writes\":{video_watch},\"native_graphics\":{native_graphics},\"fpu_present\":{fpu_present},\"mouse_present\":{present},\"mouse_active\":{active},\"mouse_visible\":{visible},\"mouse_drawn\":{drawn},\"mouse_x\":{mx},\"mouse_y\":{my},\"mouse_max_x\":{max_x},\"mouse_max_y\":{max_y}{shape}");
+        let mode_sets=self.loaded.as_ref().map_or(0,|p|p.vga.mode_sets);
+        let diagnostic=format!("{diagnostic},\"video_writes\":{video_watch},\"video_mode_sets\":{mode_sets},\"native_graphics\":{native_graphics},\"cpu_model\":\"{cpu_model}\",\"fpu_present\":{fpu_present},\"ram_mb\":{ram_mb},\"mouse_present\":{present},\"mouse_active\":{active},\"mouse_visible\":{visible},\"mouse_drawn\":{drawn},\"mouse_x\":{mx},\"mouse_y\":{my},\"mouse_max_x\":{max_x},\"mouse_max_y\":{max_y}{shape}");
         Ok(format!("{{\"protocol\":1,\"buffered_run\":true,\"key_edges\":true,\"raw_keyboard\":{raw_keyboard},\"seq\":{seq},\"ok\":{ok},\"text\":{},\"status\":\"{status}\",\"detail\":{},\"steps\":{},\"idle_hint\":{},\"com1_wait\":{com1_wait},\"cs\":{cs},\"eip\":{eip},{diagnostic},\"columns\":{columns},\"cursor\":[{row},{column}],\"screen\":\"{hex}\"{graphics}{cga}{planar},\"beeps\":{beeps},\"tone\":{tone},\"com1\":\"{com1}\",\"output\":{}}}",
             quote(text),quote(&detail),self.steps,self.idle_hint,quote(&crate::dos_encoding::decode(output))))
     }
@@ -328,6 +478,15 @@ impl Session{
         let mut output=Vec::new();
         let(ok,text,quit)=match words.as_slice(){
             []|["snapshot"]=>(true,String::new(),false),
+            ["cpu",mode] if crate::address::CpuModel::parse(mode).is_ok()=>{
+                if self.started{(false,"CPU selection requires a fresh session before the first run".into(),false)}
+                else{
+                    let p=self.loaded.as_mut().ok_or("session state lost")?;
+                    p.select_cpu(crate::address::CpuModel::parse(mode)?)?;
+                    (true,format!("CPU: {}",p.image.cpu_model.name()),false)
+                }
+            },
+            ["cpu",..]=>(false,"cpu requires 386, 486dx, 586 or 686".into(),false),
             ["fpu",mode @ ("none"|"80387")]=>{
                 if self.started{(false,"FPU selection requires a fresh session before the first run".into(),false)}
                 else{
@@ -337,6 +496,20 @@ impl Session{
                 }
             },
             ["fpu",..]=>(false,"fpu requires none or 80387".into(),false),
+            ["ram",value]=>{
+                if self.started{(false,"RAM selection requires a fresh session before the first run".into(),false)}
+                else{
+                    match crate::bios::boot::parse_ram_mb(value){
+                        Ok(mb)=>{
+                            let p=self.loaded.as_mut().ok_or("session state lost")?;
+                            p.select_ram_mb(mb)?;
+                            (true,format!("RAM: {mb} MiB"),false)
+                        },
+                        Err(e)=>(false,e,false),
+                    }
+                }
+            },
+            ["ram",..]=>(false,"ram requires 2..=1024 MiB".into(),false),
             // Explicit opt-in while callbacks and custom cursors are incomplete.
             // Never advertise a mouse to an existing DOS app by surprise.
             ["mouse","on"]=>{
@@ -489,6 +662,10 @@ impl Session{
                 Ok(())=>(true,String::new(),false),
                 Err(message)=>(false,message,false),
             },
+            ["stop-child"]=>match self.stop_child()?{
+                Ok(())=>(true,"child command stopped".into(),false),
+                Err(message)=>(false,message,false),
+            },
             ["quit"]=>(true,String::new(),true),
             _=>(false,format!("unknown command: {line}"),false),
         };
@@ -499,9 +676,9 @@ pub(crate) fn quote(text:&str)->String{crate::pc::json_quote(text)}
 /// `--dos-session [--mount DIR] [--args TEXT] PATH`: PATH is a file or
 /// IMAGE::INNER inside a container. A FAT16 image becomes read-only drive C:
 /// and DIR the next drive; TEXT is the program's command line.
-pub fn serve(path:&str,mount:Option<&str>,args:Option<&str>,log_path:&str,config:Option<&str>,fpu_mode:Option<&str>)->Result<(),String>{
+pub fn serve(path:&str,mount:Option<&str>,args:Option<&str>,log_path:&str,config:Option<&str>,fpu_mode:Option<&str>,cpu_mode:Option<&str>,ram_mb:Option<u32>)->Result<(),String>{
     let mut logger=stoplog::Logger::new(log_path,path);
-    let mut session=open(path,mount,args,config,fpu_mode)?;
+    let mut session=open(path,mount,args,config,fpu_mode,cpu_mode,ram_mb)?;
     serve_session(&mut session,&mut logger)
 }
 #[cfg(feature="dine-library")]
@@ -510,8 +687,8 @@ pub(crate) fn serve_native(mut session:Session,name:&str)->Result<(),String>{
 }
 /// Load PATH (a file or IMAGE::INNER) with its drives, configuration, FPU
 /// choice, command line and COM1, as `--dos-session` and `--dos-console` do.
-pub(crate) fn open(path:&str,mount:Option<&str>,args:Option<&str>,config:Option<&str>,fpu_mode:Option<&str>)->Result<Session,String>{
-    if Path::new(path).extension().is_some_and(|e|e=="pilapp"){return crate::native_application::open(path,mount,args,config,fpu_mode);}
+pub(crate) fn open(path:&str,mount:Option<&str>,args:Option<&str>,config:Option<&str>,fpu_mode:Option<&str>,cpu_mode:Option<&str>,ram_mb:Option<u32>)->Result<Session,String>{
+    if Path::new(path).extension().is_some_and(|e|e=="pilapp"){return crate::native_application::open(path,mount,args,config,fpu_mode,cpu_mode,ram_mb);}
     let _span=crate::profile::span("dos_session_open");
     let containers=super::super::containers::split_container_path(path);
     let mut drives=Vec::new();let mut inner=None;
@@ -535,16 +712,27 @@ pub(crate) fn open(path:&str,mount:Option<&str>,args:Option<&str>,config:Option<
     drives.push(Source::Memory(MemDir::default()));
     let loaded=load_with_drives(&bytes,path,drives,inner)?;
     let skip=mount.map(|_|if inner.is_some(){b'D'}else{b'C'});
-    configured(loaded,args,config,skip,fpu_mode)
+    configured(loaded,args,config,skip,fpu_mode,cpu_mode,ram_mb)
 }
 /// Common configuration for file-backed and embedded guest sessions.
-pub(crate) fn configured(mut loaded:Loaded,args:Option<&str>,config:Option<&str>,skip:Option<u8>,fpu_mode:Option<&str>)->Result<Session,String>{
+pub(crate) fn configured(mut loaded:Loaded,args:Option<&str>,config:Option<&str>,skip:Option<u8>,fpu_mode:Option<&str>,cpu_mode:Option<&str>,ram_mb:Option<u32>)->Result<Session,String>{
     crate::dos_config::apply(&mut loaded,config,skip)?;
+    let ram_mb=match ram_mb{Some(mb)=>Some(mb),None=>crate::dos_config::console_settings(config)?.ram_mb};
+    if let Some(mb)=ram_mb{loaded.select_ram_mb(mb)?;}
+    if let Some(mode)=cpu_mode{
+        loaded.select_cpu(crate::address::CpuModel::parse(mode)?)?;
+    }
     if let Some(mode)=fpu_mode{
         match mode{"none"=>loaded.select_fpu(false)?,"80387"=>loaded.select_fpu(true)?,_=>return Err("FPU must be none or 80387".into())}
     }
     if let Some(args)=args{set_command_tail(&mut loaded,args)?;}
     serial::attach(&mut loaded)?;
+    // Extenders can reflect INT 33h through the IVT even with no mouse.
+    // Make the existing absent-driver response callable in DOS sessions.
+    if loaded.ram.load(0x33*4,MemWidth::Dword)==Ok(0){
+        loaded.ram.store(0x33*4,MemWidth::Dword,vectors::entry(0x33))
+            .map_err(|e|format!("mouse IVT write: {e:?}"))?;
+    }
     let mut session=Session::new(loaded);
     for (letter,manifest) in crate::dos_config::disk_sets(config)?{session.disk_set(letter,&manifest)?;}
     Ok(session)
@@ -562,6 +750,8 @@ fn serve_session(session:&mut Session,logger:&mut stoplog::Logger)->Result<(),St
     #[cfg(windows)]
     let mut last_bda_mode:Option<u32>=None;
     #[cfg(windows)]
+    let mut last_mode_sets:u64=0;
+    #[cfg(windows)]
     crate::dine_display::debug_log(&format!("DOS session started: DINE_VIDEO={:?}, native_window={}",
         std::env::var("DINE_VIDEO").ok(),desktop.is_some()));
     let stdin=std::io::stdin();let mut stdout=std::io::stdout();
@@ -576,6 +766,7 @@ fn serve_session(session:&mut Session,logger:&mut stoplog::Logger)->Result<(),St
             if !events.is_empty(){
                 if let Some(p)=session.loaded.as_mut(){
                     let mode=p.ram.load(0x449,MemWidth::Byte).unwrap_or(3) as u8;
+                    p.dos.mouse.set_vbe_bounds(p.vga.vbe.active.map(|v|(v.width.saturating_sub(1),v.height.saturating_sub(1))));
                     for (x,y,buttons) in events {
                         p.dos.mouse.host(x,y,buttons,mode);
                     }
@@ -585,19 +776,24 @@ fn serve_session(session:&mut Session,logger:&mut stoplog::Logger)->Result<(),St
         }
         let(reply,quit)=if line.len()>MAX_LINE{(session.reply(seq as u64+1,false,"command line too long",&[])?,false)}else{session.command(seq as u64+1,&line)?};
         #[cfg(windows)]
-        if let Some(p)=session.loaded.as_ref(){
+        let (mode_changed,mode_sets_changed)=if let Some(p)=session.loaded.as_ref(){
             let mode=p.ram.load(0x449,MemWidth::Byte).ok();
-            if mode!=last_bda_mode{
+            let mode_changed=mode!=last_bda_mode;
+            if mode_changed{
                 crate::dine_display::debug_log(&format!(
                     "BDA video mode changed: previous={last_bda_mode:?} current={mode:?}; steps={} status={}",
                     session.steps,session.status().0));
                 last_bda_mode=mode;
             }
-        }
+            let mode_sets=p.vga.mode_sets;
+            let mode_sets_changed=mode_sets!=last_mode_sets;
+            last_mode_sets=mode_sets;
+            (mode_changed,mode_sets_changed)
+        }else{(false,false)};
         #[cfg(windows)]
         let reply=if let Some(display)=desktop.as_mut(){
             let waiting=session.status().0=="waiting_input";
-            if waiting||native_mouse_dirty||last_video.elapsed()>=std::time::Duration::from_millis(33){
+            if waiting||native_mouse_dirty||mode_changed||mode_sets_changed||last_video.elapsed()>=std::time::Duration::from_millis(33){
                 if let Some(p)=session.loaded.as_ref(){
                     display.update(p,waiting);
                     last_video=std::time::Instant::now();
@@ -614,4 +810,3 @@ fn serve_session(session:&mut Session,logger:&mut stoplog::Logger)->Result<(),St
     }
     Ok(())
 }
-

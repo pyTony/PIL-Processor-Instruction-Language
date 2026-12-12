@@ -41,7 +41,7 @@ impl Ata{
     /// Port I/O for the controller; None for other ports or without a disk.
     /// `word` is a 16-bit access, valid at the data port only.
     pub fn io<F>(p:&mut Machine<F>,port:u16,input:bool,word:bool,value:u16)->Result<Option<u16>,String>{
-        if !p.booted||p.disks.fixed().is_none()||!matches!(port,0x1f0..=0x1f7|0x3f6){return Ok(None);}
+        if p.disks.fixed().is_none()||!matches!(port,0x1f0..=0x1f7|0x3f6){return Ok(None);}
         if word!=(port==0x1f0){return Err(format!("{} ATA access to port {port:03X}h is not modelled",if word{"word"}else{"byte"}));}
         // An absent slave's registers read 0 and it ignores commands.
         let slave=p.ata.head&0x10!=0&&p.disks.fixed_unit(1).is_none();
@@ -202,4 +202,3 @@ fn identify<F>(p:&mut Machine<F>){
     w[60]=total as u16;w[61]=(total>>16) as u16;
     for (i,v) in w.iter().enumerate(){p.ata.buffer[2*i..2*i+2].copy_from_slice(&v.to_le_bytes());}
 }
-

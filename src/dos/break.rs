@@ -46,6 +46,7 @@ pub(super) fn start(p:&mut Loaded,out:&mut impl Output)->Result<(),String>{
     console::check(p,&writes)?;
     out.write_atomic(echo).map_err(|e|format!("DOS ^C echo provider: {e:?}"))?;
     console::store(p,&writes)?;
+    if p.com1.is_some()&&matches!(files::system_file(p,1),Ok(Some(3))){aux_device::write(p,echo)?;}
     // A handler in a parent's block (the shell's, inherited by a program it
     // started) runs there; the program's block comes back when it returns.
     let target=u32::from(segment)*16+offset;

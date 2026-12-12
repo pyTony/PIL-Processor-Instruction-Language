@@ -17,7 +17,7 @@ const MAX_ENTRIES:usize=4096;
 /// Searches kept for AH4F; the oldest slot is reused after that.
 const MAX_SEARCHES:usize=64;
 /// Largest host file AH3D reads into memory.
-const MAX_OPEN:u64=16*1024*1024;
+const MAX_OPEN:u64=256*1024*1024;
 /// LASTDRIVE: AH0E reports drives A: to E:, as FreeDOS does by default.
 const LAST_DRIVE:u8=5;
 pub(super) type Name=[u8;11];
@@ -499,7 +499,7 @@ pub(super) fn read_entry(d:&Drive,entry:&Entry)->Result<Arc<Vec<u8>>,String>{
         (Node::Host(path),_)=>{
             let file=std::fs::File::open(path).map_err(|e|format!("DOS open of host file: {e}"))?;
             let mut data=Vec::new();file.take(MAX_OPEN+1).read_to_end(&mut data).map_err(|e|format!("DOS read of host file: {e}"))?;
-            if data.len()as u64>MAX_OPEN{return Err("DOS open of a host file over 16 MiB is not modelled".into());}
+            if data.len()as u64>MAX_OPEN{return Err("DOS open of a host file over 256 MiB is not modelled".into());}
             Ok(Arc::new(data))
         },
         (Node::Memory(path),Source::Memory(m))=>match m.node(path){Some(MemNode::File{data,..})=>Ok(data.clone()),_=>Err("DOS open of a missing memory file".into())},
@@ -677,7 +677,7 @@ pub(super) fn write(p:&mut Loaded,sft:u8,bytes:&[u8])->Result<Result<u32,u16>,St
     let file=&p.dos.drive.files[i];
     let Some(loc)=file.loc.clone().filter(|_|file.mode!=0)else{return Ok(Err(5))};
     let pos=file.pos as usize;let end=pos+bytes.len();
-    if end as u64>MAX_OPEN{return Err("DOS write past 16 MiB in a file is not modelled".into());}
+    if end as u64>MAX_OPEN{return Err("DOS write past 256 MiB in a file is not modelled".into());}
     let length=if bytes.is_empty(){pos}else{file.data.len().max(end)};
     match &loc{
         Loc::Host(host)=>{
@@ -992,7 +992,7 @@ pub(super) fn service(p:&mut Loaded,ah:u8)->Result<(),String>{
             // bit 6 (not at end of input) set as FreeDOS opens devices, and a
             // file's drive, bit 6 set until it is written.
             let info=match system_file(p,(p.cpu.regs[3]&0xffff)as u16)?{
-                Some(0..=2)=>Some(0xc3),
+                Some(sft @ 0..=2)=>Some(u32::from(p.dos.con_info[sft as usize])),
                 // NUL: a character device (bit 7) that is the NUL device (bit 2).
                 Some(NUL)=>Some(0xc4),Some(3) if p.com1.is_some()=>p.com1.as_ref().map(|s|u32::from(s.info)),Some(3|4)=>Some(0xc0),
                 Some(sft)=>p.dos.drive.files.iter().find(|f|f.sft==sft).map(|f|if f.written{0}else{0x40}|u32::from(f.drive-b'A')),

@@ -6,8 +6,10 @@ lispy3 and MIT z80-cpm projects. No interpreter or guest services are duplicated
 """
 import argparse
 import json
+import os
 from pathlib import Path
 import queue
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -16,9 +18,49 @@ import threading
 MAX_REPLY = 262144
 MAX_MONITOR_BYTES = 3840
 MAX_HEX_TEXT_BYTES = 65536
+MAX_SNAPSHOT_BYTES = 32 * 1024 * 1024
 NO_WINDOW_FLAGS = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
 STATUSES = {'ready', 'stepped', 'budget', 'breakpoint', 'waiting_rx', 'tx_blocked',
             'halt', 'fault', 'decode', 'missing_instruction', 'error'}
+
+VGA_PALETTE_HEX = [
+    '#000000', '#0000aa', '#00aa00', '#00aaaa', '#aa0000', '#aa00aa', '#aa5500', '#aaaaaa',
+    '#555555', '#5555ff', '#55ff55', '#55ffff', '#ff5555', '#ff55ff', '#ffff55', '#ffffff',
+]
+
+NASM_MONITOR_TEMPLATE = """\
+; 16-bit PIL monitor program (loaded at 0x0100, output byte via port 0xE9)
+bits 16
+org 0x100
+
+start:
+    mov si, msg
+.next:
+    lodsb
+    test al, al
+    jz .done
+    out 0xe9, al
+    jmp .next
+.done:
+    hlt
+
+msg: db "Hello from NASM!", 10, 0
+"""
+
+NASM_DOS_TEMPLATE = """\
+; 16-bit DOS .COM program (INT 21h AH=09h print string, AH=4Ch exit)
+bits 16
+org 0x100
+
+start:
+    mov ah, 0x09
+    mov dx, msg
+    int 0x21
+    mov ax, 0x4c00
+    int 0x21
+
+msg: db "Hello DOS from NASM!", 13, 10, "$"
+"""
 
 
 class ProtocolError(RuntimeError):
@@ -481,16 +523,17 @@ def decode_message(line, expected_seq):
 
 class EngineClient:
     """One owned backend, one outstanding request, bounded UI event queue."""
-    def __init__(self, argv, raw_path=None):
+    def __init__(self, argv, raw_path=None, *, dos_mode=False):
         self.events = queue.Queue(maxsize=8)
         self.commands = queue.Queue(maxsize=1)
         self.closed = threading.Event()
         self._lock = threading.Lock()
         self._pending = True
         self.stderr = tempfile.TemporaryFile()
+        load_args = (['--dos', str(raw_path)] if dos_mode else ['--load', str(raw_path)]) if raw_path else []
         try:
             self.process = subprocess.Popen(
-                [*map(str, argv), '--debug-service', *(['--load', str(raw_path)] if raw_path else [])],
+                [*map(str, argv), '--debug-service', *load_args],
                 stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=self.stderr,
                 text=True, encoding='utf-8', errors='strict', bufsize=1,
                 creationflags=NO_WINDOW_FLAGS)
@@ -600,7 +643,152 @@ def find_engine(explicit=None):
     raise FileNotFoundError('Build PIL first, or select its executable with --engine PATH')
 
 
-def make_app(root, engine, raw_path=None):
+def load_snapshots_jsonl(path, max_bytes: int = MAX_SNAPSHOT_BYTES):
+    """Load and validate a PILdos-snapshots.jsonl capture file."""
+    p = Path(path)
+    size = p.stat().st_size
+    if size <= 0 or size > max_bytes:
+        raise ValueError(f'Snapshot file size ({size:,} B) is outside 1..{max_bytes:,} B')
+    entries = []
+    with open(p, 'r', encoding='utf-8', errors='replace') as handle:
+        for line_no, raw_line in enumerate(handle, 1):
+            line = raw_line.strip()
+            if not line:
+                continue
+            try:
+                obj = json.loads(line)
+            except json.JSONDecodeError as exc:
+                raise ValueError(f'Invalid JSON on line {line_no}: {exc}') from None
+            if not isinstance(obj, dict) or not isinstance(obj.get('current_instruction'), dict):
+                raise ValueError(f'Line {line_no} is not a PILdos snapshot entry')
+            entries.append(obj)
+    if not entries:
+        raise ValueError('No snapshot entries found in JSONL file')
+    return entries
+
+
+def decode_snapshot_text_cells(entry):
+    """Decode `text_cells_first5_hex` into (cols, rows, [(ch, attr), ...])."""
+    video = entry.get('video') if isinstance(entry, dict) else None
+    cols = int(video.get('bios_columns', 80)) if isinstance(video, dict) else 80
+    cols = max(1, min(cols, 132))
+    hex_str = entry.get('text_cells_first5_hex') if isinstance(entry, dict) else None
+    if not isinstance(hex_str, str) or len(hex_str) < 4:
+        return cols, 0, []
+    try:
+        raw = bytes.fromhex(hex_str)
+    except ValueError:
+        return cols, 0, []
+    pairs = [(raw[i], raw[i + 1]) for i in range(0, len(raw) - 1, 2)]
+    rows = max(1, (len(pairs) + cols - 1) // cols)
+    return cols, rows, pairs
+
+
+def diff_snapshot_registers(entry, prev=None):
+    """Return [(name, hex_text, changed), ...] for a snapshot's CPU registers."""
+    cur = entry.get('current_instruction') or {}
+    old = prev.get('current_instruction') if isinstance(prev, dict) else None
+    regs = cur.get('registers') or []
+    old_regs = old.get('registers') if isinstance(old, dict) else None
+    sels = cur.get('selectors') or []
+    old_sels = old.get('selectors') if isinstance(old, dict) else None
+    rows = []
+    if 'location' in cur:
+        old_loc = old.get('location') if isinstance(old, dict) else None
+        rows.append(('CS:IP', str(cur['location']), old_loc is not None and old_loc != cur['location']))
+    for idx, name in enumerate(['EAX', 'ECX', 'EDX', 'EBX', 'ESP', 'EBP', 'ESI', 'EDI']):
+        if idx < len(regs):
+            val = int(regs[idx])
+            changed = isinstance(old_regs, list) and idx < len(old_regs) and int(old_regs[idx]) != val
+            rows.append((name, f'{val:08X}', changed))
+    for idx, name in enumerate(['ES', 'CS', 'SS', 'DS', 'FS', 'GS']):
+        if idx < len(sels):
+            val = int(sels[idx])
+            changed = isinstance(old_sels, list) and idx < len(old_sels) and int(old_sels[idx]) != val
+            rows.append((name, f'{val:04X}', changed))
+    for key, label in [('eflags', 'EFLAGS'), ('msw', 'MSW')]:
+        if key in cur:
+            val = int(cur[key])
+            changed = isinstance(old, dict) and key in old and int(old[key]) != val
+            rows.append((label, f'{val:08X}' if key == 'eflags' else f'{val:04X}', changed))
+    return rows
+
+
+def format_snapshot_video(entry) -> str:
+    """Format video/keyboard/execution metadata for a snapshot entry."""
+    video = entry.get('video') or {}
+    kbd = entry.get('keyboard') or {}
+    cur = entry.get('current_instruction') or {}
+    lines = [
+        f"Executable : {entry.get('active_executable', '?')}  (PSP {entry.get('current_psp', '?')}, depth {entry.get('exec_depth', 0)})",
+        f"Status     : {entry.get('status', '?')}  |  Steps: {entry.get('steps', 0):,}  |  Time: {entry.get('time_unix_ms', 0)} ms",
+        f"Instruction: {cur.get('location', '?')}  [{cur.get('instruction_bytes', '')}]",
+        f"Video mode : {video.get('bios_mode', '?')} ({'graphics' if video.get('graphics_mode') else 'text'}, {video.get('bios_columns', '?')} cols, page {video.get('bios_page_start', 0)})",
+        f"CRTC start : {video.get('crtc_start', 0)} (override={video.get('crtc_start_override', False)})  CGA={video.get('cga_mode_control', 0)}  Attr10={video.get('attribute_mode_control', 0)}",
+        f"Sequencer  : {video.get('sequencer', [])}",
+        f"Graphics C : {video.get('graphics_controller', [])}",
+        f"Keyboard   : host_pending={kbd.get('host_pending', 0)} bios_queued={kbd.get('bios_queued', 0)} irq_queued={kbd.get('irq_queued', 0)}",
+    ]
+    return '\n'.join(lines)
+
+
+def find_nasm(explicit=None):
+    """Locate the NASM assembler executable on PATH or standard install locations."""
+    if explicit:
+        path = Path(explicit).expanduser().resolve()
+        if not path.is_file():
+            raise FileNotFoundError(f'NASM executable not found: {path}')
+        return path
+    found = shutil.which('nasm')
+    if found:
+        return Path(found).resolve()
+    candidates = []
+    if sys.platform == 'win32':
+        exe = 'nasm' + '.exe'
+        for env_var in ('ProgramFiles', 'ProgramFiles(x86)', 'LOCALAPPDATA'):
+            base = os.environ.get(env_var)
+            if base:
+                bpath = Path(base)
+                candidates.extend([
+                    bpath / 'NASM' / exe,
+                    bpath / 'bin' / 'NASM' / exe,
+                    bpath / 'SASM' / 'NASM' / exe,
+                ])
+    else:
+        for base in ('/usr/bin', '/usr/local/bin', '/opt/homebrew/bin'):
+            candidates.append(Path(base) / 'nasm')
+    for candidate in candidates:
+        if candidate.is_file():
+            return candidate.resolve()
+    raise FileNotFoundError('NASM not found on PATH; install NASM/SASM or choose nasm executable')
+
+
+def assemble_nasm(source_text: str, *, nasm_cmd=None, timeout: int = 15):
+    """Assemble 16-bit/flat binary source with NASM (`-f bin`), returning bytes, listing, and logs."""
+    cmd_prefix = list(nasm_cmd) if nasm_cmd is not None else [str(find_nasm())]
+    with tempfile.TemporaryDirectory(prefix='pil_nasm_') as tmp:
+        tmp_dir = Path(tmp)
+        src = tmp_dir / 'program.asm'
+        out = tmp_dir / 'program.bin'
+        lst = tmp_dir / 'program.lst'
+        src.write_text(source_text, encoding='utf-8')
+        proc = subprocess.run(
+            [*cmd_prefix, '-f', 'bin', '-l', str(lst), '-o', str(out), str(src)],
+            capture_output=True, text=True, timeout=timeout, creationflags=NO_WINDOW_FLAGS,
+        )
+        raw_bytes = out.read_bytes() if proc.returncode == 0 and out.is_file() else b''
+        listing = lst.read_text(encoding='utf-8', errors='replace') if lst.is_file() else ''
+        return {
+            'ok': proc.returncode == 0,
+            'returncode': proc.returncode,
+            'bytes': raw_bytes,
+            'listing': listing,
+            'stdout': proc.stdout,
+            'stderr': proc.stderr,
+        }
+
+
+def make_app(root, engine, raw_path=None, snapshot_path=None, *, dos_mode=False):
     import tkinter as tk
     from tkinter import ttk, filedialog, messagebox
 
@@ -616,6 +804,7 @@ def make_app(root, engine, raw_path=None):
             self.active_case_meta = None
             self._pending_case_index = None
             self._temp_file = None
+            self.nasm_path = None
             self._last_dir = str(Path(__file__).resolve().parents[1] / 'programs')
             root.title('PIL debugger')
             root.geometry('1180x780')
@@ -627,6 +816,8 @@ def make_app(root, engine, raw_path=None):
             bar.pack(fill='x')
             for label, callback in [('Open program…', self.open_file),
                                     ('Open from image…', self.open_image_dialog),
+                                    ('Snapshots…', self.open_snapshot_player),
+                                    ('NASM…', self.open_nasm_editor),
                                     ('Step F7', lambda: self.send('step')),
                                     ('Step PIL F8', lambda: self.send('pilstep')),
                                     ('Run F5', self.run), ('Pause F6', self.pause),
@@ -677,6 +868,7 @@ def make_app(root, engine, raw_path=None):
             ttk.Button(memory_bar, text='View', command=lambda: self.send('view ' + self.address.get())).pack(side='left', padx=1)
             ttk.Button(memory_bar, text='0x100 Code', command=lambda: self.send('view 0x100')).pack(side='left', padx=1)
             ttk.Button(memory_bar, text='0x500 Data', command=lambda: self.send('view 0x500')).pack(side='left', padx=1)
+            ttk.Button(memory_bar, text='0xB8000 VRAM', command=lambda: self.send('view 0xb8000')).pack(side='left', padx=1)
             ttk.Button(memory_bar, text='Dump 32-bit Dec', command=lambda: self.send('mem32 ' + self.address.get() + ' 16 dec')).pack(side='left', padx=1)
             self.mem_cell_var = tk.StringVar(value='Affected cell: none')
             self.mem_cell_label = tk.Label(
@@ -719,7 +911,9 @@ def make_app(root, engine, raw_path=None):
                                 ('<F9>', self.breakpoint)]:
                 root.bind(key, lambda e, fn=action: fn())
             root.protocol('WM_DELETE_WINDOW', self.close)
-            self.start(raw_path)
+            self.start(raw_path, dos_mode=dos_mode)
+            if snapshot_path:
+                root.after(50, lambda p=snapshot_path: self.open_snapshot_player(p))
             root.after(20, self.poll)
 
         def text(self, parent, title, height):
@@ -751,8 +945,8 @@ def make_app(root, engine, raw_path=None):
                 Path(self._temp_file).unlink(missing_ok=True)
                 self._temp_file = None
 
-        def start(self, raw_path, *, is_temp=False):
-            if not is_temp:
+        def start(self, raw_path, *, is_temp=False, dos_mode=False):
+            if not is_temp and not dos_mode:
                 self._pending_case_index = None
                 if raw_path:
                     p = Path(raw_path)
@@ -781,7 +975,7 @@ def make_app(root, engine, raw_path=None):
             self.guest.clear()
             self.replace(self.console, '')
             try:
-                self.client = EngineClient([self.engine], raw_path)
+                self.client = EngineClient([self.engine], raw_path, dos_mode=dos_mode)
                 self.status.set('Connecting…')
             except Exception as error:
                 self.client = None
@@ -921,13 +1115,15 @@ def make_app(root, engine, raw_path=None):
             initial = self._last_dir if Path(self._last_dir).is_dir() else None
             name = filedialog.askopenfilename(
                 parent=root,
-                title='Open program (Hex, Binary, or Image)',
+                title='Open program (ASM, Hex, Binary, Snapshot, or Image)',
                 initialdir=initial,
                 filetypes=[
-                    ('Executable, Hex & Case manifests', '*.hex *.bin *.com *.json'),
+                    ('Programs, ASM, Hex, Snapshots & Manifests', '*.com *.exe *.asm *.hex *.bin *.jsonl *.json'),
+                    ('DOS executables (*.com *.exe)', '*.com *.exe'),
+                    ('NASM assembly (*.asm)', '*.asm'),
+                    ('PILdos snapshots (*.jsonl)', '*.jsonl'),
                     ('Hex programs (*.hex)', '*.hex'),
                     ('Raw binary (*.bin)', '*.bin'),
-                    ('DOS COM (*.com)', '*.com'),
                     ('Case manifest (*.json)', '*.json'),
                     ('Disk images & archives (*.img *.ima *.zip)', '*.img *.ima *.zip'),
                     ('All files (*.*)', '*.*'),
@@ -940,6 +1136,12 @@ def make_app(root, engine, raw_path=None):
             ext = path.suffix.lower()
             if ext in {'.img', '.ima', '.zip'}:
                 self.open_image_browser(name)
+                return
+            if ext == '.jsonl':
+                self.open_snapshot_player(name)
+                return
+            if ext == '.asm':
+                self.open_nasm_editor(name)
                 return
             try:
                 if ext == '.json':
@@ -973,8 +1175,13 @@ def make_app(root, engine, raw_path=None):
                         self.set_case_manifest(manifest)
                         self.load_case_index(0)
                         return
+                if ext in {'.com', '.exe'}:
+                    self.set_case_manifest([])
+                    self.start(str(path), dos_mode=True)
+                    self.status.set(f'Loaded DOS program: {path.name} ({size:,} bytes)')
+                    return
                 if not 1 <= size <= MAX_MONITOR_BYTES:
-                    raise ValueError(f'Raw monitor images must contain 1..{MAX_MONITOR_BYTES} bytes; use --dos-probe for DOS executables ({size} bytes)')
+                    raise ValueError(f'Raw monitor images must contain 1..{MAX_MONITOR_BYTES} bytes; rename/save as .COM/.EXE for full DOS debugging ({size} bytes)')
                 self.set_case_manifest([])
                 self.start(str(path))
             except (OSError, ValueError) as error:
@@ -1157,7 +1364,18 @@ def make_app(root, engine, raw_path=None):
                 if not self.jobs.submit(work, on_done):
                     self.status.set('Another container task is already running…')
 
+            def debug_in_dos():
+                sel = get_selected()
+                if not sel:
+                    return
+                self.set_case_manifest([])
+                self.start(f'{img_path}::{sel}', dos_mode=True)
+                self.status.set(f'Debugging DOS entry {sel} from {img_path.name}')
+                if win.winfo_exists():
+                    win.destroy()
+
             action_buttons = [
+                ttk.Button(btn_frame, text='Debug in DOS Mode', command=debug_in_dos, state='disabled'),
                 ttk.Button(btn_frame, text='Load into Monitor', command=load_to_monitor, state='disabled'),
                 ttk.Button(btn_frame, text='Run DOS Probe', command=run_probe, state='disabled'),
                 ttk.Button(btn_frame, text='Extract…', command=extract_file, state='disabled'),
@@ -1202,6 +1420,393 @@ def make_app(root, engine, raw_path=None):
 
             if not self.jobs.submit(list_work, on_listed):
                 browser_status.set('Busy')
+
+        def open_snapshot_player(self, path=None):
+            if path is None:
+                default_snap = Path.cwd() / 'PILdos-snapshots.jsonl'
+                initial = str(default_snap.parent) if default_snap.is_file() else (self._last_dir if Path(self._last_dir).is_dir() else None)
+                path = filedialog.askopenfilename(
+                    parent=root,
+                    title='Open PILdos-snapshots.jsonl',
+                    initialdir=initial,
+                    initialfile='PILdos-snapshots.jsonl' if default_snap.is_file() else None,
+                    filetypes=[('Snapshot JSONL (*.jsonl)', '*.jsonl'), ('All files (*.*)', '*.*')],
+                )
+                if not path:
+                    return
+            try:
+                entries = load_snapshots_jsonl(path)
+            except (OSError, ValueError) as exc:
+                messagebox.showerror('Snapshot Player', str(exc), parent=root)
+                return
+            self._last_dir = str(Path(path).parent)
+            win = tk.Toplevel(root)
+            win.title(f'Snapshot Player — {Path(path).name} ({len(entries)} frames)')
+            win.geometry('1080x700')
+            win.minsize(760, 480)
+
+            state = {'entries': entries, 'index': 0, 'playing': False, 'after_id': None}
+
+            ctrl = ttk.Frame(win, padding=6)
+            ctrl.pack(fill='x')
+            frame_label = tk.StringVar(value=f'Frame 1 / {len(entries)}')
+            speed_var = tk.StringVar(value='500')
+            play_btn_var = tk.StringVar(value='Play')
+
+            def stop_play():
+                state['playing'] = False
+                play_btn_var.set('Play')
+                if state['after_id'] is not None:
+                    win.after_cancel(state['after_id'])
+                    state['after_id'] = None
+
+            def open_other():
+                stop_play()
+                new_path = filedialog.askopenfilename(
+                    parent=win, title='Open PILdos-snapshots.jsonl',
+                    initialdir=self._last_dir,
+                    filetypes=[('Snapshot JSONL (*.jsonl)', '*.jsonl'), ('All files (*.*)', '*.*')],
+                )
+                if not new_path:
+                    return
+                try:
+                    new_entries = load_snapshots_jsonl(new_path)
+                except (OSError, ValueError) as exc:
+                    messagebox.showerror('Snapshot Player', str(exc), parent=win)
+                    return
+                self._last_dir = str(Path(new_path).parent)
+                state['entries'] = new_entries
+                scale.configure(to=max(0, len(new_entries) - 1))
+                win.title(f'Snapshot Player — {Path(new_path).name} ({len(new_entries)} frames)')
+                show_frame(0)
+
+            def toggle_play():
+                if state['playing']:
+                    stop_play()
+                else:
+                    state['playing'] = True
+                    play_btn_var.set('Pause')
+                    tick()
+
+            def tick():
+                if not state['playing'] or not win.winfo_exists():
+                    return
+                nxt = (state['index'] + 1) % len(state['entries'])
+                show_frame(nxt)
+                try:
+                    delay = max(50, int(speed_var.get()))
+                except ValueError:
+                    delay = 500
+                state['after_id'] = win.after(delay, tick)
+
+            ttk.Button(ctrl, text='Open JSONL…', command=open_other).pack(side='left', padx=2)
+            ttk.Button(ctrl, text='|<', width=3, command=lambda: (stop_play(), show_frame(0))).pack(side='left', padx=2)
+            ttk.Button(ctrl, text='< Prev', command=lambda: (stop_play(), show_frame(max(0, state['index'] - 1)))).pack(side='left', padx=2)
+            ttk.Button(ctrl, textvariable=play_btn_var, width=6, command=toggle_play).pack(side='left', padx=2)
+            ttk.Button(ctrl, text='Next >', command=lambda: (stop_play(), show_frame(min(len(state['entries']) - 1, state['index'] + 1)))).pack(side='left', padx=2)
+            ttk.Button(ctrl, text='>|', width=3, command=lambda: (stop_play(), show_frame(len(state['entries']) - 1))).pack(side='left', padx=2)
+            ttk.Label(ctrl, text='ms/frame:').pack(side='left', padx=(8, 2))
+            ttk.Combobox(ctrl, textvariable=speed_var, width=6, state='readonly', values=['100', '250', '500', '1000', '2000']).pack(side='left')
+            ttk.Label(ctrl, textvariable=frame_label).pack(side='right', padx=6)
+
+            scrubber_var = tk.IntVar(value=0)
+            scale = ttk.Scale(win, from_=0, to=max(0, len(entries) - 1), orient='horizontal', variable=scrubber_var,
+                              command=lambda v: show_frame(int(round(float(v))), from_scale=True))
+            scale.pack(fill='x', padx=8, pady=(0, 4))
+
+            pane = ttk.Panedwindow(win, orient='horizontal')
+            pane.pack(fill='both', expand=True, padx=6, pady=4)
+            s_left, s_right = ttk.Frame(pane), ttk.Frame(pane)
+            pane.add(s_left, weight=3)
+            pane.add(s_right, weight=2)
+
+            canvas_frame = ttk.LabelFrame(s_left, text='Text VRAM preview (first 5 rows · VGA 16-colour)', padding=4)
+            canvas_frame.pack(fill='x', pady=(0, 4))
+            canvas = tk.Canvas(canvas_frame, height=120, bg='#000000', highlightthickness=0)
+            canvas.pack(fill='x')
+
+            tabs = ttk.Notebook(s_left)
+            tabs.pack(fill='both', expand=True)
+            disp_frame = ttk.Frame(tabs)
+            watch_frame = ttk.Frame(tabs)
+            tabs.add(disp_frame, text='Recent Dispatches')
+            tabs.add(watch_frame, text='Text Write Watch')
+            disp_text = tk.Text(disp_frame, wrap='none', font=('Courier', 9), state='disabled')
+            disp_scroll = ttk.Scrollbar(disp_frame, orient='vertical', command=disp_text.yview)
+            disp_text.configure(yscrollcommand=disp_scroll.set)
+            disp_scroll.pack(side='right', fill='y')
+            disp_text.pack(fill='both', expand=True)
+            watch_text = tk.Text(watch_frame, wrap='none', font=('Courier', 9), state='disabled')
+            watch_scroll = ttk.Scrollbar(watch_frame, orient='vertical', command=watch_text.yview)
+            watch_text.configure(yscrollcommand=watch_scroll.set)
+            watch_scroll.pack(side='right', fill='y')
+            watch_text.pack(fill='both', expand=True)
+
+            s_regs = ttk.Treeview(s_right, columns=('value',), show='tree headings', height=16)
+            s_regs.heading('#0', text='Register')
+            s_regs.heading('value', text='Value')
+            s_regs.column('#0', width=80)
+            s_regs.column('value', width=140)
+            s_regs.tag_configure('changed', background='#fff0aa', foreground='#202020')
+            s_regs.pack(fill='x')
+
+            vid_frame = ttk.LabelFrame(s_right, text='Video / CRTC / Keyboard', padding=4)
+            vid_frame.pack(fill='both', expand=True, pady=(4, 0))
+            vid_text = tk.Text(vid_frame, wrap='word', font=('Courier', 9), state='disabled')
+            vid_text.pack(fill='both', expand=True)
+
+            def set_text(widget, content):
+                widget.configure(state='normal')
+                widget.delete('1.0', 'end')
+                widget.insert('1.0', content)
+                widget.configure(state='disabled')
+
+            def show_frame(idx, *, from_scale=False):
+                items = state['entries']
+                if not items:
+                    return
+                idx = max(0, min(idx, len(items) - 1))
+                state['index'] = idx
+                if not from_scale:
+                    scrubber_var.set(idx)
+                entry = items[idx]
+                prev = items[idx - 1] if idx > 0 else None
+                frame_label.set(f"Frame {idx + 1} / {len(items)}  (step {entry.get('steps', 0):,})")
+
+                s_regs.delete(*s_regs.get_children())
+                for rname, rval, changed in diff_snapshot_registers(entry, prev):
+                    s_regs.insert('', 'end', text=rname, values=(rval,), tags=('changed',) if changed else ())
+
+                set_text(vid_text, format_snapshot_video(entry))
+
+                cols, rows, cells = decode_snapshot_text_cells(entry)
+                canvas.delete('all')
+                cw, ch = (12, 18) if cols <= 40 else (8, 16)
+                canvas.configure(height=max(80, rows * ch + 6))
+                for i, (byte_ch, attr) in enumerate(cells):
+                    r, c = divmod(i, cols)
+                    fg = VGA_PALETTE_HEX[attr & 0x0f]
+                    bg = VGA_PALETTE_HEX[(attr >> 4) & 0x0f]
+                    x0, y0 = 4 + c * cw, 4 + r * ch
+                    canvas.create_rectangle(x0, y0, x0 + cw, y0 + ch, fill=bg, outline='')
+                    ch_str = chr(byte_ch) if 32 <= byte_ch <= 126 else '.'
+                    canvas.create_text(x0 + cw // 2, y0 + ch // 2, text=ch_str, fill=fg, font=('Courier', 9, 'bold'))
+
+                disps = entry.get('recent_dispatches') or []
+                if disps:
+                    d_lines = [
+                        f"#{d.get('sequence', 0):>10}  {d.get('location', '?'):<10}  {d.get('instruction_bytes', ''):<24}  EAX={d.get('registers', [0])[0]:08X}  FL={d.get('eflags', 0):04X}"
+                        for d in disps
+                    ]
+                    set_text(disp_text, '\n'.join(d_lines))
+                else:
+                    set_text(disp_text, '(no recent dispatches in this snapshot)')
+
+                tww = entry.get('text_write_watch') or {}
+                writes = tww.get('writes') or []
+                if writes:
+                    w_lines = [f"total={tww.get('total', len(writes))} (showing last {min(len(writes), 200)} of {len(writes)}):"]
+                    for w in writes[-200:]:
+                        w_lines.append(f"  {w.get('cs', '????')}:{w.get('ip', '????')}  [{w.get('address', 0):06X}]  {w.get('old', 0):02X} -> {w.get('new', 0):02X}")
+                    set_text(watch_text, '\n'.join(w_lines))
+                else:
+                    set_text(watch_text, '(text write watch disabled or empty)')
+
+            win.bind('<Left>', lambda e: (stop_play(), show_frame(max(0, state['index'] - 1))))
+            win.bind('<Right>', lambda e: (stop_play(), show_frame(min(len(state['entries']) - 1, state['index'] + 1))))
+            win.bind('<space>', lambda e: toggle_play())
+            win.protocol('WM_DELETE_WINDOW', lambda: (stop_play(), win.destroy()))
+            show_frame(0)
+
+        def open_nasm_editor(self, asm_path=None):
+            win = tk.Toplevel(root)
+            win.title('NASM Assembler & PIL Debugger')
+            win.geometry('980x660')
+            win.minsize(720, 440)
+
+            current_path = {'path': Path(asm_path) if asm_path else None, 'bytes': b''}
+
+            bar = ttk.Frame(win, padding=6)
+            bar.pack(fill='x')
+            nasm_status = tk.StringVar()
+
+            def refresh_nasm_label():
+                try:
+                    found = find_nasm(self.nasm_path)
+                    nasm_status.set(f'NASM: {found.name}')
+                except FileNotFoundError:
+                    nasm_status.set('NASM: not found (click NASM path…)')
+
+            def choose_nasm():
+                chosen = filedialog.askopenfilename(
+                    parent=win,
+                    title='Select NASM executable',
+                    filetypes=[('Executable (*.exe)', '*.exe'), ('All files (*.*)', '*.*')] if sys.platform == 'win32' else [('All files (*)', '*')],
+                )
+                if chosen:
+                    self.nasm_path = chosen
+                    refresh_nasm_label()
+
+            def set_editor(content, title_suffix=''):
+                editor.delete('1.0', 'end')
+                editor.insert('1.0', content)
+                win.title('NASM Assembler & PIL Debugger' + (f' — {title_suffix}' if title_suffix else ''))
+
+            def open_asm():
+                initial = self._last_dir if Path(self._last_dir).is_dir() else None
+                chosen = filedialog.askopenfilename(
+                    parent=win, title='Open NASM assembly file', initialdir=initial,
+                    filetypes=[('NASM assembly (*.asm *.s *.inc)', '*.asm *.s *.inc'), ('All files (*.*)', '*.*')],
+                )
+                if not chosen:
+                    return
+                p = Path(chosen)
+                self._last_dir = str(p.parent)
+                current_path['path'] = p
+                set_editor(p.read_text(encoding='utf-8', errors='replace'), p.name)
+
+            def save_asm():
+                p = current_path['path']
+                if p is None:
+                    chosen = filedialog.asksaveasfilename(
+                        parent=win, title='Save NASM assembly file', defaultextension='.asm',
+                        initialdir=self._last_dir,
+                        filetypes=[('NASM assembly (*.asm)', '*.asm'), ('All files (*.*)', '*.*')],
+                    )
+                    if not chosen:
+                        return
+                    p = Path(chosen)
+                    current_path['path'] = p
+                    self._last_dir = str(p.parent)
+                p.write_text(editor.get('1.0', 'end-1c'), encoding='utf-8')
+                win.title(f'NASM Assembler & PIL Debugger — {p.name}')
+                out_log(f'Saved {p.name}')
+
+            def out_log(msg):
+                log_box.configure(state='normal')
+                log_box.delete('1.0', 'end')
+                log_box.insert('1.0', msg)
+                log_box.configure(state='disabled')
+
+            def set_listing(text):
+                lst_box.configure(state='normal')
+                lst_box.delete('1.0', 'end')
+                lst_box.insert('1.0', text)
+                lst_box.configure(state='disabled')
+
+            def do_assemble(mode='debug'):
+                try:
+                    nasm_exe = find_nasm(self.nasm_path)
+                except FileNotFoundError as exc:
+                    messagebox.showerror('NASM not found', f'{exc}\n\nClick "NASM path…" to select nasm.', parent=win)
+                    return
+                src_text = editor.get('1.0', 'end-1c')
+                out_log(f'Assembling with {nasm_exe.name}…')
+
+                def work():
+                    return assemble_nasm(src_text, nasm_cmd=[str(nasm_exe)])
+
+                def on_done(res, err):
+                    if not win.winfo_exists():
+                        return
+                    if err is not None:
+                        out_log(f'Assembler error: {err}')
+                        return
+                    set_listing(res['listing'])
+                    if not res['ok']:
+                        out_log(res['stderr'].strip() or res['stdout'].strip() or f"NASM exited with status {res['returncode']}")
+                        return
+                    raw_bytes = res['bytes']
+                    current_path['bytes'] = raw_bytes
+                    notes = (res['stderr'].strip() + '\n' if res['stderr'].strip() else '')
+                    out_log(f'{notes}Assembled OK: {len(raw_bytes)} bytes.')
+                    if mode == 'save':
+                        dest = filedialog.asksaveasfilename(
+                            parent=win, title='Save assembled binary', defaultextension='.com',
+                            initialdir=self._last_dir,
+                            filetypes=[('DOS COM (*.com)', '*.com'), ('Raw binary (*.bin)', '*.bin'), ('All files (*.*)', '*.*')],
+                        )
+                        if dest:
+                            Path(dest).write_bytes(raw_bytes)
+                            out_log(f'Saved {len(raw_bytes)} bytes to {Path(dest).name}')
+                    elif mode == 'dos':
+                        tmp = tempfile.NamedTemporaryFile(suffix='.com', prefix='pil_nasm_', delete=False)
+                        tmp.write(raw_bytes)
+                        tmp.close()
+                        subprocess.Popen([str(self.engine), '--dos-console', '--window', tmp.name], creationflags=NO_WINDOW_FLAGS)
+                        out_log(f'Launched {len(raw_bytes)}-byte .COM in DOS console.')
+                    elif mode == 'dos_debug':
+                        tmp = tempfile.NamedTemporaryFile(suffix='.com', prefix='pil_nasm_', delete=False)
+                        tmp.write(raw_bytes)
+                        tmp.close()
+                        self.set_case_manifest([])
+                        self.start(tmp.name, is_temp=True, dos_mode=True)
+                        self.status.set(f'Debugging NASM DOS .COM ({len(raw_bytes)} bytes)')
+                    else:
+                        use_dos = ('int 0x21' in src_text.lower() or 'int 21h' in src_text.lower()
+                                   or len(raw_bytes) > MAX_MONITOR_BYTES)
+                        if not use_dos and not 1 <= len(raw_bytes) <= MAX_MONITOR_BYTES:
+                            messagebox.showerror('Monitor limit', f'Assembled {len(raw_bytes)} bytes; monitor limit is 1..{MAX_MONITOR_BYTES} bytes.', parent=win)
+                            return
+                        tmp = tempfile.NamedTemporaryFile(suffix='.com' if use_dos else '.bin', prefix='pil_nasm_', delete=False)
+                        tmp.write(raw_bytes)
+                        tmp.close()
+                        self.set_case_manifest([])
+                        self.start(tmp.name, is_temp=True, dos_mode=use_dos)
+                        self.status.set(f"Loaded NASM {'DOS .COM' if use_dos else 'monitor binary'} ({len(raw_bytes)} bytes)")
+
+                if not self.jobs.submit(work, on_done):
+                    out_log('Another background task is already running…')
+
+            for label, cb in [
+                ('New Monitor', lambda: (current_path.update(path=None), set_editor(NASM_MONITOR_TEMPLATE, 'monitor.asm'))),
+                ('New DOS .COM', lambda: (current_path.update(path=None), set_editor(NASM_DOS_TEMPLATE, 'dos.asm'))),
+                ('Open .asm…', open_asm),
+                ('Save .asm', save_asm),
+                ('NASM path…', choose_nasm),
+                ('Assemble & Debug (F5)', lambda: do_assemble('debug')),
+                ('Debug DOS .COM', lambda: do_assemble('dos_debug')),
+                ('Save .com/.bin…', lambda: do_assemble('save')),
+                ('Run in DOS Console', lambda: do_assemble('dos')),
+            ]:
+                ttk.Button(bar, text=label, command=cb).pack(side='left', padx=2)
+            ttk.Label(bar, textvariable=nasm_status).pack(side='right', padx=4)
+
+            pane = ttk.Panedwindow(win, orient='horizontal')
+            pane.pack(fill='both', expand=True, padx=6, pady=4)
+            ed_frame = ttk.LabelFrame(pane, text='Assembly Source (NASM syntax · bits 16 / org 0x100)', padding=4)
+            out_pane = ttk.Panedwindow(pane, orient='vertical')
+            pane.add(ed_frame, weight=3)
+            pane.add(out_pane, weight=2)
+
+            editor = tk.Text(ed_frame, wrap='none', undo=True, font=('Courier', 10))
+            ed_scroll = ttk.Scrollbar(ed_frame, orient='vertical', command=editor.yview)
+            editor.configure(yscrollcommand=ed_scroll.set)
+            ed_scroll.pack(side='right', fill='y')
+            editor.pack(fill='both', expand=True)
+
+            lst_frame = ttk.LabelFrame(out_pane, text='NASM Listing (-l)', padding=4)
+            log_frame = ttk.LabelFrame(out_pane, text='Assembler Output / Errors', padding=4)
+            out_pane.add(lst_frame, weight=3)
+            out_pane.add(log_frame, weight=1)
+
+            lst_box = tk.Text(lst_frame, wrap='none', font=('Courier', 9), state='disabled')
+            lst_scroll = ttk.Scrollbar(lst_frame, orient='vertical', command=lst_box.yview)
+            lst_box.configure(yscrollcommand=lst_scroll.set)
+            lst_scroll.pack(side='right', fill='y')
+            lst_box.pack(fill='both', expand=True)
+
+            log_box = tk.Text(log_frame, wrap='word', font=('Courier', 9), state='disabled')
+            log_box.pack(fill='both', expand=True)
+
+            win.bind('<F5>', lambda e: do_assemble('debug'))
+            win.bind('<Control-s>', lambda e: save_asm())
+            refresh_nasm_label()
+            if asm_path and Path(asm_path).is_file():
+                p = Path(asm_path)
+                set_editor(p.read_text(encoding='utf-8', errors='replace'), p.name)
+            else:
+                set_editor(NASM_MONITOR_TEMPLATE, 'monitor.asm')
 
         def render(self, command, message):
             self.state = state = message['state']
@@ -1326,7 +1931,9 @@ def make_app(root, engine, raw_path=None):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--engine', help='path to built pil executable')
-    parser.add_argument('--load', metavar='RAW_BINARY', help='raw monitor image; DOS loading is not yet in this window')
+    parser.add_argument('--load', metavar='RAW_BINARY', help='raw monitor image (<= 3840 bytes)')
+    parser.add_argument('--dos', metavar='DOS_PROGRAM', help='full DOS .COM/.EXE (or IMAGE::ENTRY) in 640 KiB+ DOS debug mode')
+    parser.add_argument('--snapshots', metavar='JSONL', help='open PILdos-snapshots.jsonl in the Snapshot Player')
     args = parser.parse_args(argv)
     try:
         engine = find_engine(args.engine)
@@ -1335,7 +1942,7 @@ def main(argv=None):
             root = tk.Tk()
         except tk.TclError as error:
             parser.exit(1, f'PIL debugger needs a graphical display: {error}\n')
-        make_app(root, engine, args.load)
+        make_app(root, engine, args.dos or args.load, args.snapshots, dos_mode=bool(args.dos))
         root.mainloop()
     except (ImportError, OSError, RuntimeError) as error:
         parser.exit(1, f'PIL debugger: {error}\n')
