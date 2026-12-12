@@ -397,6 +397,12 @@ impl Blocks {
         let b_stamp=block.stamp;
         let mut total = 0;
         let mut pil_total = 0;
+        // Accumulate diagnostics across self-loop iterations; no guest code
+        // observes these counters until this block returns to its caller.
+        let mut native_total = 0u64;
+        let mut interpreted_total = 0u64;
+        let mut compare_total = 0u64;
+        let mut block_total = 0u64;
         let wrap = if machine.segments[1].default_32() { u32::MAX } else { 0xffff };
         loop {
             let mut n=0usize;let mut pil_n=0usize;let mut failure=None;let mut error_signalled=false;let mut fpu_stop=false;let mut early_exit=false;
@@ -421,7 +427,7 @@ impl Blocks {
                             None=>{let mut lazy=crate::LazyFlags::None;let r=crate::execute_machine_lazy(program,cpu,*dst,*src,*flow,ram,*address,machine,&mut lazy).map(|_|());lazy.flush(&mut cpu.eflags,&mut cpu.undefined_flags);r},
                         };
                         if let Err(e)=result{failure=Some(e);break;}
-                        if native.is_some(){self.native_instructions+=1;}else{self.interpreted_instructions+=1;}
+                        if native.is_some(){native_total+=1;}else{interpreted_total+=1;}
                         n+=1;pil_n+=1;
                         if *writes_mem && n<available && !b_stamp.is_some_and(|s|ram.stamp_intact(s)){early_exit=true;break;}
                     }
@@ -454,8 +460,8 @@ impl Blocks {
                     // A pair overwrites all arithmetic flags before its branch,
                     // except CF for INC/DEC (flushed above).
                     *flags = pair.execute(cpu);
-                    self.compare_branches += 1;
-                    self.native_instructions += 2;
+                    compare_total += 1;
+                    native_total += 2;
                     machine.retired();
                     n += 2;
                     pil_n += 2;
@@ -463,14 +469,18 @@ impl Blocks {
             }
             if n > 0 || failure.is_some() {
                 block.runs[n] += 1;
-                self.blocks += 1;
-                self.instructions += n as u64;
+                block_total += 1;
             }
             total += n;
             pil_total += pil_n;
             let more = !error_signalled && !fpu_stop && (early_exit || (n == block.steps.len() && block.chains));
             if failure.is_some() || error_signalled || fpu_stop || !more || !chain || !block.register_only
                 || cpu.eip != block.eip || total == budget {
+                self.native_instructions += native_total;
+                self.interpreted_instructions += interpreted_total;
+                self.compare_branches += compare_total;
+                self.blocks += block_total;
+                self.instructions += total as u64;
                 return Some((slot, total, pil_total, error_signalled, failure.map_or(Ok(()), Err), more));
             }
         }
