@@ -1385,14 +1385,16 @@ fn run_with_backend_inner(mut p:Loaded,budget:usize,output:&mut impl crate::host
                 Err(message)=>break Stop::Service(message),
             }
         }
-        // IRQ14 from the hard-disk controller, through the slave PIC.
-        if p.cpu.eflags&0x200!=0&&p.image.sti_shadow==0&&p.image.ss_shadow==0&&p.speaker.pic.slave_ready(6){
+        // Primary ATA and secondary ATAPI share the slave PIC cascade.
+        if p.cpu.eflags&0x200!=0&&p.image.sti_shadow==0&&p.image.ss_shadow==0
+            &&(p.speaker.pic.slave_ready(6)||p.disks.cdrom.is_some()&&p.speaker.pic.slave_ready(7)){
+            let line=if p.speaker.pic.slave_ready(6){6}else{7};
             lazy.flush(&mut p.cpu.eflags,&mut p.cpu.undefined_flags);
-            let vector=p.speaker.pic.slave_vector(6);
+            let vector=p.speaker.pic.slave_vector(line);
             match vectors::deliver_irq(&mut p,vector){
                 Ok(())=>{
-                    p.speaker.pic.acknowledge_slave(6);execution_steps+=1;
-                    *instructions.entry(format!("IRQ14 to INT {vector:02X}h")).or_insert(0)+=1;continue;},
+                    p.speaker.pic.acknowledge_slave(line);execution_steps+=1;
+                    *instructions.entry(format!("IRQ{} to INT {vector:02X}h",line+8)).or_insert(0)+=1;continue;},
                 Err(message)=>break Stop::Service(message),
             }
         }
