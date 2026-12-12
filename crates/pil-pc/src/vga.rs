@@ -116,6 +116,7 @@ impl Controllers{
             4|5=>([3,9,3,0,2],[0,0,0,0,0,0x30,0x0f,0,0xff]),
             6=>([3,1,1,0,6],[0,0,0,0,0,0,0x0d,0,0xff]),
             7=>([3,0,3,0,2],[0,0,0,0,0,0x10,0x0a,0,0xff]),
+            0x0d|0x0e|0x10..=0x12=>([3,if mode==0x0d{9}else{1},0x0f,0,6],[0,0,0,0,0,0,5,0x0f,0xff]),
             0x13=>([3,1,0x0f,0,0x0e],[0,0,0,0,0,0x40,5,0x0f,0xff]),
             _=>([3,0,3,0,2],[0,0,0,0,0,0x10,0x0e,0,0xff]),
         };
@@ -169,10 +170,31 @@ impl Vga {
     pub fn reset_text_mode(&mut self,forty_col:bool){
         for i in 0..64{self.dac[i]=ega_dac(i);}
         self.attr=EGA_ATTR;self.attr[16]=0x0c;self.dac_mask=255;self.vbe.dac_bits=6;
+        self.misc_output=0x66|(self.misc_output&1);
         self.regs=TEXT_CRTC_80;
         if forty_col{self.regs[1]=0x27;self.regs[19]=0x14;}
         self.start_override=false;self.cursor_override=false;
         self.display_start=0;self.start_written_frame=None;
+    }
+    /// A BIOS graphics mode set must leave the same register state that
+    /// subsequent port accesses use to map A0000h and determine scanout.
+    pub fn graphics_registers(&mut self,mode:u32){
+        self.idle=Controllers::standard(mode);
+        self.misc_output=match mode{0x11|0x12=>0xe3,0x10=>0xa3,_=>0x63};
+        self.regs=match mode{
+            // 480, 350 and 400 physical scan lines respectively.
+            0x11|0x12=>[0x5f,0x4f,0x50,0x82,0x54,0x80,0x0b,0x3e,0,0x40,0,0,0,0,0,0,0xea,0x8c,0xdf,0x28,0,0xe7,4,0xe3,0xff],
+            0x10=>[0x5f,0x4f,0x50,0x82,0x54,0x80,0xbf,0x1f,0,0x40,0,0,0,0,0,0,0x83,0x85,0x5d,0x28,0x0f,0x63,0xba,0xe3,0xff],
+            _=>[0x5f,0x4f,0x50,0x82,0x54,0x80,0xbf,0x1f,0,0xc0,0,0,0,0,0,0,0x9c,0x8e,0x8f,0x28,0,0x96,0xb9,0xe3,0xff],
+        };
+        if mode==0x0d{
+            self.regs[..6].copy_from_slice(&[0x2d,0x27,0x28,0x90,0x2b,0x80]);
+            self.regs[0x13]=0x14;
+        }else if mode==0x13{
+            self.regs[9]=0x41;self.regs[0x14]=0x40;self.regs[0x17]=0xa3;
+            self.attr=[0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,0x41,0,0x0f,0,0];
+        }
+        self.attr_index=0x20;self.reset_attribute_flip_flop();
     }
     /// BIOS palette load for a 16-colour planar mode (EGA layout for 350 and
     /// 480 lines, CGA-compatible for 200 lines).
