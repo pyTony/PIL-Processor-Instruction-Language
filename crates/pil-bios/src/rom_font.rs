@@ -44,7 +44,7 @@ pub fn font()->Result<Vec<u8>,String>{
 pub fn rom(ram:&mut Ram)->Result<(),String>{
     let mut top=[0xffu8;16];
     top[..5].copy_from_slice(&[0xea,0x5b,0xe0,0x00,0xf0]);
-    top[5..13].copy_from_slice(b"01/10/84");top[13]=0;top[14]=0xfc;top[15]=0;
+    top[5..13].copy_from_slice(b"01/01/89");top[13]=0;top[14]=0xfc;top[15]=0;
     ram.write_bytes(0xc0000,&vec![0xff;0x3fff0]).map_err(|e|format!("{e:?}"))?;
     ram.write_bytes(0xffff0,&top).map_err(|e|format!("{e:?}"))?;
     ram.write_bytes(0xfe000,b"PIL BIOS (C) 1994, PIL\0").map_err(|e|format!("{e:?}"))?;

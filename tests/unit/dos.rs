@@ -1176,7 +1176,7 @@ fn bios_rom_identity_and_hlt_idle(){
  let p=load(&[0xf4],"rom.com").unwrap();
  // Empty bus FFh at F000:FFEA (no "COMPAQ"), date at F000:FFF5, model FCh.
  assert_eq!(p.ram.load(0xfffea,MemWidth::Byte).unwrap(),0xff);assert_eq!(p.ram.load(0xc0000,MemWidth::Word).unwrap(),0xffff);
- assert_eq!(&p.ram.bytes()[0xffff5..0xffffd],b"01/10/84");assert_eq!(p.ram.load(0xffffe,MemWidth::Byte).unwrap(),0xfc);
+ assert_eq!(&p.ram.bytes()[0xffff5..0xffffd],b"01/01/89");assert_eq!(p.ram.load(0xffffe,MemWidth::Byte).unwrap(),0xfc);
  // MOV AX,F000; MOV ES,AX; MOV AL,12; MOV ES:[FFFE],AL; MOV AL,ES:[FFFE]: a write to
  // the ROM is ignored, as on an AT, without a fault; byte and word stores alike.
  let r=run(load(&[0xb8,0x00,0xf0,0x8e,0xc0,0xb0,0x12,0x26,0xa2,0xfe,0xff,0x26,0xc7,0x06,0x00,0x00,0x34,0x12,0x26,0xa0,0xfe,0xff,0xfa,0xf4],"romw.com").unwrap(),10).unwrap();
