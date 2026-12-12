@@ -1193,25 +1193,21 @@ impl WindowFront{
                 let [r,g,b]=rgb[i];
                 (u32::from(r)<<16)|(u32::from(g)<<8)|u32::from(b)
             });
-            let mut top=super::vga_text::text_pixels_vga_panned(&cells,fetch_cols,columns,rows,&font,cursor,cell_width,cell_height,bright_bg,&palette,pan_x,pan_y);
-            // VGA CRTC Line Compare (18h + 07h bit 4 + 09h bit 6): below the
-            // split scanline, scanout resets to VRAM offset 0 (and pan_y = 0,
-            // plus pan_x = 0 when attribute mode control bit 5 is set).
+            let top=super::vga_text::text_pixels_vga_panned(&cells,fetch_cols,columns,rows,&font,cursor,cell_width,cell_height,bright_bg,&palette,pan_x,pan_y);
+            // Line Compare counts physical CRTC scanlines. Do not truncate
+            // odd split positions when the logical glyph rows are doubled.
             let c=p.vga.crtc();
             let lc=u32::from(c[0x18])|((u32::from(c[7])&0x10)<<4)|((u32::from(c[9])&0x40)<<3);
-            let double=if c[9]&0x80!=0{2}else{1};
-            let split_y=((lc+1)/double) as usize;
-            if split_y<top.1{
+            let double_scan=c[9]&0x80!=0;
+            let split_y=(lc+1) as usize;
+            let physical_height=top.1*if double_scan{2}else{1};
+            let bottom=if split_y<physical_height{
                 let bot_pan_x=if p.vga.attr[16]&0x20!=0{0}else{pan_x};
                 let (bcells,bfetch,bcols,brows,(brow,bcol))=session.screen_at_origin(0,bot_pan_x>0,false)?;
                 let bcursor=cursor_shape(p).filter(|_|on).map(|(a,b)|(brow,bcol,a,b));
-                let bottom=super::vga_text::text_pixels_vga_panned(&bcells,bfetch,bcols,brows,&font,bcursor,cell_width,cell_height,bright_bg,&palette,bot_pan_x,0);
-                let copy_rows=top.1-split_y;
-                if bottom.0==top.0&&bottom.1>=copy_rows{
-                    top.2[split_y*top.0..].copy_from_slice(&bottom.2[..copy_rows*top.0]);
-                }
-            }
-            Some(top)
+                Some(super::vga_text::text_pixels_vga_panned(&bcells,bfetch,bcols,brows,&font,bcursor,cell_width,cell_height,bright_bg,&palette,bot_pan_x,0))
+            }else{None};
+            Some(super::vga_text::compose_text_scanout(top,bottom,double_scan,split_y))
         };
         let Some(mut frame)=frame else{self.window.no_frame();return Ok(());};
         if let Some((s,columns,rows))=selection{select::highlight(&mut frame,columns,rows,s);}
