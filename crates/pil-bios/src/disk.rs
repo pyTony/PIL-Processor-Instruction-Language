@@ -197,7 +197,14 @@ pub fn int13<F>(p:&mut Machine<F>)->Result<Option<u8>,String>{
             let mut out=[0u8;0x13];
             out[0]=0x13;
             out[1]=et.media_type;
-            out[2]=0xe0;
+            out[2]=if (1..=3).contains(&et.media_type){0}else{0xe0};
+            if (1..=3).contains(&et.media_type){
+                if let Some(floppy)=p.disks.get(0){
+                    out[16]=(floppy.cylinders-1) as u8;
+                    out[17]=floppy.sectors as u8;
+                    out[18]=(floppy.heads-1) as u8;
+                }
+            }
             out[4..8].copy_from_slice(&et.load_lba.to_le_bytes());
             out[12..14].copy_from_slice(&et.load_segment.to_le_bytes());
             out[14..16].copy_from_slice(&et.sector_count.to_le_bytes());
@@ -220,6 +227,9 @@ fn load_es<F>(p:&mut Machine<F>,selector:u16){
 /// to 0000:7C00 and start there, with DL the drive, CS=DS=ES=SS=0, SP=7C00h
 /// and interrupts on, as the AT BIOS leaves the machine after POST.
 pub fn load_boot_sector<F>(p:&mut Machine<F>,drive:u8)->Result<(),String>{
+    // The emulated floppy is installed at POST, before equipment tables.
+    // INT 19h also returns through this path on a CD boot.
+    let drive=if drive==0xe0&&p.disks.get(0xe0).and_then(|d|d.el_torito).is_some_and(|et|(1..=3).contains(&et.media_type)){0}else{drive};
     if drive==0xe0{
         let disk=p.disks.get(0xe0).ok_or("no CD-ROM attached at drive E0h")?;
         let et=disk.el_torito.ok_or("CD-ROM has no El Torito boot record")?;

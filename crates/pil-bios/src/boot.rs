@@ -58,7 +58,15 @@ pub fn setup_boot<F>(p:&mut Machine<F>,floppy:Option<(u8,Disk)>,fixed:Vec<Disk>,
 pub fn setup_boot_with_cdrom<F>(p:&mut Machine<F>,floppy:Option<(u8,Disk)>,fixed:Vec<Disk>,cdrom:Option<Disk>,drive:u8)->Result<(),String>{
     if let Some((at,disk))=floppy{p.disks.attach(at,disk)?;}
     for(unit,disk)in fixed.into_iter().enumerate(){p.disks.attach(0x80+unit as u8,disk)?;}
-    if let Some(cd)=cdrom{p.disks.attach(0xe0,cd)?;}
+    if let Some(cd)=cdrom{
+        if drive==0xe0{
+            if let Some(boot_floppy)=cd.boot_floppy()?{
+                if p.disks.has_floppy(0){return Err("El Torito floppy boot requires drive A:".into());}
+                p.disks.attach(0,boot_floppy)?;
+            }
+        }
+        p.disks.attach(0xe0,cd)?;
+    }
     p.booted=true;
     p.vga.free=true;
     p.ram.write_bytes(0x500,&vec![0;0xa0000-0x500]).map_err(|e|format!("clearing conventional memory: {e:?}"))?;
