@@ -512,6 +512,30 @@ impl NumLockSync{
     }
 }
 
+/// Host-only periodic sample. Steps include machine services; native share
+/// uses only classified PIL instruction retirements, not all machine steps.
+#[derive(Clone,Copy,Debug,PartialEq,Eq)]
+struct PerfSample{steps:u64,native:u64,interpreted:u64,hits:u64,misses:u64}
+impl PerfSample{
+    fn read(session:&Session)->Option<Self>{
+        let p=session.machine()?;
+        let cache=p.cache.stats();
+        Some(Self{steps:session.steps() as u64,native:p.blocks.native_instructions+p.blocks.single_instructions,
+            interpreted:p.blocks.interpreted_instructions,hits:cache.hits,misses:cache.misses})
+    }
+    fn rates(self,previous:Self,elapsed:Duration)->Option<(f64,Option<f64>,Option<f64>)>{
+        if elapsed.is_zero(){return None;}
+        let steps=self.steps.checked_sub(previous.steps)?;
+        let native=self.native.checked_sub(previous.native)?;
+        let interpreted=self.interpreted.checked_sub(previous.interpreted)?;
+        let hits=self.hits.checked_sub(previous.hits)?;
+        let misses=self.misses.checked_sub(previous.misses)?;
+        let ratio=|n:u64,d:u64|(d!=0).then(||100.0*n as f64/d as f64);
+        Some((steps as f64/elapsed.as_secs_f64(),ratio(native,native+interpreted),ratio(hits,hits+misses)))
+    }
+}
+fn perf_percent(value:Option<f64>)->String{value.map_or_else(||"n/a".into(),|v|format!("{v:.1}%"))}
+
 fn drive(session:&mut Session,front:&mut Front,rx:&mpsc::Receiver<Event>,sound:&mut speaker::Sound,sb_sound:&mut sb_audio::Sound)->Result<String,String>{
     let _timer_period=TimerPeriod::new();
     // Normal native blocks should run in sufficiently large batches to
@@ -533,6 +557,7 @@ fn drive(session:&mut Session,front:&mut Front,rx:&mpsc::Receiver<Event>,sound:&
     // Host-side pause: never inject a guest keyboard event or retire a DOS
     // instruction while paused. Device state remains available for snapshots.
     let mut paused=false;
+    let mut perf:Option<(Instant,PerfSample)>=None;
     loop{
         // Input first: keys wait while the BIOS ring is full.
         let now=Instant::now();
@@ -598,6 +623,10 @@ fn drive(session:&mut Session,front:&mut Front,rx:&mpsc::Receiver<Event>,sound:&
                     else if id==10{note=Some(session.disable_service_trace().map(|_|"Service trace disabled".to_string()).unwrap_or_else(|e|e));}
                     else if id==11{note=Some(session.start_planar_trace().map(|_|"Planar write trace enabled (slow; columns 6,22,38,49,65 rows 370-429)".to_string()).unwrap_or_else(|e|e));}
                     else if id==12{note=Some(session.stop_planar_trace().map(|_|"Planar write trace disabled".to_string()).unwrap_or_else(|e|e));}
+                    else if id==30{
+                        if perf.is_some(){perf=None;note=Some("Performance monitor disabled".into());}
+                        else if let Some(sample)=PerfSample::read(session){perf=Some((now,sample));note=Some("Performance monitor enabled".into());}
+                    }
                     else if let Some((mode,msg))=host_pointer_command(id){front.host_pointer=mode;note=Some(msg.into());}
                     else if let Some((khz,msg))=cpu_speed_command(id){front.cpu_khz=khz;cpu_pacer.set_khz(khz,now);note=Some(msg);}
                     else if id!=0{note=front.media_command(session,id);}
@@ -698,6 +727,21 @@ fn drive(session:&mut Session,front:&mut Front,rx:&mpsc::Receiver<Event>,sound:&
             if session.status().0!="running"||Instant::now()>=until{break;}
         }
         if let Some(p)=session.machine_mut(){if let Some(com1)=p.com1.as_mut(){com1.tx.clear();}}
+        if let Some((at,previous))=perf{
+            let now=Instant::now();
+            let elapsed=now.saturating_duration_since(at);
+            if elapsed>=Duration::from_secs(1){
+                if let Some(sample)=PerfSample::read(session){
+                    perf=Some((now,sample));
+                    if let Some((rate,native,cache))=sample.rates(previous,elapsed){
+                        if let Some(p)=session.machine(){
+                            note=Some(format!("{:.2} Msteps/s | native PIL {} | decode hits {} | CS:EIP {:04X}:{:08X}",
+                                rate/1_000_000.0,perf_percent(native),perf_percent(cache),p.selectors[1],p.cpu.eip));
+                        }
+                    }
+                }
+            }
+        }
         let (status,detail)=session.status();
         let halted=session.machine().is_some_and(|p|p.halted);
         let waiting=status=="waiting_input";
@@ -885,6 +929,7 @@ impl Front{
                 (10,"Disable BIOS/DOS service trace".into()),
                 (11,"Trace writes to planar video columns 6,22,38,49,65 (slow)".into()),
                 (12,"Disable planar write trace".into()),
+                (30,"Toggle live performance monitor (window title)".into()),
             ]));
             w.window.popup(groups);return true;
         }
@@ -1314,6 +1359,16 @@ mod text_cursor_font_regressions {
         let font=visible_text_font(&p,&rom);
         assert_eq!(font[0xc4*16+7],0x55);
         assert_eq!(&font[0xb3*16..0xb3*16+16],&rom[0xb3*16..0xb3*16+16]);
+    }
+
+    #[test]
+    fn performance_sample_rates_are_interval_based(){
+        let a=PerfSample{steps:100,native:10,interpreted:20,hits:30,misses:10};
+        let b=PerfSample{steps:300,native:70,interpreted:40,hits:60,misses:20};
+        assert_eq!(b.rates(a,Duration::from_secs(2)),Some((100.0,Some(75.0),Some(75.0))));
+        assert_eq!(a.rates(a,Duration::from_secs(1)),Some((0.0,None,None)));
+        assert_eq!(b.rates(a,Duration::ZERO),None);
+        assert_eq!(a.rates(b,Duration::from_secs(1)),None);
     }
 
     #[test]
