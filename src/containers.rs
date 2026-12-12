@@ -325,3 +325,54 @@ pub fn drive_image_name(path:&Path)->Result<String,String>{
 #[cfg(test)]
 #[path="../tests/unit/containers.rs"]
 mod tests;
+
+#[cfg(test)]
+mod storage_tests {
+    use super::*;
+    use std::cell::Cell;
+    struct SparseFat { read_bytes: Cell<usize> }
+    impl Storage for SparseFat {
+        fn len(&self)->u64 { 504*1024*1024 }
+        fn read_at(&self,offset:u64,buf:&mut[u8])->std::io::Result<()> {
+            self.read_bytes.set(self.read_bytes.get()+buf.len());
+            buf.fill(0);
+            match offset {
+                0 => {
+                    buf[450]=6;
+                    buf[454..458].copy_from_slice(&63u32.to_le_bytes());
+                    buf[458..462].copy_from_slice(&1032129u32.to_le_bytes());
+                    buf[510..512].copy_from_slice(&[0x55,0xaa]);
+                }
+                32256 => {
+                    buf[11..13].copy_from_slice(&512u16.to_le_bytes());
+                    buf[13]=16;buf[14]=1;buf[16]=2;
+                    buf[17..19].copy_from_slice(&512u16.to_le_bytes());
+                    buf[21]=0xf8;
+                    buf[22..24].copy_from_slice(&252u16.to_le_bytes());
+                    buf[32..36].copy_from_slice(&1032129u32.to_le_bytes());
+                    buf[510..512].copy_from_slice(&[0x55,0xaa]);
+                }
+                32768 | 161792 => {
+                    buf[..6].copy_from_slice(&[0xf8,0xff,0xff,0xff,0xff,0xff]);
+                }
+                290816 => {
+                    buf[..11].copy_from_slice(b"HELLO   COM");
+                    buf[11]=0x20;buf[26]=2;buf[28]=1;
+                }
+                307200 => {buf[0]=0xc3;}
+                _ => return Err(std::io::ErrorKind::InvalidInput.into()),
+            }
+            Ok(())
+        }
+        fn write_at(&mut self,_:u64,_:&[u8])->std::io::Result<()> {Err(std::io::ErrorKind::PermissionDenied.into())}
+        fn flush(&mut self)->std::io::Result<()> {Ok(())}
+    }
+    #[test]
+    fn large_fat16_reads_only_metadata_and_used_clusters() {
+        let disk=SparseFat{read_bytes:Cell::new(0)};
+        let tree=fat_tree_from_storage(&disk,MAX_ENTRY,MAX_TOTAL).unwrap();
+        assert_eq!(tree.sectors_per_cluster,16);
+        assert_eq!(tree.read_entry("HELLO.COM").unwrap().as_slice(), &[0xc3]);
+        assert!(disk.read_bytes.get()<300*1024);
+    }
+}
