@@ -96,3 +96,72 @@ pub(crate) fn text_pixels_vga_panned(cells:&[u8],fetch_cols:usize,visible_cols:u
     }
     (width,height,pixels)
 }
+
+
+/// Compose text scanout in physical CRTC scanlines. The glyph renderer works
+/// in logical rows; CRTC 09h bit 7 repeats each row twice. Line Compare is
+/// expressed in physical scanlines and the address resets on the following
+/// scanline, even when the comparison occurs halfway through a repeated row.
+pub(crate) fn compose_text_scanout(
+    top:(usize,usize,Vec<u32>),
+    bottom:Option<(usize,usize,Vec<u32>)>,
+    double_scan:bool,
+    split_y:usize,
+)->(usize,usize,Vec<u32>){
+    let (width,height,mut pixels)=top;
+    let repeat=if double_scan{2}else{1};
+    let physical_height=height*repeat;
+    let split=split_y.min(physical_height);
+    let bottom=bottom.filter(|(w,h,_)|*w==width&&*h*repeat>=physical_height-split);
+    if !double_scan{
+        if let Some((_,_,lower))=bottom{
+            pixels[split*width..].copy_from_slice(&lower[..(height-split)*width]);
+        }
+        return (width,height,pixels);
+    }
+    let mut output=Vec::with_capacity(width*physical_height);
+    for y in 0..physical_height{
+        let (source,row)=match bottom.as_ref(){
+            Some((_,_,lower)) if y>=split=>(lower,(y-split)/repeat),
+            _=>(&pixels,y/repeat),
+        };
+        output.extend_from_slice(&source[row*width..(row+1)*width]);
+    }
+    (width,physical_height,output)
+}
+
+#[cfg(test)]
+mod scanout_tests{
+    use super::*;
+
+    #[test]
+    fn text_geometry_preserves_standard_modes_and_doubles_tiny_demo(){
+        let font=vec![0;256*CELL_HEIGHT];
+        for (columns,rows,cell_width,cell_height,double_scan,expected) in [
+            (80,25,9,16,false,(720,400)),
+            (40,25,9,16,false,(720,400)),
+            (40,30,8,8,true,(640,480)),
+        ]{
+            let cells=vec![0;columns as usize*rows as usize*2];
+            let top=text_pixels_vga_panned(&cells,columns as usize,columns,rows,&font,None,cell_width,cell_height,false,&COLORS,0,0);
+            let (w,h,pixels)=compose_text_scanout(top,None,double_scan,usize::MAX);
+            assert_eq!((w,h),expected);
+            assert_eq!(pixels.len(),w*h);
+        }
+    }
+
+    #[test]
+    fn scan_doubling_repeats_each_row_and_preserves_exact_split(){
+        let top=(2,3,vec![1,2,3,4,5,6]);
+        let lower=(2,3,vec![7,8,9,10,11,12]);
+        assert_eq!(compose_text_scanout(top.clone(),None,true,usize::MAX),
+            (2,6,vec![1,2,1,2,3,4,3,4,5,6,5,6]));
+        // A compare at physical line 2 resets the address at line 3.
+        assert_eq!(compose_text_scanout(top.clone(),Some(lower.clone()),true,3),
+            (2,6,vec![1,2,1,2,3,4,7,8,7,8,9,10]));
+        assert_eq!(compose_text_scanout(top.clone(),Some(lower.clone()),true,4),
+            (2,6,vec![1,2,1,2,3,4,3,4,7,8,7,8]));
+        assert_eq!(compose_text_scanout(top,Some(lower),false,1),
+            (2,3,vec![1,2,7,8,9,10]));
+    }
+}
