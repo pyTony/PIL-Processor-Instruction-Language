@@ -329,6 +329,11 @@ impl Vga {
         if matches!(i,14|15){self.cursor_override=true;}
         Ok(Some(0))
     }
+    pub fn bios_text_16(&mut self){
+        self.regs[9]=(self.regs[9]&0xe0)|15;
+        self.regs[0x14]=(self.regs[0x14]&0xe0)|15;
+        self.display.rows=25;
+    }
     pub fn bios_sync(&mut self,start:Option<u16>,cursor:Option<u16>,shape:Option<u16>){
         if let Some(v)=start{let [hi,lo]=v.to_be_bytes();self.regs[12]=hi;self.regs[13]=lo;self.start_override=false;self.display_start=v;self.start_written_frame=None;}
         if let Some(v)=cursor{let [hi,lo]=v.to_be_bytes();self.regs[14]=hi;self.regs[15]=lo;self.cursor_override=false;}
