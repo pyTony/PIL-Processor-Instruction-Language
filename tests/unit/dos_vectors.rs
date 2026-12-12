@@ -697,3 +697,30 @@ fn protected_irqs_respect_if_pic_masks_and_instruction_shadows(){
  super::keyboard::key(&mut p,0x1e61).unwrap();assert!(super::keyboard::interrupt(&mut p,false).unwrap());
  assert_eq!((p.cpu.eip,p.selectors[1]),(0x10200,8));assert_eq!(p.speaker.kbd.read(),0x1e);
 }
+#[test]
+fn bios_external_event_wait_reports_unsupported_without_operand_access(){
+    let mut p=load(&[0xcd,0x15],"event-wait.com").unwrap();
+    // Neither a valid user-byte address nor a valid device port is needed
+    // when the BIOS reports that the optional service is unavailable.
+    p.ram=Ram::new(32);
+    p.image.segments[SegmentRegister::Es.index()].base=u32::MAX;
+    for al in [0u32,1,2,3,4,0x10,0x14,0xff]{for carry in [0u32,1]{
+        p.cpu.regs=[0xa5a5_4100|al,0x1122_3344,0xcafe_dead,0x7788_ab00,0x9000,5,6,0xffff];
+        p.cpu.eflags=0xad6|carry;p.cpu.undefined_flags=0xdead_ffff;
+        let mut expected=p.cpu.clone();expected.regs[0]=0xa5a5_8600|al;
+        expected.eflags|=1;expected.undefined_flags&=!1;
+        let ram=p.ram.clone();let image=p.image.clone();let rtc=p.rtc.clone();
+        assert_eq!(crate::bios::dispatch(&mut p,0x15).unwrap(),Some(None));
+        assert_eq!(p.cpu,expected);assert_eq!(p.ram,ram);assert_eq!(p.image,image);assert_eq!(p.rtc,rtc);
+    }}
+}
+
+#[test]
+fn external_event_wait_guest_observes_carry_and_continues_after_bios_return(){
+    // CF clear on entry; INT 15h/AH=41h; save returned FLAGS; CLI; HLT.
+    let code=[0xb8,0x14,0x41,0xf8,0xcd,0x15,0x9c,0x5b,0xfa,0xf4];
+    let r=run(load(&code,"event-return.com").unwrap(),30).unwrap();
+    assert!(matches!(r.stop,Stop::Monitor(_)),"{:?}",r.stop);
+    assert_eq!(r.loaded.cpu.regs[0]&0xffff,0x8614);assert_eq!(r.loaded.cpu.regs[3]&1,1);
+    assert_eq!(r.dos_calls,1);
+}
