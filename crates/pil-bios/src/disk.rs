@@ -113,7 +113,7 @@ pub fn int13<F>(p:&mut Machine<F>)->Result<Option<u8>,String>{
             p.cpu.regs[0]=(p.cpu.regs[0]&!0xff)|count;finish(p,drive,0)?;
         },
         0x08=>{
-            let Some(disk)=p.disks.get(drive).cloned()else{finish(p,drive,missing)?;return Ok(None)};
+            let Some(disk)=p.disks.get(drive)else{finish(p,drive,missing)?;return Ok(None)};
             let (cylinders,heads,sectors)=disk.bios_geometry();
             let max_cylinder=cylinders-1;
             let cl=(sectors&0x3f)|(max_cylinder>>2&0xc0);

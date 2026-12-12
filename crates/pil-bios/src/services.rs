@@ -26,15 +26,15 @@ pub fn dispatch<F>(p:&mut Machine<F>,vector:u8)->Result<Option<Option<u8>>,Strin
         (0x10,0x6f) if p.cpu.regs[0]&0xffff==0x6f00=>None,
         (0x10,0x5f) if p.cpu.regs[0]&0xffff==0x5f00&&p.cpu.regs[3]&0xffff==0=>None,
         (0x10,ah @ (0x00|0x05|0x06|0x07|0x0b|0x0c|0x0d|0x0e|0x0f))=>{console::display(p,ah)?;None},
-        (0x10,0x01)=>{
-            p.ram.store(0x460,MemWidth::Word,p.cpu.regs[1]&0xffff).map_err(|e|format!("BIOS cursor shape write: {e:?}"))?;
-            None
-        },
+        // AH=01h/02h go through the console commit so the CRTC cursor start/end
+        // (0Ah/0Bh) and location (0Eh/0Fh) registers follow, as the VGA BIOS
+        // programs them; a booted machine's display draws the cursor from them.
+        (0x10,0x01)=>{console::store(p,&[(0x460,MemWidth::Word,p.cpu.regs[1]&0xffff)])?;None},
         (0x10,0x02)=>{
             let page=(p.cpu.regs[3]>>8)&255;
             if page>=8{return Err("BIOS cursor page must be 0..7".into());}
             let pos=p.cpu.regs[2]&0xffff;
-            p.ram.store(0x450+page*2,MemWidth::Word,pos).map_err(|e|format!("BIOS cursor position write: {e:?}"))?;
+            console::store(p,&[(0x450+page*2,MemWidth::Word,pos)])?;
             None
         },
         (0x10,0x03)=>{
@@ -107,7 +107,9 @@ pub fn dispatch<F>(p:&mut Machine<F>,vector:u8)->Result<Option<Option<u8>>,Strin
             if op==3{p.cpu.regs[3]=(p.cpu.regs[3]&0xffff0000)|3;}
             p.cpu.regs[0]&=!0xff00;p.cpu.eflags&=!1;p.cpu.undefined_flags&=!1;None
         },
-        (0x15,0xbf) if matches!(p.cpu.regs[0]&0xffff,0xbf00..=0xbf02|0xbfdc|0xbfde)=>{
+        // Optional firmware interfaces, including SpeedStep (E980h) and
+        // the long-mode hint (EC00h), are absent. Leave other calls alone.
+        (0x15,_) if matches!(p.cpu.regs[0]&0xffff,0xbf00..=0xbf02|0xbfdc|0xbfde|0xe980|0xec00)=>{
             p.cpu.regs[0]=(p.cpu.regs[0]&0xffff00ff)|0x8600;
             p.cpu.eflags|=1;p.cpu.undefined_flags&=!1;None
         },
