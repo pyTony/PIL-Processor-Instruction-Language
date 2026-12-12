@@ -11,6 +11,8 @@ PATTERNS=('src/*.rs','src/dos/*.rs','src/host/*.rs','src/block_compiler/*.rs','c
 DOCUMENTS={'README.md':'README.md','DEBUGGER.md':'docs/DEBUGGER.md',
            'REFERENCES_AND_CREDITS.md':'docs/REFERENCES_AND_CREDITS.md',
            'RELEASE_NOTES.md':'docs/RELEASE_NOTES.md','FEATURE_MATRIX.md':'docs/FEATURE_MATRIX.md'}
+PATTERNS += ('tools/download_software.py', 'tools/makecpmshortcut.py',
+             'docs/software/catalog.json', 'docs/SOFTWARE_DOWNLOADS.md')
 TEST_MODULE=re.compile(r'(?m)^#\[cfg\(test\)\]\n#\[path[^\n]*\]\nmod \w+;\n?')
 
 def runtime_rust(data):
@@ -40,7 +42,7 @@ def export(destination,source_ref):
     files['docs/TERMUX_WEB.md']=(ROOT/'docs/TERMUX_WEB.md').read_bytes()
     files['docs/DOS_GAMES.md']=(ROOT/'docs/development/DOS_GAMES.md').read_bytes()
     files['docs/NATIVE_APPLICATIONS.md']=(ROOT/'docs/NATIVE_APPLICATIONS.md').read_bytes()
-    files['.gitignore']=b'/target/\n/images/\n'
+    files['.gitignore']=b'/target/\n/images/\n/driveD/\n/cpm_disks/\n/pildos.conf\n'
     version=re.search(r'^version = "([^"]+)"',(ROOT/'Cargo.toml').read_text(),re.M)[1]
     files['DELIVERY.json']=(json.dumps({'version':version,'source_commit':source_ref,
         'source_branch':'dev','layout':'runtime-source','build':'sh tools/build.sh',

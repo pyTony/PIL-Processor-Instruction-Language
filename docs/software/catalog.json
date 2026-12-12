@@ -1,0 +1,236 @@
+{
+  "schema": 1,
+  "verified_on": "2026-12-12",
+  "sources": [
+    {
+      "title": "Official FreeDOS software repository",
+      "url": "https://www.ibiblio.org/pub/micro/pc-stuff/freedos/files/repositories/1.4/",
+      "note": "Utilities, editors, compilers and other DOS software; review each package license and runtime needs."
+    },
+    {
+      "title": "CP/M archive (Infania HTTPS mirror)",
+      "url": "https://ftpmirror2.infania.net/sites/www.cpm.z80.de/binary.html",
+      "note": "Digital Research systems and tools. Original cpm.z80.de currently failed HTTPS checks here; this is a mirror, not the publisher."
+    },
+    {
+      "title": "KolibriOS publisher downloads",
+      "url": "https://www.kolibrios.org/en/download",
+      "note": "Official images and bundled apps; builds may be unstable nightlies."
+    },
+    {
+      "title": "ReactOS publisher downloads",
+      "url": "https://reactos.org/download/",
+      "note": "Official release media and development builds."
+    },
+    {
+      "title": "Microsoft historical DOS archive",
+      "url": "https://github.com/microsoft/MS-DOS",
+      "note": "Publisher-authorized legacy source and selected binaries under MIT."
+    },
+    {
+      "title": "Internet Archive MS-DOS software collection",
+      "url": "https://archive.org/details/softwarelibrary_msdos",
+      "note": "Discovery link only. Check the rights and provenance of each item; presence in an archive is not a redistribution license."
+    }
+  ],
+  "packages": [
+    {
+      "id": "freedos",
+      "group": "dos",
+      "title": "FreeDOS Lite USB",
+      "version": "1.4",
+      "filename": "FD14-LiteUSB.zip",
+      "urls": [
+        "https://www.ibiblio.org/pub/micro/pc-stuff/freedos/files/distributions/1.4/FD14-LiteUSB.zip"
+      ],
+      "sha256": "857dcd2ebf9d3d094320154db5fb5b830acba6fb98f981a95a0ca7ab3350338b",
+      "description": "Compact FreeDOS distribution with a command shell and base utilities.",
+      "compatibility": "FreeCOM sessions supported; full hardware boot is a separate feature.",
+      "usage": "After --unpack, use images/software/dos/freedos/files/FD14LITE.img::COMMAND.COM as the configured program and the .img as C:.",
+      "install": "media",
+      "license": "Individual FreeDOS package licenses; see distribution documentation.",
+      "homepage": "https://www.freedos.org/",
+      "checksum_source": "https://www.ibiblio.org/pub/micro/pc-stuff/freedos/files/distributions/1.4/verify.txt"
+    },
+    {
+      "id": "edit",
+      "group": "dos",
+      "title": "FreeDOS Edit",
+      "version": "0.9b",
+      "filename": "edit.zip",
+      "urls": [
+        "https://www.ibiblio.org/pub/micro/pc-stuff/freedos/files/repositories/1.4/base/edit.zip"
+      ],
+      "sha256": "6fc7bb68283f22387d0d5f310bf0cfc40af37324ad6bea7a574b57287bbb9841",
+      "description": "Text editor with online help.",
+      "compatibility": "DOS candidate; this downloader does not certify application compatibility.",
+      "usage": "After --unpack, change to D:/APPS/EDIT/BIN in DOS and run EDIT.EXE.",
+      "install": "dos",
+      "folder": "EDIT",
+      "license": "GPL-2.0",
+      "homepage": "https://www.ibiblio.org/pub/micro/pc-stuff/freedos/files/repositories/1.4/html/en/base/edit/20250409.8/index.html",
+      "checksum_source": "SHA-256 recorded from an HTTPS download on 2026-12-12; FreeDOS package pages also publish SHA-1."
+    },
+    {
+      "id": "doszip",
+      "group": "dos",
+      "title": "Doszip Commander",
+      "version": "2.68",
+      "filename": "doszip.zip",
+      "urls": [
+        "https://www.ibiblio.org/pub/micro/pc-stuff/freedos/files/repositories/1.4/apps/doszip/20251128.7/doszip.zip"
+      ],
+      "sha256": "d1dfa5f050e7282eafb4b8ceca9d1d445629e370994563285ef4cec67f554b37",
+      "description": "File manager with ZIP handling.",
+      "compatibility": "DOS candidate; this downloader does not certify application compatibility.",
+      "usage": "After --unpack, change to D:/APPS/DOSZIP/BIN in DOS and run DZ.EXE.",
+      "install": "dos",
+      "folder": "DOSZIP",
+      "license": "GPL-2.0",
+      "homepage": "https://www.ibiblio.org/pub/micro/pc-stuff/freedos/files/repositories/1.4/html/en/apps/doszip/20251128.7/index.html",
+      "checksum_source": "SHA-256 recorded from an HTTPS download on 2026-12-12; FreeDOS package pages also publish SHA-1."
+    },
+    {
+      "id": "unzip",
+      "group": "dos",
+      "title": "Info-ZIP UnZip",
+      "version": "6.00a",
+      "filename": "unzip.zip",
+      "urls": [
+        "https://www.ibiblio.org/pub/micro/pc-stuff/freedos/files/repositories/1.4/archiver/unzip.zip"
+      ],
+      "sha256": "da3960cf77a30b02d182b9a1fdf6ac1ded331834ca60fb10810edcae084c3628",
+      "description": "ZIP extraction utility for the DOS guest.",
+      "compatibility": "DOS candidate; this downloader does not certify application compatibility.",
+      "usage": "After --unpack, change to D:/APPS/UNZIP/BIN in DOS and run UNZIP.EXE.",
+      "install": "dos",
+      "folder": "UNZIP",
+      "license": "Info-ZIP license",
+      "homepage": "https://www.ibiblio.org/pub/micro/pc-stuff/freedos/files/repositories/1.4/html/en/archiver/unzip/20250410.1/index.html",
+      "checksum_source": "SHA-256 recorded from an HTTPS download on 2026-12-12; FreeDOS package pages also publish SHA-1."
+    },
+    {
+      "id": "debug",
+      "group": "dos",
+      "title": "FreeDOS DEBUG",
+      "version": "2.51",
+      "filename": "debug.zip",
+      "urls": [
+        "https://www.ibiblio.org/pub/micro/pc-stuff/freedos/files/repositories/1.4/base/debug/20250621.0/debug.zip"
+      ],
+      "sha256": "edece56e84709d23c745733bcd1fbd076b8a6ee2aea2e2bd814f9dd1ca9ca479",
+      "description": "Machine-code debugger and assembler.",
+      "compatibility": "DOS candidate; this downloader does not certify application compatibility.",
+      "usage": "After --unpack, change to D:/APPS/DEBUG/BIN in DOS and run DEBUG.COM.",
+      "install": "dos",
+      "folder": "DEBUG",
+      "license": "MIT",
+      "homepage": "https://www.ibiblio.org/pub/micro/pc-stuff/freedos/files/repositories/1.4/html/en/base/debug/20250621.0/index.html",
+      "checksum_source": "SHA-256 recorded from an HTTPS download on 2026-12-12; FreeDOS package pages also publish SHA-1."
+    },
+    {
+      "id": "doshexed",
+      "group": "dos",
+      "title": "DOSHEXED",
+      "version": "1.2g",
+      "filename": "doshexed.zip",
+      "urls": [
+        "https://www.ibiblio.org/pub/micro/pc-stuff/freedos/files/repositories/1.4/edit/doshexed.zip"
+      ],
+      "sha256": "8779186fa4aac0a16eabab0d4c7b057e0a856c80a92e11b24e379629e2c865c6",
+      "description": "Hex editor and binary viewer.",
+      "compatibility": "DOS candidate; this downloader does not certify application compatibility.",
+      "usage": "After --unpack, change to D:/APPS/HEXEDIT/EDIT/DOSHEXED in DOS and run HEXED.EXE.",
+      "install": "dos",
+      "folder": "HEXEDIT",
+      "license": "GPL-3.0",
+      "homepage": "https://www.ibiblio.org/pub/micro/pc-stuff/freedos/files/repositories/1.4/html/en/edit/doshexed/20250409.8/index.html",
+      "checksum_source": "SHA-256 recorded from an HTTPS download on 2026-12-12; FreeDOS package pages also publish SHA-1."
+    },
+    {
+      "id": "cpm22",
+      "group": "cpm",
+      "title": "CP/M 2.2 utilities (Xerox distribution)",
+      "version": "2.2",
+      "filename": "cpm22-b.zip",
+      "urls": [
+        "https://ftpmirror2.infania.net/sites/www.cpm.z80.de/download/cpm22-b.zip"
+      ],
+      "sha256": "88735cca77e786505f53a63746ddbc5ca221eda79fd822fde5dc9f00a5bfba6f",
+      "description": "Assembler, editor, debugger, PIP, STAT and other original CP/M tools.",
+      "compatibility": "Use COM utilities in pil_cpm; the archived Xerox system/BIOS is machine-specific.",
+      "usage": "--unpack reuses PIL_CPM_DISK or existing sibling z80-cpm/disks, default drive A, user 0. Mount that same disks tree with pil_cpm --disk.",
+      "install": "cpm",
+      "reuse_files": {
+        "DDT.COM": "bc4b0f085f8d1e37caf2a13850c70afa07acb626b22b1a7cb63368b3334dd448",
+        "PIP.COM": "7f9e12a92e2bcfd814b5b680a2f7d5c2a2c50c9a5ef94a6891dcaa3527f08ec2",
+        "SUBMIT.COM": "4c3fec22ebca595b03c279eb21b19aa4b2dab139741ed29172ca6fa4c43e7066",
+        "XSUB.COM": "817a16b595ea6de8df0dd5e808f89a49e85dea546673283d759d01e960598bed",
+        "ED.COM": "0397b96b6d48ba92a0b41cdf974bf8ad31e4d49783f1ff7eed9e701b6a8870db",
+        "ASM.COM": "ef403388a04f18d735984fe497f9fa5dbb48f114b52dab323e33e82073133c2c",
+        "LOAD.COM": "c885d061a5dcb3830ab1c29a13e34d3c0560cc3faf569bc55b195c0330a9cbd6",
+        "STAT.COM": "614d0b1d66466177e5b2bf585251d53d1e24eda34ada136b4ae178ab5944dc73",
+        "DUMP.COM": "9a99911c0fe0aaec22fdec61b1b2b03dd012ea12d20cc17f21c6f6d9c5399fe3",
+        "DSKMAINT.COM": "785d4903c862c5fde219bd31974a5a08ddf2245539eeba4d17f60598810d7efd"
+      },
+      "license": "Digital Research software redistribution grant; retain copyright notices and review archive license.",
+      "homepage": "https://ftpmirror2.infania.net/sites/www.cpm.z80.de/binary.html",
+      "license_url": "https://ftpmirror2.infania.net/sites/www.cpm.z80.de/license.html",
+      "checksum_source": "SHA-256 recorded from the Infania HTTPS mirror on 2026-12-12."
+    },
+    {
+      "id": "kolibri",
+      "group": "kolibri",
+      "title": "KolibriOS English floppy",
+      "version": "0.7.7.0-9279-g330d5026",
+      "filename": "kolibri.img",
+      "urls": [
+        "https://builds.kolibrios.org/ci/0.7.7.0-9279-g330d5026/en_US/kolibrios-0.7.7.0-9279-g330d5026-en_US.img"
+      ],
+      "sha256": "2b92ce7a72200f0bce85a81ac4c54bdaf860b35999f60975047fcc73a95cdedc",
+      "description": "Compact OS floppy with bundled applications; pinned nightly build.",
+      "compatibility": "Experimental media; download does not imply a successful PIL boot.",
+      "usage": "Raw IMG, no unpack needed. Select this image in your KolibriOS workflow.",
+      "install": "media",
+      "license": "GPL-2.0; see included component notices.",
+      "homepage": "https://www.kolibrios.org/en/download",
+      "checksum_source": "https://builds.kolibrios.org/ci/0.7.7.0-9279-g330d5026/en_US/sha256sums.txt"
+    },
+    {
+      "id": "reactos",
+      "group": "reactos",
+      "title": "ReactOS release image",
+      "version": "0.4.16",
+      "filename": "ReactOS-0.4.16-i386.zip",
+      "urls": [
+        "https://downloads.sourceforge.net/project/reactos/ReactOS/0.4.16/ReactOS-0.4.16-i386.zip"
+      ],
+      "sha256": "e5851510cf5b79ef51a76b8155dd5ef7faca1155f44d0a1d41c35b77ece4ce2a",
+      "description": "Approximately 198 MB ZIP containing installation/live OS media.",
+      "compatibility": "Download/archive only; no ReactOS boot or Windows application support is claimed.",
+      "usage": "Optional --unpack extracts OS media. Use a suitable VM or supported hardware; the DOS media browser does not mount ISO files.",
+      "install": "media",
+      "license": "GPL and other included component licenses; ReactOS is alpha software.",
+      "homepage": "https://reactos.org/download/",
+      "checksum_source": "https://sourceforge.net/projects/reactos/files/ReactOS/0.4.16/"
+    },
+    {
+      "id": "msdos-source",
+      "group": "legacy",
+      "title": "Microsoft MS-DOS historical archive",
+      "version": "commit 2d04cacc",
+      "filename": "msdos-2d04cacc.zip",
+      "urls": [
+        "https://codeload.github.com/microsoft/MS-DOS/zip/2d04cacc5322951f187bb17e017c12920ac8ebe2"
+      ],
+      "sha256": "ef6de17d0b2f46f415fb6f2755fbe25068767a19550be2a21aa244050f3f4913",
+      "description": "Approximately 124 MB: Microsoft source/binary historical release for DOS 1.25, 2.0 and 4.0.",
+      "compatibility": "Historical reference; source files and system binaries are not a ready PIL application install.",
+      "usage": "--unpack retains the publisher tree and license. Consult its README before using or building any version.",
+      "install": "media",
+      "license": "MIT; retain the included license and component notices.",
+      "homepage": "https://github.com/microsoft/MS-DOS",
+      "checksum_source": "SHA-256 recorded from the pinned Microsoft GitHub archive on 2026-12-12."
+    }
+  ]
+}

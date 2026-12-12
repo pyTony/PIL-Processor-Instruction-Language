@@ -24,16 +24,22 @@ with tempfile.TemporaryDirectory() as temp:
     for src,dst in [('tools/pil_debugger.py','pil_debugger.py'),('delivery/README.md','README.md'),('docs/LANGUAGE.md','PIL_REFERENCE.md'),('docs/DOS_PROBE.md','DOS_PROBE.md'),('docs/CONTAINERS.md','CONTAINERS.md'),('delivery/debug.sh','debug.sh'),('delivery/debug.ps1','debug.ps1'),('delivery/source/DEBUGGER.md','DEBUGGER.md'),('delivery/source/REFERENCES_AND_CREDITS.md','REFERENCES_AND_CREDITS.md'),('delivery/source/RELEASE_NOTES.md','RELEASE_NOTES.md'),('delivery/source/FEATURE_MATRIX.md','FEATURE_MATRIX.md'),('programs/selftest.lst','programs/selftest.lst'),('programs/hello.lst','programs/hello.lst'),('programs/factorials.lst','programs/factorials.lst'),('programs/loop.lst','programs/loop.lst')]:
         files[root/src]=dst
     files[root/'pildos.conf.example']='pildos.conf.example'
-    files[root/'docs/DOS_CONFIG.md']='DOS_CONFIG.md'
+    for path in ('tools/download_software.py', 'tools/makecpmshortcut.py',
+                 'docs/software/catalog.json', 'docs/SOFTWARE_DOWNLOADS.md',
+                 'docs/DOS_CONFIG.md', 'docs/DOS_INSTALL_MEDIA.md',
+                 'docs/DOS_CONSOLE.md', 'docs/TERMUX_WEB.md'):
+        files[root/path]=path
     with zipfile.ZipFile(dist/(name+'.zip'),'w',zipfile.ZIP_DEFLATED) as archive:
         manifest=[]
-        for source,target in files.items():
+        # Keep the existing top-level configuration guide alongside the linked docs.
+        for source,target in [*files.items(), (root/'docs/DOS_CONFIG.md','DOS_CONFIG.md')]:
             archive.write(source,'pil/'+target)
             manifest.append(hashlib.sha256(source.read_bytes()).hexdigest()+'  '+target)
         archive.writestr('pil/SHA256SUMS','\n'.join(sorted(manifest))+'\n')
     unpacked=Path(temp)/'unpacked'
     with zipfile.ZipFile(dist/(name+'.zip')) as archive:archive.extractall(unpacked)
     delivery=unpacked/'pil';exe=delivery/binary.name
+    subprocess.run([sys.executable,'tools/download_software.py','--list'],cwd=delivery,check=True)
     exe.chmod(0o755) # Python extractall does not restore ZIP Unix permissions.
     subprocess.run([sys.executable,str(root/'tools/verify_debug_service.py'),'--engine',str(exe),'--frontend',str(delivery/'pil_debugger.py')],cwd=delivery,check=True)
     subprocess.run([str(exe),'--selftest'],cwd=delivery,check=True)

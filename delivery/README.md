@@ -11,6 +11,7 @@ provides the map to all language, design, verification and planning documents.
 | [Debugger guide](DEBUGGER.md) | Start the debugger, commands, demos, memory and serial; supported encodings |
 | [Feature matrix](FEATURE_MATRIX.md) | Implemented, partial and planned emulator features |
 | [Release notes](RELEASE_NOTES.md) | Changes in this delivery and earlier versions |
+| [Software downloads](docs/SOFTWARE_DOWNLOADS.md) | Download catalog, shared CP/M disks and PIL's general `--hd-folder` option (optional Python 3.10+) |
 | [References and credits](REFERENCES_AND_CREDITS.md) | Reference manuals, attribution and third-party material status |
 
 

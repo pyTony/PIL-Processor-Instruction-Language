@@ -35,6 +35,12 @@ refers to local files that are not included. See [DOS configuration](docs/DOS_CO
 [documentation overview](docs/README.md). Run development tests with
 `cargo test --locked`.
 
+Download useful DOS tools, CP/M utilities, KolibriOS/ReactOS media and the
+publisher's legacy MS-DOS archive with
+`python tools/download_software.py --list`. See the
+[software download guide](docs/SOFTWARE_DOWNLOADS.md) for verified downloads,
+reuse of an existing CP/M disk tree and PIL's general `--hd-folder` sharing.
+
 ### Build a native DOS application
 
 With Python 3.10+ and the Rust toolchain installed, build and run a DOS
