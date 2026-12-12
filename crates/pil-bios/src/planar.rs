@@ -187,8 +187,7 @@ pub fn graphics_font(cell:u32)->u32{
 /// AX=1130h: font information. BH=0/1 return the INT 1Fh/43h vectors, BH=2
 /// the 8x14 font, BH=3 the 8x8 ROM font (00h-7Fh), BH=4 its upper half
 /// (80h-FFh) and BH=6 the 8x16 font; CX is the
-/// current character height and DL the last text row. Font loading (other
-/// AL) is not modelled.
+/// current character height and DL the last text row.
 fn load_rom_font<F>(p:&mut Machine<F>,al:u32)->Result<(),String>{
     let mode=p.ram.load(0x449,MemWidth::Byte).map_err(|e|format!("font mode: {e:?}"))?;
     let block=(p.cpu.regs[3]&255)as usize;
@@ -210,13 +209,22 @@ fn load_rom_font<F>(p:&mut Machine<F>,al:u32)->Result<(),String>{
             font.poke(2,base+glyph*32+row,b);
         }
     }
+    if al==0x14{
+        // VGA 400-line text modes. Recalculate page stride and cursor as
+        // well as loading the 8x16 glyphs (AX=1104h only loads the glyphs).
+        let columns=super::console::read(p,0x44a)?.clamp(1,80);
+        let page=(columns*25*2).next_multiple_of(256);
+        super::console::store(p,&[(0x485,MemWidth::Word,16),(0x484,MemWidth::Byte,24),
+            (0x44c,MemWidth::Word,page),(0x460,MemWidth::Word,0x0d0e)])?;
+        p.vga.bios_text_16();
+    }
     if p.ram.planar().is_some(){p.ram.set_planar(Some(font));}else{p.vga.font=Some(font);}
     Ok(())
 }
 pub fn font<F>(p:&mut Machine<F>)->Result<(),String>{
     let al=p.cpu.regs[0]&255;
     if al==0{return pil_pc::vga_font::load_user_patterns(p);}
-    if matches!(al,1|2|4){return load_rom_font(p,al);}
+    if matches!(al,1|2|4|0x14){return load_rom_font(p,al);}
     if al==3{return pil_pc::vga_font::select_blocks(p);}
     if al!=0x30{return Err(format!("INT 10h AX=11{al:02X}h (font load) is not modelled"));}
     let bh=(p.cpu.regs[3]>>8)&255;
