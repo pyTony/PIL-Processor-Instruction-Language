@@ -2,6 +2,18 @@
 
 Runtime refresh — 12 December 2026:
 
+- Keep El Torito media available as a read-only ATAPI CD-ROM on secondary
+  IDE with IRQ15. The primary channel still holds up to two fixed disks.
+- Use an explicit `--config FILE` with a single fixed disk to share the
+  configured D folder as the second disk. `--hd-folder` overrides it.
+  The host menu can change this folder by restarting the guest. Save work
+  first. Guest file changes are copied back when the session closes.
+- Allow up to 64 MiB per file and 384 MiB total on booted folder disks.
+  Archive and DOS image import limits stay unchanged.
+- Support BIOS device busy and completion notifications, VGA 8×16 text
+  font reload and session-local CMOS setup RAM. The AT-compatible ROM
+  advertises a 1989 date independently of the RTC year. The BIOS also
+  reports absent ROM compression and extended keyboard services.
 - Return CF=1/AH=86h for the unavailable INT 15h/AH=41h external-event wait
   service, preserving caller state and allowing optional probes to continue.
 - Connect programmable RTC periodic/update-ended interrupts to CMOS and IRQ8.
