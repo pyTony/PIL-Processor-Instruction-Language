@@ -64,7 +64,7 @@ impl FormsModel{
 /// The settings `pil --dos-console` takes from a configuration besides the
 /// drives and country (which `apply` loads into the machine).
 #[derive(Debug,Default,PartialEq,Eq)]
-pub(crate) struct ConsoleSettings{pub(crate) cpu:Option<crate::address::CpuModel>,pub(crate) fpu:Option<bool>,pub(crate) ram_mb:Option<u32>,pub(crate) mouse:bool,pub(crate) ansi:bool,pub(crate) utc_offset:Option<i64>,pub(crate) host_pointer:Option<HostPointer>,pub(crate) speaker_volume:Option<u8>,pub(crate) forms_model:Option<FormsModel>,pub(crate) cpu_khz:Option<u32>}
+pub(crate) struct ConsoleSettings{pub(crate) drive_d:Option<PathBuf>,pub(crate) cpu:Option<crate::address::CpuModel>,pub(crate) fpu:Option<bool>,pub(crate) ram_mb:Option<u32>,pub(crate) mouse:bool,pub(crate) ansi:bool,pub(crate) utc_offset:Option<i64>,pub(crate) host_pointer:Option<HostPointer>,pub(crate) speaker_volume:Option<u8>,pub(crate) forms_model:Option<FormsModel>,pub(crate) cpu_khz:Option<u32>}
 
 /// Parse a CPU speed in MHz (`--mhz` / `mhz = ...`) into kHz (`None` for max/unlimited).
 pub(crate) fn parse_mhz(text:&str)->Result<Option<u32>,String>{
@@ -250,7 +250,15 @@ pub(crate) fn startup_optional(explicit:Option<&str>)->Result<Option<(String,Opt
 /// FPU, mouse, ANSI driver, clock offset, host pointer, speaker volume and forms model for `pil --dos-console`.
 pub(crate) fn console_settings(explicit:Option<&str>)->Result<ConsoleSettings,String>{
     let Some(config)=load(explicit)? else{return Ok(ConsoleSettings::default())};
-    Ok(ConsoleSettings{cpu:config.cpu,fpu:config.fpu,ram_mb:config.ram_mb,mouse:config.mouse==Some(true),ansi:config.ansi==Some(true),utc_offset:config.utc_offset,host_pointer:config.host_pointer,speaker_volume:config.speaker_volume,forms_model:config.forms_model,cpu_khz:config.mhz.flatten()})
+    // Sharing a host directory with a booted OS requires explicit --config.
+    let drive_d=config.drives.into_iter().find(|(d,path)|explicit.is_some() && *d==b'D' && path.is_dir()).map(|(_,path)|path);
+    Ok(ConsoleSettings{drive_d,cpu:config.cpu,fpu:config.fpu,ram_mb:config.ram_mb,mouse:config.mouse==Some(true),ansi:config.ansi==Some(true),utc_offset:config.utc_offset,host_pointer:config.host_pointer,speaker_volume:config.speaker_volume,forms_model:config.forms_model,cpu_khz:config.mhz.flatten()})
+}
+impl ConsoleSettings{
+    /// Only add the configured D folder when exactly one fixed disk precedes it.
+    pub(crate) fn boot_folder(&self,folder:Option<String>,drive:u8,has_image:bool)->Option<PathBuf>{
+        folder.map(PathBuf::from).or_else(||if (drive==0x80)^has_image{self.drive_d.clone()}else{None})
+    }
 }
 /// The drive `own_programs` names (default D:) and the report of copying
 /// programs/dos next to the configuration into its host folder.

@@ -8,6 +8,30 @@ The Python-free Rust route is `pil --dos-text` (Windows:
 `sh tools/PILdos.sh --rust-text`. It reads the same startup and drive configuration.
 See [Rust DOS console](DOS_CONSOLE.md) for options and redirected I/O behavior.
 
+## Sharing D with a booted guest
+
+With one fixed disk, pass `--config` explicitly to attach the configuration's
+`D=` folder as a second FAT16 disk. Its path is relative to the config file.
+
+```powershell
+pil --dos-console --window --config pildos.conf --boot images/setup.iso --hd-image images/system.img
+```
+
+The guest assigns drive letters. With a formatted primary partition on the
+first disk, DOS normally assigns C to that partition and D to the folder.
+A bootable CD also appears as a read-only secondary IDE master, accessible
+through a guest ATAPI driver. The DOS startup program, arguments and other
+DOS drive mappings do not run inside a booted system.
+
+`--hd-folder DIR` overrides the D folder. Automatic configuration discovery
+alone does not enable sharing. The same explicit configuration works with
+`--boot-probe` for CPU, FPU, RAM and D. Command-line options take precedence.
+
+**Save your work before changing disks.** In the window, use Ctrl+Shift+M
+or Shift+right-click to mount or unmount the second folder disk and restart
+the guest. On restart or exit, new and changed files on that disk are copied
+back to the host folder. Host files are never deleted by this operation.
+
 ## Build once, start without parameters
 
 From the repository directory:
