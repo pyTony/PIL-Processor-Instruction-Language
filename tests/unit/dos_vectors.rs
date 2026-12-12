@@ -230,13 +230,18 @@ fn hlt_with_a_program_int08_handler_and_the_host_clock_ends_through_the_handler(
     let mut p=load(&code,"idle.com").unwrap();p.clock_offset=Some(0);p.cpu.eflags=0x002;
     p.ram.store(0x08*4,MemWidth::Dword,u32::from(PSP)<<16|0x130).unwrap();
     let ss=u32::from(PSP)*16;p.ram.store(ss+0x210,MemWidth::Byte,0).unwrap();
-    // Take the host edge first: host-clock HLT sleeps until the next real IRQ0 arrives.
+    // Keep host-clock HLT semantics, but inhibit channel 0 while it awaits
+    // a reload. Scheduler delays can no longer introduce another PIT edge.
+    p.speaker.pit.command(0x30,0).unwrap();
     let now=super::services::sampled_ticks(&mut p);p.speaker.irq_edges=Some(now);p.timer_ticks=7;
     let r=run(p,8).unwrap();assert!(matches!(r.stop,Stop::WaitingForInput),"{:?}",r.stop);
     let mut p=r.loaded;
-    super::services::timer_interrupt_at(&mut p,now.wrapping_add(1)).unwrap();
+    // Advance the sampled clock too, so subsequent polls see the same edge.
+    p.timer_tick_adjust+=1;
+    assert_eq!(super::services::sampled_ticks(&mut p),now+1);
+    super::services::timer_interrupt_at(&mut p,now+1).unwrap();
     let r=run(p,8).unwrap();assert!(matches!(r.stop,Stop::Monitor(_)),"{:?}",r.stop);
-    assert!(r.loaded.ram.load(ss+0x210,MemWidth::Byte).unwrap()>=1);assert_eq!(r.loaded.cpu.eip,0x103);
+    assert_eq!(r.loaded.ram.load(ss+0x210,MemWidth::Byte).unwrap(),1);assert_eq!(r.loaded.cpu.eip,0x103);
     assert_eq!(r.loaded.timer_ticks,7,"the handler, not Dine, keeps the count");
 }
 #[test]

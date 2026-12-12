@@ -1497,6 +1497,11 @@ fn run_with_backend_inner(mut p:Loaded,budget:usize,output:&mut impl crate::host
             if p.services_trace.enabled()&&matches!(vector,0x10|0x16|0x21|0x2f){
                 let mut trace=std::mem::take(&mut p.services_trace);
                 trace.record(&p,vector,call_site,input_regs);
+                let ax=input_regs[0];
+                if matches!((vector,ax),(0x21,0x4800..=0x4aff)|(0x2f,0x1687|0x4300|0x4310)){
+                    let largest=p.dos.arena.available(&p.ram,p.dos.alloc_strategy);
+                    trace.retain_memory_call(p.dos.psp,p.cpu.regs[3] as u16,largest,serviced.is_ok());
+                }
                 p.services_trace=trace;
             }
             match serviced{

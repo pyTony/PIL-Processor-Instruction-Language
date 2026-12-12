@@ -2394,8 +2394,16 @@ fn dos_extended_error_reports_failed_open_and_survives_unrelated_calls(){
  }
  let mut child=p.clone();child.cpu.regs[0]=0x5900;child.cpu.regs[3]=0;
  service(&mut child,0x21,&mut out).unwrap();assert_eq!(child.cpu.regs[0],2);
- // A later invalid close replaces the error. Nonzero BX is not modelled.
+ let query=|p:&mut Loaded,ax,bx|{
+  p.cpu.regs[0]=0xabcd5900;p.cpu.regs[3]=0x12343030;p.cpu.regs[1]=0x5678aaff;
+  service(p,0x21,&mut Vec::new()).unwrap();
+  assert_eq!((p.cpu.regs[0],p.cpu.regs[3],p.cpu.regs[1]),(ax,bx,0x567800ff));
+  assert_eq!((p.cpu.eflags|p.cpu.undefined_flags)&1,0);
+ };
+ query(&mut p,0xabcd0002,0x12340801);
+ // A later invalid close replaces the error.
  p.cpu.regs[0]=0x3e00;p.cpu.regs[3]=0xffff;service(&mut p,0x21,&mut out).unwrap();
+ query(&mut p,0xabcd0006,0x12340001);
  p.cpu.regs[0]=0x5900;p.cpu.regs[3]=0;service(&mut p,0x21,&mut out).unwrap();assert_eq!(p.cpu.regs[0],6);
  p.cpu.regs[0]=0x5900;p.cpu.regs[3]=1;assert!(service(&mut p,0x21,&mut out).is_err());
 }
@@ -4225,4 +4233,39 @@ fn configurable_ram_updates_memory_map_bios_cmos_boot_and_session(){
     let (_,_)=s.command(2,"run 1").unwrap();
     let (late,_)=s.command(3,"ram 32").unwrap();
     assert!(late.contains("\"ok\":false")&&late.contains("fresh session"),"{late}");
+}
+
+#[test]
+fn thelp_installation_check_is_unclaimed_only_for_bx_zero(){
+    let mut p=load(&[0xcd,0x2f],"probe.com").unwrap();
+    p.cpu.regs[0]=0x1234cafe;p.cpu.regs[3]=0x56780000;p.cpu.eflags=0x247;
+    let before=(p.cpu.regs,p.cpu.eflags,p.cpu.undefined_flags);
+    assert_eq!(service(&mut p,0x2f,&mut Vec::new()),Ok(None));
+    assert_eq!((p.cpu.regs,p.cpu.eflags,p.cpu.undefined_flags),before);
+    p.cpu.regs[3]|=1;
+    assert!(service(&mut p,0x2f,&mut Vec::new()).is_err());
+}
+
+#[test]
+fn memory_trace_keeps_allocation_results_and_driver_probes_across_polling(){
+    let mut p=load(&[
+        0xbb,0xff,0xff,0xb4,0x48,0xcd,0x21, // impossible allocation
+        0xb8,0x87,0x16,0xcd,0x2f, // DPMI check
+        0xb8,0,0x43,0xcd,0x2f,0xb8,0x10,0x43,0xcd,0x2f, // XMS
+        0xb9,0x2c,1,0xb4,0x51,0xcd,0x21,0xe2,0xfa, // 300 PSP queries
+        0xcd,0x20
+    ],"trace.com").unwrap();
+    let largest=p.dos.arena.exec_block(p.dos.alloc_strategy,u32::MAX);
+    p.services_trace.enable();
+    let r=run(p,1200).unwrap();
+    assert!(matches!(r.stop,Stop::Exit(0)),"{:?}",r.stop);
+    let mut trace=r.loaded.services_trace;
+    let json=trace.json();
+    let memory=json.split_once(r#""memory_calls":["#).unwrap().1;
+    assert_eq!(memory.matches(r#""sequence":"#).count(),4);
+    assert!(memory.contains(r#""ax":18432,"bx":65535"#));
+    assert!(memory.contains(&format!(r#""completed":true,"result_ax":8,"result_bx":{largest},"carry":true,"largest_free_paragraphs":{largest}"#)),"{memory}");
+    for ax in [0x1687,0x4300,0x4310]{assert!(memory.contains(&format!(r#""ax":{ax},"#)));}
+    trace.disable();trace.enable();
+    assert!(trace.json().contains(r#""memory_calls":[]"#));
 }

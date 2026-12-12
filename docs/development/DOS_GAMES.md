@@ -139,3 +139,37 @@ the original missed-ESC bug and exits through the new session protocol.
 Validation: 685 Rust tests pass (2 ignored); 37 frontend tests pass.
 Private game runs reach Exit(0) directly and return to FreeCOM under EXEC.
 Game data and the diagnostic binaries remain local and are not fixtures.
+
+## Diagnosing Turbo C++ 3 startup (#234)
+
+Set `$env:PIL_SERVICE_TRACE = '1'` in PowerShell before starting the native
+DOS console. Run `BIN\TC` and `BIN\TCC` separately from fresh FreeCOM sessions
+in the same installation directory. Save a snapshot at the failure prompt
+before running any other commands. The console also appends a snapshot to
+`PILdos-snapshots.jsonl` on exit or stop. Remove the setting afterwards with
+`Remove-Item Env:PIL_SERVICE_TRACE`.
+
+Inspect `service_trace.memory_calls`. It retains the last 128 serviced DOS
+allocate/free/resize calls (INT 21h AH=48h–4Ah) and DPMI/XMS probes (INT 2Fh
+AX=1687h, 4300h, 4310h) independently of the general 256-call history.
+Guest interrupt handlers that bypass the shim are outside this trace.
+
+- Match hexadecimal PSP and CS:IP location to the failing child. Registers
+  are decimal. Use the sequence number to correlate with the general history.
+- Check `completed` first. A monitor stop has no valid service result.
+  For completed DOS calls, inspect carry and returned AX. Compare input BX
+  to returned BX on error 8. A request for 65535 paragraphs can be a size
+  query. Look for the following allocation and its result.
+- `largest_free_paragraphs` is the largest coalesced free block eligible
+  under the current strategy after the call, or null for an unreadable MCB
+  chain. Multiply by 16 for bytes. Resize capacity also depends on the
+  block at ES and adjacent space.
+- Multiplex probes can preserve incoming carry. Unchanged AX=1687h indicates
+  no host claimed that check. AL=80h on 4300h indicates XMS availability.
+  Neither observation establishes why the loader exits.
+
+Two separate startup compatibility cases have synthetic regression coverage.
+AX=5900h accepts BX=3030h (ASCII zeroes observed in COMMAND.COM) and returns
+the same saved error as BX=0. Other unsupported selectors still stop.
+INT 2Fh AX=CAFEh with BX=0 passes through unchanged when no resident handler
+claims the THELP 3.0 check. This does not install a resident service.

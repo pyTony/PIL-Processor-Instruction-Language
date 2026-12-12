@@ -171,7 +171,12 @@ fn dispatch_inner(p:&mut Loaded,vector:u8,out:&mut impl Output)->Result<Option<u
             Ok(None)
         },
         (0x21,0x59)=>{
-            if p.cpu.regs[3]&0xffff!=0{return Err("DOS extended error AH59 requires BX=0000h".into());}
+            // Accept ASCII "00" as a zero selector on AX=5900h only.
+            // Both forms read the same saved DOS error without consuming it.
+            let bx=p.cpu.regs[3] as u16;
+            if bx!=0 && !(p.cpu.regs[0] as u8==0 && bx==u16::from_le_bytes(*b"00")){
+                return Err("unsupported DOS extended error selector".into());
+            }
             // Match DOSBox-X's conservative classification: file/path-not-found
             // are class 8; other classes and the locus are unspecified.
             let class=if matches!(p.dos.dos_error,2|3){8}else{0};
@@ -303,6 +308,8 @@ fn dispatch_inner(p:&mut Loaded,vector:u8,out:&mut impl Output)->Result<Option<u
             // No Quarterdeck RPCI handler claims this signed scan.
             Ok(None)
         },
+        // Unclaimed resident installation check. Leave registers and flags intact.
+        (0x2f,_) if p.cpu.regs[0] as u16==0xcafe && p.cpu.regs[3] as u16==0=>Ok(None),
         (0x2f,_) if p.cpu.regs[0]&0xffff==0xfb43 && p.cpu.regs[3]&0xffff==0x0100=>{
             // TDX debugger presence probe (RBIL INT 2F/AX=FB43h/BX=0100h).
             // TDX returns BX=FB43h when installed. With no resident TDX
