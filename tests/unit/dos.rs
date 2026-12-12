@@ -2076,6 +2076,24 @@ fn finland_358_gives_day_month_year_and_a_24_hour_clock(){
  p.cpu.regs[0]=0x3831;p.cpu.regs[2]=0x200;assert!(service(&mut p,0x21,&mut out).is_err());
 }
 #[test]
+fn absent_serial_ports_return_timeout_without_touching_com1(){
+ let mut p=load(&[0x90],"serial.com").unwrap();serial::attach(&mut p).unwrap();
+ p.com1.as_mut().unwrap().rx.push_back(b'x');
+ let lcr=p.com1.as_ref().unwrap().lcr;
+ for dx in [1,2,3,4,0xffff]{
+  for ah in 0..=3u32{
+   p.cpu.regs[0]=0x12340041|(ah<<8);p.cpu.regs[2]=dx;
+   assert_eq!(service(&mut p,0x14,&mut vec![]),Ok(None));
+   assert_eq!(p.cpu.regs[0],0x12348000|if matches!(ah,1|2){0x41}else{0});
+   assert_eq!(p.cpu.regs[2],dx);
+  }
+ }
+ let serial=p.com1.as_ref().unwrap();
+ assert!(serial.tx.is_empty());assert_eq!(serial.rx.front(),Some(&b'x'));assert_eq!(serial.lcr,lcr);
+ p.cpu.regs[0]=0x0400;p.cpu.regs[2]=3;
+ assert!(service(&mut p,0x14,&mut vec![]).is_err());
+}
+#[test]
 fn com1_takes_bios_calls_uart_registers_and_dos_aux_handles(){
  let mut p=load(&[0xcd,0x21],"com.com").unwrap();let psp=u32::from(PSP)*16;
  // Without a session there is no port: INT 14h stops, and COM1 is a plain name.
