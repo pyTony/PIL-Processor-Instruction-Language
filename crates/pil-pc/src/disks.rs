@@ -1,7 +1,7 @@
 //! Disk images attached to the machine as drive media: the diskettes the
 //! diskette controller reads and the fixed disks behind the AT controller.
 //! The BIOS (INT 13h, bios/disk.rs) reads the same images.
-/// El Torito no-emulation boot entry parsed from an ISO 9660 boot catalog.
+/// El Torito boot entry parsed from an ISO 9660 boot catalog.
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
 pub struct ElTorito{pub load_lba:u32,pub sector_count:u16,pub load_segment:u16,pub media_type:u8}
 
@@ -21,7 +21,7 @@ impl Disk{
     pub fn is_iso(data:&[u8])->bool{
         data.len()>=18*2048&&&data[16*2048+1..16*2048+6]==b"CD001"
     }
-    /// A bootable El Torito no-emulation CD-ROM image (2048-byte sectors, BIOS drive E0h).
+    /// A bootable El Torito CD-ROM image (2048-byte sectors, BIOS drive E0h).
     pub fn cdrom(data:Vec<u8>)->Result<Self,String>{
         if !Self::is_iso(&data){return Err("image is not an ISO 9660 CD-ROM".into());}
         let br=&data[17*2048..18*2048];
@@ -34,12 +34,12 @@ impl Disk{
         if cat[0]!=1||cat[30]!=0x55||cat[31]!=0xaa{return Err("invalid El Torito validation entry".into());}
         if cat[32]!=0x88{return Err("El Torito initial entry is not bootable".into());}
         let media_type=cat[33]&0x0f;
-        if media_type!=0{return Err(format!("El Torito media type {media_type} is not supported (no-emulation only)"));}
+        if media_type>3{return Err(format!("El Torito media type {media_type} is not supported (hard-disk emulation unavailable)"));}
         let load_segment=u16::from_le_bytes([cat[34],cat[35]]);
         let sector_count=u16::from_le_bytes([cat[38],cat[39]]);
         let load_lba=u32::from_le_bytes([cat[40],cat[41],cat[42],cat[43]]);
         let boot_start=(load_lba as usize).checked_mul(2048).ok_or("El Torito load LBA overflow")?;
-        let boot_bytes=usize::from(sector_count.max(1))*512;
+        let boot_bytes=match media_type{1=>1_228_800,2=>1_474_560,3=>2_949_120,_=>usize::from(sector_count.max(1))*512};
         if boot_start.checked_add(boot_bytes).is_none_or(|end|end>data.len()){
             return Err("El Torito boot image extends past end of ISO".into());
         }
@@ -48,6 +48,15 @@ impl Disk{
             el_torito:Some(ElTorito{load_lba,sector_count,load_segment,media_type}),
             file:None,handle:None,
         })
+    }
+    /// Extract a floppy-emulation image, keeping the original ISO available.
+    pub fn boot_floppy(&self)->Result<Option<Self>,String>{
+        let Some(et)=self.el_torito else{return Ok(None);};
+        let size=match et.media_type{1=>1_228_800,2=>1_474_560,3=>2_949_120,_=>return Ok(None)};
+        let start=(et.load_lba as usize).checked_mul(2048).ok_or("El Torito load LBA overflow")?;
+        let end=start.checked_add(size).ok_or("El Torito floppy size overflow")?;
+        let bytes=self.data.get(start..end).ok_or("El Torito floppy extends past end of ISO")?;
+        Ok(Some(Self::floppy(bytes.to_vec())?))
     }
     /// A floppy image, its geometry from its size (the PC formats).
     pub fn floppy(data:Vec<u8>)->Result<Self,String>{
@@ -173,3 +182,40 @@ impl Disks{
     }
 }
 
+
+#[cfg(test)]
+mod el_torito_tests{
+    use super::*;
+    fn iso(media:u8,size:usize)->Vec<u8>{
+        let mut bytes=vec![0;20*2048+size];
+        bytes[16*2048+1..16*2048+6].copy_from_slice(b"CD001");
+        let br=&mut bytes[17*2048..18*2048];
+        br[1..6].copy_from_slice(b"CD001");
+        br[7..30].copy_from_slice(b"EL TORITO SPECIFICATION");
+        br[71..75].copy_from_slice(&19u32.to_le_bytes());
+        let cat=&mut bytes[19*2048..20*2048];
+        cat[0]=1;cat[30]=0x55;cat[31]=0xaa;cat[32]=0x88;cat[33]=media;
+        cat[38..40].copy_from_slice(&1u16.to_le_bytes());
+        cat[40..44].copy_from_slice(&20u32.to_le_bytes());
+        if size>=512{bytes[20*2048]=0xfa;bytes[20*2048+511]=0xaa;}
+        bytes
+    }
+    #[test]
+    fn floppy_emulation_uses_full_image_not_catalog_load_count(){
+        for (media,size,sectors) in [(1,1_228_800,15),(2,1_474_560,18),(3,2_949_120,36)]{
+            let cd=Disk::cdrom(iso(media,size)).unwrap();
+            let floppy=cd.boot_floppy().unwrap().unwrap();
+            assert_eq!(floppy.geometry(),(80,2,sectors));
+            assert_eq!(floppy.data.len(),size);
+            assert_eq!(floppy.data[0],0xfa);
+            assert_eq!(cd.sector_size,2048);
+            assert_eq!(cd.data.len(),20*2048+size);
+        }
+    }
+    #[test]
+    fn no_emulation_and_invalid_floppy_images(){
+        assert!(Disk::cdrom(iso(0,512)).unwrap().boot_floppy().unwrap().is_none());
+        assert!(Disk::cdrom(iso(2,512)).is_err());
+        assert!(Disk::cdrom(iso(4,512)).is_err());
+    }
+}
