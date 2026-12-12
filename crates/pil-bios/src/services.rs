@@ -90,6 +90,9 @@ pub fn dispatch<F>(p:&mut Machine<F>,vector:u8)->Result<Option<Option<u8>>,Strin
             p.cpu.regs[0]=(p.cpu.regs[0]&0xffff00ff)|0x8600;
             p.cpu.eflags|=1;p.cpu.undefined_flags&=!1;None
         },
+        // Device busy / interrupt complete hooks. No task dispatcher is
+        // installed, so the caller performs its own wait (CF clear).
+        (0x15,0x90|0x91)=>{p.cpu.eflags&=!1;p.cpu.undefined_flags&=!1;None},
         // Optional external-event wait (Convertible/PS/2): this AT BIOS
         // does not advertise it through AH=C0h. Report unsupported without
         // accessing the caller's ES:DI byte or DX port and without waiting.
@@ -158,6 +161,10 @@ pub fn dispatch<F>(p:&mut Machine<F>,vector:u8)->Result<Option<Option<u8>>,Strin
             }else{p.rtc.set_bios_date(p.clock_offset,ch,cl,dh,dl)?;}
             p.cpu.eflags&=!1;p.cpu.undefined_flags&=!1;None
         },
+        // ROM compression interface installation check (MRCI). With no
+        // ROM server, leave the input signature and ES:DI untouched.
+        (0x1a,0xb0) if p.cpu.regs[0]as u16==0xb001
+            &&p.cpu.regs[1]as u16==0x4d52&&p.cpu.regs[2]as u16==0x4349=>None,
         (0x1a,0xb1)=>{
             if (p.cpu.regs[0]&0xff)==0x01&&p.nic.is_some(){
                 // PCI BIOS Present (INT 1Ah AX=B101h): Mechanism #1, PCI 2.10, last bus 0.
