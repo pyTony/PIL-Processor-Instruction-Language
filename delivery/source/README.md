@@ -1,5 +1,10 @@
 # PIL / Dine runtime 0.38.0-alpha.1
 
+For useful software downloads, run `python tools/download_software.py --list`.
+The [software guide](docs/SOFTWARE_DOWNLOADS.md) covers DOS, CP/M, KolibriOS,
+ReactOS and the publisher's historical MS-DOS archive, existing CP/M disks,
+and `--hd-folder` sharing with booted guests.
+
 PIL runs DOS COM/MZ programs through a shared CPU and DOS/BIOS implementation.
 Dine exposes the same program-independent runtime as a shared library. This
 is a bounded compatibility environment, not a complete bootable PC or DOS kernel.
