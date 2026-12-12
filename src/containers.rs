@@ -70,7 +70,25 @@ fn zip(data:&[u8])->Result<Archive,String>{
     }
     if at!=eocd{return Err("ZIP central directory size mismatch".into());}Ok(archive)
 }
-struct Fat<'a>{data:&'a[u8],fat:&'a[u8],cluster_base:usize,unit:usize,clusters:usize,fat16:bool,dirs:BTreeSet<usize>,archive:Archive}
+// Borrowed slice adapter keeps archive imports zero-copy at the input boundary.
+use pil_pc::storage::Storage;
+struct SliceStorage<'a>(&'a [u8]);
+impl Storage for SliceStorage<'_>{
+    fn len(&self)->u64{self.0.len() as u64}
+    fn read_at(&self,offset:u64,buf:&mut[u8])->std::io::Result<()>{
+        let at=usize::try_from(offset).map_err(|_|std::io::ErrorKind::InvalidInput)?;
+        let bytes=at.checked_add(buf.len()).and_then(|end|self.0.get(at..end)).ok_or(std::io::ErrorKind::UnexpectedEof)?;
+        buf.copy_from_slice(bytes);Ok(())
+    }
+    fn write_at(&mut self,_:u64,_:&[u8])->std::io::Result<()>{Err(std::io::ErrorKind::PermissionDenied.into())}
+    fn flush(&mut self)->std::io::Result<()>{Ok(())}
+}
+fn storage_range(data:&dyn Storage,at:usize,n:usize)->Result<Vec<u8>,String>{
+    let end=at.checked_add(n).ok_or("container offset overflow")?;
+    if end as u64>data.len(){return Err("container span outside file".into());}
+    let mut bytes=vec![0;n];data.read_at(at as u64,&mut bytes).map_err(|e|e.to_string())?;Ok(bytes)
+}
+struct Fat<'a>{data:&'a dyn Storage,fat:Vec<u8>,cluster_base:usize,unit:usize,clusters:usize,fat16:bool,dirs:BTreeSet<usize>,archive:Archive}
 impl Fat<'_>{
     fn chain(&self,c:usize)->Result<Vec<u8>,String>{self.limited_chain(c,MAX_ENTRY)}
     fn limited_chain(&self,mut c:usize,limit:usize)->Result<Vec<u8>,String>{
@@ -79,8 +97,8 @@ impl Fat<'_>{
         while c<eoc{
             if c<2||c>=self.clusters+2||!seen.insert(c){return Err("invalid/looped FAT16 cluster chain".into());}
             if out.len()+self.unit>limit{return Err("FAT16 chain exceeds entry limit".into());}
-            out.extend_from_slice(range(self.data,self.cluster_base+(c-2)*self.unit,self.unit)?);
-            c=if self.fat16{usize::from(u16(self.fat,c*2)?)}else{let w=u16(self.fat,c+c/2)?;usize::from(if c&1!=0{w>>4}else{w&0x0fff})};
+            let start=out.len();out.resize(start+self.unit,0);self.data.read_at((self.cluster_base+(c-2)*self.unit) as u64,&mut out[start..]).map_err(|e|e.to_string())?;
+            c=if self.fat16{usize::from(u16(&self.fat,c*2)?)}else{let w=u16(&self.fat,c+c/2)?;usize::from(if c&1!=0{w>>4}else{w&0x0fff})};
         }Ok(out)
     }
     fn walk(&mut self,raw:&[u8],prefix:&str,depth:usize)->Result<(),String>{
@@ -105,36 +123,39 @@ impl Fat<'_>{
 }
 /// A FAT12 or FAT16 volume's metadata: the walker over its clusters, the root
 /// directory span and the volume's offset in the image.
-fn fat_volume(data:&[u8])->Result<(Fat<'_>,usize,usize,usize),String>{
-    let superfloppy=u16(data,11)?==512&&u16(data,17)?!=0&&u16(data,22)?!=0;
-    let floppy_bpb=superfloppy&&matches!(data.first(),Some(0xeb|0xe9))&&matches!(data.get(21),Some(0xf0|0xf8..=0xff));
-    if range(data,510,2)?!=b"\x55\xaa"&&!floppy_bpb{return Err("image has no DOS boot signature".into());}
-    let mut base=0;let mut partition_end=data.len();
+fn fat_volume(data:&dyn Storage)->Result<(Fat<'_>,usize,usize,usize),String>{
+    let header=storage_range(data,0,512)?;let header=header.as_slice();
+    let superfloppy=u16(header,11)?==512&&u16(header,17)?!=0&&u16(header,22)?!=0;
+    let floppy_bpb=superfloppy&&matches!(header.first(),Some(0xeb|0xe9))&&matches!(header.get(21),Some(0xf0|0xf8..=0xff));
+    if range(header,510,2)?!=b"\x55\xaa"&&!floppy_bpb{return Err("image has no DOS boot signature".into());}
+    let mut base=0;let mut partition_end=usize::try_from(data.len()).map_err(|_|"image too large for host")?;
     // A valid FAT12/FAT16 superfloppy BPB has no partition table requirement.
     if !superfloppy{
         let mut found=None;
-        for i in 0..4{let e=range(data,446+i*16,16)?;if matches!(e[4],1|4|6|0x0e){let start=(u32(e,8)?as usize).checked_mul(512).ok_or("partition start overflow")?;let bytes=(u32(e,12)?as usize).checked_mul(512).ok_or("partition size overflow")?;found=Some((start,start.checked_add(bytes).ok_or("partition overflow")?));break;}}
+        for i in 0..4{let e=range(header,446+i*16,16)?;if matches!(e[4],1|4|6|0x0e){let start=(u32(e,8)?as usize).checked_mul(512).ok_or("partition start overflow")?;let bytes=(u32(e,12)?as usize).checked_mul(512).ok_or("partition size overflow")?;found=Some((start,start.checked_add(bytes).ok_or("partition overflow")?));break;}}
         let(s,end)=found.ok_or("no supported FAT12/FAT16 partition;FAT32/ISO are not implemented")?;base=s;partition_end=end;
-        if partition_end>data.len(){return Err("FAT16 partition extends beyond image".into());}
+        if partition_end as u64>data.len(){return Err("FAT16 partition extends beyond image".into());}
     }
-    let b=range(data,base,512)?;if (b[510..512]!=[0x55,0xaa]&&!floppy_bpb)||u16(b,11)?!=512{return Err("invalid FAT16 boot sector".into());}
+    let boot=storage_range(data,base,512)?;let b=boot.as_slice();if (b[510..512]!=[0x55,0xaa]&&!floppy_bpb)||u16(b,11)?!=512{return Err("invalid FAT16 boot sector".into());}
     let unit=usize::from(b[13])*512;let reserved=usize::from(u16(b,14)?);let nf=usize::from(b[16]);let roots=usize::from(u16(b,17)?);let spf=usize::from(u16(b,22)?);
     let total=if u16(b,19)?==0{u32(b,32)?as usize}else{usize::from(u16(b,19)?)};
     if unit==0||!unit.is_power_of_two()||unit>65536||reserved==0||!(1..=2).contains(&nf)||roots==0||spf==0{return Err("invalid/unsupported FAT16 BPB".into());}
     let volume_end=base.checked_add(total.checked_mul(512).ok_or("FAT size overflow")?).ok_or("FAT volume overflow")?;
     if volume_end>partition_end{return Err("FAT16 volume extends beyond partition".into());}
-    let fat_start=base+reserved*512;let fat=range(data,fat_start,spf*512)?;
-    if nf==2&&fat!=range(data,fat_start+spf*512,spf*512)?{return Err("FAT16 copies disagree".into());}
-    let root_start=fat_start+nf*spf*512;let root_bytes=((roots*32+511)/512)*512;let cluster_base=root_start+root_bytes;
+    let fat_start=base.checked_add(reserved*512).ok_or("FAT offset overflow")?;let fat_end=fat_start.checked_add(nf*spf*512).ok_or("FAT offset overflow")?;
+    if fat_end>volume_end{return Err("FAT metadata exceeds volume".into());}
+    let fat=storage_range(data,fat_start,spf*512)?;
+    if nf==2&&fat!=storage_range(data,fat_start+spf*512,spf*512)?{return Err("FAT16 copies disagree".into());}
+    let root_start=fat_start+nf*spf*512;let root_bytes=((roots*32+511)/512)*512;let cluster_base=root_start.checked_add(root_bytes).ok_or("root offset overflow")?;
     let clusters=volume_end.checked_sub(cluster_base).ok_or("FAT16 metadata exceeds volume")?/unit;
     let fat16=if (1..4085).contains(&clusters)&&fat.len()>=((clusters+2)*3).div_ceil(2){false}
         else if (4085..65525).contains(&clusters)&&fat.len()/2>=clusters+2{true}
         else{return Err("not a valid FAT12/FAT16 cluster layout".into());};
-    Ok((Fat{data:range(data,0,volume_end)?,fat,cluster_base,unit,clusters,fat16,dirs:BTreeSet::new(),archive:Archive::new()},root_start,roots*32,base))
+    Ok((Fat{data,fat,cluster_base,unit,clusters,fat16,dirs:BTreeSet::new(),archive:Archive::new()},root_start,roots*32,base))
 }
 fn fat16(data:&[u8])->Result<Archive,String>{
-    let(mut fs,root_start,root_len,base)=fat_volume(data)?;
-    fs.walk(range(data,root_start,root_len)?,"",0)?;fs.archive.notes.push(format!("FAT16 volume at LBA {}; {} files before package expansion",base/512,fs.archive.files.len()));Ok(fs.archive)
+    let storage=SliceStorage(data);let(mut fs,root_start,root_len,base)=fat_volume(&storage)?;
+    fs.walk(&storage_range(&storage,root_start,root_len)?,"",0)?;fs.archive.notes.push(format!("FAT16 volume at LBA {}; {} files before package expansion",base/512,fs.archive.files.len()));Ok(fs.archive)
 }
 /// One directory entry of a FAT volume as DOS returns it from a search.
 #[derive(Clone,Debug)]
@@ -173,9 +194,13 @@ pub fn fat16_tree(data:&[u8])->Result<FatTree,String>{
 /// Folder disks have a separate file budget. Keep ordinary image and
 /// archive imports at their original expansion limits.
 pub(crate) fn fat_tree_with_limits(data:&[u8],file_limit:usize,total_limit:usize)->Result<FatTree,String>{
+    let storage=SliceStorage(data);fat_tree_from_storage(&storage,file_limit,total_limit)
+}
+/// Bounded eager tree import over random-access storage; lazy mounting follows separately.
+pub(crate) fn fat_tree_from_storage(data:&dyn Storage,file_limit:usize,total_limit:usize)->Result<FatTree,String>{
     let(fs,root_start,root_len,_)=fat_volume(data)?;
     let mut tree=FatTree{dirs:Vec::new(),files:Vec::new(),label:None,sectors_per_cluster:(fs.unit/512)as u16,clusters:fs.clusters.min(0xffff)as u16};
-    let(mut pending,mut seen,mut total)=(vec![(range(data,root_start,root_len)?.to_vec(),0usize)],BTreeSet::new(),0usize);
+    let(mut pending,mut seen,mut total)=(vec![(storage_range(data,root_start,root_len)?,0usize)],BTreeSet::new(),0usize);
     tree.dirs.push(Vec::new());
     while let Some((raw,index))=pending.pop(){
         for e in raw.chunks_exact(32){
@@ -304,3 +329,54 @@ pub fn drive_image_name(path:&Path)->Result<String,String>{
 #[cfg(test)]
 #[path="../tests/unit/containers.rs"]
 mod tests;
+
+#[cfg(test)]
+mod storage_tests {
+    use super::*;
+    use std::cell::Cell;
+    struct SparseFat { read_bytes: Cell<usize> }
+    impl Storage for SparseFat {
+        fn len(&self)->u64 { 504*1024*1024 }
+        fn read_at(&self,offset:u64,buf:&mut[u8])->std::io::Result<()> {
+            self.read_bytes.set(self.read_bytes.get()+buf.len());
+            buf.fill(0);
+            match offset {
+                0 => {
+                    buf[450]=6;
+                    buf[454..458].copy_from_slice(&63u32.to_le_bytes());
+                    buf[458..462].copy_from_slice(&1032129u32.to_le_bytes());
+                    buf[510..512].copy_from_slice(&[0x55,0xaa]);
+                }
+                32256 => {
+                    buf[11..13].copy_from_slice(&512u16.to_le_bytes());
+                    buf[13]=16;buf[14]=1;buf[16]=2;
+                    buf[17..19].copy_from_slice(&512u16.to_le_bytes());
+                    buf[21]=0xf8;
+                    buf[22..24].copy_from_slice(&252u16.to_le_bytes());
+                    buf[32..36].copy_from_slice(&1032129u32.to_le_bytes());
+                    buf[510..512].copy_from_slice(&[0x55,0xaa]);
+                }
+                32768 | 161792 => {
+                    buf[..6].copy_from_slice(&[0xf8,0xff,0xff,0xff,0xff,0xff]);
+                }
+                290816 => {
+                    buf[..11].copy_from_slice(b"HELLO   COM");
+                    buf[11]=0x20;buf[26]=2;buf[28]=1;
+                }
+                307200 => {buf[0]=0xc3;}
+                _ => return Err(std::io::ErrorKind::InvalidInput.into()),
+            }
+            Ok(())
+        }
+        fn write_at(&mut self,_:u64,_:&[u8])->std::io::Result<()> {Err(std::io::ErrorKind::PermissionDenied.into())}
+        fn flush(&mut self)->std::io::Result<()> {Ok(())}
+    }
+    #[test]
+    fn large_fat16_reads_only_metadata_and_used_clusters() {
+        let disk=SparseFat{read_bytes:Cell::new(0)};
+        let tree=fat_tree_from_storage(&disk,MAX_ENTRY,MAX_TOTAL).unwrap();
+        assert_eq!(tree.sectors_per_cluster,16);
+        assert_eq!(tree.read_entry("HELLO.COM").unwrap().as_slice(), &[0xc3]);
+        assert!(disk.read_bytes.get()<300*1024);
+    }
+}
