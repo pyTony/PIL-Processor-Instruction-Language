@@ -520,3 +520,27 @@ fn count(block:&Block,mix:&mut BTreeMap<String,usize>){
         }
     }
 }
+
+#[cfg(test)]
+mod mnemonic_policy_tests{
+    use super::*;
+    #[test]
+    fn disabled_histograms_do_not_change_retirement_totals(){
+        let mut blocks=Blocks::default();
+        blocks.instructions=42;
+        blocks.native_instructions=40;
+        blocks.pending.insert("MOV".into(),2);
+        blocks.set_collect_mnemonics(false);
+        let mut mix=BTreeMap::new();
+        blocks.report(&mut mix);
+        assert!(mix.is_empty());
+        assert_eq!(blocks.instructions,42);
+        assert_eq!(blocks.native_instructions,40);
+        blocks.set_collect_mnemonics(true);
+        blocks.report(&mut mix);
+        assert!(mix.is_empty());
+        blocks.pending.insert("ADD".into(),3);
+        blocks.report(&mut mix);
+        assert_eq!(mix.get("ADD"),Some(&3));
+    }
+}
