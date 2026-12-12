@@ -166,8 +166,26 @@ pub enum FatNode{Dir(usize),File(usize)}
 /// A FAT16 volume's directories (the root first), file contents, volume
 /// label, cluster size in sectors and cluster count. `.` and `..` are left out.
 #[derive(Debug)]
-pub struct FatTree{pub dirs:Vec<Vec<FatEntry>>,pub files:Vec<std::sync::Arc<Vec<u8>>>,pub label:Option<[u8;11]>,pub sectors_per_cluster:u16,pub clusters:u16}
+pub struct FatTree{lazy:Option<LazyFat>,pub dirs:Vec<Vec<FatEntry>>,pub files:Vec<std::sync::Arc<Vec<u8>>>,pub label:Option<[u8;11]>,pub sectors_per_cluster:u16,pub clusters:u16}
+#[derive(Debug)]
+struct LazyFat {
+    storage:pil_pc::storage::FileStorage,
+    fat:Vec<u8>,cluster_base:usize,unit:usize,clusters:usize,fat16:bool,
+    entries:Vec<(usize,u32)>,
+}
 impl FatTree{
+    /// Mounted images load only the requested file, within the per-file budget.
+    pub(crate) fn file(&self,index:usize)->Result<std::sync::Arc<Vec<u8>>,String>{
+        if let Some(lazy)=&self.lazy{
+            let &(cluster,size)=lazy.entries.get(index).ok_or("missing FAT file data")?;
+            if size as usize>MAX_ENTRY{return Err("FAT file exceeds entry limit".into());}
+            let fs=Fat{data:&lazy.storage,fat:lazy.fat.clone(),cluster_base:lazy.cluster_base,unit:lazy.unit,clusters:lazy.clusters,fat16:lazy.fat16,dirs:BTreeSet::new(),archive:Archive::new()};
+            let mut bytes=if cluster==0&&size==0{Vec::new()}else{fs.chain(cluster)?};
+            if bytes.len()<size as usize{return Err("FAT chain shorter than directory size".into());}
+            bytes.truncate(size as usize);return Ok(std::sync::Arc::new(bytes));
+        }
+        self.files.get(index).cloned().ok_or_else(||"missing FAT file data".into())
+    }
     /// Read from an already-validated mounted tree without reopening the image.
     pub(crate) fn read_entry(&self,path:&str)->Result<std::sync::Arc<Vec<u8>>,String>{
         let path=safe_name(path)?;
@@ -181,7 +199,7 @@ impl FatTree{
             })).ok_or_else(||format!("file not found in container: {path}"))?;
             match entry.node{
                 FatNode::Dir(child) if parts.peek().is_some()=>directory=child,
-                FatNode::File(index) if parts.peek().is_none()=>return self.files.get(index).cloned().ok_or_else(||"missing FAT file data".into()),
+                FatNode::File(index) if parts.peek().is_none()=>return self.file(index),
                 _=>return Err(format!("not a file in container: {path}")),
             }
         }
@@ -198,8 +216,20 @@ pub(crate) fn fat_tree_with_limits(data:&[u8],file_limit:usize,total_limit:usize
 }
 /// Bounded eager tree import over random-access storage; lazy mounting follows separately.
 pub(crate) fn fat_tree_from_storage(data:&dyn Storage,file_limit:usize,total_limit:usize)->Result<FatTree,String>{
+    build_tree(data,file_limit,total_limit,None)
+}
+/// Open a read-only mounted image without reading its file payloads.
+pub(crate) fn mount_fat(path:&Path)->Result<FatTree,String>{
+    let storage=pil_pc::storage::FileStorage::open(path,false).map_err(|e|e.to_string())?;
+    let mut entries=Vec::new();
+    let mut tree=build_tree(&storage,MAX_ENTRY,MAX_TOTAL,Some(&mut entries))?;
+    let(fs,_,_,_)=fat_volume(&storage)?;
+    let (fat,cluster_base,unit,clusters,fat16)=(fs.fat,fs.cluster_base,fs.unit,fs.clusters,fs.fat16);
+    tree.lazy=Some(LazyFat{storage,fat,cluster_base,unit,clusters,fat16,entries});Ok(tree)
+}
+fn build_tree(data:&dyn Storage,file_limit:usize,total_limit:usize,mut lazy:Option<&mut Vec<(usize,u32)>>)->Result<FatTree,String>{
     let(fs,root_start,root_len,_)=fat_volume(data)?;
-    let mut tree=FatTree{dirs:Vec::new(),files:Vec::new(),label:None,sectors_per_cluster:(fs.unit/512)as u16,clusters:fs.clusters.min(0xffff)as u16};
+    let mut tree=FatTree{lazy:None,dirs:Vec::new(),files:Vec::new(),label:None,sectors_per_cluster:(fs.unit/512)as u16,clusters:fs.clusters.min(0xffff)as u16};
     let(mut pending,mut seen,mut total)=(vec![(storage_range(data,root_start,root_len)?,0usize)],BTreeSet::new(),0usize);
     tree.dirs.push(Vec::new());
     while let Some((raw,index))=pending.pop(){
@@ -212,6 +242,9 @@ pub(crate) fn fat_tree_from_storage(data:&dyn Storage,file_limit:usize,total_lim
             let node=if attr&16!=0{
                 if tree.dirs.len()>=MAX_FILES||!seen.insert(cluster){return Err("FAT16 directory loop/count limit".into());}
                 tree.dirs.push(Vec::new());pending.push((fs.chain(cluster)?,tree.dirs.len()-1));FatNode::Dir(tree.dirs.len()-1)
+            }else if let Some(entries)=lazy.as_deref_mut(){
+                if entries.len()>=MAX_FILES{return Err("FAT file count limit".into());}
+                entries.push((cluster,size));FatNode::File(entries.len()-1)
             }else{
                 if size as usize>file_limit||tree.files.len()>=MAX_FILES{return Err("FAT16 file exceeds entry/count limit".into());}
                 let mut bytes=if cluster==0&&size==0{Vec::new()}else{fs.limited_chain(cluster,file_limit)?};
@@ -379,4 +412,26 @@ mod storage_tests {
         assert_eq!(tree.read_entry("HELLO.COM").unwrap().as_slice(), &[0xc3]);
         assert!(disk.read_bytes.get()<300*1024);
     }
+    #[test]
+    fn large_file_mount_defers_payloads() {
+        use std::io::{Seek,SeekFrom,Write};
+        let path=std::env::temp_dir().join(format!("pil-lazy-fat-{}-{:?}.img",std::process::id(),std::thread::current().id()));
+        let mut file=std::fs::OpenOptions::new().write(true).create_new(true).open(&path).unwrap();
+        struct Cleanup(PathBuf);
+        impl Drop for Cleanup {fn drop(&mut self){let _=std::fs::remove_file(&self.0);}}
+        let _cleanup=Cleanup(path.clone());
+        let disk=SparseFat{read_bytes:Cell::new(0)};
+        file.set_len(disk.len()).unwrap();
+        for (offset,len) in [(0,512),(32256,512),(32768,129024),(161792,129024),(290816,16384),(307200,8192)] {
+            let mut bytes=vec![0;len];disk.read_at(offset,&mut bytes).unwrap();
+            file.seek(SeekFrom::Start(offset)).unwrap();file.write_all(&bytes).unwrap();
+        }
+        drop(file);
+        let tree=mount_fat(&path).unwrap();
+        assert!(tree.files.is_empty());
+        assert_eq!(tree.dirs[0][0].size,1);
+        assert_eq!(tree.read_entry("HELLO.COM").unwrap().as_slice(),&[0xc3]);
+        assert!(read_image(&path).is_err());
+    }
+
 }

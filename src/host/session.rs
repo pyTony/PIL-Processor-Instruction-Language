@@ -14,8 +14,7 @@ pub(crate) fn open_mount_source(path:&str)->Result<Source,String>{
     let normalized=crate::dos_config::host_path(path);let p=normalized.as_path();
     let is_image=p.extension().and_then(|x|x.to_str()).is_some_and(|x|x.eq_ignore_ascii_case("img")||x.eq_ignore_ascii_case("ima"));
     if is_image&&p.is_file(){
-        let data=super::super::containers::read_image(p)?;
-        return Ok(Source::Image(std::sync::Arc::new(super::super::containers::fat16_tree(&data)?)));
+        return Ok(Source::Image(std::sync::Arc::new(super::super::containers::mount_fat(p)?)));
     }
     if p.is_dir(){return Ok(Source::Host(p.to_path_buf()));}
     Err(format!("mount {path} is not a folder or .img/.ima image"))
@@ -719,8 +718,7 @@ pub(crate) fn open(path:&str,mount:Option<&str>,args:Option<&str>,config:Option<
         Some((container,entry))=>{
             let is_image=Path::new(container).extension().and_then(|x|x.to_str()).is_some_and(|x|x.eq_ignore_ascii_case("img")||x.eq_ignore_ascii_case("ima"));
             if is_image{
-                let data=super::super::containers::read_image(Path::new(container))?;
-                let tree=std::sync::Arc::new(super::super::containers::fat16_tree(&data)?);
+                let tree=std::sync::Arc::new(super::super::containers::mount_fat(Path::new(container))?);
                 let bytes=tree.read_entry(entry)?.as_ref().clone();
                 drives.push(Source::Image(tree));inner=Some(entry);
                 bytes

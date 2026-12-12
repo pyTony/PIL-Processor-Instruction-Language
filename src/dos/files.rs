@@ -495,7 +495,7 @@ fn used_clusters(root:&Path)->u32{
 }
 pub(super) fn read_entry(d:&Drive,entry:&Entry)->Result<Arc<Vec<u8>>,String>{
     match(&entry.node,&d.source){
-        (Node::Image(FatNode::File(i)),Source::Image(tree))=>tree.files.get(*i).cloned().ok_or_else(||"DOS open of a missing image file".into()),
+        (Node::Image(FatNode::File(i)),Source::Image(tree))=>tree.file(*i),
         (Node::Host(path),_)=>{
             let file=std::fs::File::open(path).map_err(|e|format!("DOS open of host file: {e}"))?;
             let mut data=Vec::new();file.take(MAX_OPEN+1).read_to_end(&mut data).map_err(|e|format!("DOS read of host file: {e}"))?;
