@@ -28,6 +28,11 @@ answer for FreeDOS EDIT, Turbo Pascal, and other programs that might otherwise
 activate unsupported driver features. Only turn it on when testing
 a DOS program's mouse interface.
 
+During configuration a DOS session with a zero INT 33h vector gets a callable
+no-driver entry. This lets a DOS extender invoke the vector with a synthetic
+interrupt frame. Reset still returns AX=BX=0 when the mouse is off. Existing
+handlers, standalone probes and booted machines keep their own vectors.
+
 Once the guest calls AX=0000h to reset the driver, left/right/middle button
 events are forwarded as bits 0/1/2. Host right-click is delivered to the DOS
 program while its mouse is active. Shift+right-click opens the host Drives
