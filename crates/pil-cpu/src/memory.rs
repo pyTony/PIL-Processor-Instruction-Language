@@ -427,6 +427,12 @@ impl Ram {
         if self.has_marks.get() {
             self.settle();
         }
+        // An already active, unchanged paging context has the same TLB
+        // directory. Do not take this shortcut for None: host_access()
+        // temporarily disables paging while deliberately retaining the TLB.
+        if paging.is_some() && self.paging.get() == paging {
+            return;
+        }
         let tlb=self.tlb.get_mut();
         match paging{
             None=>{if tlb.directory.is_some()||tlb.used{tlb.flush();self.micro_tlb.clear();}},
@@ -1112,6 +1118,26 @@ mod micro_tlb_tests {
         ram.set_paging(None);
         ram.rom(0x0200_0000, 0x1000).unwrap();
         assert!(ram.resize(16 << 20).is_err());
+    }
+
+    #[test]
+    fn unchanged_active_paging_settles_marks_and_preserves_tlb() {
+        let mut ram = Ram::new(0x10000);
+        ram.store(0x1000, MemWidth::Dword, 0x2007).unwrap();
+        ram.store(0x200c, MemWidth::Dword, 0x3007).unwrap();
+        let paging = Some(Paging { directory: 0x1000, user: false, wp: false });
+        ram.set_paging(paging);
+        assert_eq!(ram.translate(0x3000, true).unwrap(), 0x3000);
+        assert!(ram.has_marks.get());
+        let epoch = ram.micro_tlb.epoch.get();
+        ram.set_paging(paging);
+        assert!(!ram.has_marks.get());
+        assert_eq!(ram.micro_tlb.epoch.get(), epoch);
+        ram.host_access();
+        assert_eq!(ram.load(0x1000, MemWidth::Dword).unwrap() & 0x20, 0x20);
+        assert_eq!(ram.load(0x200c, MemWidth::Dword).unwrap() & 0x60, 0x60);
+        ram.set_paging(None);
+        assert_ne!(ram.micro_tlb.epoch.get(), epoch);
     }
 
     #[test]
