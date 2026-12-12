@@ -151,3 +151,28 @@ fn boot_folder_menu_queues_restart_only_for_a_valid_change(){
     assert!(matches!(session.folder_menu,FolderMenu::Restart(None)));
     std::fs::remove_dir(&dir).unwrap();
 }
+
+#[test]
+fn folder_device_names_are_reserved_in_both_directions(){
+    for name in ["LPT1","lpt9.prn","Com2","con.txt","NUL","aux","PRN .txt"]{
+        assert!(crate::containers::device_name(name));
+        assert!(crate::containers::safe_name(name).is_err());
+    }
+    let dir=scratch("reserved");
+    std::fs::write(dir.join("lpt10.txt"),b"ordinary").unwrap();
+    // Only create literal device names on hosts where these are ordinary files.
+    #[cfg(unix)]{
+        std::fs::write(dir.join("LPT1"),b"").unwrap();
+        std::fs::create_dir(dir.join("com2.log")).unwrap();
+    }
+    let built=build(&dir).unwrap();
+    #[cfg(unix)] assert_eq!(built.notes.len(),2);
+    assert_eq!(built.snapshot.files.len(),1);
+    let mut volume=Volume::new(built.image);
+    volume.put_root(b"LPT10   TXT",b"edited");
+    assert!(write_back(&volume.image,&built.snapshot).unwrap().starts_with("1 changed"));
+    assert_eq!(std::fs::read(dir.join("lpt10.txt")).unwrap(),b"edited");
+    volume.put_root(b"LPT1       ",b"guest");
+    assert!(write_back(&volume.image,&built.snapshot).unwrap_err().contains("LPT1"));
+    std::fs::remove_dir_all(dir).unwrap();
+}

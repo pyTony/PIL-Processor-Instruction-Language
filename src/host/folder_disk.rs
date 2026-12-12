@@ -61,9 +61,15 @@ fn read_dir(dir:&Path,depth:usize,count:&mut usize,total:&mut usize,notes:&mut V
     let mut hosts=Vec::new();
     for item in std::fs::read_dir(dir).map_err(|e|format!("{}: {e}",dir.display()))?{
         let item=item.map_err(|e|format!("{}: {e}",dir.display()))?;
+        let Some(name)=item.file_name().to_str().map(str::to_owned)else{notes.push(format!("left out (name not UTF-8): {}",item.path().display()));continue};
+        // A directory listing can contain a literal DOS device name. Never
+        // open that host path or put an unwritable name in the FAT volume.
+        if crate::containers::device_name(&name){
+            notes.push(format!("left out (reserved device name): {}",item.path().display()));
+            continue;
+        }
         let meta=std::fs::symlink_metadata(item.path()).map_err(|e|format!("{}: {e}",item.path().display()))?;
         if !(meta.is_file()||meta.is_dir()){notes.push(format!("left out (not a file or directory): {}",item.path().display()));continue;}
-        let Some(name)=item.file_name().to_str().map(str::to_owned)else{notes.push(format!("left out (name not UTF-8): {}",item.path().display()));continue};
         hosts.push((name,item.path(),meta));
     }
     hosts.sort_by(|a,b|a.0.cmp(&b.0));
