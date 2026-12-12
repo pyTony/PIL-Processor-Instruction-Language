@@ -22,10 +22,33 @@ pub(crate) fn open_mount_source(path:&str)->Result<Source,String>{
 }
 #[path="disk_set.rs"]
 mod disk_set;
-pub struct Session{loaded:Option<Loaded>,stop:Stop,steps:usize,started:bool,exceptions:Vec<ExceptionSite>,recent_exceptions:std::collections::VecDeque<ExceptionSite>,ud_seen:std::collections::HashSet<(u16,u32)>,ud_pending:Vec<ExceptionSite>,exception_count:usize,idle_hint:bool,native_video:bool,backend:Option<Box<dyn InstructionBackend>>,disk_sets:BTreeMap<u8,disk_set::DiskSet>,
+/// A booted OS discovers fixed disks at startup. The host console closes
+/// the current session and flushes its folder before applying a change.
+#[derive(Debug,Default)]
+pub(crate) enum FolderMenu{
+    #[default] Disabled,
+    Available,
+    Mounted,
+    #[cfg_attr(not(any(windows,all(unix,feature="x11"),test)),allow(dead_code))]
+    Restart(Option<std::path::PathBuf>),
+}
+pub struct Session{pub(crate) folder_menu:FolderMenu,loaded:Option<Loaded>,stop:Stop,steps:usize,started:bool,exceptions:Vec<ExceptionSite>,recent_exceptions:std::collections::VecDeque<ExceptionSite>,ud_seen:std::collections::HashSet<(u16,u32)>,ud_pending:Vec<ExceptionSite>,exception_count:usize,idle_hint:bool,native_video:bool,backend:Option<Box<dyn InstructionBackend>>,disk_sets:BTreeMap<u8,disk_set::DiskSet>,
     /// The guest's keyboard layout for pasted text in a booted machine.
     pub(crate) keymap:super::guest_keymap::Keymap}
 impl Session{
+    #[cfg(any(windows,all(unix,feature="x11"),test))]
+    pub(crate) fn change_boot_folder(&mut self,dir:Option<std::path::PathBuf>)->Result<(),String>{
+        if !matches!(self.folder_menu,FolderMenu::Available|FolderMenu::Mounted){
+            return Err("No second hard disk slot available".into());
+        }
+        if let Some(path)=&dir{
+            if !path.is_dir(){return Err(format!("{} is not a folder",path.display()));}
+        }else if !matches!(self.folder_menu,FolderMenu::Mounted){
+            return Err("No folder mounted".into());
+        }
+        self.folder_menu=FolderMenu::Restart(dir);
+        Ok(())
+    }
     /// A fixed disk visible to the program through INT 13h and the AT
     /// controller (not as a DOS drive).
     pub(crate) fn attach_fixed_disk(&mut self,disk:crate::pc::disks::Disk)->Result<(),String>{
@@ -40,7 +63,7 @@ impl Session{
         self.loaded.as_mut().ok_or("session state lost")?.dos.drive.unmount(letter)?;
         self.disk_sets.remove(&letter);Ok(format!("{}: unmounted",char::from(letter)))
     }
-    pub fn new(loaded:Loaded)->Self{Self{loaded:Some(loaded),stop:Stop::Budget,steps:0,started:false,exceptions:Vec::new(),recent_exceptions:std::collections::VecDeque::new(),ud_seen:std::collections::HashSet::new(),ud_pending:Vec::new(),exception_count:0,idle_hint:false,native_video:false,backend:None,disk_sets:BTreeMap::new(),keymap:Default::default()}}
+    pub fn new(loaded:Loaded)->Self{Self{folder_menu:Default::default(),loaded:Some(loaded),stop:Stop::Budget,steps:0,started:false,exceptions:Vec::new(),recent_exceptions:std::collections::VecDeque::new(),ud_seen:std::collections::HashSet::new(),ud_pending:Vec::new(),exception_count:0,idle_hint:false,native_video:false,backend:None,disk_sets:BTreeMap::new(),keymap:Default::default()}}
     pub(crate) fn set_backend(&mut self,backend:Box<dyn InstructionBackend>){self.backend=Some(backend);}
     /// Install disk one only after the manifest and media have been checked.
     pub(crate) fn disk_set(&mut self,letter:u8,manifest:&Path)->Result<String,String>{

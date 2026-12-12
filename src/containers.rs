@@ -20,7 +20,7 @@ impl Archive{
 fn u16(b:&[u8],at:usize)->Result<u16,String>{let s=b.get(at..at+2).ok_or("truncated container word")?;Ok(u16::from_le_bytes(s.try_into().unwrap()))}
 fn u32(b:&[u8],at:usize)->Result<u32,String>{let s=b.get(at..at+4).ok_or("truncated container dword")?;Ok(u32::from_le_bytes(s.try_into().unwrap()))}
 fn range(b:&[u8],at:usize,n:usize)->Result<&[u8],String>{b.get(at..at.checked_add(n).ok_or("container offset overflow")?).ok_or_else(||"container span outside file".into())}
-fn safe_name(name:&str)->Result<String,String>{
+pub(crate) fn safe_name(name:&str)->Result<String,String>{
     let s=name.replace('\\',"/");
     if s.is_empty()||s.starts_with('/')||s.len()>1024{return Err("invalid container path".into());}
     for part in s.split('/'){
@@ -68,12 +68,13 @@ fn zip(data:&[u8])->Result<Archive,String>{
 }
 struct Fat<'a>{data:&'a[u8],fat:&'a[u8],cluster_base:usize,unit:usize,clusters:usize,fat16:bool,dirs:BTreeSet<usize>,archive:Archive}
 impl Fat<'_>{
-    fn chain(&self,mut c:usize)->Result<Vec<u8>,String>{
+    fn chain(&self,c:usize)->Result<Vec<u8>,String>{self.limited_chain(c,MAX_ENTRY)}
+    fn limited_chain(&self,mut c:usize,limit:usize)->Result<Vec<u8>,String>{
         let mut seen=BTreeSet::new();let mut out=Vec::new();
         let eoc=if self.fat16{0xfff8}else{0xff8};
         while c<eoc{
             if c<2||c>=self.clusters+2||!seen.insert(c){return Err("invalid/looped FAT16 cluster chain".into());}
-            if out.len()+self.unit>MAX_ENTRY{return Err("FAT16 chain exceeds entry limit".into());}
+            if out.len()+self.unit>limit{return Err("FAT16 chain exceeds entry limit".into());}
             out.extend_from_slice(range(self.data,self.cluster_base+(c-2)*self.unit,self.unit)?);
             c=if self.fat16{usize::from(u16(self.fat,c*2)?)}else{let w=u16(self.fat,c+c/2)?;usize::from(if c&1!=0{w>>4}else{w&0x0fff})};
         }Ok(out)
@@ -163,6 +164,11 @@ impl FatTree{
     }
 }
 pub fn fat16_tree(data:&[u8])->Result<FatTree,String>{
+    fat_tree_with_limits(data,MAX_ENTRY,MAX_TOTAL)
+}
+/// Folder disks have a separate file budget. Keep ordinary image and
+/// archive imports at their original expansion limits.
+pub(crate) fn fat_tree_with_limits(data:&[u8],file_limit:usize,total_limit:usize)->Result<FatTree,String>{
     let(fs,root_start,root_len,_)=fat_volume(data)?;
     let mut tree=FatTree{dirs:Vec::new(),files:Vec::new(),label:None,sectors_per_cluster:(fs.unit/512)as u16,clusters:fs.clusters.min(0xffff)as u16};
     let(mut pending,mut seen,mut total)=(vec![(range(data,root_start,root_len)?.to_vec(),0usize)],BTreeSet::new(),0usize);
@@ -178,10 +184,10 @@ pub fn fat16_tree(data:&[u8])->Result<FatTree,String>{
                 if tree.dirs.len()>=MAX_FILES||!seen.insert(cluster){return Err("FAT16 directory loop/count limit".into());}
                 tree.dirs.push(Vec::new());pending.push((fs.chain(cluster)?,tree.dirs.len()-1));FatNode::Dir(tree.dirs.len()-1)
             }else{
-                if size as usize>MAX_ENTRY||tree.files.len()>=MAX_FILES{return Err("FAT16 file exceeds entry/count limit".into());}
-                let mut bytes=if cluster==0&&size==0{Vec::new()}else{fs.chain(cluster)?};
+                if size as usize>file_limit||tree.files.len()>=MAX_FILES{return Err("FAT16 file exceeds entry/count limit".into());}
+                let mut bytes=if cluster==0&&size==0{Vec::new()}else{fs.limited_chain(cluster,file_limit)?};
                 if bytes.len()<size as usize{return Err("FAT16 chain shorter than directory size".into());}bytes.truncate(size as usize);
-                total+=bytes.len();if total>MAX_TOTAL{return Err("FAT16 volume exceeds total size limit".into());}
+                total+=bytes.len();if total>total_limit{return Err("FAT16 volume exceeds total size limit".into());}
                 tree.files.push(std::sync::Arc::new(bytes));FatNode::File(tree.files.len()-1)
             };
             tree.dirs[index].push(FatEntry{name,attr,time,date,size:if attr&16!=0{0}else{size},node});
