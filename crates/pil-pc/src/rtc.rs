@@ -9,6 +9,8 @@
 use std::time::{SystemTime,UNIX_EPOCH};
 #[derive(Clone,Debug,PartialEq,Eq)]
 pub struct Rtc{adjust_seconds:i64,weekday_adjust:i64,
+    /// Session-local setup RAM, initialized from POST values on first write.
+    pub(crate) setup:Option<Box<[u8;48]>>,
     /// While status B's SET bit is on: the clock registers as frozen and
     /// written (second, minute, hour, weekday, day, month, year, century).
     frozen:Option<[u8;8]>,
@@ -33,7 +35,7 @@ pub struct Rtc{adjust_seconds:i64,weekday_adjust:i64,
 impl Default for Rtc{
     fn default()->Self{
         Self{
-            adjust_seconds:0,weekday_adjust:0,frozen:None,divider_reset:false,
+            adjust_seconds:0,weekday_adjust:0,setup:None,frozen:None,divider_reset:false,
             rate:6,pie:false,uie:false,sqwe:false,status_c:0,irq_raised:false,
             periodic_edge:None,update_edge:None,next_event:None,probe_ticks:0,
         }

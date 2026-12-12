@@ -103,3 +103,20 @@ fn rtc_irq_delivery_fault_preserves_cpu_and_pic_request(){
     assert_eq!(r.loaded.cpu,before);assert!(r.loaded.speaker.pic.slave_ready(0));
     assert_eq!(r.loaded.rtc.status_c(),0xc0);
 }
+
+#[test]
+fn setup_ram_stores_guest_writes_independently_of_machine_memory(){
+    let mut p=machine();
+    let before=p.ram.bytes().len();
+    let post=(ports::cmos(&p,0x30).unwrap(),ports::cmos(&p,0x31).unwrap());
+    let sum:u16=(0x10..=0x2d).map(|i|u16::from(ports::cmos(&p,i).unwrap())).sum();
+    assert_eq!(sum.to_be_bytes(),[ports::cmos(&p,0x2e).unwrap(),ports::cmos(&p,0x2f).unwrap()]);
+    for (index,value) in [(0x17,42),(0x18,1),(0x2f,9),(0x3f,0x55)]{
+        register(&mut p,index,value);ports::transfer(&mut p,0xe4,0x71,1).unwrap();
+        assert_eq!(p.cpu.regs[0]as u8,value);
+    }
+    assert_eq!(p.ram.bytes().len(),before);
+    assert_eq!(post,(ports::cmos(&p,0x30).unwrap(),ports::cmos(&p,0x31).unwrap()));
+    assert_eq!(ports::cmos(&p,0x32).unwrap(),0x19);
+    assert_eq!(ports::cmos(&p,0x17).unwrap(),42);
+}

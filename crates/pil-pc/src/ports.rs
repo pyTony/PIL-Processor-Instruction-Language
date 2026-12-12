@@ -385,6 +385,16 @@ pub fn transfer<F:Firmware>(p:&mut Machine<F>,first:u8,port:u16,width:u8)->Resul
                 // BCD calendar-year writes adjust only this virtual RTC.
                 // The clock registers and status B (SET freezes the clock).
                 0x00|0x02|0x04|0x06..=0x0b|0x32=>p.rtc.write(p.clock_offset,p.cmos_index,p.cpu.regs[0]as u8)?,
+                0x10..=0x3f=>{
+                    // The guest owns the stored checksum after POST. Changing
+                    // a setup byte never resizes RAM or detaches a device.
+                    if p.rtc.setup.is_none(){
+                        let mut bytes=Box::new([0;48]);
+                        for i in 0x10..=0x3f{bytes[usize::from(i-0x10)]=cmos(p,i)?;}
+                        p.rtc.setup=Some(bytes);
+                    }
+                    p.rtc.setup.as_mut().unwrap()[usize::from(p.cmos_index-0x10)]=p.cpu.regs[0]as u8;
+                }
                 _=>return Err(format!("CMOS write to register {:02x}h is not modelled",p.cmos_index)),
             }
             p.rtc.update_irq(&mut p.speaker.pic);
@@ -591,7 +601,11 @@ pub fn transfer<F:Firmware>(p:&mut Machine<F>,first:u8,port:u16,width:u8)->Resul
 /// not alter the DOS-maintained clock or the host clock. Bit 7 of register
 /// 0Ah (update in progress) stays clear, so a read never has to wait.
 pub fn cmos<F>(p:&Machine<F>,index:u8)->Result<u8,String>{
-    if let Some(value)=p.rtc.read(p.clock_offset,index){return Ok(value);}
+    if index<0x0a||index==0x32{
+        if let Some(value)=p.rtc.read(p.clock_offset,index){return Ok(value);}
+    }else if (0x10..=0x3f).contains(&index){
+        if let Some(bytes)=&p.rtc.setup{return Ok(bytes[usize::from(index-0x10)]);}
+    }
     Ok(match index{
         // Alarm registers: no alarm set.
         0x01|0x03|0x05=>0,
@@ -613,7 +627,12 @@ pub fn cmos<F>(p:&Machine<F>,index:u8)->Result<u8,String>{
         // No expansion card or pending setup notice in the POST information byte.
         0x17|0x30=>(p.ram.bytes().len().saturating_sub(0x100000)/1024).min(0xffff)as u8,
         0x18|0x31=>((p.ram.bytes().len().saturating_sub(0x100000)/1024).min(0xffff)>>8)as u8,
-        0x33=>0,
+        0x2e|0x2f=>{
+            let mut sum=0u16;
+            for i in 0x10..=0x2d{sum+=u16::from(cmos(p,i)?);}
+            sum.to_be_bytes()[usize::from(index-0x2e)]
+        }
+        0x1b..=0x2d|0x33..=0x3f=>0,
         _=>return Err(format!("CMOS register {index:02x}h is not modelled")),
     })
 }
