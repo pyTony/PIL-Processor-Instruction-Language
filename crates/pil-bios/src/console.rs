@@ -124,6 +124,9 @@ pub fn keyboard<F>(p:&mut Machine<F>,ah:u8)->Result<(),String>{
         // on PC/AT BIOSes of 1986 and later): returns nothing. Key repeat is
         // the host's, so the setting is accepted and has no effect.
         3=>Ok(()),
+        // Vectra EX-BIOS keyboard installation check. This AT has no
+        // extended driver to return a signature or consume a key.
+        0x6f if p.cpu.regs[0]as u8==0=>Ok(()),
         // A Compaq speed probe starts with AL=FFh. No Compaq extension is
         // installed, so preserve its sentinel rather than inventing a speed.
         0xf1 if p.cpu.regs[0]as u8==0xff=>Ok(()),

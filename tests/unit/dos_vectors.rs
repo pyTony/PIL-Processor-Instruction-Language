@@ -724,3 +724,40 @@ fn external_event_wait_guest_observes_carry_and_continues_after_bios_return(){
     assert_eq!(r.loaded.cpu.regs[0]&0xffff,0x8614);assert_eq!(r.loaded.cpu.regs[3]&1,1);
     assert_eq!(r.dos_calls,1);
 }
+
+#[test]
+fn bios_device_notifications_leave_waiting_to_the_caller(){
+    let mut p=load(&[0xf4],"busy.com").unwrap();
+    for ax in [0x9000,0x90fe,0x9101,0x91ff]{
+        p.cpu.regs[0]=0x12340000|ax;p.cpu.eflags=0x247;p.cpu.undefined_flags=1;
+        let mut want=p.cpu.clone();want.eflags&=!1;want.undefined_flags=0;
+        service(&mut p,0x15,&mut vec![]).unwrap();assert_eq!(p.cpu,want);
+    }
+}
+
+#[test]
+fn absent_rom_compression_server_preserves_the_probe_signature(){
+    let mut p=load(&[0xf4],"rom-probe.com").unwrap();
+    p.cpu.regs=[0x1234b001,0x34564d52,0xabcd4349,0x55,0xfffe,0,9,0xffff];
+    p.cpu.eflags=0x247;
+    let before=p.cpu.clone();let image=p.image.clone();let ram=p.ram.clone();
+    service(&mut p,0x1a,&mut vec![]).unwrap();
+    assert_eq!((p.cpu.clone(),p.image.clone(),p.ram.clone()),(before,image,ram));
+    for (ax,cx,dx) in [(0xb000,0x4d52,0x4349),(0xb001,0,0x4349),(0xb001,0x4d52,0)]{
+        p.cpu.regs[..3].copy_from_slice(&[ax,cx,dx]);
+        assert!(service(&mut p,0x1a,&mut vec![]).is_err());
+    }
+}
+
+#[test]
+fn keyboard_extension_probe_preserves_registers_and_pending_input(){
+    let mut p=load(&[0xf4],"keys.com").unwrap();
+    console::enqueue(&mut p,0x1e61).unwrap();
+    p.cpu.regs[0]=0xabcd6f00;p.cpu.regs[1]=0x12344358;p.cpu.eflags=0x247;
+    let before=p.cpu.clone();let ram=p.ram.clone();
+    service(&mut p,0x16,&mut vec![]).unwrap();
+    assert_eq!(p.cpu,before);assert_eq!(p.ram,ram);
+    p.cpu.regs[0]=0x6f01;assert!(service(&mut p,0x16,&mut vec![]).is_err());
+    p.cpu.regs[0]=0;service(&mut p,0x16,&mut vec![]).unwrap();
+    assert_eq!(p.cpu.regs[0],0x1e61);
+}
