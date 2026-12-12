@@ -17,6 +17,8 @@
 //! aborted (status ERR, error ABRT). CHS addresses use the geometry set by
 //! 91h (else the image's); bit 6 of the drive/head register selects LBA.
 use super::*;
+#[path="atapi.rs"]
+mod atapi;
 
 const BUSY:u8=0x80;const READY:u8=0x40;const SEEK:u8=0x10;const DRQ:u8=0x08;const ERR:u8=0x01;
 /// Error register bits: ID not found, command aborted.
@@ -27,6 +29,7 @@ enum Transfer{None,Read{left:u32},Write{left:u32},Identify}
 
 #[derive(Clone,Debug)]
 pub struct Ata{
+    secondary:Option<Box<atapi::Cdrom>>,
     error:u8,count:u8,sector:u8,cylinder:u16,head:u8,status:u8,control:u8,
     buffer:Box<[u8;512]>,at:usize,transfer:Transfer,
     /// Heads and sectors per track from INITIALIZE DRIVE PARAMETERS, per
@@ -34,13 +37,18 @@ pub struct Ata{
     geometry:[Option<(u32,u32)>;2],
 }
 impl Default for Ata{
-    fn default()->Self{Self{error:1,count:1,sector:1,cylinder:0,head:0,status:READY|SEEK,control:0,buffer:Box::new([0;512]),at:0,transfer:Transfer::None,geometry:[None;2]}}
+    fn default()->Self{Self{secondary:None,error:1,count:1,sector:1,cylinder:0,head:0,status:READY|SEEK,control:0,buffer:Box::new([0;512]),at:0,transfer:Transfer::None,geometry:[None;2]}}
 }
 
 impl Ata{
     /// Port I/O for the controller; None for other ports or without a disk.
     /// `word` is a 16-bit access, valid at the data port only.
     pub fn io<F>(p:&mut Machine<F>,port:u16,input:bool,word:bool,value:u16)->Result<Option<u16>,String>{
+        if matches!(port,0x170..=0x177|0x376){
+            let Some(cd)=&p.disks.cdrom else{return Ok(None)};
+            let drive=p.ata.secondary.get_or_insert_with(Default::default);
+            return Ok(Some(drive.io(port,input,word,value,&cd.data,&mut p.speaker.pic)));
+        }
         if p.disks.fixed().is_none()||!matches!(port,0x1f0..=0x1f7|0x3f6){return Ok(None);}
         if word!=(port==0x1f0){return Err(format!("{} ATA access to port {port:03X}h is not modelled",if word{"word"}else{"byte"}));}
         // An absent slave's registers read 0 and it ignores commands.
@@ -77,7 +85,7 @@ fn control(a:&mut Ata,value:u8){
     let was=a.control;a.control=value;
     if value&4!=0{a.status=BUSY;a.transfer=Transfer::None;}
     else if was&4!=0{
-        let geometry=a.geometry;*a=Ata{control:value,geometry,..Ata::default()};
+        *a=Ata{control:value,geometry:a.geometry,secondary:a.secondary.take(),..Ata::default()};
     }
 }
 

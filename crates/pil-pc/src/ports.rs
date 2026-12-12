@@ -295,16 +295,14 @@ pub fn transfer<F:Firmware>(p:&mut Machine<F>,first:u8,port:u16,width:u8)->Resul
         return Ok(());
     }
     let word=first&1!=0;
-    // The hard-disk controller of a booted machine with a fixed disk.
+    // Primary fixed disks and secondary ATAPI CD-ROM.
     if let Some(value)=ata::Ata::io(p,port,input,word,p.cpu.regs[0] as u16)?{
         if input{let mask=if word{65535}else{255};p.cpu.regs[0]=(p.cpu.regs[0]&!mask)|(u32::from(value)&mask);}
         return Ok(());
     }
     // ATA task-file and device-control ports at the primary (1F0h/3F6h),
     // secondary (170h/376h), third (1E8h/3EEh) and fourth (168h/36Eh)
-    // addresses. Without a booted fixed disk this AT has no hard-disk
-    // controller (CMOS register 12h says no hard disk; drives are DOS-level),
-    // the other channels have none at all, and there is no COM3 card at 3E8h, so
+    // addresses. On unattached channels
     // nothing answers on the bus: reads float high, as on an ISA bus with no
     // card at the address, and writes reach nothing. A driver that polls the
     // status for BSY clear or DRDY sees FFh and gives up.

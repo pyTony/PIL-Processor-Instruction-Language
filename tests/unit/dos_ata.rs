@@ -227,3 +227,115 @@ fn a_disk_over_1024_cylinders_is_translated_and_reached_by_the_extensions(){
     p.cpu.regs[0]=0x4100;p.cpu.regs[3]=0x55aa;p.cpu.regs[2]=0;bios_disk::int13(&mut p).unwrap();
     assert_eq!(p.cpu.eflags&1,1);
 }
+
+fn attach_cd(p:&mut Loaded){
+    let mut iso=vec![0u8;22*2048];
+    iso[16*2048+1..16*2048+6].copy_from_slice(b"CD001");
+    let br=&mut iso[17*2048..18*2048];
+    br[1..6].copy_from_slice(b"CD001");
+    br[7..30].copy_from_slice(b"EL TORITO SPECIFICATION");
+    br[71..75].copy_from_slice(&19u32.to_le_bytes());
+    let cat=&mut iso[19*2048..20*2048];
+    cat[0]=1;cat[30..33].copy_from_slice(&[0x55,0xaa,0x88]);cat[40]=20;
+    for (i,b) in iso[20*2048..].iter_mut().enumerate(){*b=(i^i>>8)as u8;}
+    p.disks.attach(0xe0,Disk::cdrom(iso).unwrap()).unwrap();
+}
+fn cd_word(p:&mut Loaded)->u16{Ata::io(p,0x170,true,true,0).unwrap().unwrap()}
+fn packet(p:&mut Loaded,limit:u16,cdb:&[u8]){
+    out(p,0x174,limit as u8);out(p,0x175,(limit>>8)as u8);
+    out(p,0x177,0xa0);
+    assert_eq!((inp(p,0x172),inp(p,0x177)),(1,0x48));
+    let mut bytes=[0;12];bytes[..cdb.len()].copy_from_slice(cdb);
+    for pair in bytes.chunks_exact(2){
+        Ata::io(p,0x170,false,true,u16::from_le_bytes([pair[0],pair[1]])).unwrap().unwrap();
+    }
+}
+fn cd_reply(p:&mut Loaded,n:usize)->Vec<u8>{
+    assert_eq!(inp(p,0x172),2);
+    assert_eq!(u16::from_le_bytes([inp(p,0x174),inp(p,0x175)])as usize,n);
+    (0..n.div_ceil(2)).flat_map(|_|cd_word(p).to_le_bytes()).collect()
+}
+
+#[test]
+fn atapi_signature_identification_and_independent_resets(){
+    let mut p=machine(&[0xf4]);
+    assert_eq!(Ata::io(&mut p,0x177,true,false,0).unwrap(),None);
+    attach_cd(&mut p);
+    out(&mut p,0x376,6);assert_eq!(inp(&mut p,0x376),0x80);
+    out(&mut p,0x376,2);out(&mut p,0x177,8);
+    assert_eq!((inp(&mut p,0x177),inp(&mut p,0x174),inp(&mut p,0x175)),(0,0x14,0xeb));
+    out(&mut p,0x174,0);out(&mut p,0x177,0xec);
+    assert_eq!((inp(&mut p,0x171),inp(&mut p,0x174)),(4,0x14));
+    out(&mut p,0x177,0xa1);assert_eq!(cd_word(&mut p),0x8580);
+    out(&mut p,0x3f6,4);out(&mut p,0x3f6,0);
+    out(&mut p,0x176,0xb0);assert_eq!(inp(&mut p,0x177),0);
+    out(&mut p,0x176,0xa0);
+    for _ in 1..27{cd_word(&mut p);}
+    assert_eq!(cd_word(&mut p),u16::from_be_bytes(*b"PI"));
+    for _ in 28..256{cd_word(&mut p);}
+    assert_eq!(inp(&mut p,0x177),0x40);
+    assert_eq!(p.speaker.pic.read(0xa0)&0x80,0);
+}
+
+#[test]
+fn atapi_pio_respects_byte_limits_and_handles_short_final_words(){
+    let mut p=machine(&[0xf4]);attach_cd(&mut p);
+    p.disks.fixed=[None,None];
+    packet(&mut p,1000,&[0x28,0,0,0,0,20,0,0,2]);
+    let mut data=Vec::new();
+    for count in [1000,1000,1000,1000,96]{
+        assert!(p.speaker.pic.slave_ready(7));
+        p.speaker.pic.acknowledge_slave(7);
+        p.speaker.pic.write(0xa0,0x20).unwrap();p.speaker.pic.write(0x20,0x20).unwrap();
+        data.extend(cd_reply(&mut p,count));
+    }
+    assert!(p.speaker.pic.slave_ready(7));
+    assert_eq!(data,&p.disks.cdrom.as_ref().unwrap().data[20*2048..]);
+    assert_eq!((inp(&mut p,0x172),inp(&mut p,0x177),cd_word(&mut p)),(3,0x40,0xffff));
+    packet(&mut p,2048,&[0x12,0,0,0,5]);
+    assert_eq!(cd_reply(&mut p,5),[5,128,0,0x21,31,0]);
+    packet(&mut p,2048,&[0x25]);
+    assert_eq!(cd_reply(&mut p,8),[0,0,0,21,0,0,8,0]);
+    packet(&mut p,2048,&[0x43,2,0,0,0,0,0,0,20]);
+    assert_eq!(cd_reply(&mut p,20),[0,18,1,1,0,0x14,1,0,0,0,2,0,0,0x14,0xaa,0,0,0,2,22]);
+}
+
+#[test]
+fn atapi_bad_reads_and_writes_report_sense_and_leave_media_intact(){
+    let mut p=machine(&[0xf4]);attach_cd(&mut p);
+    let before=p.disks.cdrom.as_ref().unwrap().data.clone();
+    for (op,asc) in [(0xa8,0x21),(0x2a,0x20)]{
+        packet(&mut p,2048,&[op,0,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff]);
+        assert_eq!((inp(&mut p,0x172),inp(&mut p,0x171),inp(&mut p,0x177)),(3,0x50,0x41));
+        packet(&mut p,2048,&[3,0,0,0,18]);
+        let s=cd_reply(&mut p,18);assert_eq!((s[2],s[12]),(5,asc));
+        packet(&mut p,2048,&[3,0,0,0,18]);assert_eq!(cd_reply(&mut p,18)[2],0);
+    }
+    assert_eq!(p.disks.cdrom.as_ref().unwrap().data,before);
+}
+
+#[test]
+fn atapi_irq15_reaches_the_guest_handler(){
+    // Install INT 77h, issue IDENTIFY PACKET, STI and wait for the handler.
+    let code=[
+        0xfa,0xc7,0x06,0xdc,0x01,0x1d,0x7c,0xc7,0x06,0xde,0x01,0x00,0x00,
+        0xba,0x77,0x01,0xb0,0xa1,0xee,0xfb,
+        0x80,0x3e,0x00,0x06,0x00,0x74,0xf9,0xfa,0xf4,
+        0xc6,0x06,0x00,0x06,0x01,0xb0,0x20,0xe6,0xa0,0xe6,0x20,0xcf,
+    ];
+    let mut p=machine(&code);attach_cd(&mut p);
+    let r=run(p,1000).unwrap();
+    assert!(matches!(r.stop,Stop::Monitor(_)),"{:?}",r.stop);
+    assert_eq!(r.loaded.ram.load(0x600,MemWidth::Byte).unwrap(),1);
+    assert_eq!(r.loaded.speaker.pic.read(0xa0),0);
+}
+
+#[test]
+fn cdrom_rejects_bios_chs_writes(){
+    let mut p=machine(&[0xf4]);attach_cd(&mut p);
+    let before=p.disks.cdrom.as_ref().unwrap().data.clone();
+    p.cpu.regs[0]=0x0301;p.cpu.regs[1]=1;p.cpu.regs[2]=0xe0;
+    bios_disk::int13(&mut p).unwrap();
+    assert_eq!((p.cpu.eflags&1,p.cpu.regs[0]>>8&255),(1,3));
+    assert_eq!(p.disks.cdrom.as_ref().unwrap().data,before);
+}
