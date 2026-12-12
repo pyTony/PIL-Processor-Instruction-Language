@@ -88,6 +88,9 @@ mod vectors_tests;
 #[path="../tests/unit/dos_port_io.rs"]
 mod port_io_tests;
 #[cfg(test)]
+#[path="../tests/unit/dos_rtc.rs"]
+mod rtc_tests;
+#[cfg(test)]
 #[path="../tests/unit/dos_string_io.rs"]
 mod string_io_tests;
 #[cfg(test)]
@@ -1258,9 +1261,10 @@ fn run_with_backend_inner(mut p:Loaded,budget:usize,output:&mut impl crate::host
             // An asynchronous hook observes the flags of the interrupted instruction.
             lazy.flush(&mut p.cpu.eflags,&mut p.cpu.undefined_flags);
             if let Err(message)=services::timer_interrupt(&mut p){break Stop::Service(message);}
-            // Poll DSP DMA at a bounded cadence. Without a host clock,
-            // deterministic guest progress advances the device by one slice.
+            // Share one PIT-clock sample between RTC scheduling and DSP DMA.
+            // Without a host clock, deterministic progress advances one poll.
             let now=p.clock_offset.map(|_|p.speaker.pit_now(p.clock_offset));
+            p.rtc.tick(now,&mut p.speaker.pic);
             if let Err(message)=p.sb.tick(now,&p.ram,&mut p.speaker.pic){break Stop::Service(message);}
             if let Some(mut nic)=p.nic.take(){
                 nic.tick(&mut p.ram,p.halted);
@@ -1273,6 +1277,18 @@ fn run_with_backend_inner(mut p:Loaded,budget:usize,output:&mut impl crate::host
             match keyboard::interrupt(&mut p,false){
                 Ok(true)=>{execution_steps+=1;*instructions.entry("IRQ1 to INT 09h".into()).or_insert(0)+=1;continue;},
                 Ok(false)=>{},
+                Err(message)=>break Stop::Service(message),
+            }
+        }
+        // IRQ8 from the RTC, through the slave PIC. Status C and PIC EOI
+        // are independent: the guest must read C to rearm the RTC pin.
+        if p.cpu.eflags&0x200!=0&&p.image.sti_shadow==0&&p.image.ss_shadow==0&&p.speaker.pic.slave_ready(0){
+            lazy.flush(&mut p.cpu.eflags,&mut p.cpu.undefined_flags);
+            let vector=p.speaker.pic.slave_vector(0);
+            match vectors::deliver_irq(&mut p,vector){
+                Ok(())=>{
+                    p.speaker.pic.acknowledge_slave(0);execution_steps+=1;
+                    *instructions.entry(format!("RTC IRQ8 to INT {vector:02X}h")).or_insert(0)+=1;continue;},
                 Err(message)=>break Stop::Service(message),
             }
         }
@@ -1908,13 +1924,13 @@ fn run_with_backend_inner(mut p:Loaded,budget:usize,output:&mut impl crate::host
             },
             Operation::Halt if p.cpu.eflags&0x200!=0=>{
                 // With IF=1 the timer or another hardware interrupt ends HLT.
-                // Under the host clock with a guest IRQ0 handler (or protected-mode
-                // IDT), sleep until a real hardware IRQ arrives instead of
+                // Under the host clock with an enabled RTC, guest IRQ0 handler
+                // or protected-mode IDT, sleep until a real IRQ arrives instead of
                 // manufacturing synthetic timer ticks on every HLT.
                 lazy.flush(&mut p.cpu.eflags,&mut p.cpu.undefined_flags);
                 let protected=!p.image.real_mode&&!p.image.segment_state().v86();
                 let program_irq=!p.rom_mode&&p.clock_offset.is_some()
-                    &&(protected||vectors::answered(&p,p.speaker.pic.timer_vector())==Ok(false));
+                    &&(protected||p.rtc.status_b()&0x50!=0||vectors::answered(&p,p.speaker.pic.timer_vector())==Ok(false));
                 p.cpu.eip=if protected{p.cpu.eip.wrapping_add(decoded.length)}else{(p.cpu.eip+decoded.length)&0xffff};
                 p.image.retired();
                 if program_irq{

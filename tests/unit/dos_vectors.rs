@@ -667,6 +667,25 @@ fn protected_timer_irq_uses_idt_frame_and_iretd_returns_after_eoi(){
  p.speaker.pic.write(0x20,0x0b).unwrap();assert_eq!(p.speaker.pic.read(0x20),0);
 }
 #[test]
+fn rtc_irq8_uses_the_remapped_slave_vector_and_protected_idt(){
+ let mut p=protected_irq_program();
+ // Slave PIC base 28h: IRQ8 must use IDT vector 28h, not real-mode INT 70h.
+ for(port,value)in [(0xa0,0x11),(0xa1,0x28),(0xa1,2),(0xa1,1)]{p.speaker.pic.write(port,value).unwrap();}
+ p.image.tables[1]=(0x147,0x3000);
+ p.ram.store(0x3140,MemWidth::Dword,0x00080200).unwrap();p.ram.store(0x3144,MemWidth::Dword,0x00018e00).unwrap();
+ p.ram.write_bytes(0x10200,&[0xb0,0x0c,0xe6,0x70,0xe4,0x71,0xb0,0x20,0xe6,0xa0,0xe6,0x20,0xcf]).unwrap();
+ p.rtc.write(None,0x0a,0x20).unwrap();p.rtc.write(None,0x0b,0x12).unwrap();
+ p.rtc.tick(Some(0),&mut p.speaker.pic);p.rtc.tick(Some(1_193_182),&mut p.speaker.pic);
+ let r=run(p,1).unwrap();let p=r.loaded;
+ assert_eq!((p.cpu.eip,p.cpu.regs[4],p.selectors[1],p.cpu.eflags),(0x10200,0x17ff4,8,0x46));
+ for(at,want)in [(0x17ff4,0x10100),(0x17ff8,24),(0x17ffc,0x346)]{assert_eq!(p.ram.load(at,MemWidth::Dword).unwrap(),want);}
+ assert_eq!(r.instructions.get("RTC IRQ8 to INT 28h"),Some(&1));
+ let r=run(p,7).unwrap();let mut p=r.loaded;
+ assert_eq!((p.cpu.eip,p.cpu.regs[4],p.selectors[1],p.cpu.eflags),(0x10100,0x18000,24,0x346));
+ assert_eq!(p.rtc.status_c(),0);
+ for port in [0xa0,0x20]{p.speaker.pic.write(port,0x0b).unwrap();assert_eq!(p.speaker.pic.read(port),0);}
+}
+#[test]
 fn protected_irqs_respect_if_pic_masks_and_instruction_shadows(){
  for case in 0..4{let mut p=protected_irq_program();
   match case{0=>p.cpu.eflags&=!0x200,1=>p.speaker.pic.write(0x21,1).unwrap(),2=>p.image.ss_shadow=1,_=>p.image.sti_shadow=1}

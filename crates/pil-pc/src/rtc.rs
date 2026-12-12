@@ -1,18 +1,44 @@
 //! Session-local CMOS clock. Calendar-year writes never change the host clock.
-//! INT 1Ah AH=03h/05h set its time and date the same way. Other RTC write
+//! INT 1Ah AH=03h/05h set its time and date the same way. Other RTC writes:
 //! The SET bit of status register B freezes the clock registers: writes
 //! while it is set are staged and take effect together when it is cleared,
-//! as an OS's clock program sets the time. Other status B modes (binary,
-//! 12-hour) and RTC interrupts remain unsupported.
+//! as an OS's clock program sets the time. Status A rate selection (RS 0..15),
+//! Status B PIE/UIE/SQWE, Status C (IRQF/PF/UF, read-to-clear), and slave PIC
+//! IRQ8 are modelled for BCD 24-hour mode; binary, 12-hour, alarm, and DSE
+//! modes remain unsupported.
 use std::time::{SystemTime,UNIX_EPOCH};
-#[derive(Clone,Debug,Default,PartialEq,Eq)]
+#[derive(Clone,Debug,PartialEq,Eq)]
 pub struct Rtc{adjust_seconds:i64,weekday_adjust:i64,
     /// While status B's SET bit is on: the clock registers as frozen and
     /// written (second, minute, hour, weekday, day, month, year, century).
     frozen:Option<[u8;8]>,
     /// Status A's divider-chain reset (DV 11xb): Linux holds it around a
     /// clock write. The clock is not held for those few instructions.
-    divider_reset:bool}
+    divider_reset:bool,
+    /// Status A periodic rate selector (low 4 bits, default 6 = 1024 Hz).
+    rate:u8,
+    /// Status B interrupt/output enables: PIE (bit 6), UIE (bit 4), SQWE (bit 3).
+    pie:bool,
+    uie:bool,
+    sqwe:bool,
+    /// Status C flags (bit 7 IRQF, bit 6 PF, bit 4 UF), cleared on read.
+    status_c:u8,
+    /// True while the RTC IRQ pin is asserted; C reads or disabled enables release it.
+    irq_raised:bool,
+    periodic_edge:Option<u64>,
+    update_edge:Option<u64>,
+    /// PIT-clock deadline; checking it needs no wide arithmetic.
+    next_event:Option<u64>,
+    probe_ticks:u64}
+impl Default for Rtc{
+    fn default()->Self{
+        Self{
+            adjust_seconds:0,weekday_adjust:0,frozen:None,divider_reset:false,
+            rate:6,pie:false,uie:false,sqwe:false,status_c:0,irq_raised:false,
+            periodic_edge:None,update_edge:None,next_event:None,probe_ticks:0,
+        }
+    }
+}
 /// The position of a clock register in a frozen set.
 fn slot(index:u8)->Option<usize>{Some(match index{0=>0,2=>1,4=>2,6=>3,7=>4,8=>5,9=>6,0x32=>7,_=>return None})}
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
@@ -73,27 +99,109 @@ impl Rtc{
         let before=days(d.year,d.month,d.day);let after=days(year,d.month,d.day);
         self.adjust_seconds+=(after-before)*86400;self.weekday_adjust=(self.weekday_adjust+before-after).rem_euclid(7);Ok(())
     }
-    /// Status register B: BCD, 24-hour, no interrupts; bit 7 is SET.
+    /// Periodic interrupt frequency in Hz for Status Register A rate `0..=15`.
+    pub fn periodic_hz(rate:u8)->u32{
+        match rate{0=>0,1=>256,2=>128,3..=15=>32_768u32>>(rate-1),_=>0}
+    }
+    /// Status register B: BCD, 24-hour; SET (7), PIE (6), UIE (4), SQWE (3).
     /// Status A: 32.768 kHz time base (DV 010b, or the reset written),
-    /// rate 6 (1024 Hz); update in progress (bit 7) never shows.
-    pub fn status_a(&self)->u8{if self.divider_reset{0x66}else{0x26}}
-    pub fn status_b(&self)->u8{0x02|if self.frozen.is_some(){0x80}else{0}}
-    /// A CPU write to a clock register or status B (other CMOS registers
+    /// selected rate `RS` (`0..=15`, default 6 = 1024 Hz); UIP stays clear.
+    pub fn status_a(&self)->u8{(if self.divider_reset{0x60}else{0x20})|(self.rate&0x0f)}
+    pub fn status_b(&self)->u8{
+        0x02|if self.frozen.is_some(){0x80}else{0}
+            |if self.pie{0x40}else{0}
+            |if self.uie{0x10}else{0}
+            |if self.sqwe{0x08}else{0}
+    }
+    /// Non-destructive Status Register C value (`IRQF` bit 7, `PF` bit 6, `UF` bit 4).
+    pub fn status_c(&self)->u8{self.status_c}
+    /// Read Status Register C and clear all interrupt flags (MC146818 read-to-clear).
+    pub fn read_status_c(&mut self)->u8{
+        let value=self.status_c;
+        self.status_c=0;
+        self.irq_raised=false;
+        value
+    }
+    /// Advance periodic/update flags from `pit_now` (or deterministic poll ticks)
+    /// and raise slave PIC IR0 (IRQ8) once when `IRQF` becomes active.
+    pub fn tick(&mut self,pit_now:Option<u64>,pic:&mut crate::ports::pic::Pair){
+        const PIT_HZ:u128=1_193_182;
+        if let Some(now)=pit_now{
+            if self.next_event.is_some_and(|deadline|now<deadline){
+                self.update_irq(pic);return;
+            }
+            let mut deadline=u64::MAX;
+            if !self.divider_reset{
+                let hz=Self::periodic_hz(self.rate);
+                if hz!=0{
+                    let edge=(u128::from(now)*u128::from(hz)/PIT_HZ)as u64;
+                    if self.periodic_edge.is_some_and(|prev|prev!=edge){self.status_c|=0x40;}
+                    self.periodic_edge=Some(edge);
+                    deadline=(((u128::from(edge)+1)*PIT_HZ).div_ceil(u128::from(hz)))
+                        .min(u128::from(u64::MAX))as u64;
+                }
+                if self.frozen.is_none(){
+                    let sec=now/1_193_182;
+                    if self.update_edge.is_some_and(|prev|prev!=sec){self.status_c|=0x10;}
+                    self.update_edge=Some(sec);
+                    deadline=deadline.min(sec.saturating_add(1).saturating_mul(1_193_182));
+                }
+            }
+            self.next_event=Some(deadline);
+        }else if !self.divider_reset&&(self.pie||self.uie){
+            self.probe_ticks=self.probe_ticks.wrapping_add(1);
+            if self.pie{
+                let hz=Self::periodic_hz(self.rate);
+                if hz!=0{
+                    let period=u64::from((1024/hz).max(1));
+                    if self.probe_ticks%period==0{self.status_c|=0x40;}
+                }
+            }
+            if self.uie&&self.frozen.is_none()&&self.probe_ticks%1024==0{self.status_c|=0x10;}
+        }
+        self.update_irq(pic);
+    }
+    /// Recompute the IRQ pin after changing enables, without advancing time.
+    pub fn update_irq(&mut self,pic:&mut crate::ports::pic::Pair){
+        let active=(self.status_c&0x40!=0&&self.pie)||(self.status_c&0x10!=0&&self.uie);
+        if active{
+            self.status_c|=0x80;
+            if !self.irq_raised{
+                self.irq_raised=true;
+                pic.raise_slave(0);
+            }
+        }else{
+            self.status_c&=!0x80;
+            self.irq_raised=false;
+        }
+    }
+    /// A CPU write to a clock register or status A/B (other CMOS registers
     /// are the caller's). Nothing changes when the write is refused.
     pub fn write(&mut self,offset:Option<i64>,index:u8,value:u8)->Result<(),String>{self.write_at(base(offset),index,value)}
     fn write_at(&mut self,now:i64,index:u8,value:u8)->Result<(),String>{
         if index==0x0a{
-            // Rate 6, divider normal (010b) or held in reset (11xb).
-            if value&0x0f!=6||!matches!(value>>4&7,2|6|7){return Err(format!("CMOS status A value {value:02X}h is not modelled (32.768 kHz base, rate 6 only)"));}
-            self.divider_reset=value>>4&7!=2;return Ok(());
+            // Divider normal (010b) or held in reset (11xb), any RS rate 0..=15.
+            if !matches!(value>>4&7,2|6|7){return Err(format!("CMOS status A value {value:02X}h is not modelled (32.768 kHz base only)"));}
+            let rate=value&0x0f;
+            if self.divider_reset!=(value>>4&7!=2){self.periodic_edge=None;self.update_edge=None;}
+            self.divider_reset=value>>4&7!=2;
+            if self.rate!=rate{self.rate=rate;self.periodic_edge=None;}
+            self.next_event=None;
+            return Ok(());
         }
         if index==0x0b{
-            if value&0x7f!=0x02{return Err(format!("CMOS status B value {value:02X}h is not modelled (BCD, 24-hour, no RTC interrupts only)"));}
-            match(value&0x80!=0,self.frozen){
-                (true,None)=>{let d=self.date_at(now);let b=self.bios_at(now);self.frozen=Some([b[6],b[5],b[4],d.weekday as u8,b[3],b[2],b[1],b[0]]);},
-                (false,Some(regs))=>{let mut next=self.clone();next.frozen=None;next.commit(now,regs)?;*self=next;},
+            if value&0x25!=0||value&0x02==0{return Err(format!("CMOS status B value {value:02X}h is not modelled (BCD, 24-hour; SET/PIE/UIE/SQWE only)"));}
+            let pie=value&0x40!=0;let uie=value&0x10!=0&&value&0x80==0;let sqwe=value&0x08!=0;
+            let mut next=self.clone();
+            next.pie=pie;next.uie=uie;next.sqwe=sqwe;
+            next.next_event=None;
+            if self.frozen.is_some()!=(value&0x80!=0){next.update_edge=None;}
+            match(value&0x80!=0,next.frozen){
+                (true,None)=>{let d=next.date_at(now);let b=next.bios_at(now);next.frozen=Some([b[6],b[5],b[4],d.weekday as u8,b[3],b[2],b[1],b[0]]);},
+                (false,Some(regs))=>{next.frozen=None;next.commit(now,regs)?;},
                 _=>{},
             }
+            *self=next;
             return Ok(());
         }
         let at=slot(index).ok_or_else(||format!("CMOS write to register {index:02x}h is not modelled"))?;
@@ -153,6 +261,72 @@ impl Rtc{
 #[cfg(test)]
 mod tests{
     use super::*;
+    #[test]fn deadlines_skip_early_samples_and_follow_rate_and_divider_writes(){
+        let mut r=Rtc::default();let mut pic=crate::ports::pic::Pair::default();
+        r.tick(Some(0),&mut pic);
+        assert_eq!(r.next_event,Some(1166));
+        let before=r.clone();
+        for now in [1,100,1165]{r.tick(Some(now),&mut pic);assert_eq!(r,before);}
+        r.tick(Some(1166),&mut pic);assert_eq!(r.status_c(),0x40);
+        assert_eq!(r.next_event,Some(2331));
+        r.read_status_c();
+        r.write_at(0,0x0a,0x2f).unwrap();r.tick(Some(1166),&mut pic);
+        assert_eq!(r.next_event,Some(596591));
+        r.tick(Some(596590),&mut pic);assert_eq!(r.status_c(),0);
+        r.tick(Some(596591),&mut pic);assert_eq!(r.status_c(),0x40);
+        r.write_at(0,0x0a,0x6f).unwrap();r.read_status_c();r.tick(Some(1_193_182),&mut pic);
+        assert_eq!(r.status_c(),0);assert_eq!(r.next_event,Some(u64::MAX));
+        r.write_at(0,0x0a,0x2f).unwrap();r.tick(Some(2_386_364),&mut pic);
+        assert_eq!(r.status_c(),0,"reset interval must not become an event on resume");
+        r.tick(Some(2_982_955),&mut pic);assert_eq!(r.status_c(),0x40);
+    }
+    #[test]fn enabling_latched_flags_asserts_irq_and_disabling_releases_it(){
+        let mut r=Rtc::default();let mut pic=crate::ports::pic::Pair::default();
+        r.tick(Some(0),&mut pic);r.tick(Some(1_193_182),&mut pic);
+        assert_eq!(r.status_c(),0x50);assert!(!pic.slave_ready(0));
+        r.write_at(0,0x0b,0x12).unwrap();r.update_irq(&mut pic);
+        assert_eq!(r.status_c(),0xd0);assert!(pic.slave_ready(0));
+        r.write_at(0,0x0b,0x02).unwrap();r.update_irq(&mut pic);
+        assert_eq!(r.status_c(),0x50,"disabling UIE preserves UF/PF but clears IRQF");
+        r.write_at(0,0x0b,0x92).unwrap();
+        assert_eq!(r.status_b(),0x82,"SET clears UIE");
+    }
+    #[test]fn status_a_rates_pie_uie_and_status_c_drive_slave_irq8(){
+        const HZ:u64=1_193_182;
+        assert_eq!(Rtc::default().status_a(),0x26);
+        for(rate,hz)in [(0,0),(1,256),(2,128),(3,8192),(6,1024),(10,64),(13,8),(15,2)]{assert_eq!(Rtc::periodic_hz(rate),hz,"rate {rate}");}
+        let now=days(2026,12,10)*86400;
+        let mut pic=crate::ports::pic::Pair::default();
+        let mut r=Rtc::default();
+        r.write_at(now,0x0a,0x2d).unwrap();r.write_at(now,0x0b,0x42).unwrap();
+        assert_eq!((r.status_a(),r.status_b()),(0x2d,0x42));
+        // The first sample only sets the reference edge.
+        r.tick(Some(1),&mut pic);assert_eq!(r.status_c(),0);assert!(!pic.slave_ready(0));
+        // Crossing an 8 Hz boundary sets IRQF|PF and raises slave IR0.
+        r.tick(Some(HZ/8+1),&mut pic);assert_eq!(r.status_c(),0xc0);assert!(pic.slave_ready(0));
+        pic.acknowledge_slave(0);pic.write(0xa0,0x20).unwrap();pic.write(0x20,0x20).unwrap();
+        // Without a Status C read, later edges do not raise IRQ8 again.
+        r.tick(Some(2*HZ/8+1),&mut pic);assert!(!pic.slave_ready(0));
+        assert_eq!(r.read_status_c(),0xc0);assert_eq!(r.status_c(),0);
+        r.tick(Some(3*HZ/8+1),&mut pic);assert_eq!(r.status_c(),0xc0);assert!(pic.slave_ready(0));
+        // UIE only: a 1-second boundary sets IRQF|UF (PF is still latched, PIE off does not raise).
+        let mut pic=crate::ports::pic::Pair::default();let mut u=Rtc::default();
+        u.write_at(now,0x0b,0x12).unwrap();
+        u.tick(Some(10),&mut pic);u.tick(Some(HZ/2),&mut pic);assert_eq!(u.status_c()&0x80,0);assert!(!pic.slave_ready(0));
+        u.tick(Some(HZ+10),&mut pic);assert_eq!(u.status_c()&0x90,0x90);assert!(pic.slave_ready(0));
+        // Rate 0 disables periodic flags; a divider reset pauses everything.
+        let mut pic=crate::ports::pic::Pair::default();let mut z=Rtc::default();
+        z.write_at(now,0x0a,0x20).unwrap();z.write_at(now,0x0b,0x42).unwrap();
+        z.tick(Some(1),&mut pic);z.tick(Some(HZ),&mut pic);assert_eq!(z.status_c()&0xc0,0,"UF may latch, but no PF or IRQF");
+        z.write_at(now,0x0a,0x6d).unwrap();assert_eq!(z.status_a(),0x6d);
+        z.read_status_c();
+        z.tick(Some(2*HZ),&mut pic);z.tick(Some(3*HZ),&mut pic);assert_eq!(z.status_c(),0);assert!(!pic.slave_ready(0));
+        // Clockless sessions: PIE at 8 Hz flags every 128 polls.
+        let mut pic=crate::ports::pic::Pair::default();let mut c=Rtc::default();
+        c.write_at(now,0x0a,0x2d).unwrap();c.write_at(now,0x0b,0x42).unwrap();
+        for _ in 0..127{c.tick(None,&mut pic);}assert_eq!(c.status_c(),0);
+        c.tick(None,&mut pic);assert_eq!(c.status_c(),0xc0);assert!(pic.slave_ready(0));
+    }
     #[test]fn a_clock_in_another_year_keeps_the_month_day_and_time(){
         let mut r=Rtc::default();
         let now=days(2026,11,23)*86400+3600;
@@ -200,12 +374,13 @@ mod tests{
         // the clock stays frozen as it was.
         r.write_at(now,0x0b,0x82).unwrap();r.write_at(now,7,0x30).unwrap();r.write_at(now,8,0x02).unwrap();
         let old=r.clone();assert!(r.write_at(now,0x0b,0x02).is_err());assert_eq!(r,old);
-        // Binary or 12-hour mode and RTC interrupts are not modelled.
+        // Binary or 12-hour mode remains unsupported.
         // Status A: the divider reset Linux writes around its update.
         r.write_at(now,0x0a,0x76).unwrap();assert_eq!(r.status_a(),0x66);
         r.write_at(now,0x0a,0x26).unwrap();assert_eq!(r.status_a(),0x26);
-        for v in [0x27,0x06,0x46]{assert!(r.write_at(now,0x0a,v).is_err());}
-        let mut q=Rtc::default();for v in [0x06,0x00,0x12,0x42]{assert!(q.write_at(now,0x0b,v).is_err());}
+        for v in [0x06,0x46]{assert!(r.write_at(now,0x0a,v).is_err());}
+        // Binary, 12-hour, alarm (AIE) and DSE modes are not modelled.
+        let mut q=Rtc::default();for v in [0x06,0x00,0x22,0x03]{assert!(q.write_at(now,0x0b,v).is_err());}
         // Outside SET a single field takes effect at once.
         q.write_at(now,2,0x45).unwrap();assert_eq!(q.bios_at(now)[5],0x45);
         assert!(q.write_at(now,0x0c,0).is_err());
