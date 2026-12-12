@@ -1,0 +1,215 @@
+//! Secondary IDE master, read-only 2048-byte CD-ROM. SFF-8020i packet PIO.
+//! The transfer cursor borrows ISO bytes only during each port access.
+use super::{ABRT,BUSY,DRQ,ERR,READY};
+use crate::ports::pic::Pair;
+
+#[derive(Clone,Debug,PartialEq,Eq)]
+enum Phase { Idle, Packet, Identify, Reply, Disc }
+
+#[derive(Clone,Debug)]
+pub(super) struct Cdrom {
+    error:u8, features:u8, reason:u8, sector:u8, count:u16, head:u8, control:u8,
+    status:u8, sense:(u8,u8), phase:Phase, limit:usize,
+    pos:usize, end:usize, phase_end:usize, buf:[u8;512],
+}
+impl Default for Cdrom {
+    fn default()->Self {
+        Self{error:1,features:0,reason:1,sector:1,count:0xeb14,head:0xa0,control:0,
+            status:0,sense:(0,0),phase:Phase::Idle,limit:0,
+            pos:0,end:0,phase_end:0,buf:[0;512]}
+    }
+}
+
+impl Cdrom {
+    pub(super) fn io(&mut self,port:u16,input:bool,word:bool,value:u16,iso:&[u8],pic:&mut Pair)->u16 {
+        let v=value as u8;
+        if port==0x376 && !input {
+            if v&4!=0 { self.status=BUSY; self.phase=Phase::Idle; }
+            else if self.control&4!=0 { *self=Self::default(); }
+            self.control=v;
+            return 0;
+        }
+        if port==0x176 && !input { self.head=v|0xa0; return 0; }
+        if self.head&0x10!=0 { return 0; }
+        if port==0x170 {
+            if !word { return 0xff; }
+            if input { return self.read(iso,pic); }
+            if self.phase==Phase::Packet {
+                self.buf[self.pos..self.pos+2].copy_from_slice(&value.to_le_bytes());
+                self.pos+=2;
+                if self.pos==12 { self.packet(iso.len()/2048,pic); }
+            }
+            return 0;
+        }
+        if input {
+            return u16::from(match port {
+                0x171=>self.error,0x172=>self.reason,0x173=>self.sector,
+                0x174=>self.count as u8,0x175=>(self.count>>8) as u8,
+                0x176=>self.head,_=>self.status,
+            });
+        }
+        if self.control&4==0 {
+            match port {
+                0x171=>self.features=v,0x172=>self.reason=v,0x173=>self.sector=v,
+                0x174=>self.count=(self.count&0xff00)|u16::from(v),
+                0x175=>self.count=(self.count&255)|u16::from(v)<<8,
+                0x177=>self.command(v,pic),_=>{},
+            }
+        }
+        0
+    }
+
+    fn irq(&self,pic:&mut Pair) { if self.control&2==0 { pic.raise_slave(7); } }
+
+    fn command(&mut self,op:u8,pic:&mut Pair) {
+        self.phase=Phase::Idle;
+        self.pos=0;
+        self.error=0;
+        match op {
+            0x08|0x90=>{
+                *self=Self{control:self.control,..Self::default()};
+                if op==0x90 { self.irq(pic); }
+            }
+            0xa1=>{
+                self.buf.fill(0);
+                // Removable CD, 12-byte command, polled packet DRQ.
+                self.buf[..2].copy_from_slice(&0x8580u16.to_le_bytes());
+                self.buf[20..94].fill(b' ');
+                self.buf[20..27].copy_from_slice(b"PIL0002");
+                self.buf[46..49].copy_from_slice(b"1.0");
+                self.buf[54..70].copy_from_slice(b"PIL ATAPI CD-ROM");
+                for pair in self.buf[20..94].chunks_exact_mut(2) { pair.swap(0,1); }
+                self.buf[99]=2; // LBA
+                self.phase=Phase::Identify;
+                self.phase_end=512;
+                self.status=READY|DRQ;
+                self.irq(pic);
+            }
+            0xa0 if self.features&3==0 && self.count!=1=>{
+                self.limit=if self.count==0 { 65536 } else { usize::from(self.count&!1) };
+                self.phase=Phase::Packet;
+                self.reason=1;
+                self.status=READY|DRQ;
+            }
+            0xef if self.features==3=>{ self.status=READY; self.irq(pic); }
+            _=>{
+                if matches!(op,0x20|0x21|0xec) { self.reason=1; self.sector=1; self.count=0xeb14; }
+                self.error=ABRT;
+                self.status=READY|ERR;
+                self.irq(pic);
+            }
+        }
+    }
+
+    fn finish(&mut self,pic:&mut Pair) {
+        self.phase=Phase::Idle;
+        self.reason=3;
+        self.status=if self.error==0 { READY } else { READY|ERR };
+        self.irq(pic);
+    }
+
+    fn illegal(&mut self,asc:u8,pic:&mut Pair) {
+        self.sense=(5,asc);
+        self.error=0x50;
+        self.finish(pic);
+    }
+
+    fn next(&mut self,pic:&mut Pair) {
+        if self.pos==self.end { return self.finish(pic); }
+        let bytes=(self.end-self.pos).min(self.limit);
+        self.phase_end=self.pos+bytes;
+        self.count=bytes as u16;
+        self.reason=2;
+        self.status=READY|DRQ;
+        self.irq(pic);
+    }
+
+    fn read(&mut self,iso:&[u8],pic:&mut Pair)->u16 {
+        let bytes=match self.phase {
+            Phase::Disc=>iso,Phase::Reply|Phase::Identify=>&self.buf[..],_=>return 0xffff,
+        };
+        if self.phase_end>bytes.len(){
+            self.illegal(0x21,pic);
+            return 0xffff;
+        }
+        let lo=bytes[self.pos];
+        let hi=if self.pos+1<self.phase_end { bytes[self.pos+1] } else { 0 };
+        self.pos=(self.pos+2).min(self.phase_end);
+        if self.pos==self.phase_end {
+            if self.phase==Phase::Identify { self.phase=Phase::Idle; self.status=READY; }
+            else { self.next(pic); }
+        }
+        u16::from_le_bytes([lo,hi])
+    }
+
+    fn packet(&mut self,blocks:usize,pic:&mut Pair) {
+        let c:[u8;12]=self.buf[..12].try_into().unwrap();
+        let allocation=usize::from(u16::from_be_bytes([c[7],c[8]]));
+        let lba=u32::from_be_bytes([c[2],c[3],c[4],c[5]]) as usize;
+        self.buf.fill(0);
+        self.pos=0;
+        self.phase=Phase::Reply;
+        let b=&mut self.buf;
+        self.end=match c[0] {
+            0x00|0x1e=>0, // TEST UNIT READY, PREVENT/ALLOW (fixed media)
+            0x1b if c[4]&3!=2=>0, // START STOP without eject
+            0x03=>{
+                b[0]=0x70; b[2]=self.sense.0; b[7]=10; b[12]=self.sense.1;
+                self.sense=(0,0);
+                18.min(c[4] as usize)
+            }
+            0x12 if c[1]&1==0=>{
+                b[..5].copy_from_slice(&[5,0x80,0,0x21,31]);
+                b[8..36].copy_from_slice(b"PIL     ATAPI CD-ROM    1.0 ");
+                36.min(c[4] as usize)
+            }
+            0x25=>{
+                b[..4].copy_from_slice(&(blocks.saturating_sub(1) as u32).to_be_bytes());
+                b[4..8].copy_from_slice(&2048u32.to_be_bytes());
+                8
+            }
+            0x28|0xa8|0xbe=>{
+                let n=match c[0] {
+                    0x28=>allocation,
+                    0xa8=>u32::from_be_bytes([c[6],c[7],c[8],c[9]]) as usize,
+                    _ if c[9]==0x10 && c[10]==0 && matches!(c[1]&0x1c,0|8)=>
+                        u32::from_be_bytes([0,c[6],c[7],c[8]]) as usize,
+                    _=>return self.illegal(0x24,pic),
+                };
+                if n==0 { return self.finish(pic); }
+                if lba>=blocks || n>blocks-lba { return self.illegal(0x21,pic); }
+                self.phase=Phase::Disc;
+                self.pos=lba*2048;
+                (lba+n)*2048
+            }
+            0x2b if lba<blocks=>0, // SEEK
+            0x43=>{
+                // One data track, one session and a lead-out at the end of the ISO.
+                let format=if c[2]&15==0 { c[9]>>6 } else { c[2]&15 };
+                if format>1 || !matches!(c[6],0|1|0xaa) { return self.illegal(0x24,pic); }
+                b[2]=1; b[3]=1;
+                let mut end=4;
+                for (track,addr) in [(1,0),(0xaa,blocks)] {
+                    if (track==1 && c[6]==0xaa && format==0) || (track==0xaa && format==1) { continue; }
+                    b[end+1]=0x14; b[end+2]=track;
+                    if c[1]&2!=0 {
+                        let f=addr+150;
+                        b[end+5]=(f/4500) as u8; b[end+6]=(f/75%60) as u8; b[end+7]=(f%75) as u8;
+                    } else { b[end+4..end+8].copy_from_slice(&(addr as u32).to_be_bytes()); }
+                    end+=8;
+                }
+                b[1]=(end-2) as u8;
+                end.min(allocation)
+            }
+            0x5a if matches!(c[2]&63,0x2a|0x3f)=>{
+                b[1]=26; b[2]=1; b[3]=0x80;
+                b[8]=0x2a; b[9]=18;
+                b[16..18].copy_from_slice(&706u16.to_be_bytes());
+                b[22..24].copy_from_slice(&706u16.to_be_bytes());
+                28.min(allocation)
+            }
+            _=>return self.illegal(0x20,pic),
+        };
+        self.next(pic);
+    }
+}
