@@ -108,6 +108,7 @@ pub struct Blocks {
     /// Retired counts by mnemonic from blocks that were replaced or evicted
     /// before `report`.
     pending:BTreeMap<String,usize>,
+    collect_mnemonics:bool,
     /// Overrides `PIL_PRECOMPILED` for this machine (tests and tools).
     pub mode:Option<crate::precompiled::Mode>,
     /// Raw ROM execution (`--run-rom`): no DOS low-memory hooks or BIOS
@@ -135,6 +136,7 @@ impl Default for Blocks {
             slots:Vec::new(),
             non_block:vec![None;NON_BLOCK_SLOTS].into_boxed_slice(),
             pending:BTreeMap::new(),
+            collect_mnemonics:true,
             mode:None,
             rom:false,
             blocks:0,
@@ -214,8 +216,18 @@ fn context(p:&crate::Program)->bool{
 }
 
 impl Blocks {
+    /// Interactive slices need retirement totals, not per-mnemonic histograms.
+    /// Clear old histogram samples when switching policy, retaining all guards
+    /// and lifetime retirement counters.
+    pub fn set_collect_mnemonics(&mut self,enabled:bool){
+        if self.collect_mnemonics==enabled{return;}
+        self.collect_mnemonics=enabled;
+        self.pending.clear();
+        for (_,b) in &mut self.slots{b.runs.fill(0);}
+    }
     pub fn clear(&mut self){
-        for (_,b) in self.slots.drain(..){count(&b,&mut self.pending);}
+        if self.collect_mnemonics{for (_,b) in self.slots.drain(..){count(&b,&mut self.pending);}}
+        else{self.slots.clear();}
         self.map.clear();
         self.non_block.fill(None);
     }
@@ -369,7 +381,7 @@ impl Blocks {
         let mut variants=self.map.get(&linear).copied().unwrap_or([NONE;VARIANTS]);
         let reuse=stale.or_else(||variants.iter().copied().all(|v|v!=NONE).then(||variants[VARIANTS-1]));
         let i=match reuse{
-            Some(i)=>{let (version,old)=&mut self.slots[i];count(old,&mut self.pending);*old=planned;*version+=1;i},
+            Some(i)=>{let (version,old)=&mut self.slots[i];if self.collect_mnemonics{count(old,&mut self.pending);}*old=planned;*version+=1;i},
             None=>{self.slots.push((self.next_version,planned));self.next_version+=1;self.slots.len()-1},
         };
         // Most recently planned first.
@@ -468,7 +480,7 @@ impl Blocks {
                 }
             }
             if n > 0 || failure.is_some() {
-                block.runs[n] += 1;
+                if self.collect_mnemonics{block.runs[n] += 1;}
                 block_total += 1;
             }
             total += n;
@@ -489,6 +501,7 @@ impl Blocks {
     /// Move the per-mnemonic counts of retired block instructions into the
     /// probe's instruction mix, keyed as the interpreter keys them.
     pub fn report(&mut self,mix:&mut BTreeMap<String,usize>){
+        if !self.collect_mnemonics{return;}
         for (_,block) in self.slots.iter_mut(){count(block,mix);block.runs.fill(0);}
         for (k,n) in std::mem::take(&mut self.pending){*mix.entry(k).or_insert(0)+=n;}
     }
