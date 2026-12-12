@@ -9,6 +9,15 @@ use pil_pc::{sampled_ticks,timer_edge,TICKS_PER_DAY};
 pub fn dispatch<F>(p:&mut Machine<F>,vector:u8)->Result<Option<Option<u8>>,String>{
     let ah=(p.cpu.regs[0]>>8)as u8;
     let handled:Option<u8>=match(vector,ah){
+        // No parallel printer ports are installed. Standard printer calls
+        // report not selected/not ready and an I/O error (AH bit 3);
+        // printing also reports timeout (bit 0). Never discard a byte as
+        // if it were successfully printed. AL and other registers survive.
+        (0x17,0x00..=0x02)=>{
+            let status=if ah==0{0x09}else{0x08};
+            p.cpu.regs[0]=(p.cpu.regs[0]&0xffff00ff)|(status<<8);
+            None
+        },
         (0x14,ah) if p.com1.is_some()=>{int14::bios(p,ah)?;None},
         (0x10,ah @ (0x08|0x09|0x0a))=>{console::video(p,ah)?;None},
         // Everex/Trident, Video7 and Chips & Technologies / Realtek probes:

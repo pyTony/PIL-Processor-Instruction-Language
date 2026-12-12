@@ -2094,6 +2094,20 @@ fn absent_serial_ports_return_timeout_without_touching_com1(){
  assert!(service(&mut p,0x14,&mut vec![]).is_err());
 }
 #[test]
+fn absent_parallel_ports_report_printer_error(){
+ let mut p=load(&[0x90],"printer.com").unwrap();
+ for dx in [0,1,2,3,0xffff]{
+  for ah in 0..=2u32{
+   p.cpu.regs[0]=0x12340041|(ah<<8);p.cpu.regs[2]=dx;
+   assert_eq!(service(&mut p,0x17,&mut vec![]),Ok(None));
+   assert_eq!(p.cpu.regs[0],if ah==0{0x12340941}else{0x12340841});
+   assert_eq!(p.cpu.regs[2],dx);
+  }
+ }
+ p.cpu.regs[0]=0x0300;
+ assert!(service(&mut p,0x17,&mut vec![]).is_err());
+}
+#[test]
 fn com1_takes_bios_calls_uart_registers_and_dos_aux_handles(){
  let mut p=load(&[0xcd,0x21],"com.com").unwrap();let psp=u32::from(PSP)*16;
  // Without a session there is no port: INT 14h stops, and COM1 is a plain name.
