@@ -87,6 +87,7 @@ pub fn int13<F>(p:&mut Machine<F>)->Result<Option<u8>,String>{
         },
         0x02|0x03|0x04=>{
             if !present{finish(p,drive,missing)?;return Ok(None);}
+            if drive==0xe0&&ah==3{finish(p,drive,0x03)?;return Ok(None);}
             let cylinder=u32::from(cx>>8)|u32::from(cx&0xc0)<<2;
             let sector=u32::from(cx&0x3f);let head=u32::from(dx>>8);let count=u32::from(al);
             let disk=p.disks.get(drive).unwrap();
