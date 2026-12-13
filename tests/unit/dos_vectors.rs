@@ -726,6 +726,18 @@ fn external_event_wait_guest_observes_carry_and_continues_after_bios_return(){
 }
 
 #[test]
+fn optional_bios_f9_probe_returns_unsupported_to_dos_program(){
+    // MOV AX,F920h; CLC; INT 15h; PUSHF; POP BX; CLI; HLT.
+    // The guest must see CF=1 and AH=86h, not a fatal host service stop.
+    let code=[0xb8,0x20,0xf9,0xf8,0xcd,0x15,0x9c,0x5b,0xfa,0xf4];
+    let r=run(load(&code,"F9-PROBE.COM").unwrap(),30).unwrap();
+    assert!(matches!(r.stop,Stop::Monitor(_)),"{:?}",r.stop);
+    assert_eq!(r.loaded.cpu.regs[0]&0xffff,0x8620);
+    assert_eq!(r.loaded.cpu.regs[3]&1,1);
+    assert_eq!(r.dos_calls,1);
+}
+
+#[test]
 fn bios_device_notifications_leave_waiting_to_the_caller(){
     let mut p=load(&[0xf4],"busy.com").unwrap();
     for ax in [0x9000,0x90fe,0x9101,0x91ff]{
