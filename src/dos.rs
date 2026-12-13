@@ -922,7 +922,7 @@ fn desktop_vbe_frame(p:&Loaded,vbe:pil_pc::vga::VbeMode)->Option<(usize,usize,Ve
     Some((width,height,pixels))
 }
 #[cfg(any(windows,unix,test))]
-fn desktop_vga_raw(p:&Loaded)->Option<(usize,usize,Vec<u32>)>{
+pub(crate) fn desktop_vga_raw(p:&Loaded)->Option<(usize,usize,Vec<u32>)>{
     if let Some(vbe)=p.vga.vbe.active{return desktop_vbe_frame(p,vbe);}
     let mode=u32::from(console::shown_mode(p).ok()?.mode);
     if matches!(mode,0..=3|7){return desktop_text_frame(p);}

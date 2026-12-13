@@ -635,6 +635,7 @@ fn drive(session:&mut Session,front:&mut Front,rx:&mpsc::Receiver<Event>,sound:&
                     else if id==10{note=Some(session.disable_service_trace().map(|_|"Service trace disabled".to_string()).unwrap_or_else(|e|e));}
                     else if id==11{note=Some(session.start_planar_trace().map(|_|"Planar write trace enabled (slow; columns 6,22,38,49,65 rows 370-429)".to_string()).unwrap_or_else(|e|e));}
                     else if id==12{note=Some(session.stop_planar_trace().map(|_|"Planar write trace disabled".to_string()).unwrap_or_else(|e|e));}
+                    else if id==14{note=Some(save_guest_frame(session).unwrap_or_else(|e|e));}
                     else if id==30{
                         if perf.is_some(){perf=None;front.title(window_title(session.machine().is_some_and(|p|p.booted)));}
                         else if let Some(sample)=PerfSample::read(session){perf=Some((now,sample));front.title("PIL performance monitor: sampling");}
@@ -824,6 +825,50 @@ fn trace_snapshot_at_end(session:&mut Session){
         match save_live_snapshot(session,0){Ok(m)=>eprintln!("{m}"),Err(e)=>eprintln!("PIL_SERVICE_TRACE snapshot failed: {e}")}
     }
 }
+/// A dependency-free, exact 24-bit Windows BMP of the emulated framebuffer,
+/// with no Windows host pointer or DOS software-cursor overlay. Comparing this
+/// with a screenshot of the host window distinguishes VGA corruption from
+/// accidental cursor composition. Only invoked by an explicit host menu click.
+fn guest_frame_bmp(width:usize,height:usize,pixels:&[u32])->Result<Vec<u8>,String>{
+    let count=width.checked_mul(height).ok_or("BMP dimensions overflow")?;
+    if width==0||height==0||count!=pixels.len()
+        ||width>8192||height>8192{return Err("invalid VGA framebuffer dimensions".into());}
+    let stride=width.checked_mul(3).and_then(|n|n.checked_add(3))
+        .map(|n|n&!3).ok_or("BMP row stride overflow")?;
+    let size=stride.checked_mul(height).and_then(|n|n.checked_add(54))
+        .ok_or("BMP size overflow")?;
+    if size>32*1024*1024{return Err("VGA framebuffer exceeds 32 MiB capture limit".into());}
+    let mut bmp=vec![0u8;size];
+    bmp[..2].copy_from_slice(b"BM");
+    bmp[2..6].copy_from_slice(&(size as u32).to_le_bytes());
+    bmp[10..14].copy_from_slice(&54u32.to_le_bytes());
+    bmp[14..18].copy_from_slice(&40u32.to_le_bytes());
+    bmp[18..22].copy_from_slice(&(width as u32).to_le_bytes());
+    bmp[22..26].copy_from_slice(&(height as u32).to_le_bytes());
+    bmp[26..28].copy_from_slice(&1u16.to_le_bytes());
+    bmp[28..30].copy_from_slice(&24u16.to_le_bytes());
+    bmp[34..38].copy_from_slice(&((size-54) as u32).to_le_bytes());
+    for y in 0..height{for x in 0..width{
+        let pixel=pixels[(height-1-y)*width+x];
+        let at=54+y*stride+x*3;
+        bmp[at..at+3].copy_from_slice(&[pixel as u8,(pixel>>8)as u8,(pixel>>16)as u8]);
+    }}
+    Ok(bmp)
+}
+fn save_guest_frame(session:&Session)->Result<String,String>{
+    use std::io::Write as _;
+    let machine=session.machine().ok_or("session state lost")?;
+    let (width,height,pixels)=crate::dos::desktop_vga_raw(machine)
+        .ok_or("the guest has no VGA framebuffer to capture")?;
+    let bmp=guest_frame_bmp(width,height,&pixels)?;
+    let timestamp=std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
+        .map_err(|e|e.to_string())?.as_nanos();
+    let path=format!("PILdos-frame-{}-{timestamp}.bmp",std::process::id());
+    let mut file=std::fs::OpenOptions::new().create_new(true).write(true).open(&path)
+        .map_err(|e|format!("cannot create {path}: {e}"))?;
+    file.write_all(&bmp).map_err(|e|format!("cannot write {path}: {e}"))?;
+    Ok(format!("Saved raw guest framebuffer {path} ({width}x{height}, no host cursor)"))
+}
 fn save_live_snapshot(session:&mut Session,host_pending:usize)->Result<String,String>{
     use std::io::Write as _;
     let (json,started)=session.live_snapshot(host_pending)?;
@@ -951,6 +996,7 @@ impl Front{
             groups.push(("CPU speed".into(),cpu_speed_menu_items(self.cpu_khz)));
             groups.push(("Diagnostics".into(),vec![
                 (3,"Save live guest snapshot".into()),
+                (14,"Save raw VGA framebuffer BMP (no host cursor)".into()),
                 (4,"Disable instruction history".into()),
                 (5,"Pause / resume guest execution (Ctrl+Shift+F12)".into()),
                 (6,"Enable 256-entry dispatch history".into()),
