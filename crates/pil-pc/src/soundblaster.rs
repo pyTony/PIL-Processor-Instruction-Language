@@ -183,6 +183,9 @@ impl SoundBlaster{
             0xe7=>{}, // ESS AudioDrive identification probe; SB 2.01 does not answer
             0xe8=>self.answer(self.test_byte),
             0xf2=>self.raise(pic),
+            // Jazz16 board revision probe. DSP 2.01 has no reply and
+            // does not expect the two RAM-write arguments used by SB16.
+            0xfa=>{},
             _=>return Err(format!("Sound Blaster DSP command {command:02X}h is not modelled")),
         }
         Ok(())
@@ -335,6 +338,22 @@ mod tests{
         assert_eq!(read(&mut sb,&mut pic,&ram,0x22e),0);
         write(&mut sb,&mut pic,&ram,0x22c,0xe1);
         assert_eq!((read(&mut sb,&mut pic,&ram,0x22a),read(&mut sb,&mut pic,&ram,0x22a)),(2,1));
+    }
+    #[test]fn dsp_fa_probe_preserves_replies_and_irq_and_can_still_be_an_argument(){
+        let(mut sb,mut pic,ram)=(SoundBlaster::default(),Pair::default(),Ram::new(1024));
+        write(&mut sb,&mut pic,&ram,0x22c,0xfa);
+        assert!(!sb.pending_irq());
+        assert_eq!(read(&mut sb,&mut pic,&ram,0x22e),0);
+        // FAh as the argument of E0h must be complemented and queued.
+        for value in [0xe0,0xfa,0xf2]{write(&mut sb,&mut pic,&ram,0x22c,value);}
+        assert!(sb.pending_irq());
+        let before=pic.clone();
+        write(&mut sb,&mut pic,&ram,0x22c,0xfa);
+        assert!(sb.pending_irq());
+        assert_eq!(pic,before);
+        assert_eq!(read(&mut sb,&mut pic,&ram,0x22a),0x05);
+        assert_eq!(read(&mut sb,&mut pic,&ram,0x22e),0);
+        assert!(sb.io(0x22c,false,0xff,&ram,&mut pic).is_err());
     }
     #[test]fn prince_of_persia_write_to_dsp_read_port_is_ignored(){
         let(mut sb,mut pic,ram)=(SoundBlaster::default(),Pair::default(),Ram::new(1<<20));

@@ -220,6 +220,24 @@ fn absent_epp_ports_float_high_and_leave_legacy_and_pnp_ports_alone(){
 }
 
 #[test]
+fn dsp_fa_probe_gets_no_reply_and_the_next_command_reads_the_version(){
+    let mut disk=image();
+    let code=[
+        0xfa,                         // cli
+        0xba,0x2c,0x02,0xb0,0xfa,0xee, // send FAh to the DSP
+        0xba,0x2e,0x02,0xec,0x88,0xc3, // save reply status in BL
+        0xba,0x2c,0x02,0xb0,0xe1,0xee, // request the DSP version
+        0xba,0x2a,0x02,0xec,0x88,0xc4, // save the major version in AH
+        0xec,0xf4,                     // read the minor version and halt
+    ];
+    disk[..code.len()].copy_from_slice(&code);
+    let r=run(boot(&disk,0).unwrap(),100).unwrap();
+    assert!(matches!(r.stop,Stop::Monitor(_)),"{:?}",r.stop);
+    assert_eq!(r.loaded.cpu.regs[3]&0xff,0);
+    assert_eq!(r.loaded.cpu.regs[0]&0xffff,0x0201);
+}
+
+#[test]
 fn sound_blaster_status_word_probe_runs_in_a_boot_sector(){
     let mut disk=image();
     let code=[
