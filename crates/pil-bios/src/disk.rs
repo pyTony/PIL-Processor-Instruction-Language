@@ -102,7 +102,15 @@ pub fn int13<F>(p:&mut Machine<F>)->Result<Option<u8>,String>{
                 p.cpu.regs[0]&=!0xff;finish(p,drive,0x09)?;return Ok(None);
             }
             match ah{
-                0x02=>{let bytes=disk.read(first,count)?;p.ram.write_bytes(buffer,&bytes).map_err(|e|format!("INT 13h read into {buffer:05x}h: {e:?}"))?;},
+                0x02=>{
+                    // Legacy CHS transfers are 512-byte units even when the
+                    // El Torito CD's native EDD sector is 2048 bytes.
+                    let bytes=if disk.sector_size==512{disk.read(first,count)?}else{
+                        let at=first as usize*512;let end=(first+count) as usize*512;
+                        disk.data.get(at..end).ok_or("CHS sector outside the CD image")?.to_vec()
+                    };
+                    p.ram.write_bytes(buffer,&bytes).map_err(|e|format!("INT 13h read into {buffer:05x}h: {e:?}"))?;
+                },
                 0x03=>{
                     let bytes:Vec<u8>=(0..count*512).map(|i|p.ram.load(buffer+i,MemWidth::Byte).map(|b|b as u8)).collect::<Result<_,_>>().map_err(|e|format!("INT 13h write from {buffer:05x}h: {e:?}"))?;
                     p.disks.get_mut(drive).unwrap().write(first,&bytes)?;
