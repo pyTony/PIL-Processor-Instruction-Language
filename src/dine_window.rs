@@ -38,30 +38,44 @@ pub(crate) use self::windows::{Window,set_clipboard,clipboard};
 #[cfg(all(unix,feature="x11"))]
 pub(crate) use crate::dine_x11::{Window,set_clipboard,clipboard};
 
-/// Where a `frame_w` x `frame_h` picture goes in a client area, centred
-/// (x, y, width, height): the largest whole-number enlargement that fits, so
-/// every guest pixel is the same number of host pixels. When that would use
-/// less than 85% of the size that fits with the picture's proportions (a
-/// 640x480 mode in a window made for 2x text), it is drawn at that size
-/// instead, proportions kept.
+/// Centre the largest whole-pixel picture that fits. Shrink proportionally
+/// only when even the native picture would be clipped.
 #[cfg_attr(not(any(windows,all(unix,feature="x11"))),allow(dead_code))]
 pub(crate) fn view(client_w:i32,client_h:i32,frame_w:i32,frame_h:i32)->(i32,i32,i32,i32){
     if client_w<=0||client_h<=0||frame_w<=0||frame_h<=0{return (0,0,client_w.max(0),client_h.max(0));}
     let (cw,ch,fw,fh)=(i64::from(client_w),i64::from(client_h),i64::from(frame_w),i64::from(frame_h));
     let (fit_w,fit_h)=if cw*fh<=ch*fw{(cw,(cw*fh/fw).max(1))}else{((ch*fw/fh).max(1),ch)};
     let scale=(cw/fw).min(ch/fh);
-    let (w,h)=if scale>=1&&fw*scale*100>=fit_w*85{(fw*scale,fh*scale)}else{(fit_w,fit_h)};
+    let (w,h)=if scale>=1{(fw*scale,fh*scale)}else{(fit_w,fit_h)};
     (((cw-w)/2) as i32,((ch-h)/2) as i32,w as i32,h as i32)
 }
 
 /// The whole-number enlargement for a new window: `DINE_WINDOW_SCALE` (1-8)
-/// when set, otherwise the largest that fits the free desktop area
-/// (`room_w` x `room_h`, without the window frame), at least 1.
+/// when set, otherwise double pixels if they fit and native size elsewhere.
 #[cfg_attr(not(any(windows,all(unix,feature="x11"))),allow(dead_code))]
 pub(crate) fn initial_scale(setting:Option<&str>,room_w:i32,room_h:i32,frame_w:i32,frame_h:i32)->i32{
     if let Some(n)=setting.and_then(|s|s.trim().parse::<i32>().ok()).filter(|n|(1..=8).contains(n)){return n;}
     if frame_w<=0||frame_h<=0{return 1;}
-    (room_w/frame_w).min(room_h/frame_h).clamp(1,8)
+    (room_w/frame_w).min(room_h/frame_h).clamp(1,2)
+}
+
+/// Track guest mode changes only while the host window is still at the
+/// size we chose. A user resize takes precedence over automatic sizing.
+#[cfg(any(windows,all(unix,feature="x11"),test))]
+pub(crate) struct AutoSize{
+    frame:(i32,i32),
+    pub(crate) client:(i32,i32),
+}
+#[cfg(any(windows,all(unix,feature="x11"),test))]
+impl AutoSize{
+    pub(crate) fn new(frame:(i32,i32),room:(i32,i32),setting:Option<&str>)->Self{
+        let scale=initial_scale(setting,room.0,room.1,frame.0,frame.1);
+        let client=(frame.0.saturating_mul(scale).clamp(1,16000),frame.1.saturating_mul(scale).clamp(1,16000));
+        Self{frame,client}
+    }
+    pub(crate) fn changed(&self,frame:(i32,i32),client:(i32,i32))->bool{
+        self.frame!=frame && self.client==client && frame.0>0 && frame.1>0
+    }
 }
 
 /// Non-empty border strips `(x, y, width, height)` around the centered picture
@@ -85,7 +99,7 @@ pub(crate) fn border_rects(client_w:i32,client_h:i32,vx:i32,vy:i32,vw:i32,vh:i32
 
 #[cfg(windows)]
 mod windows {
-    use super::{Frame,Input,MenuGroups,view,initial_scale};
+    use super::{Frame,Input,MenuGroups,view,AutoSize};
     // This module is also copied into generated standalone DOS executables.
     // Keep diagnostics self-contained: standalone code has no dine_display.
     fn debug_log(message:&str) {
@@ -176,8 +190,6 @@ mod windows {
     const VK_CONTROL:i32=0x11;
     const VK_MENU:i32=0x12;
     const VK_NUMLOCK:i32=0x90;
-    const VK_LCONTROL:i32=0xA2;
-    const VK_LMENU:i32=0xA4;
     const VK_F4:usize=0x73;
 
     fn send(input:Input)->bool{
@@ -193,6 +205,8 @@ mod windows {
     #[repr(C)]
     #[derive(Default,Clone,Copy)]
     struct Rect{left:i32,top:i32,right:i32,bottom:i32}
+    #[repr(C)]
+    struct MonitorInfo{size:u32,monitor:Rect,work:Rect,flags:u32}
     #[repr(C)]
     struct Msg{
         hwnd:Handle,message:u32,wparam:usize,lparam:isize,
@@ -232,6 +246,7 @@ mod windows {
     #[link(name="kernel32")]
     extern "system" {
         fn GetModuleHandleW(name:*const u16)->Handle;
+        fn GetProcAddress(module:Handle,name:*const u8)->*mut c_void;
         fn GetLastError()->u32;
         fn GlobalAlloc(flags:u32,bytes:usize)->Handle;
         fn GlobalLock(memory:Handle)->*mut c_void;
@@ -258,6 +273,10 @@ mod windows {
         fn BeginPaint(window:Handle,paint:*mut Paint)->Handle;
         fn EndPaint(window:Handle,paint:*const Paint)->i32;
         fn GetClientRect(window:Handle,area:*mut Rect)->i32;
+        fn IsZoomed(window:Handle)->i32;
+        fn IsIconic(window:Handle)->i32;
+        fn MonitorFromWindow(window:Handle,flags:u32)->Handle;
+        fn GetMonitorInfoW(monitor:Handle,info:*mut MonitorInfo)->i32;
         fn GetWindowRect(window:Handle,area:*mut Rect)->i32;
         fn IsWindowVisible(window:Handle)->i32;
         fn GetKeyState(key:i32)->i16;
@@ -358,7 +377,7 @@ mod windows {
         let base=TITLE.get().and_then(|t|t.lock().ok().map(|t|t.clone()))
             .unwrap_or_else(||"Dine VGA (keyboard in terminal)".into());
         let text=if POINTER_CAPTURED.load(Ordering::Acquire){
-            format!("{base} - Left Ctrl+Alt releases mouse")
+            format!("{base} - Menu key releases mouse")
         }else{base};
         let wide:Vec<u16>=text.encode_utf16().chain(Some(0)).collect();
         SetWindowTextW(hwnd,wide.as_ptr());
@@ -465,16 +484,6 @@ mod windows {
                 0
             },
             WM_KEYDOWN|WM_SYSKEYDOWN|WM_KEYUP|WM_SYSKEYUP=>{
-                // Left Ctrl + Left Alt releases relative-mouse capture without
-                // interfering with AltGr (which uses Right Alt on European layouts).
-                if matches!(msg,WM_KEYDOWN|WM_SYSKEYDOWN)
-                    &&POINTER_CAPTURED.load(Ordering::Acquire)
-                    &&held(VK_LCONTROL)&&held(VK_LMENU)
-                {
-                    apply_clip(hwnd,false);
-                    send(Input::FocusLost);
-                    return 0;
-                }
                 let down=matches!(msg,WM_KEYDOWN|WM_SYSKEYDOWN);
                 if w!=VK_NUMLOCK as usize||!down{
                     send(Input::NumLock(GetKeyState(VK_NUMLOCK)&1!=0));
@@ -616,9 +625,46 @@ mod windows {
         }
     }
 
+    fn frame_size()->Option<(i32,i32)>{
+        FRAME.get()?.lock().ok()?.as_ref().map(|f|(f.width,f.height))
+    }
+
+    // Only the window worker opts into physical pixels. A process embedding
+    // the library keeps its DPI policy, including on older Windows versions.
+    unsafe fn physical_pixels(){
+        let user32:Vec<u16>="user32.dll\0".encode_utf16().collect();
+        let proc=GetProcAddress(GetModuleHandleW(user32.as_ptr()),b"SetThreadDpiAwarenessContext\0".as_ptr());
+        if !proc.is_null(){
+            let set:unsafe extern "system" fn(isize)->isize=std::mem::transmute(proc);
+            if set(-4)==0{set(-3);} // Per-monitor aware v2, then v1.
+        }
+    }
+
+    unsafe fn follow_mode(hwnd:Handle,size:&mut AutoSize,setting:Option<&str>,opening:bool){
+        let Some(frame)=frame_size() else{return};
+        if (!opening&&size.frame==frame)||IsZoomed(hwnd)!=0||IsIconic(hwnd)!=0{return;}
+        let (mut client,mut outer)=(Rect::default(),Rect::default());
+        if GetClientRect(hwnd,&mut client)==0{return;}
+        if !opening&&!size.changed(frame,(client.right,client.bottom)){return;}
+        if GetWindowRect(hwnd,&mut outer)==0{return;}
+        let dw=outer.right-outer.left-client.right;
+        let dh=outer.bottom-outer.top-client.bottom;
+        let mut info=MonitorInfo{size:std::mem::size_of::<MonitorInfo>() as u32,monitor:Rect::default(),work:Rect::default(),flags:0};
+        if GetMonitorInfoW(MonitorFromWindow(hwnd,2),&mut info)==0{return;}
+        let work=info.work;
+        let next=AutoSize::new(frame,(work.right-work.left-dw,work.bottom-work.top-dh),setting);
+        let (w,h)=(next.client.0+dw,next.client.1+dh);
+        let x=outer.left.min(work.right-w).max(work.left);
+        let y=outer.top.min(work.bottom-h).max(work.top);
+        // Keep focus and stacking order. Never hold the framebuffer lock
+        // across SetWindowPos, which can dispatch nested window messages.
+        if SetWindowPos(hwnd,ptr::null_mut(),x,y,w,h,0x0004|0x0010)!=0{*size=next;}
+    }
+
     fn run(ready:mpsc::Sender<isize>){
         debug_log("Win32 video worker entered");
         unsafe{
+            physical_pixels();
             let class:Vec<u16>="DineVgaFrame\0".encode_utf16().collect();
             let title=TITLE.get().and_then(|t|t.lock().ok().map(|t|t.clone()))
                 .unwrap_or_else(||"Dine VGA (keyboard in terminal)".into());
@@ -642,21 +688,17 @@ mod windows {
             }
             debug_log("RegisterClassW succeeded; calling CreateWindowExW (WS_EX_NOACTIVATE)");
             let ex_style=if interactive{0}else{WS_EX_NOACTIVATE};
-            // Size the client area to the first picture times a whole number,
-            // the largest that fits the desktop (720x400 text: 1440x800 on a
-            // 1920x1080 screen).
-            let (fw,fh)=FRAME.get().and_then(|f|f.lock().ok().and_then(|f|f.as_ref().map(|f|(f.width,f.height)))).unwrap_or((640,480));
+            let frame=frame_size().unwrap_or((640,480));
             let mut decor=Rect::default();
             AdjustWindowRectEx(&mut decor,WS_OVERLAPPEDWINDOW,0,ex_style);
             let (decor_w,decor_h)=(decor.right-decor.left,decor.bottom-decor.top);
             let mut work=Rect{left:0,top:0,right:1024,bottom:768};
             SystemParametersInfoW(SPI_GETWORKAREA,0,(&mut work as *mut Rect).cast(),0);
             let setting=std::env::var("DINE_WINDOW_SCALE").ok();
-            let scale=initial_scale(setting.as_deref(),work.right-work.left-decor_w,work.bottom-work.top-decor_h,fw,fh);
-            let mut outer=Rect{left:0,top:0,right:fw*scale,bottom:fh*scale};
-            AdjustWindowRectEx(&mut outer,WS_OVERLAPPEDWINDOW,0,ex_style);
-            let (outer_w,outer_h)=(outer.right-outer.left,outer.bottom-outer.top);
-            debug_log(&format!("window scale {scale} for {fw}x{fh}: outer {outer_w}x{outer_h}"));
+            let room=(work.right-work.left-decor_w,work.bottom-work.top-decor_h);
+            let mut size=AutoSize::new(frame,room,setting.as_deref());
+            let (outer_w,outer_h)=(size.client.0+decor_w,size.client.1+decor_h);
+            debug_log(&format!("frame {frame:?}: outer {outer_w}x{outer_h}"));
             let hwnd=CreateWindowExW(ex_style,class.as_ptr(),title.as_ptr(),
                 WS_OVERLAPPEDWINDOW,CW_USEDEFAULT,CW_USEDEFAULT,outer_w,outer_h,
                 ptr::null_mut(),ptr::null_mut(),instance,ptr::null_mut());
@@ -673,6 +715,8 @@ mod windows {
             RAW_RELATIVE.store(false,Ordering::Release);
             SUPPRESS_RAW_INPUT.store(false,Ordering::Release);
             if interactive{
+                // The actual monitor and DPI-specific borders are known now.
+                follow_mode(hwnd,&mut size,setting.as_deref(),true);
                 let device=RawInputDevice{usage_page:0x01,usage:0x02,flags:0,target:hwnd};
                 let ok=RegisterRawInputDevices(&device,1,std::mem::size_of::<RawInputDevice>() as u32);
                 debug_log(&format!("RegisterRawInputDevices mouse ok={ok}"));
@@ -712,6 +756,9 @@ mod windows {
                 let received=GetMessageW(msg.as_mut_ptr(),ptr::null_mut(),0,0);
                 if received<=0{break;}
                 let message=msg.assume_init_ref();
+                if interactive&&message.hwnd==hwnd&&message.message==WM_PAINT{
+                    follow_mode(hwnd,&mut size,setting.as_deref(),false);
+                }
                 TranslateMessage(message);
                 DispatchMessageW(message);
             }
@@ -778,7 +825,7 @@ mod windows {
         pub(crate) fn hide_pointer(&self,hidden:bool){HIDE_POINTER.store(hidden,Ordering::Release);}
         /// Confine the host pointer to the client area when a booted guest uses
         /// a relative mouse (PS/2 or serial), so moves and clicks stay inside
-        /// the window until released with Left Ctrl+Alt or focus loss.
+        /// the window until the host menu opens or the window loses focus.
         pub(crate) fn confine_pointer(&self,confined:bool){
             let previous=CONFINE_WANTED.swap(confined,Ordering::AcqRel);
             if previous==confined{return;}
@@ -844,10 +891,10 @@ mod tests {
         let (vx,vy,vw,vh)=view(1440,800,720,400);
         assert!(border_rects(1440,800,vx,vy,vw,vh).is_empty());
 
-        // Pillarbox (640x480 inside 1440x800): left and right borders only.
+        // A whole-pixel 640x480 image leaves four borders in a 1440x800 client.
         let (vx,vy,vw,vh)=view(1440,800,640,480);
         let rects=border_rects(1440,800,vx,vy,vw,vh);
-        assert_eq!(rects.len(),2);
+        assert_eq!(rects.len(),4);
         let area:i64=rects.iter().map(|&(_,_,w,h)|i64::from(w)*i64::from(h)).sum::<i64>()+i64::from(vw)*i64::from(vh);
         assert_eq!(area,1440*800);
 

@@ -633,16 +633,17 @@ fn drive(session:&mut Session,front:&mut Front,rx:&mpsc::Receiver<Event>,sound:&
                     else if id==8{note=Some(session.stop_text_write_watch().map(|_|"Text memory write watch disabled".to_string()).unwrap_or_else(|e|e));}
                     else if id==9{note=Some(session.enable_service_trace().map(|_|"INT 10h/16h/21h service trace enabled".to_string()).unwrap_or_else(|e|e));}
                     else if id==10{note=Some(session.disable_service_trace().map(|_|"Service trace disabled".to_string()).unwrap_or_else(|e|e));}
-                    else if id==11{note=Some(session.start_planar_trace().map(|_|"Planar write trace enabled (slow; columns 6,22,38,49,65 rows 370-429)".to_string()).unwrap_or_else(|e|e));}
-                    else if id==12{note=Some(session.stop_planar_trace().map(|_|"Planar write trace disabled".to_string()).unwrap_or_else(|e|e));}
+                    else if id==15{note=Some(session.start_planar_trace().map(|_|"Planar write trace enabled (slow; columns 6,22,38,49,65 rows 370-429)".to_string()).unwrap_or_else(|e|e));}
+                    else if id==16{note=Some(session.stop_planar_trace().map(|_|"Planar write trace disabled".to_string()).unwrap_or_else(|e|e));}
                     else if id==14{note=Some(save_guest_frame(session).unwrap_or_else(|e|e));}
                     else if id==30{
                         if perf.is_some(){perf=None;front.title(window_title(session.machine().is_some_and(|p|p.booted)));}
                         else if let Some(sample)=PerfSample::read(session){perf=Some((now,sample));front.title("PIL performance monitor: sampling");}
                     }
+                    else if let Some(keys)=guest_shortcut(session,id){pending.extend(keys);}
                     else if let Some((mode,msg))=host_pointer_command(id){front.host_pointer=mode;note=Some(msg.into());}
                     else if let Some((khz,msg))=cpu_speed_command(id){front.cpu_khz=khz;cpu_pacer.set_khz(khz,now);note=Some(msg);}
-                    else if id!=0{
+                    else if id>=100{
                         note=front.media_command(session,id);
                         if matches!(session.folder_menu,super::session::FolderMenu::Restart(_)){
                             return Ok("Restarting guest to change the second hard disk".into());
@@ -945,6 +946,30 @@ pub(crate) fn cpu_speed_command(id:u16)->Option<(Option<u32>,String)>{
     })
 }
 
+// Host-reserved chords go straight to the booted machine's keyboard queue.
+// Opening the popup releases any physical keys before the command arrives.
+const GUEST_SHORTCUTS:&[(u16,&str,Key,Mods)]={
+    const ALT:Mods=Mods{shift:false,ctrl:false,alt:true};
+    const SHIFT:Mods=Mods{shift:true,ctrl:false,alt:false};
+    const CTRL:Mods=Mods{shift:false,ctrl:true,alt:false};
+    &[
+        (40,"Alt+Tab",Key::Tab,ALT),
+        (41,"Alt+Shift+Tab",Key::Tab,Mods{shift:true,..ALT}),
+        (42,"Alt+Esc",Key::Escape,ALT),
+        (43,"Ctrl+Esc",Key::Escape,CTRL),
+        (44,"Alt+Space",Key::Char(' '),ALT),
+        (45,"Shift+F10",Key::F(10),SHIFT),
+        (46,"Shift+Insert",Key::Insert,SHIFT),
+        (47,"Alt+F4",Key::F(4),ALT),
+        (48,"Ctrl+Alt+Del (may restart guest)",Key::Delete,Mods{alt:true,..CTRL}),
+    ]
+};
+
+fn guest_shortcut(session:&Session,id:u16)->Option<Vec<PendingKey>>{
+    let &(_,_,key,mods)=GUEST_SHORTCUTS.iter().find(|item|item.0==id)?;
+    session.machine().is_some_and(|p|p.booted).then(||typed(session,key,mods))
+}
+
 fn window_title(booted:bool)->&'static str{
     if booted{"PIL PC console"}else{"Dine DOS console"}
 }
@@ -960,6 +985,10 @@ impl Front{
         #[cfg(any(windows,all(unix,feature="x11")))]
         if let Some(w)=self.window.as_ref(){
             let mut groups=vec![("Clipboard".into(),vec![(1,"Copy".into()),(2,"Paste".into())])];
+            if session.machine().is_some_and(|p|p.booted){
+                let items=GUEST_SHORTCUTS.iter().map(|&(id,label,_,_)|(id,label.into())).collect();
+                groups.push(("Send to guest".into(),items));
+            }
             #[cfg(windows)]
             for (index,drive) in ['A','B','D','E'].iter().enumerate(){
                 let base=100+index as u16*10;
@@ -1004,8 +1033,8 @@ impl Front{
                 (8,"Disable text video-memory watch".into()),
                 (9,"Trace BIOS video/keyboard and DOS calls".into()),
                 (10,"Disable BIOS/DOS service trace".into()),
-                (11,"Trace writes to planar video columns 6,22,38,49,65 (slow)".into()),
-                (12,"Disable planar write trace".into()),
+                (15,"Trace writes to planar video columns 6,22,38,49,65 (slow)".into()),
+                (16,"Disable planar write trace".into()),
                 (30,"Toggle live performance monitor (window title)".into()),
             ]));
             w.window.popup(groups);return true;

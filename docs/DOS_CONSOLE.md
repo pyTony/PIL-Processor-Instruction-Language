@@ -27,6 +27,32 @@ Terminal input still uses taps where the terminal supplies no reliable releases.
 See the [Retro retest checklist](https://github.com/pyTony/PIL-Processor-Instruction-Language/blob/dev/docs/development/DOS_GAMES.md#native-windows-input-milestone-17-november-2026)
 for interactive validation and the next diagnostic milestone.
 
+### Guest shortcuts and mouse capture
+
+Press **Menu** (the context-menu key) to open the host controls. On Windows
+this also releases a captured mouse. Press **Esc** to dismiss the menu and
+leave the mouse free. Click inside the console to recapture. **Ctrl+Alt**
+remains available to the guest. On keyboards without Menu, use
+**Shift+right-click** or **Shift+F10**.
+
+In a booted PC window, **Menu > Send to guest** sends one complete key
+combination directly to the guest keyboard. No global keyboard lock is
+needed. The following overlaps matter when running Windows 95 on Windows.
+
+| Keys | Physical shortcut on the host | Send to guest action in Windows 95 |
+|---|---|---|
+| Alt+Tab, Alt+Shift+Tab, Alt+Esc | Switch host windows | Switch guest applications |
+| Ctrl+Esc | Open host Start | Open guest Start |
+| Alt+Space | May open the host window menu | Open the guest window menu |
+| Shift+F10 | Open Dine controls | Open the guest context menu |
+| Shift+Insert | Paste the host clipboard | Paste from the guest clipboard |
+| Alt+F4 | Close the emulator window | Close the active guest window |
+| Ctrl+Alt+Del | Open the host security screen | Show Close Program or restart the guest |
+
+Use **Ctrl+Alt+Del** with care. Its effect depends on the boot stage and a
+second press can restart the guest. The physical Windows keys stay with the
+host. Use **Send to guest > Ctrl+Esc** for Start.
+
 ## Startup, shortcuts and redirected input
 
 `pil --dos-text` selects the Rust terminal console (`--dos-console --tty`).
@@ -142,7 +168,19 @@ terminal session.
 | Front end | Text modes | Graphics modes |
 |---|---|---|
 | `--tty` | Each changed row is redrawn on the terminal's alternate screen, in the 16 CGA colours, with the IBM PC glyphs (CP437 and the symbols for 00h-1Fh). The cursor follows the BIOS cursor and hides when the BIOS cursor is off. | On Windows a window opens. It shows the same frames as `--window` and also takes keys. On Linux/Termux the existing CGA/EGA/VGA framebuffer is sampled into ANSI true-colour Unicode half-blocks (`▀`) in the terminal; keyboard input remains available there. This is a reduced-resolution preview; for the full picture in a window on Linux or Termux use `--window` ([X11 window](#linux-and-termuxx11-window)). |
-| `--window` | The page is drawn as a VGA shows it: 9x16 cells, 720x400 for 80 columns (40 columns are drawn 360 wide and doubled), with Dine's own 8x16 font (src/dos_font8x16.txt). The ninth column is the background, except that C0h-DFh repeat their eighth column so lines join. The window opens at the largest whole-number size that fits the desktop (1440x800 on a 1920x1080 screen); `DINE_WINDOW_SCALE=1`..`8` chooses it. A resized window keeps whole-number scaling with black borders, unless that would use less than 85% of the room; then the picture fills it with its proportions kept (a 640x480 graphics mode in a 1440x800 window is drawn 1066x800). The BIOS cursor blinks at its shape; the BIOS default 6-7 becomes lines 13-14, as the VGA BIOS scales it. | Drawn from the same scanout as the GDI preview: CGA 4/5/6, EGA/VGA 0Dh/0Eh/10h/12h and 13h. |
+| `--window` | The page is drawn as a VGA shows it: 9x16 cells, 720x400 for 80 columns (40 columns are drawn 360 wide and doubled), with Dine's own 8x16 font (src/dos_font8x16.txt). The ninth column is the background, except that C0h-DFh repeat their eighth column so lines join. The BIOS cursor blinks at its shape; the BIOS default 6-7 becomes lines 13-14, as the VGA BIOS scales it. | Drawn from the same scanout as the GDI preview: CGA 4/5/6, EGA/VGA 0Dh/0Eh/10h/12h and 13h. |
+
+The console opens at **2×** when it fits the work area, otherwise **1×**.
+It follows changes in guest resolution while the window stays at its
+automatic size. For example, on a desktop with enough room, switching from
+720×400 boot text to 640×480 graphics changes the picture from 1440×800
+to 1280×960. The guest video mode stays under guest control.
+Set `DINE_WINDOW_SCALE` to an integer from `1` through `8` to choose the
+initial and automatic scale.
+
+After manual resizing or maximizing, the picture uses the largest whole
+multiple that fits, centered with black borders. Only a client area smaller
+than the native picture triggers proportional downscaling.
 
 Mouse motion and the three buttons scale to the program's virtual
 coordinates over the picture.
