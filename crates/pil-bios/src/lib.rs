@@ -78,6 +78,18 @@ mod tests{
             assert_eq!((m.cpu.regs[0]>>8)&0xff,0x86);
             assert_ne!(m.cpu.eflags&1,0);
         }
+        // Undocumented/optional F9h probes are not implemented by this BIOS.
+        // Preserve the caller's AL and unrelated registers.
+        for ax in [0xf900u32,0xf97f]{
+            m.cpu.regs=[0x1234_0000|ax,0x7654_3210,0x99aa_bbcc,0x1020_3040,
+                0xaabb_ccdd,0x77,0x88,0x99];
+            m.cpu.eflags=0x202;m.cpu.undefined_flags=1;
+            let mut expected=m.cpu.clone();
+            expected.regs[0]=(expected.regs[0]&!0xff00)|0x8600;
+            expected.eflags|=1;expected.undefined_flags&=!1;
+            assert_eq!(dispatch(&mut m,0x15).unwrap(),Some(None));
+            assert_eq!(m.cpu,expected);
+        }
         for ax in [0xe981,0xec01]{
             m.cpu.regs[0]=ax;
             assert_eq!(dispatch(&mut m,0x15).unwrap(),None);
