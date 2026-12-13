@@ -227,6 +227,54 @@ impl Disks{
 }
 
 
+
+#[cfg(test)]
+mod file_backed_tests {
+    use super::*;
+    use std::io::{Read,Seek,SeekFrom,Write};
+    #[test]
+    fn large_fixed_disk_is_lazy_persistent_and_shared_by_clones() {
+        let path=std::env::temp_dir().join(format!(
+            "pil-fixed-file-{}-{:?}.img",std::process::id(),std::thread::current().id()));
+        let mut file=std::fs::OpenOptions::new().read(true).write(true).create_new(true)
+            .open(&path).unwrap();
+        struct Cleanup(std::path::PathBuf);
+        impl Drop for Cleanup {fn drop(&mut self){let _=std::fs::remove_file(&self.0);}}
+        let _cleanup=Cleanup(path.clone());
+        let len=504*1024*1024u64;
+        file.set_len(len).unwrap();
+        file.seek(SeekFrom::Start(510)).unwrap();
+        file.write_all(&[0x55,0xaa]).unwrap();drop(file);
+        let mut disk=Disk::fixed_file(&path).unwrap();
+        assert!(disk.data.is_empty(),"the 504 MiB image must not be copied into RAM");
+        assert_eq!(disk.total(),(len/512) as u32);
+        assert_eq!(&disk.read(0,1).unwrap()[510..],[0x55,0xaa]);
+        assert!(disk.read(disk.total(),1).is_err());
+        assert!(disk.write(disk.total(),&[1;512]).is_err());
+        assert!(disk.write(0,&[1;511]).is_err());
+        let mut clone=disk.clone();
+        disk.write(63,&[0x5a;512]).unwrap();
+        assert_eq!(clone.read(63,1).unwrap(),vec![0x5a;512]);
+        clone.write(64,&[0xa6;512]).unwrap();
+        assert_eq!(disk.read(64,1).unwrap(),vec![0xa6;512]);
+        drop(clone);drop(disk);
+        let mut file=std::fs::File::open(&path).unwrap();
+        file.seek(SeekFrom::Start(64*512)).unwrap();
+        let mut verify=[0;512];file.read_exact(&mut verify).unwrap();
+        assert_eq!(verify,[0xa6;512]);
+        drop(file);
+        assert_eq!(std::fs::metadata(&path).unwrap().len(),len);
+    }
+    #[test]
+    fn memory_backed_fixed_disks_clone_independently() {
+        let mut disk=Disk::fixed(vec![0;16*63*512]).unwrap();
+        let copy=disk.clone();
+        disk.write(0,&[0x44;512]).unwrap();
+        assert_eq!(copy.read(0,1).unwrap(),vec![0;512]);
+        assert_eq!(disk.read(0,1).unwrap(),vec![0x44;512]);
+    }
+}
+
 #[cfg(test)]
 mod el_torito_tests{
     use super::*;
