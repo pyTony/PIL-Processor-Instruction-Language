@@ -96,6 +96,12 @@ COM4 is absent, so the modem status and scratch registers both read as
   `E0h`/`E1h`/`E4h`/`E8h`, and `F2h` software IRQ (IRQ5 via master 8259A, or
   IRQ7 via mixer `80h`; 8-bit DMA channel 1 / page `83h` with 64 KiB page wrap
   and bounded `4,000`–`44,100 Hz` rates).
+- **Board identification** on the emulated DSP 2.01 leaves the reply queue
+  and interrupt state unchanged for the ESS AudioDrive (`E7h`) and Jazz16
+  board revision (`FAh`) probes. Windows 95 OSR2 Setup wrote `FAh` to `22Ch`
+  at `1A57:DE30`. In command position this byte takes no arguments, so a
+  following `E1h` still returns version `2.01`. When a command is waiting
+  for an argument, `FAh` is ordinary data.
 - **DSP status word reads** use two ISA byte accesses. `IN AX,DX` at `22Eh`
   puts the reply-ready bit in `AL` and the `22Fh` acknowledgement value in
   `AH`. This yields `0080h` when a reply is waiting and `0000h` otherwise.
