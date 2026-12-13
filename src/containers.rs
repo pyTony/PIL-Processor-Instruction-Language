@@ -166,7 +166,7 @@ pub enum FatNode{Dir(usize),File(usize)}
 /// A FAT16 volume's directories (the root first), file contents, volume
 /// label, cluster size in sectors and cluster count. `.` and `..` are left out.
 #[derive(Debug)]
-pub struct FatTree{lazy:Option<LazyFat>,pub dirs:Vec<Vec<FatEntry>>,pub files:Vec<std::sync::Arc<Vec<u8>>>,pub label:Option<[u8;11]>,pub sectors_per_cluster:u16,pub clusters:u16}
+pub struct FatTree{lazy:Option<LazyFat>,pub dirs:Vec<Vec<FatEntry>>,pub files:Vec<std::sync::Arc<Vec<u8>>>,pub label:Option<[u8;11]>,pub sectors_per_cluster:u16,pub clusters:u16,pub media_descriptor:u8}
 #[derive(Debug)]
 struct LazyFat {
     storage:pil_pc::storage::FileStorage,
@@ -182,7 +182,7 @@ impl FatTree{
         dirs:Vec<Vec<FatEntry>>,files:Vec<std::sync::Arc<Vec<u8>>>,
         label:Option<[u8;11]>,sectors_per_cluster:u16,clusters:u16,
     )->Self {
-        Self{lazy:None,dirs,files,label,sectors_per_cluster,clusters}
+        Self{lazy:None,dirs,files,label,sectors_per_cluster,clusters,media_descriptor:0xf8}
     }
     /// Mounted images load only the requested file, within the per-file budget.
     pub(crate) fn file(&self,index:usize)->Result<std::sync::Arc<Vec<u8>>,String>{
@@ -239,7 +239,7 @@ pub(crate) fn mount_fat(path:&Path)->Result<FatTree,String>{
 }
 fn build_tree(data:&dyn Storage,file_limit:usize,total_limit:usize,mut lazy:Option<&mut Vec<(usize,u32)>>)->Result<FatTree,String>{
     let(fs,root_start,root_len,_)=fat_volume(data)?;
-    let mut tree=FatTree{lazy:None,dirs:Vec::new(),files:Vec::new(),label:None,sectors_per_cluster:(fs.unit/512)as u16,clusters:fs.clusters.min(0xffff)as u16};
+    let mut tree=FatTree{lazy:None,dirs:Vec::new(),files:Vec::new(),label:None,sectors_per_cluster:(fs.unit/512)as u16,clusters:fs.clusters.min(0xffff)as u16,media_descriptor:fs.fat[0]};
     let(mut pending,mut seen,mut total)=(vec![(storage_range(data,root_start,root_len)?,0usize)],BTreeSet::new(),0usize);
     tree.dirs.push(Vec::new());
     while let Some((raw,index))=pending.pop(){
