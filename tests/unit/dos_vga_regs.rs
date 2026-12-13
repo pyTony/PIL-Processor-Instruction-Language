@@ -122,6 +122,14 @@ fn a_booted_machine_sets_mode_12h_writes_planes_and_returns_to_text(){
     assert_eq!(r.loaded.vga.display.mode,3);
 }
 
+/// IBM VGA/EGA graphics colours in BIOS mode 12h; literal oracle rather
+/// than asking the renderer to calculate its own expected RGB result.
+const VGA12_EGA_RGB:[u32;16]=[
+    0x000000,0x0000aa,0x00aa00,0x00aaaa,
+    0xaa0000,0xaa00aa,0xaa5500,0xaaaaaa,
+    0x555555,0x5555ff,0x55ff55,0x55ffff,
+    0xff5555,0xff55ff,0xffff55,0xffffff,
+];
 /// Exercise the *captured* Win95 Setup VGA12 configuration, not just BIOS
 /// defaults: sequencer 03 01 0f 00 06, GC 0f 00 00 00 03 00 05 0f ff.
 fn win95_mode12_fixture()->Loaded{
@@ -134,6 +142,9 @@ fn win95_mode12_fixture()->Loaded{
     assert_eq!(p.vga.idle.seq,[3,1,15,0,6]);
     assert_eq!(p.vga.idle.gc,[15,0,0,0,3,0,5,15,255]);
     assert_eq!(p.vga.display.mode,0x12);
+    for (i,&rgb) in VGA12_EGA_RGB.iter().enumerate(){
+        assert_eq!(vga12_color(&p,i),rgb,"IBM VGA12 palette entry {i}");
+    }
     assert_eq!(p.ram.planar().unwrap().gc,p.vga.idle.gc);
     p
 }
@@ -177,7 +188,7 @@ fn win95_mode12_cursor_bitmask_across_bytes_draw_restore_and_move(){
     assert_eq!((raw.0,raw.1,raw.2.len()),(640,480,640*480));
     // Golden 16-colour display conversion independent of CPU latches.
     for y in 35..80usize{for x in 31..95usize{
-        let expected=vga12_color(&p,(x*7+y*3)&15);
+        let expected=VGA12_EGA_RGB[(x*7+y*3)&15];
         assert_eq!(raw.2[y*W+x],expected,"base pixel ({x},{y})");
     }}
     let baseline=raw.2;
@@ -198,7 +209,7 @@ fn win95_mode12_cursor_bitmask_across_bytes_draw_restore_and_move(){
             let (x,y)=(origin_x+dx,origin_y+dy);
             let base=((x*7+y*3)&15)as usize;
             let expected=match arrow_kind(dx,dy){1=>0,2=>15,3=>base^15,_=>base};
-            assert_eq!(drawn[y*W+x],vga12_color(&p,expected),"cursor pixel ({x},{y})");
+            assert_eq!(drawn[y*W+x],VGA12_EGA_RGB[expected],"cursor pixel ({x},{y})");
             changed+=usize::from(drawn[y*W+x]!=baseline[y*W+x]);
         }}
         assert!(changed>45,"the cursor must visibly change many pixels");
