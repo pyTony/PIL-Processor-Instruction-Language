@@ -128,15 +128,17 @@ pub fn attach<F>(p:&mut Machine<F>)->Result<(),String>{
     p.com1=Some(Serial{info:0xc0,msr_state:MSR,..Serial::default()});Ok(())
 }
 pub fn port<F>(p:&mut Machine<F>)->Result<&mut Serial,String>{p.com1.as_mut().ok_or_else(||"COM1 is not attached (only a DOS session has it)".into())}
+/// Each standard UART occupies eight consecutive ISA ports.
+pub(crate) fn handles(port:u16)->bool{
+    matches!(port & !7,BASE|0x2f8|0x3e8|0x2e8)
+}
 /// One byte IN or OUT at a serial port; `None` when the port is not one.
 /// A UART that is not there (COM2-COM4 always, COM1 unless a session
 /// attached it) is an open bus: reads give FFh and writes go nowhere, which
 /// is how drivers find that the port is absent.
 pub fn io<F>(p:&mut Machine<F>,port_number:u16,input:bool,value:u8)->Result<Option<u8>,String>{
-    let com1=(BASE..BASE+8).contains(&port_number);
-    let other=matches!(port_number,0x2f8..=0x2ff|0x3e8..=0x3ef|0x2e8..=0x2ef);
-    if !com1&&!other{return Ok(None);}
-    if other||p.com1.is_none(){return Ok(Some(0xff));}
+    if !handles(port_number){return Ok(None);}
+    if port_number & !7 != BASE||p.com1.is_none(){return Ok(Some(0xff));}
     let s=p.com1.as_mut().unwrap();
     let pic=&mut p.speaker.pic;
     let latch=s.lcr&0x80!=0;

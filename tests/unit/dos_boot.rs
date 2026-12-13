@@ -257,6 +257,49 @@ fn sound_blaster_status_word_acknowledges_irq_without_consuming_the_reply(){
 }
 
 #[test]
+fn serial_word_probe_of_absent_com4_reads_the_open_bus(){
+    let mut disk=image();
+    let code=[
+        0xfa,                           // cli
+        0xba,0xee,0x02,                 // mov dx,02EEh (COM4 modem status)
+        0x66,0xb8,0x00,0x00,0x34,0x12, // mov eax,12340000h
+        0xed,0xf4,                      // in ax,dx; hlt
+    ];
+    disk[..code.len()].copy_from_slice(&code);
+    let r=run(boot(&disk,0).unwrap(),100).unwrap();
+    assert!(matches!(r.stop,Stop::Monitor(_)),"{:?}",r.stop);
+    assert_eq!(r.loaded.cpu.regs[0],0x1234_ffff);
+}
+
+#[test]
+fn serial_word_io_respects_uart_presence_and_register_boundaries(){
+    let mut p=boot(&image(),0).unwrap();
+    let flags=p.cpu.eflags;
+    for base in [0x2f8,0x3e8,0x2e8]{
+        for port in base..=base+6{
+            assert_eq!(port_io(&mut p,0xef,port,0x55aa),0x55aa);
+            assert_eq!(port_io(&mut p,0xed,port,0xabcd_0000),0xabcd_ffff);
+        }
+        assert!(ports::transfer(&mut p,0xed,base+7,2).is_err());
+    }
+    // On COM1 the same probe reads modem status in AL and scratch in AH.
+    port_io(&mut p,0xef,0x3fe,0x5a00);
+    assert_eq!(port_io(&mut p,0xed,0x3fe,0xabcd_0000),0xabcd_5ab0);
+    // Reject a split across the UART boundary before overwriting scratch.
+    p.cpu.regs[0]=0;
+    assert!(ports::transfer(&mut p,0xef,0x3ff,2).is_err());
+    assert_eq!(port_io(&mut p,0xec,0x3ff,0),0x5a);
+    // With DLAB set the pair at offset zero addresses the baud divisor.
+    port_io(&mut p,0xee,0x3fb,0x80);
+    port_io(&mut p,0xef,0x3f8,0x1234);
+    assert_eq!(port_io(&mut p,0xed,0x3f8,0),0x1234);
+    assert!(p.com1.as_ref().unwrap().tx.is_empty());
+    assert_eq!(p.cpu.eflags,flags);
+    p.com1=None;
+    assert_eq!(port_io(&mut p,0xed,0x3fe,0),0xffff);
+}
+
+#[test]
 fn probes_of_absent_isa_cards_read_the_open_bus(){
     let mut disk=vec![0u8;1_228_800];disk[510]=0x55;disk[511]=0xaa;
     let mut p=boot(&disk,0).unwrap();

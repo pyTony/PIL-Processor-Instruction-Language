@@ -29,7 +29,7 @@ fn device(port:u16)->Option<&'static str>{Some(match port{
     0xf0..=0xf1=>"coprocessor control",0x168..=0x177|0x1e8..=0x1f7|0x36e|0x376|0x3f6=>"ATA disk controller",
     0x200..=0x207=>"game/joystick port",0x220..=0x22f=>"Sound Blaster",
     0x278..=0x27f|0x378..=0x37f|0x3bc..=0x3bf=>"parallel port",
-    0x2e8..=0x2ef|0x2f8..=0x2ff|0x3e8..=0x3ef|0x3f8..=0x3ff=>"serial port",
+    _ if serial::handles(port)=>"serial port",
     0x388..=0x389=>"AdLib/OPL2 FM",
     0x3b0..=0x3bb|0x3c0..=0x3df=>"video controller",
     0x3f0..=0x3f5|0x3f7=>"floppy controller",
@@ -372,6 +372,15 @@ pub fn transfer<F:Firmware>(p:&mut Machine<F>,first:u8,port:u16,width:u8)->Resul
     // Only truly unassigned writes qualify; normal device handlers still run.
     if !input&&assigned.is_none()&&!matches!(port,0xe9|0x190)&&IGNORE_UNASSIGNED_OUT.load(std::sync::atomic::Ordering::Relaxed){
         if p.speaker.ignored_out.insert(port){eprintln!("Ignored unassigned OUT port {port:04X}h, width {}, value {:04X}, CS:IP={:04X}:{:04X}",if word{16}else{8},p.cpu.regs[0]&if word{65535}else{255},p.selectors[1],p.cpu.eip);}
+        return Ok(());
+    }
+    // A word transfer to an 8-bit UART uses two ordered byte cycles.
+    // Check the whole span before a read can consume data or clear a latch.
+    if word && serial::handles(port) && port & 7 != 7 {
+        let [lo,hi]=(p.cpu.regs[0] as u16).to_le_bytes();
+        let lo=serial::io(p,port,input,lo)?.ok_or("UART low byte port unavailable")?;
+        let hi=serial::io(p,port+1,input,hi)?.ok_or("UART high byte port unavailable")?;
+        if input{p.cpu.regs[0]=(p.cpu.regs[0]&!0xffff)|u32::from(u16::from_le_bytes([lo,hi]));}
         return Ok(());
     }
     if word&&matches!(port,0x224|0x228|0x22e|0x388){

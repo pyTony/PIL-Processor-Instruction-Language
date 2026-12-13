@@ -70,6 +70,18 @@ and `crates/pil-bios`), independent of any guest program.
 - **Absent game port:** Port `201h` reads `FFh` and ignores writes; `INT 15h
   AH=84h` returns unsupported (`AH=86h`, `CF=1`).
 
+## Serial port detection
+
+The standard UART bases for COM1 through COM4 are `3F8h`, `2F8h`, `3E8h`
+and `2E8h`. Dine splits a word access into two byte accesses in increasing
+port order. Both must fit in the same eight-register UART. A word starting
+at offset 7 stops before touching the scratch register.
+
+Windows 95 OSR2 Setup stopped at `1A57:DE1F` on `IN AX,DX` with `DX=02EEh`.
+COM4 is absent, so the modem status and scratch registers both read as
+`FFh`, giving `AX=FFFFh`. On an attached COM1, the equivalent read at
+`03FEh` returns the live modem status in `AL` and the scratch byte in `AH`.
+
 ## Sound Blaster 2.0 digital audio
 
 - **Configuration (`crates/pil-pc/src/soundblaster.rs`):** Emulates the **8-bit
