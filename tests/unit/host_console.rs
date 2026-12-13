@@ -938,3 +938,59 @@ fn numlock_sync_aligns_hooked_guest_leds_with_host_numlock_and_respects_cooldown
     assert!(!session.machine().unwrap().speaker.kbd.pending());
     assert!(sync.sync(&mut session,t1+Duration::from_millis(300)).unwrap());
 }
+
+#[test]
+fn raw_vga_bmp_is_exact_bottom_up_rgb_and_rejects_bad_geometry(){
+    // Two rows: top red, green; bottom blue, white. A 24-bit BMP stores BGR
+    // pixels bottom-up, with each 6-byte scanline padded to 8 bytes.
+    let bytes=guest_frame_bmp(2,2,&[0xff0000,0x00ff00,0x0000ff,0xffffff]).unwrap();
+    assert_eq!(&bytes[..2],b"BM");
+    assert_eq!(u32::from_le_bytes(bytes[2..6].try_into().unwrap()),70);
+    assert_eq!(u32::from_le_bytes(bytes[10..14].try_into().unwrap()),54);
+    assert_eq!(u32::from_le_bytes(bytes[18..22].try_into().unwrap()),2);
+    assert_eq!(u32::from_le_bytes(bytes[22..26].try_into().unwrap()),2);
+    assert_eq!(u16::from_le_bytes(bytes[28..30].try_into().unwrap()),24);
+    assert_eq!(&bytes[54..62],[0xff,0,0,0xff,0xff,0xff,0,0]);
+    assert_eq!(&bytes[62..70],[0,0,0xff,0,0xff,0,0,0]);
+    assert!(guest_frame_bmp(2,2,&[0;3]).is_err());
+    assert!(guest_frame_bmp(0,480,&[]).is_err());
+    assert!(guest_frame_bmp(8192,8192,&[]).is_err());
+}
+
+#[test]
+fn win95_vga12_uses_com1_serial_mouse_not_ps2_and_hides_host_pointer(){
+    // Reproduces the user's captured pointer mode: COM1 mouse active,
+    // PS/2 inactive and BIOS VGA mode 12h at 640x480.
+    let mut p=crate::dos::load(&[0x90],"WIN95-COM1.COM").unwrap();
+    p.booted=true;
+    p.cpu.regs[0]=0x12;
+    crate::bios::console::display(&mut p,0).unwrap();
+    crate::pc::serial::attach(&mut p).unwrap();
+    p.com1.as_mut().unwrap().attach_mouse();
+    crate::pc::serial::io(&mut p,0x3fc,false,0x0b).unwrap(); // RTS, DTR and OUT2
+    crate::pc::serial::io(&mut p,0x3f9,false,0x01).unwrap(); // RX interrupt enable
+    assert!(p.com1.as_ref().unwrap().mouse_active());
+    assert!(!p.speaker.ps2_mouse_active());
+    assert_eq!(serial_mouse_range(&p),(640,480));
+    assert!(relative_mouse_active(&p));
+    assert!(guest_mouse_visible(&p));
+    assert!(HostPointer::Auto.hides(guest_mouse_visible(&p)));
+    assert_eq!(crate::dos::desktop_vga_frame(&p).unwrap().2,
+               crate::dos::desktop_vga_raw(&p).unwrap().2,
+               "the serial driver, not a DOS software overlay, draws the VGA cursor");
+
+    let mut session=Session::new(p);
+    // Initial Microsoft serial identification 'M' from RTS+DTR.
+    assert_eq!(crate::pc::serial::io(session.machine_mut().unwrap(),0x3f8,true,0).unwrap(),Some(b'M'));
+    session.serial_mouse(200,100,1).unwrap();
+    let mut totals=(0i32,0i32);
+    for _ in 0..2{
+        let mut next=||crate::pc::serial::io(session.machine_mut().unwrap(),0x3f8,true,0)
+            .unwrap().unwrap();
+        let a=next();let b=next();let c=next();
+        assert_eq!(a&0x70,0x60,"Microsoft packet header and left button");
+        totals.0+=i32::from((((a&3)<<6)|(b&0x3f)) as i8);
+        totals.1+=i32::from(((((a>>2)&3)<<6)|(c&0x3f)) as i8);
+    }
+    assert_eq!(totals,(200,100),"serial pointer displacement through VGA12 driver path");
+}
