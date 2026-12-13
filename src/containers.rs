@@ -177,6 +177,7 @@ impl FatTree{
     /// Construct a fully memory-backed tree, for existing test fixtures and
     /// callers that already own validated FAT directory entries and bytes.
     /// Unlike a mounted image it never performs host disk I/O.
+    #[cfg(test)]
     pub(crate) fn from_memory(
         dirs:Vec<Vec<FatEntry>>,files:Vec<std::sync::Arc<Vec<u8>>>,
         label:Option<[u8;11]>,sectors_per_cluster:u16,clusters:u16,
