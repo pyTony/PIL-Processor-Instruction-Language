@@ -424,11 +424,12 @@ Hardware an operating system drives itself, beyond the BIOS:
   odd/even graphics addressing, split screens, panning.
 - **Serial port COM1** (`3F8h-3FFh`, 16450 UART with `IER`/`IIR`, loopback
   modem control/status, `OUT2` and **IRQ4**; optionally a Microsoft 2-button
-  serial mouse with `--mouse`). COM2-COM4 still read `FFh`.
-- **Absent devices**: COM2-COM4 read FFh; in a
-  booted machine every port no known device answers is an open bus (FFh,
-  FFFFh for a word access), as ISA probes expect. So are the addresses the
-  Sound Blaster does not decode (220h-223h, 227h, 22Bh, 22Dh), where
+  serial mouse with `--mouse`). A word access uses two consecutive registers
+  within one UART, low byte first. Absent COM2–COM4 return `FFh` for a
+  byte and `FFFFh` for a word. Writes to absent ports have no effect.
+- **Unassigned ports** in a booted machine read as an open bus (`FFh`
+  for a byte, `FFFFh` for a word). Byte reads also return `FFh` at addresses
+  the Sound Blaster does not decode (220h-223h, 227h, 22Bh, 22Dh), where
   Linux 1.0's network drivers probe. Printer ports read 80h, so a printer probe still
   finds three ports (Linux: "lp0 exists").
 - **Paging** with a TLB. Protected-mode code, paged or not, runs in the
