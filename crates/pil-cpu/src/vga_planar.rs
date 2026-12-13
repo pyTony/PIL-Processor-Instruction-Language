@@ -71,7 +71,13 @@ impl Planar {
                 _=>set_reset,
             };
             if mode==3{mask=self.gc[8]&rotated;}
-            let data=match self.gc[3]>>3&3{0=>data,1=>data&latch[n],2=>data|latch[n],_=>data^latch[n]};
+            // In VGA write mode 3 the Set/Reset value goes directly to the
+            // Bit Mask multiplexer. The logical AND/OR/XOR function is
+            // bypassed (unlike write modes 0 and 2). Applying it here
+            // distorts masked monochrome sprites such as Win95's VGA cursor.
+            let data=if mode==3{data}else{match self.gc[3]>>3&3{
+                0=>data,1=>data&latch[n],2=>data|latch[n],_=>data^latch[n],
+            }};
             if self.seq[2]>>n&1!=0{self.planes[n*self.plane_size+offset]=(data&mask)|(latch[n]&!mask);}
         }
     }
