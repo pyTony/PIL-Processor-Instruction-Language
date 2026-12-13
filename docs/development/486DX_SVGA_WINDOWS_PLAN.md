@@ -95,6 +95,19 @@ PS/2 mouse hardware is low priority. (`INT 15h AH=C0h` stays in Milestone D.)
 
 ## Milestone C — SVGA Graphics (VESA VBE 1.2/2.0 + Tseng ET4000AX)
 
+### VGA extension detection
+
+On plain VGA, the optional extension index and data ports `03D6h` and
+`03D7h` read as `FFh` and ignore writes. A word read at `03D6h` returns
+`FFFFh`. These ports are independent of the CRTC at `03D4h` and `03D5h`.
+
+Windows 95 OSR2 Setup stopped at `1A67:0C4D` on `IN AL,DX` with
+`DX=03D6h`. The following comparison with `FFh` should take the branch to
+`1A67:0CB8` and skip the chipset probe. The mode 12h boot test in
+`tests/unit/dos_boot.rs` checks this decision with a synthetic boot sector.
+
+### SVGA targets
+
 - **Video RAM & aperture:** expand SVGA video memory to 1–2 MiB behind the
   64 KiB banked `A0000h` window (plus optional VBE 2.0 Linear Framebuffer for
   32-bit OSes / `VBEMP`).

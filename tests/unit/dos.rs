@@ -1671,7 +1671,7 @@ fn demo_programs_print_exact_factorials_and_a_text_mandelbrot(){
 }
 #[test]
 fn absent_vga_extension_registers_ignore_writes_and_read_ff(){
- for port in [0xcd,0xde,0xdf]{
+ for port in [0xcd,0xd6,0xd7,0xde,0xdf]{
   let p=load(&[0xba,port,3,0xb0,0xaa,0xee,0xec],"bank.com").unwrap();let before=p.vga.clone();
   let r=run(p,4).unwrap();assert_eq!(r.completed,4);assert_eq!(r.loaded.cpu.regs[0]&255,255);assert_eq!(r.loaded.vga,before);
  }
