@@ -174,6 +174,15 @@ struct LazyFat {
     entries:Vec<(usize,u32)>,
 }
 impl FatTree{
+    /// Construct a fully memory-backed tree, for existing test fixtures and
+    /// callers that already own validated FAT directory entries and bytes.
+    /// Unlike a mounted image it never performs host disk I/O.
+    pub(crate) fn from_memory(
+        dirs:Vec<Vec<FatEntry>>,files:Vec<std::sync::Arc<Vec<u8>>>,
+        label:Option<[u8;11]>,sectors_per_cluster:u16,clusters:u16,
+    )->Self {
+        Self{lazy:None,dirs,files,label,sectors_per_cluster,clusters}
+    }
     /// Mounted images load only the requested file, within the per-file budget.
     pub(crate) fn file(&self,index:usize)->Result<std::sync::Arc<Vec<u8>>,String>{
         if let Some(lazy)=&self.lazy{
