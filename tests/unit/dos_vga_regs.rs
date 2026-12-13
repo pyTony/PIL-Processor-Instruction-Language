@@ -122,6 +122,136 @@ fn a_booted_machine_sets_mode_12h_writes_planes_and_returns_to_text(){
     assert_eq!(r.loaded.vga.display.mode,3);
 }
 
+/// Exercise the *captured* Win95 Setup VGA12 configuration, not just BIOS
+/// defaults: sequencer 03 01 0f 00 06, GC 0f 00 00 00 03 00 05 0f ff.
+fn win95_mode12_fixture()->Loaded{
+    let mut p=load(&[0xf4],"WIN95-VGA12.COM").unwrap();
+    p.booted=true;
+    p.cpu.regs[0]=0x12;console::display(&mut p,0).unwrap();
+    for (index,value) in [(0,15),(4,3),(5,0),(6,5),(7,15),(8,255)]{
+        write_win95_gc(&mut p,index,value);
+    }
+    assert_eq!(p.vga.idle.seq,[3,1,15,0,6]);
+    assert_eq!(p.vga.idle.gc,[15,0,0,0,3,0,5,15,255]);
+    assert_eq!(p.vga.display.mode,0x12);
+    assert_eq!(p.ram.planar().unwrap().gc,p.vga.idle.gc);
+    p
+}
+fn write_win95_gc(p:&mut Loaded,register:u8,value:u8){
+    controller_io(p,0x3ce,false,u16::from(register)|(u16::from(value)<<8),true).unwrap();
+}
+fn vga12_color(p:&Loaded,index:usize)->u32{
+    let [r,g,b]=p.vga.planar_rgb()[index];
+    u32::from(r)<<16|u32::from(g)<<8|u32::from(b)
+}
+/// Pixel-level VGA write-mode-2 operation through the guest A0000h bus.
+/// Hardware loads all four latches on read, then applies the selected
+/// Boolean operation to each plane with a single-bit GC08 write mask.
+fn win95_pixel_rop(p:&mut Loaded,x:usize,y:usize,color:u8,xor:bool){
+    write_win95_gc(p,5,2);
+    write_win95_gc(p,3,if xor{0x18}else{0});
+    write_win95_gc(p,8,1u8<<(7-x%8));
+    let address=0xa0000+(y*80+x/8)as u32;
+    p.ram.load(address,MemWidth::Byte).unwrap();
+    p.ram.store(address,MemWidth::Byte,u32::from(color)).unwrap();
+}
+fn arrow_kind(dx:usize,dy:usize)->u8{
+    if dx==0||dx==dy||dy==0{1}        // outline: black
+    else if dx<dy&&dx<9{2}             // fill: white
+    else if dx==12&&(4..12).contains(&dy){3} // inverted accent
+    else{0}                            // transparent
+}
+/// Compare a full RGB framebuffer with a separately calculated 16-colour
+/// pointer mask; restoring the covered pixels must remove every trace.
+#[test]
+fn win95_mode12_cursor_bitmask_across_bytes_draw_restore_and_move(){
+    const W:usize=640;
+    let mut p=win95_mode12_fixture();
+    for y in 35..80usize{
+        for x in 31..95usize{
+            let color=((x*7+y*3)&15)as u8;
+            p.ram.planar_mut().unwrap().set_pixel(y*80+x/8,(x%8)as u32,color);
+        }
+    }
+    let raw=desktop_vga_raw(&p).unwrap();
+    assert_eq!((raw.0,raw.1,raw.2.len()),(640,480,640*480));
+    // Golden 16-colour display conversion independent of CPU latches.
+    for y in 35..80usize{for x in 31..95usize{
+        let expected=vga12_color(&p,(x*7+y*3)&15);
+        assert_eq!(raw.2[y*W+x],expected,"base pixel ({x},{y})");
+    }}
+    let baseline=raw.2;
+    for (origin_x,origin_y) in [(39usize,47usize),(61,56)]{
+        assert_ne!(origin_x%8,0,"the pointer crosses VGA byte boundaries");
+        for dy in 0..16usize{for dx in 0..16usize{
+            let (x,y)=(origin_x+dx,origin_y+dy);
+            match arrow_kind(dx,dy){
+                1=>win95_pixel_rop(&mut p,x,y,0,false),
+                2=>win95_pixel_rop(&mut p,x,y,15,false),
+                3=>win95_pixel_rop(&mut p,x,y,15,true),
+                _=>{},
+            }
+        }}
+        let drawn=desktop_vga_raw(&p).unwrap().2;
+        let mut changed=0usize;
+        for dy in 0..16usize{for dx in 0..16usize{
+            let (x,y)=(origin_x+dx,origin_y+dy);
+            let base=((x*7+y*3)&15)as usize;
+            let expected=match arrow_kind(dx,dy){1=>0,2=>15,3=>base^15,_=>base};
+            assert_eq!(drawn[y*W+x],vga12_color(&p,expected),"cursor pixel ({x},{y})");
+            changed+=usize::from(drawn[y*W+x]!=baseline[y*W+x]);
+        }}
+        assert!(changed>45,"the cursor must visibly change many pixels");
+        for dy in 0..16usize{for dx in 0..16usize{
+            if arrow_kind(dx,dy)!=0{
+                let (x,y)=(origin_x+dx,origin_y+dy);
+                let base=((x*7+y*3)&15)as u8;
+                win95_pixel_rop(&mut p,x,y,base,false);
+            }
+        }}
+        assert_eq!(desktop_vga_raw(&p).unwrap().2,baseline,
+            "restoring the 16-colour pointer must leave zero trails");
+    }
+}
+
+/// Read map 3 and Set/Reset Fh are recorded in the supplied Win95 snapshot.
+/// Verify that write mode 0 modifies all planes, not only the selected read
+/// map, and that GC01 gates Set/Reset rather than GC00 alone.
+#[test]
+fn win95_mode12_captured_write_mode_zero_respects_all_four_planes(){
+    let mut p=win95_mode12_fixture();
+    let address=0xa0000+51*80+9;
+    let offset=51*80+9;
+    for (n,value) in [0x55,0xaa,0x33,0xcc].into_iter().enumerate(){
+        p.ram.planar_mut().unwrap().poke(n,offset,value);
+    }
+    write_win95_gc(&mut p,8,0x30);
+    p.ram.load(address,MemWidth::Byte).unwrap(); // GC04=3, but all latches load
+    p.ram.store(address,MemWidth::Byte,0xf0).unwrap();
+    let plane=p.ram.planar().unwrap();
+    assert_eq!([0,1,2,3].map(|n|plane.peek(n,offset)),[0x75,0xba,0x33,0xfc]);
+    let first=desktop_vga_raw(&p).unwrap().2;
+    for bit in 0..8usize{
+        let color=p.ram.planar().unwrap().pixel(offset,bit as u32);
+        assert_eq!(first[51*640+9*8+bit],vga12_color(&p,usize::from(color)));
+    }
+    write_win95_gc(&mut p,0,6);
+    write_win95_gc(&mut p,1,0x0f);
+    write_win95_gc(&mut p,8,0x0c);
+    p.ram.load(address,MemWidth::Byte).unwrap();
+    p.ram.store(address,MemWidth::Byte,0).unwrap();
+    let after=desktop_vga_raw(&p).unwrap().2;
+    for bit in 0..8usize{
+        let color=if (0x0c>>(7-bit))&1!=0 {6}else{
+            p.ram.planar().unwrap().pixel(offset,bit as u32)
+        };
+        assert_eq!(after[51*640+9*8+bit],vga12_color(&p,usize::from(color)));
+    }
+    for bit in [4usize,5]{
+        assert_eq!(p.ram.planar().unwrap().pixel(offset,bit as u32),6);
+    }
+}
+
 #[test]
 fn register_states_without_a_bios_mode_show_nothing(){
     // Unchained 256 colours at 320x240 (mode X): not one of the modes the
