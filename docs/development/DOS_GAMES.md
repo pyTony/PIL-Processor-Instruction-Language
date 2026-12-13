@@ -192,6 +192,41 @@ builds were untested.
 | TC.EXE | 82ebe38765c44cc5e84d7d1a8c68dd2375f21fcbed5c64f502c1a56162621e4a |
 | TCC.EXE | 2548e4ba9c88b280f5348d9c19bf8ad5b354c581bffab91f78cbce3b55b8425d |
 
+### Missing headers when compiling FIGDEMO.CPP
+
+If the IDE opens the source but reports that it cannot open FIGURES.H,
+GRAPHICS.H and CONIO.H, check **Options → Directories**. A copied IDE
+configuration can still point at an earlier installation on C:. Opening
+a source file from EXAMPLES while running the IDE from BIN can also leave
+the example's local header outside the search path.
+
+For an installation under `\APP\TC` on the current DOS drive, use these
+settings. Adapt the root to the installation and add the drive letter
+to each path if the working drive can change.
+
+| IDE field | DOS path |
+| --- | --- |
+| Include Directories | `\APP\TC\INCLUDE;\APP\TC\EXAMPLES` |
+| Library Directories | `\APP\TC\LIB` |
+| Output Directory | `\APP\TC\EXAMPLES` (must be writable) |
+| Source Directories | `\APP\TC\EXAMPLES` |
+
+Confirm that FIGURES.H exists in EXAMPLES and the other two headers
+exist in INCLUDE. Choose **OK**, then **Options → Save**. Press **Alt+F9**
+to compile again. Resolve the header errors before investigating a
+subsequent “Type name expected” on the declaration that uses Circle.
+
+For a complete build, include FIGDEMO.CPP and FIGURES.CPP in the project
+and link GRAPHICS.LIB. If the example came with a compiled FIGURES.OBJ,
+use that in place of FIGURES.CPP. Keep the BGI driver directory available
+at the path passed to initgraph.
+
+In a Dine test with the IDE running from BIN, a two-file graphics example
+reproduced all three missing-header errors. The same source compiled with
+zero errors and zero warnings after correcting the directories. The test
+used a small local header and implementation in place of the original
+Borland example files.
+
 ### Why the allocation failed
 
 Dine counted the entire 1,263,536-byte file against conventional memory.
