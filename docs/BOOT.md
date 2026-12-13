@@ -451,7 +451,14 @@ Hardware an operating system drives itself, beyond the BIOS:
 - **Diskette controller** (3F2h-3F7h, uPD765/82077 commands: specify,
   sense drive status, recalibrate, sense interrupt, seek, read/write data
   with multi-track, read ID, version) with **DMA channel 2** and **IRQ6**.
-  Only a booted machine has it.
+  Only a booted machine has it. Clearing bit 2 at 3F2h holds the controller
+  in reset and discards unfinished commands and unread results. Setting it
+  again releases reset. Writing bit 7 at 3F4h pulses software reset without
+  changing drive selection or the DMA registers. Either reset supplies four
+  Sense Interrupt Status replies. With bit 3 at 3F2h enabled, the master PIC
+  latches IRQ6 even when masked or during CLI. A guest can poll its request
+  register before enabling CPU interrupts. The secondary floppy ports
+  372h-375h have no controller and read as FFh on a booted machine.
 - **Hard-disk controller** (1F0h-1F7h, 3F6h; WD1003/ATA-1 task file:
   recalibrate, read and write sectors, verify, seek, diagnostics,
   initialize drive parameters, identify; CHS or LBA; software reset and

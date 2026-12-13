@@ -659,3 +659,17 @@ fn booted_com1_delivers_irq4_and_mouse_id_on_dtr_rts(){
     let p=session.machine().unwrap();
     assert_eq!(p.ram.load(0x520,MemWidth::Byte).unwrap(),u32::from(b'M'));
 }
+
+#[test]
+fn absent_secondary_floppy_probe_leaves_primary_fifo_alone(){
+    let mut p=boot(&image(),0).unwrap();
+    port_io(&mut p,0xee,0x3f2,4);
+    port_io(&mut p,0xee,0x3f5,4);
+    for port in 0x372..=0x375{
+        port_io(&mut p,0xee,port,0);
+        assert_eq!(port_io(&mut p,0xec,port,0),0xff);
+    }
+    assert_eq!(port_io(&mut p,0xec,0x3f4,0),0x90);
+    port_io(&mut p,0xee,0x3f5,0);
+    assert_eq!(port_io(&mut p,0xec,0x3f5,0),0x38);
+}
