@@ -153,6 +153,32 @@ fn boot_folder_menu_queues_restart_only_for_a_valid_change(){
 }
 
 #[test]
+fn guest_reserved_device_name_does_not_block_safe_files_and_keeps_recovery_image(){
+    let dir=scratch("guest-device");
+    let (disk,_)=FolderDisk::create(&dir).unwrap();
+    let path=disk.image.clone();
+    let mut volume=Volume::new(std::fs::read(&path).unwrap());
+    // Simulate an OS writing a printer pseudo-file followed by a real file.
+    volume.put_root(b"LPT1       ",b"printer data must remain only on guest disk");
+    volume.put_root(b"SAFE    TXT",b"saved");
+    std::fs::write(&path,&volume.image).unwrap();
+    let report=disk.finish().unwrap();
+    assert!(report.contains("LPT1")&&report.contains("reserved DOS device"),"{report}");
+    assert!(report.contains("temporary disk image kept at"),"{report}");
+    assert_eq!(std::fs::read(dir.join("safe.txt")).unwrap(),b"saved");
+    let names:Vec<_>=std::fs::read_dir(&dir).unwrap().map(|e|e.unwrap().file_name()).collect();
+    assert!(names.iter().all(|n|!n.to_string_lossy().eq_ignore_ascii_case("LPT1")));
+    assert!(path.exists(),"guest-only reserved entries require a recovery image");
+    let bytes=std::fs::read(&path).unwrap();
+    let tree=crate::containers::fat_tree_with_limits(&bytes,MAX_FILE,MAX_TOTAL).unwrap();
+    let lpt=tree.dirs[0].iter().find(|e|e.name==*b"LPT1       ").unwrap();
+    let crate::containers::FatNode::File(index)=lpt.node else{panic!("LPT1 file lost");};
+    assert_eq!(&tree.files[index][..],b"printer data must remain only on guest disk");
+    std::fs::remove_file(path).unwrap();
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn folder_device_names_are_reserved_in_both_directions(){
     for name in ["LPT1","lpt9.prn","Com2","con.txt","NUL","aux","PRN .txt"]{
         assert!(crate::containers::device_name(name));
@@ -173,6 +199,12 @@ fn folder_device_names_are_reserved_in_both_directions(){
     assert!(write_back(&volume.image,&built.snapshot).unwrap().starts_with("1 changed"));
     assert_eq!(std::fs::read(dir.join("lpt10.txt")).unwrap(),b"edited");
     volume.put_root(b"LPT1       ",b"guest");
-    assert!(write_back(&volume.image,&built.snapshot).unwrap_err().contains("LPT1"));
+    let report=write_back(&volume.image,&built.snapshot).unwrap();
+    assert!(report.contains("skipped 1 reserved DOS device path(s)")&&report.contains("LPT1"),"{report}");
+    assert_eq!(std::fs::read(dir.join("lpt10.txt")).unwrap(),b"edited");
+    // A FAT entry representing a DOS device must never be materialized as
+    // a host path, even if the guest writes bytes to it.
+    // Do not probe a reserved device path on Windows; directory enumeration
+    // is the only safe way to prove a new device-named host file was not made.
     std::fs::remove_dir_all(dir).unwrap();
 }

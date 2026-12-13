@@ -245,8 +245,13 @@ impl FolderDisk{
     /// and remove the image; on an error the image stays and is named.
     pub(crate) fn finish(self)->Result<String,String>{
         let bytes=std::fs::read(&self.image).map_err(|e|format!("{}: {e}",self.image.display()))?;
-        match write_back(&bytes,&self.snapshot){
-            Ok(report)=>{let _=std::fs::remove_file(&self.image);Ok(format!("{}: {report}",self.dir.display()))},
+        match write_back_checked(&bytes,&self.snapshot){
+            Ok((report,true))=>Ok(format!("{}: {report}; temporary disk image kept at {} for recovery",
+                self.dir.display(),self.image.display())),
+            Ok((report,false))=>{
+                let _=std::fs::remove_file(&self.image);
+                Ok(format!("{}: {report}",self.dir.display()))
+            },
             Err(e)=>Err(format!("{}: {e}; the disk image stays at {}",self.dir.display(),self.image.display())),
         }
     }
@@ -254,17 +259,34 @@ impl FolderDisk{
 
 /// Copy new and changed files of the FAT volume in `image` back to the
 /// folder `snapshot` was taken of. Returns a summary of what was done.
+#[cfg(test)]
 pub(crate) fn write_back(image:&[u8],snapshot:&Snapshot)->Result<String,String>{
+    write_back_checked(image,snapshot).map(|(report,_)|report)
+}
+
+/// Returns (report, retained_image). Any guest-only DOS device name is
+/// omitted from host writes, but preserved in the temporary image for
+/// recovery. Ordinary malformed paths and unreadable FAT volumes still fail.
+fn write_back_checked(image:&[u8],snapshot:&Snapshot)->Result<(String,bool),String>{
     use crate::containers::FatNode;
     let tree=crate::containers::fat_tree_with_limits(image,MAX_FILE,MAX_TOTAL).map_err(|e|format!("the folder disk's FAT volume cannot be read back ({e})"))?;
     // Every directory and file of the volume by DOS path, parents first.
     let mut dirs=vec![(String::new(),0usize)];let mut files=Vec::new();let mut i=0;
+    let mut skipped_reserved=BTreeSet::new();
     while i<dirs.len(){
         let(prefix,index)=dirs[i].clone();i+=1;
         for e in tree.dirs.get(index).into_iter().flatten(){
             let name=fcb_name(&e.name);
             // Guest-written directory entries must be single host components.
             if name.contains(['/', '\\']){return Err("invalid FAT folder entry".into());}
+            // A guest may create a FAT entry literally named LPT1, CON,
+            // NUL.TXT, etc. Never pass it to the host filesystem: Windows
+            // interprets these names as devices. Keep its original bytes in
+            // the temporary image and continue copying *safe* guest files.
+            // Skipping a directory also skips its complete subtree.
+            if crate::containers::device_name(&name){
+                skipped_reserved.insert(join(&prefix,&name));continue;
+            }
             let path=join(&prefix,&crate::containers::safe_name(&name)?);
             match e.node{FatNode::Dir(d)=>dirs.push((path,d)),FatNode::File(f)=>files.push((path,f))}
         }
@@ -310,7 +332,12 @@ pub(crate) fn write_back(image:&[u8],snapshot:&Snapshot)->Result<String,String>{
     let mut report=format!("{written} changed and {added} new files copied back, {made} new directories");
     if gone>0{report+=&format!("; {gone} files deleted on the disk stay in the folder");}
     if !kept.is_empty(){report+=&format!("; changed on the host during the run, not overwritten: {}",kept.join(", "));}
-    Ok(report)
+    if !skipped_reserved.is_empty(){
+        report+=&format!("; skipped {} reserved DOS device path(s) (not written to host): {}",
+            skipped_reserved.len(),skipped_reserved.into_iter().collect::<Vec<_>>().join(", "));
+        return Ok((report,true));
+    }
+    Ok((report,false))
 }
 
 #[cfg(test)]
