@@ -17,7 +17,7 @@ impl Counter2{
             u64::from(self.reload&!1).saturating_sub(2*at)as u32
         }
     }
-    fn count(&self,now:u64)->u16{self.count_full(now)as u16}
+    pub(crate) fn count(&self,now:u64)->u16{self.count_full(now)as u16}
     pub fn gate(&mut self,gate:bool,now:u64){
         if self.gate&&!gate{
             if self.mode==0&&!self.armed&&now.saturating_sub(self.epoch)>=u64::from(self.frozen){
