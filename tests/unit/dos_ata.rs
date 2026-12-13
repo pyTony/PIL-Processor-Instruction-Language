@@ -136,9 +136,99 @@ fn a_fixed_disk_file_gets_its_written_sectors(){
     let mut p=boot_with_hard_disk(Some(&floppy),&path,0).unwrap();
     out(&mut p,0x1f2,1);out(&mut p,0x1f3,7);out(&mut p,0x1f6,0xe0);out(&mut p,0x1f7,0x30);
     for _ in 0..256{Ata::io(&mut p,0x1f0,false,true,0x5a5a).unwrap();}
-    let file=std::fs::read(&path).unwrap();std::fs::remove_file(&path).unwrap();
+    assert!(p.disks.fixed().unwrap().data.is_empty(),"fixed file must not have a RAM copy");
+    let file=std::fs::read(&path).unwrap();drop(p);std::fs::remove_file(&path).unwrap();
     assert!(file[7*512..8*512].iter().all(|&b|b==0x5a));
     assert_eq!(&file[6*512..6*512+2],&6u16.to_le_bytes());
+}
+
+
+#[test]
+fn sparse_504_mib_fixed_disk_is_boot_accessible_via_bios_and_ata(){
+    use std::io::{Seek,SeekFrom,Write};
+    let path=std::env::temp_dir().join(format!(
+        "pil-ata-sparse-{}-{:?}.img",std::process::id(),std::thread::current().id()));
+    let mut image=std::fs::OpenOptions::new().read(true).write(true).create_new(true)
+        .open(&path).unwrap();
+    struct Cleanup(std::path::PathBuf);
+    impl Drop for Cleanup {fn drop(&mut self){let _=std::fs::remove_file(&self.0);}}
+    let _cleanup=Cleanup(path.clone());
+    image.set_len(504*1024*1024).unwrap();
+    image.seek(SeekFrom::Start(63*512)).unwrap();
+    image.write_all(&[0xb7;512]).unwrap();drop(image);
+    let mut floppy=vec![0u8;1_474_560];floppy[510]=0x55;floppy[511]=0xaa;
+    let mut p=boot_with_hard_disk(Some(&floppy),&path,0).unwrap();
+    assert!(p.disks.fixed().unwrap().data.is_empty());
+    assert_eq!(p.disks.fixed().unwrap().total(),504*1024*1024/512);
+    // BIOS CHS 0/1/1 is absolute LBA 63 on a 16-head, 63-sector disk.
+    p.cpu.regs[0]=0x0201;p.cpu.regs[1]=1;p.cpu.regs[2]=0x0180;p.cpu.regs[3]=0x8000;
+    bios_disk::int13(&mut p).unwrap();
+    assert_eq!(p.cpu.eflags&1,0);
+    assert_eq!(p.ram.load(0x8000,MemWidth::Byte).unwrap(),0xb7);
+    // The primary ATA controller sees the same on-disk bytes.
+    out(&mut p,0x1f2,1);out(&mut p,0x1f3,63);
+    out(&mut p,0x1f4,0);out(&mut p,0x1f5,0);
+    out(&mut p,0x1f6,0xe0);out(&mut p,0x1f7,0x20);
+    assert_eq!(word(&mut p),0xb7b7);
+    drop(p);
+}
+
+#[test]
+fn installer_boot_sector_and_disk_writes_survive_a_cold_reboot(){
+    use std::time::{SystemTime,UNIX_EPOCH};
+    // An installer replaces the boot sector and writes its next-stage marker
+    // through BIOS INT 13h. A fresh machine must start from those new bytes,
+    // with no stale image copy in memory.
+    let suffix=SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+    let path=std::env::temp_dir().join(format!("pil-install-reboot-{}-{suffix}.img",std::process::id()));
+    struct Cleanup(std::path::PathBuf);
+    impl Drop for Cleanup {fn drop(&mut self){let _=std::fs::remove_file(&self.0);}}
+    let _cleanup=Cleanup(path.clone());
+    let mut image=vec![0u8;10*16*63*512];
+    image[..2].copy_from_slice(&[0xfa,0xf4]); // first-stage CLI, HLT
+    image[510..512].copy_from_slice(&[0x55,0xaa]);
+    std::fs::write(&path,&image).unwrap();
+    drop(image);
+    let mut first=boot_with_hard_disk(None,&path,0x80).unwrap();
+    assert_eq!(first.cpu.regs[2]&0xff,0x80,"boot drive is fixed C:");
+    assert_eq!(first.cpu.eip,0x7c00);
+    assert_eq!(first.ram.load(0x7c00,MemWidth::Word).unwrap(),0xf4fa);
+
+    // Stage a replacement MBR and use guest BIOS CHS write 0/0/1.
+    let mut next=[0u8;512];
+    next[..2].copy_from_slice(&[0xfb,0xf4]); // replacement STI, HLT
+    next[510..512].copy_from_slice(&[0x55,0xaa]);
+    first.ram.write_bytes(0x8000,&next).unwrap();
+    first.cpu.regs[0]=0x0301; // AH=03h write, AL=one sector
+    first.cpu.regs[1]=0x0001; // CH=0 CL=1
+    first.cpu.regs[2]=0x0080; // DH=0 DL=80h
+    first.cpu.regs[3]=0x8000; // ES=0, BX=8000h
+    bios_disk::int13(&mut first).unwrap();
+    assert_eq!(first.cpu.eflags&1,0,"BIOS disk write succeeded");
+    assert_eq!(first.ram.load(0x7c00,MemWidth::Word).unwrap(),0xf4fa,
+        "guest RAM still contains the original boot sector until reboot");
+
+    // Persist setup progress into the first partition's boot sector.
+    first.disks.get_mut(0x80).unwrap().write(63,&[0x5a;512]).unwrap();
+    drop(first);
+    // Cold start creates a fresh Loaded and re-opens the same host image.
+    let mut second=boot_with_hard_disk(None,&path,0x80).unwrap();
+    assert!(second.disks.get(0x80).unwrap().data.is_empty(),
+        "the restarted machine must still be file-backed");
+    assert_eq!(second.cpu.eip,0x7c00);
+    assert_eq!(second.cpu.regs[2]&0xff,0x80);
+    assert_eq!(second.ram.load(0x7c00,MemWidth::Word).unwrap(),0xf4fb,
+        "the new boot sector is executed after reboot");
+    assert_eq!(second.disks.read_sector(0x80,63).unwrap(),vec![0x5a;512]);
+
+    // BIOS can still read stage-two data after the cold boot.
+    second.cpu.regs[0]=0x0201;
+    second.cpu.regs[1]=0x0001; // CH=0 CL=1
+    second.cpu.regs[2]=0x0180; // DH=1, DL=80h -> LBA 63
+    second.cpu.regs[3]=0x9000;
+    bios_disk::int13(&mut second).unwrap();
+    assert_eq!(second.cpu.eflags&1,0);
+    assert_eq!(second.ram.load(0x9000,MemWidth::Byte).unwrap(),0x5a);
 }
 
 #[test]

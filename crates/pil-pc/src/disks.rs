@@ -1,6 +1,7 @@
 //! Disk images attached to the machine as drive media: the diskettes the
 //! diskette controller reads and the fixed disks behind the AT controller.
 //! The BIOS (INT 13h, bios/disk.rs) reads the same images.
+use crate::storage::{FileStorage,Storage};
 /// El Torito boot entry parsed from an ISO 9660 boot catalog.
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
 pub struct ElTorito{pub load_lba:u32,pub sector_count:u16,pub load_segment:u16,pub media_type:u8}
@@ -13,9 +14,11 @@ pub struct Disk{pub data:Vec<u8>,pub cylinders:u32,pub heads:u32,pub sectors:u32
     pub el_torito:Option<ElTorito>,
     /// The file a fixed disk came from: written sectors go back to it.
     pub file:Option<std::path::PathBuf>,
-    /// That file, opened for writing at the first write and kept open (a
-    /// copy of the machine shares it).
-    pub handle:Option<std::sync::Arc<std::sync::Mutex<std::fs::File>>>}
+    /// Open random-access file, shared by machine clones. Clones of a
+    /// writable file-backed disk intentionally see the same persistent bytes.
+    backing:Option<std::sync::Arc<std::sync::Mutex<FileStorage>>>,
+    /// Length is captured when the file is attached; it never grows on write.
+    file_len:Option<u64>}
 impl Disk{
     /// True when `data` carries an ISO 9660 Primary Volume Descriptor (`CD001`) at LBA 16.
     pub fn is_iso(data:&[u8])->bool{
@@ -46,7 +49,7 @@ impl Disk{
         Ok(Self{
             data,cylinders:1,heads:1,sectors:1,sector_size:2048,
             el_torito:Some(ElTorito{load_lba,sector_count,load_segment,media_type}),
-            file:None,handle:None,
+            file:None,backing:None,file_len:None,
         })
     }
     /// Extract a floppy-emulation image, keeping the original ISO available.
@@ -65,7 +68,7 @@ impl Disk{
             737_280=>(80,2,9),1_228_800=>(80,2,15),1_474_560=>(80,2,18),2_949_120=>(80,2,36),
             n=>return Err(format!("{n} bytes is not a PC floppy image size (160K-2.88M)")),
         };
-        Ok(Self{data,cylinders,heads,sectors,sector_size:512,el_torito:None,file:None,handle:None})
+        Ok(Self{data,cylinders,heads,sectors,sector_size:512,el_torito:None,file:None,backing:None,file_len:None})
     }
     /// A fixed-disk image: 16 heads and 63 sectors per track (what the AT
     /// controller's CHS addressing reaches) and as many whole cylinders as
@@ -75,26 +78,60 @@ impl Disk{
     pub fn fixed(data:Vec<u8>)->Result<Self,String>{
         let cylinders=(data.len()/(16*63*512)) as u32;
         if cylinders==0||cylinders>16383{return Err(format!("{} bytes is not a fixed-disk image of 1-16383 cylinders (16 heads, 63 sectors)",data.len()));}
-        Ok(Self{data,cylinders,heads:16,sectors:63,sector_size:512,el_torito:None,file:None,handle:None})
+        Ok(Self{data,cylinders,heads:16,sectors:63,sector_size:512,el_torito:None,file:None,backing:None,file_len:None})
     }
-    /// A fixed disk from a file, written back to it sector by sector.
+    /// Attach an existing, writable fixed-disk image without copying it to
+    /// memory. Host writes are immediately visible to another machine clone
+    /// because both share the same open backing file. An external writer must
+    /// not change or resize the mounted image during emulation.
     pub fn fixed_file(path:&std::path::Path)->Result<Self,String>{
-        let data=std::fs::read(path).map_err(|e|format!("{}: {e}",path.display()))?;
-        Ok(Self{file:Some(path.to_path_buf()),..Self::fixed(data)?})
+        let backing=FileStorage::open(path,true).map_err(|e|format!("{}: {e}",path.display()))?;
+        let len=backing.len();
+        let cylinders=len/(16*63*512);
+        if cylinders==0||cylinders>16383{
+            return Err(format!("{len} bytes is not a fixed-disk image of 1-16383 cylinders (16 heads, 63 sectors)"));
+        }
+        Ok(Self{data:Vec::new(),cylinders:cylinders as u32,heads:16,sectors:63,
+            sector_size:512,el_torito:None,file:Some(path.to_path_buf()),
+            backing:Some(std::sync::Arc::new(std::sync::Mutex::new(backing))),
+            file_len:Some(len)})
     }
-    /// Write whole sectors from `lba` on, in memory and to the file.
+    fn byte_len(&self)->u64{self.file_len.unwrap_or(self.data.len() as u64)}
+    /// Read one or more complete sectors with bounded, checked offsets. The
+    /// returned bytes are owned: no device retains a borrowed file buffer.
+    pub fn read(&self,lba:u32,count:u32)->Result<Vec<u8>,String>{
+        let at=u64::from(lba)*u64::from(self.sector_size);
+        let size=u64::from(count)*u64::from(self.sector_size);
+        if at.checked_add(size).is_none_or(|end|end>self.byte_len()){
+            return Err("sector outside the image".into());
+        }
+        let size=usize::try_from(size).map_err(|_|"sector transfer too large")?;
+        let mut bytes=vec![0;size];
+        if let Some(backing)=&self.backing{
+            let file=backing.lock().map_err(|_|"disk backing lock poisoned")?;
+            file.read_at(at,&mut bytes).map_err(|e|format!("disk image read: {e}"))?;
+        }else{
+            let start=usize::try_from(at).map_err(|_|"disk offset too large")?;
+            bytes.copy_from_slice(&self.data[start..start+size]);
+        }
+        Ok(bytes)
+    }
+    /// Write whole sectors at the requested LBA. File-backed images are
+    /// updated in place without keeping a second, stale memory copy.
     pub fn write(&mut self,lba:u32,bytes:&[u8])->Result<(),String>{
-        let at=lba as usize*512;
-        self.data.get_mut(at..at+bytes.len()).ok_or("sector outside the image")?.copy_from_slice(bytes);
-        if let Some(path)=&self.file{
-            use std::io::{Seek,SeekFrom,Write};
-            let fail=|e:std::io::Error|format!("{}: {e}",path.display());
-            if self.handle.is_none(){
-                let f=std::fs::OpenOptions::new().write(true).open(path).map_err(fail)?;
-                self.handle=Some(std::sync::Arc::new(std::sync::Mutex::new(f)));
-            }
-            let mut f=self.handle.as_ref().unwrap().lock().map_err(|_|format!("{}: write lock poisoned",path.display()))?;
-            f.seek(SeekFrom::Start(at as u64)).map_err(fail)?;f.write_all(bytes).map_err(fail)?;
+        if bytes.len()%self.sector_size as usize!=0{
+            return Err("disk write must contain complete sectors".into());
+        }
+        let at=u64::from(lba)*u64::from(self.sector_size);
+        if at.checked_add(bytes.len() as u64).is_none_or(|end|end>self.byte_len()){
+            return Err("sector outside the image".into());
+        }
+        if let Some(backing)=&self.backing{
+            let mut file=backing.lock().map_err(|_|"disk backing lock poisoned")?;
+            file.write_at(at,bytes).map_err(|e|format!("disk image write: {e}"))?;
+        }else{
+            let start=usize::try_from(at).map_err(|_|"disk offset too large")?;
+            self.data[start..start+bytes.len()].copy_from_slice(bytes);
         }
         Ok(())
     }
@@ -119,7 +156,7 @@ impl Disk{
         (cylinder<cylinders&&head<heads&&(1..=sectors).contains(&sector))
             .then(||(cylinder*heads+head)*sectors+sector-1)
     }
-    pub fn total(&self)->u32{(self.data.len()/(self.sector_size as usize)) as u32}
+    pub fn total(&self)->u32{(self.byte_len()/u64::from(self.sector_size)) as u32}
 }
 
 /// The BIOS drives: floppies 00h and 01h, fixed disks 80h and 81h (the
@@ -169,7 +206,8 @@ impl Disks{
         let d=if drive<2{self.floppy[usize::from(drive)].as_ref()}else{None}?;Some((d.cylinders,d.heads,d.sectors))
     }
     pub fn write_sector(&mut self,drive:u8,lba:u32,data:&[u8])->Result<(),String>{
-        self.get_mut(drive).ok_or("no disk in the drive")?.write(lba,&data[..512])
+        let sector=data.get(..512).ok_or("short disk sector write")?;
+        self.get_mut(drive).ok_or("no disk in the drive")?.write(lba,sector)
     }
     /// The first fixed disk (80h), when one is attached.
     pub fn fixed(&self)->Option<&Disk>{self.fixed[0].as_ref()}
@@ -177,11 +215,65 @@ impl Disks{
     pub fn fixed_unit(&self,unit:u8)->Option<&Disk>{self.fixed.get(usize::from(unit))?.as_ref()}
     /// The number of fixed disks, for 0040:0075 and INT 13h AH=08h.
     pub fn fixed_count(&self)->u8{self.fixed.iter().filter(|d|d.is_some()).count() as u8}
-    pub fn sector(&self,drive:u8,lba:u32)->Option<&[u8]>{
-        let d=self.get(drive)?;d.data.get(lba as usize*512..lba as usize*512+512)
+    /// Fallible read for BIOS and hardware controllers, retaining host I/O
+    /// errors instead of confusing them with a missing sector.
+    pub fn read_sector(&self,drive:u8,lba:u32)->Result<Vec<u8>,String>{
+        self.get(drive).ok_or("no disk in the drive")?.read(lba,1)
+    }
+    /// Compatibility lookup for diagnostics and existing tests.
+    pub fn sector(&self,drive:u8,lba:u32)->Option<Vec<u8>>{
+        self.read_sector(drive,lba).ok()
     }
 }
 
+
+
+#[cfg(test)]
+mod file_backed_tests {
+    use super::*;
+    use std::io::{Read,Seek,SeekFrom,Write};
+    #[test]
+    fn large_fixed_disk_is_lazy_persistent_and_shared_by_clones() {
+        let path=std::env::temp_dir().join(format!(
+            "pil-fixed-file-{}-{:?}.img",std::process::id(),std::thread::current().id()));
+        let mut file=std::fs::OpenOptions::new().read(true).write(true).create_new(true)
+            .open(&path).unwrap();
+        struct Cleanup(std::path::PathBuf);
+        impl Drop for Cleanup {fn drop(&mut self){let _=std::fs::remove_file(&self.0);}}
+        let _cleanup=Cleanup(path.clone());
+        let len=504*1024*1024u64;
+        file.set_len(len).unwrap();
+        file.seek(SeekFrom::Start(510)).unwrap();
+        file.write_all(&[0x55,0xaa]).unwrap();drop(file);
+        let mut disk=Disk::fixed_file(&path).unwrap();
+        assert!(disk.data.is_empty(),"the 504 MiB image must not be copied into RAM");
+        assert_eq!(disk.total(),(len/512) as u32);
+        assert_eq!(&disk.read(0,1).unwrap()[510..],[0x55,0xaa]);
+        assert!(disk.read(disk.total(),1).is_err());
+        assert!(disk.write(disk.total(),&[1;512]).is_err());
+        assert!(disk.write(0,&[1;511]).is_err());
+        let mut clone=disk.clone();
+        disk.write(63,&[0x5a;512]).unwrap();
+        assert_eq!(clone.read(63,1).unwrap(),vec![0x5a;512]);
+        clone.write(64,&[0xa6;512]).unwrap();
+        assert_eq!(disk.read(64,1).unwrap(),vec![0xa6;512]);
+        drop(clone);drop(disk);
+        let mut file=std::fs::File::open(&path).unwrap();
+        file.seek(SeekFrom::Start(64*512)).unwrap();
+        let mut verify=[0;512];file.read_exact(&mut verify).unwrap();
+        assert_eq!(verify,[0xa6;512]);
+        drop(file);
+        assert_eq!(std::fs::metadata(&path).unwrap().len(),len);
+    }
+    #[test]
+    fn memory_backed_fixed_disks_clone_independently() {
+        let mut disk=Disk::fixed(vec![0;16*63*512]).unwrap();
+        let copy=disk.clone();
+        disk.write(0,&[0x44;512]).unwrap();
+        assert_eq!(copy.read(0,1).unwrap(),vec![0;512]);
+        assert_eq!(disk.read(0,1).unwrap(),vec![0x44;512]);
+    }
+}
 
 #[cfg(test)]
 mod el_torito_tests{
