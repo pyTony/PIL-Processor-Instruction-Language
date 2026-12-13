@@ -205,6 +205,24 @@ available with right-click when the guest mouse is inactive, or with
 Shift+right-click or Ctrl+Shift+M. It does not require the guest to exit or
 raise an exception.
 
+For Windows 95 or another **VGA mode 12h (640×480×16)** guest,
+**Diagnostics > Save raw VGA framebuffer BMP (no host cursor)** also writes
+`PILdos-frame-PID-TIMESTAMP.bmp` in the current working directory. This is
+the guest's exact RGB scanout, without the Windows host pointer or any
+host-side mouse overlay. Compare it with a screenshot of the emulator
+window: if the cursor is already malformed in the BMP, debug the guest VGA
+drawing/plane operations; if it appears only in the window, debug the
+host pointer and presentation path. BMP is intentionally opt-in because it
+may expose on-screen information (including registration keys).
+
+The regular live snapshot adds `mode12_memory` when VGA12 is active:
+the **active** planar controller registers, four per-plane visible-memory
+hashes, a 16-colour indexed pixel histogram, and the complete 16-colour
+RGB palette. These data make display corruption reproducible even when
+the whole-screen RGB hash changes for unrelated reasons. For booted Win95
+the `pointer` section can report `com1_stream_active: true` while
+`ps2_stream_active: false`; these are distinct drivers, not interchangeable.
+
 Each capture appends one single-line JSON object to
 `PILdos-snapshots.jsonl` **in the emulator's current working directory**
 (usually the repository root if PILdos.vbs was started there). The record
