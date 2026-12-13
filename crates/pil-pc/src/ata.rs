@@ -129,11 +129,8 @@ fn done<F>(p:&mut Machine<F>){p.ata.status=READY|SEEK;p.ata.transfer=Transfer::N
 fn load_sector<F>(p:&mut Machine<F>,left:u32)->Result<(),String>{
     let Some(lba)=target(p)else{fail(p,IDNF);return Ok(())};
     // `target` keeps LBAs inside the whole cylinders the image holds.
-    let Some(data)=p.disks.sector(0x80|unit(p),lba)else{
-        p.ata.transfer=Transfer::None;p.ata.status=READY|SEEK;
-        return Err(format!("fixed disk sector {lba} outside the image"));
-    };
-    p.ata.buffer.copy_from_slice(data);p.ata.at=0;
+    let data=p.disks.read_sector(0x80|unit(p),lba)?;
+    p.ata.buffer.copy_from_slice(&data);p.ata.at=0;
     p.ata.transfer=Transfer::Read{left};p.ata.status=READY|SEEK|DRQ;interrupt(p);Ok(())
 }
 

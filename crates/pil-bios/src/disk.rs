@@ -101,9 +101,16 @@ pub fn int13<F>(p:&mut Machine<F>)->Result<Option<u8>,String>{
             if drive&0x80==0&&ah!=0x04&&(buffer&0xffff)+count*512>0x10000{
                 p.cpu.regs[0]&=!0xff;finish(p,drive,0x09)?;return Ok(None);
             }
-            let range=first as usize*512..(first+count) as usize*512;
             match ah{
-                0x02=>{let bytes=disk.data[range].to_vec();p.ram.write_bytes(buffer,&bytes).map_err(|e|format!("INT 13h read into {buffer:05x}h: {e:?}"))?;},
+                0x02=>{
+                    // Legacy CHS transfers are 512-byte units even when the
+                    // El Torito CD's native EDD sector is 2048 bytes.
+                    let bytes=if disk.sector_size==512{disk.read(first,count)?}else{
+                        let at=first as usize*512;let end=(first+count) as usize*512;
+                        disk.data.get(at..end).ok_or("CHS sector outside the CD image")?.to_vec()
+                    };
+                    p.ram.write_bytes(buffer,&bytes).map_err(|e|format!("INT 13h read into {buffer:05x}h: {e:?}"))?;
+                },
                 0x03=>{
                     let bytes:Vec<u8>=(0..count*512).map(|i|p.ram.load(buffer+i,MemWidth::Byte).map(|b|b as u8)).collect::<Result<_,_>>().map_err(|e|format!("INT 13h write from {buffer:05x}h: {e:?}"))?;
                     p.disks.get_mut(drive).unwrap().write(first,&bytes)?;
@@ -177,12 +184,11 @@ pub fn int13<F>(p:&mut Machine<F>)->Result<Option<u8>,String>{
             let buffer=(rd(p,6,MemWidth::Word)?<<4)+rd(p,4,MemWidth::Word)?;
             let first=u64::from(rd(p,8,MemWidth::Dword)?)|u64::from(rd(p,12,MemWidth::Dword)?)<<32;
             let disk=p.disks.get(drive).unwrap();
-            let sec=disk.sector_size as usize;
             let total=u64::from(disk.total());
-            if count==0||first+u64::from(count)>total{finish(p,drive,0x04)?;return Ok(None);}
+            if count==0||first.checked_add(u64::from(count)).is_none_or(|end|end>total){finish(p,drive,0x04)?;return Ok(None);}
             let first=first as u32;let count=u32::from(count);
             if ah==0x42{
-                let bytes=disk.data[first as usize*sec..(first+count) as usize*sec].to_vec();
+                let bytes=disk.read(first,count)?;
                 p.ram.write_bytes(buffer,&bytes).map_err(|e|format!("INT 13h read into {buffer:05x}h: {e:?}"))?;
             }else{
                 let bytes:Vec<u8>=(0..count*512).map(|i|p.ram.load(buffer+i,MemWidth::Byte).map(|b|b as u8)).collect::<Result<_,_>>().map_err(|e|format!("INT 13h write from {buffer:05x}h: {e:?}"))?;
@@ -252,7 +258,7 @@ pub fn load_boot_sector<F>(p:&mut Machine<F>,drive:u8)->Result<(),String>{
         p.cpu.eflags=0x202;p.cpu.undefined_flags=0;
         return Ok(());
     }
-    let sector=p.disks.sector(drive,0).ok_or("boot drive has no sector 0")?.to_vec();
+    let sector=p.disks.read_sector(drive,0)?;
     p.ram.write_bytes(0x7c00,&sector).map_err(|e|format!("boot sector: {e:?}"))?;
     for i in 0..6{p.selectors[i]=0;p.image.selectors[i]=0;p.image.segments[i]=SegmentCache::real_mode(0);}
     p.cpu.regs=[0;8];p.cpu.regs[2]=u32::from(drive);p.cpu.regs[4]=0x7c00;
