@@ -726,6 +726,42 @@ fn external_event_wait_guest_observes_carry_and_continues_after_bios_return(){
 }
 
 #[test]
+fn hp_4dd4_identity_probe_does_not_claim_hp_hardware(){
+    // Windows 95 hardware detection probes INT 15h AX=4DD4h for HP
+    // 95LX/OmniBook firmware. An ordinary AT BIOS must not claim to be HP.
+    // Probe with both initial carry states and unrelated registers populated.
+    let mut p=load(&[0xcd,0x15],"hp-id.com").unwrap();
+    for carry in [0u32,1]{
+        p.cpu.regs=[0xa5a5_4dd4,0x1122_3344,0x5566_7788,0x99aa_bbcc,
+            0x3344_5566,0x7788_99aa,0xbbcc_ddee,0x1234_5678];
+        p.cpu.eflags=0x246|carry;p.cpu.undefined_flags=0xdead_ffff;
+        let mut want=p.cpu.clone();
+        want.regs[0]=0xa5a5_86d4;want.eflags|=1;want.undefined_flags&=!1;
+        let ram=p.ram.clone();let image=p.image.clone();let rtc=p.rtc.clone();
+        assert_eq!(crate::bios::dispatch(&mut p,0x15).unwrap(),Some(None));
+        assert_eq!(p.cpu,want);
+        assert_eq!(p.ram,ram);assert_eq!(p.image,image);assert_eq!(p.rtc,rtc);
+        assert_ne!(p.cpu.regs[3]&0xffff,0x4850,"do not spoof HP's BX ID");
+    }
+    // Other AH=4Dh vendor subfunctions remain unmodelled: no blanket stub.
+    p.cpu.regs[0]=0x4d00;
+    let before=p.cpu.clone();
+    assert_eq!(crate::bios::dispatch(&mut p,0x15).unwrap(),None);
+    assert_eq!(p.cpu,before);
+}
+
+#[test]
+fn win95_hp_4dd4_probe_returns_to_guest_instead_of_stopping(){
+    // MOV AX,4DD4h; CLC; INT 15h; PUSHF; POP BX; CLI; HLT.
+    let code=[0xb8,0xd4,0x4d,0xf8,0xcd,0x15,0x9c,0x5b,0xfa,0xf4];
+    let r=run(load(&code,"win95-hp-check.com").unwrap(),30).unwrap();
+    assert!(matches!(r.stop,Stop::Monitor(_)),"{:?}",r.stop);
+    assert_eq!(r.loaded.cpu.regs[0]&0xffff,0x86d4);
+    assert_eq!(r.loaded.cpu.regs[3]&1,1,"BIOS unavailable carry");
+    assert_eq!(r.dos_calls,1);
+}
+
+#[test]
 fn optional_bios_f9_probe_returns_unsupported_to_dos_program(){
     // MOV AX,F920h; CLC; INT 15h; PUSHF; POP BX; CLI; HLT.
     // The guest must see CF=1 and AH=86h, not a fatal host service stop.
