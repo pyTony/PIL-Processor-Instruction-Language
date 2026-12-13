@@ -216,16 +216,46 @@ exist in INCLUDE. Choose **OK**, then **Options → Save**. Press **Alt+F9**
 to compile again. Resolve the header errors before investigating a
 subsequent “Type name expected” on the declaration that uses Circle.
 
-For a complete build, include FIGDEMO.CPP and FIGURES.CPP in the project
-and link GRAPHICS.LIB. If the example came with a compiled FIGURES.OBJ,
-use that in place of FIGURES.CPP. Keep the BGI driver directory available
-at the path passed to initgraph.
+### Undefined symbols when linking FIGDEMO.EXE
 
-In a Dine test with the IDE running from BIN, a two-file graphics example
-reproduced all three missing-header errors. The same source compiled with
-zero errors and zero warnings after correcting the directories. The test
-used a small local header and implementation in place of the original
-Borland example files.
+If compilation succeeds but the linker reports missing symbols, check
+both sets of inputs. The library directory tells the linker where to
+look. The project options determine which libraries it uses.
+
+| Missing symbols | Required input |
+| --- | --- |
+| `Circle::Circle(int,int,int)`, `Point::Drag(int)` | FIGURES.CPP or a matching FIGURES.OBJ |
+| `_initgraph`, `_closegraph`, `_setcolor`, `_arc`, `_getbkcolor`, `_getcolor` | GRAPHICS.LIB |
+
+1. Select **Project → Open project**. Open the supplied project if present
+   or type `\APP\TC\EXAMPLES\FIGDEMO.PRJ` to create one.
+2. In the Project window, use **Ins** or **Project → Add item** to add
+   `FIGDEMO.CPP` and `FIGURES.CPP` if missing. If the example supplies
+   `FIGURES.OBJ` instead, add that file once. Choose **Done**.
+3. Under **Options → Linker → Libraries**, check **Graphics library**
+   and leave **Standard Run Time** enabled. Confirm the directory settings
+   in the open project.
+4. Choose **Compile → Build all**. Use **F9** for subsequent makes.
+   Keep the BGI driver available at the path passed to `initgraph`.
+
+If Dine stops at INT 21h AH=1Ch while opening a project, use a build with
+drive allocation information support or build from FreeCOM. For example,
+on drive E: with the example sources in EXAMPLES, run
+
+```dos
+CD \APP\TC\EXAMPLES
+SET PATH=E:\APP\TC\BIN;%PATH%
+TCC -IE:\APP\TC\INCLUDE -LE:\APP\TC\LIB FIGDEMO.CPP FIGURES.CPP GRAPHICS.LIB
+```
+
+Substitute the actual drive and installation root. Use FIGURES.OBJ in
+place of FIGURES.CPP if that is the supplied implementation.
+
+A two-file graphics test with the IDE running from BIN reproduced all
+three header errors. After correcting the directories and adding DOS
+drive allocation support, the IDE created a project, compiled both files
+and linked with zero errors and warnings. The executable ran in FreeCOM.
+The test used original sample code in place of Borland's FIGDEMO sources.
 
 ### Why the allocation failed
 
