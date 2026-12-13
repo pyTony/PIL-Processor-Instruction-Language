@@ -113,6 +113,14 @@ pub fn dispatch<F>(p:&mut Machine<F>,vector:u8)->Result<Option<Option<u8>>,Strin
             p.cpu.regs[0]=(p.cpu.regs[0]&0xffff00ff)|0x8600;
             p.cpu.eflags|=1;p.cpu.undefined_flags&=!1;None
         },
+        // AH=F9h is not part of this AT BIOS's advertised interface.
+        // Firmware-specific probes must receive a conventional unsupported
+        // result, not a fatal DOS service stop. Preserve AL, all unrelated
+        // registers and flags (apart from the defined carry bit).
+        (0x15,0xf9)=>{
+            p.cpu.regs[0]=(p.cpu.regs[0]&!0xff00)|0x8600;
+            p.cpu.eflags|=1;p.cpu.undefined_flags&=!1;None
+        },
         // APM (53h), system configuration (C0h), EBDA segment (C1h), PS/2 mouse (C2h),
         // and PS/2 watchdog timer (C3h): not present.
         (0x15,0x53|0xc0|0xc1|0xc2|0xc3)=>{
