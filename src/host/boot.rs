@@ -6,52 +6,59 @@ pub(crate) use crate::bios::boot::screen_lines;
 
 /// A machine that has booted `image` from BIOS drive `drive` (00h, the
 /// first diskette, or 80h, the first fixed disk).
+#[cfg(test)]
 pub fn boot(image:&[u8],drive:u8)->Result<Loaded,String>{
     let disk=match drive{0|1=>disks::Disk::floppy(image.to_vec())?,0x80=>disks::Disk::fixed(image.to_vec())?,_=>return Err("boot drive must be 00h, 01h or 80h".into())};
-    if drive==0x80{start(None,vec![disk],drive)}else{start(Some((drive,disk)),Vec::new(),drive)}
+    if drive==0x80{start(None,vec![disk],None,drive)}else{start(Some((drive,disk)),Vec::new(),None,drive)}
 }
 /// Boot with a fixed disk read from `hard_disk` as drive 80h (its writes go
 /// back to the file), and optionally a diskette image as drive A:; start
 /// from drive 00h or 80h.
 #[cfg(test)]
 pub fn boot_with_hard_disk(floppy:Option<&[u8]>,hard_disk:&std::path::Path,drive:u8)->Result<Loaded,String>{
-    boot_with_hard_disks(floppy,&[hard_disk],drive)
-}
-/// Boot with one or two fixed disks read from files (80h, then 81h; their
-/// writes go back to the files), and optionally a diskette image as drive
-/// A:; start from drive 00h or 80h.
-pub fn boot_with_hard_disks(floppy:Option<&[u8]>,hard_disks:&[&std::path::Path],drive:u8)->Result<Loaded,String>{
-    let floppy=floppy.map(|f|disks::Disk::floppy(f.to_vec())).transpose()?.map(|d|(0,d));
     if drive==0&&floppy.is_none(){return Err("booting from drive A: needs a diskette image".into());}
-    if hard_disks.len()>2{return Err("the AT controller takes two fixed disks".into());}
-    let fixed=hard_disks.iter().map(|d|disks::Disk::fixed_file(d)).collect::<Result<Vec<_>,_>>()?;
-    start(floppy,fixed,drive)
+    let floppy=floppy.map(|f|disks::Disk::floppy(f.to_vec())).transpose()?.map(|d|(0,d));
+    start(floppy,vec![disks::Disk::fixed_file(hard_disk)?],None,drive)
 }
-/// The machine the command line asks for: IMAGE booted from drive 00h (a
-/// diskette) or 80h (a fixed disk read from its file), then the fixed
-/// disks `--hd-image` and `--hd-folder` add, in that order (80h, 81h).
-pub(crate) fn boot_command(image:&str,drive:u8,hard_disk:Option<&str>,folder:Option<&std::path::Path>)->Result<Loaded,String>{
+
+/// The console and headless probe share a single secondary IDE master.
+pub(crate) fn cdrom_arg<'a>(slot:&mut Option<&'a str>,value:Option<&'a String>)->Result<(),String>{
+    if slot.is_some(){return Err("only one --cdrom image is supported".into());}
+    let path=value.filter(|s|!s.is_empty()&&!s.starts_with("--")).ok_or("--cdrom takes an ISO image")?;
+    *slot=Some(path);
+    Ok(())
+}
+
+/// Boot from the selected disk. An additional CD never occupies a fixed
+/// disk slot or supplies an El Torito boot image.
+pub(crate) fn boot_command(image:&str,drive:u8,hard_disk:Option<&str>,folder:Option<&std::path::Path>,cdrom:Option<&str>)->Result<Loaded,String>{
     let mut fixed:Vec<&std::path::Path>=Vec::new();
     if drive==0x80{fixed.push(std::path::Path::new(image));}
     if let Some(disk)=hard_disk{fixed.push(std::path::Path::new(disk));}
     if let Some(folder)=folder{fixed.push(folder);}
     if fixed.len()>2{return Err("the AT controller takes two fixed disks (the boot disk, --hd-image, --hd-folder)".into());}
-    if drive==0x80{return boot_with_hard_disks(None,&fixed,0x80);}
-    let bytes=std::fs::read(image).map_err(|e|format!("{image}: {e}"))?;
-    if disks::Disk::is_iso(&bytes){
-        let cd=disks::Disk::cdrom(bytes)?;
-        let fixed_disks=fixed.iter().map(|d|disks::Disk::fixed_file(d)).collect::<Result<Vec<_>,_>>()?;
-        let mut p=load(&[0xf4],"BOOT")?;
-        p.select_xms(false)?;
-        crate::bios::boot::setup_boot_with_cdrom(&mut p,None,fixed_disks,Some(cd),0xe0)?;
-        return Ok(p);
-    }
-    if fixed.is_empty(){boot(&bytes,0)}else{boot_with_hard_disks(Some(&bytes),&fixed,0)}
+    let read=|path:&str|std::fs::read(path).map_err(|e|format!("{path}: {e}"));
+    let (floppy,cd,drive)=if drive==0x80{
+        (None,None,drive)
+    }else{
+        let bytes=read(image)?;
+        if disks::Disk::is_iso(&bytes){
+            if cdrom.is_some(){return Err("--cdrom cannot be combined with booting an ISO".into());}
+            (None,Some(disks::Disk::cdrom(bytes)?),0xe0)
+        }else{
+            (Some((0,disks::Disk::floppy(bytes)?)),None,0)
+        }
+    };
+    let cd=if let Some(path)=cdrom{
+        Some(disks::Disk::data_cdrom(read(path)?).map_err(|e|format!("--cdrom {path}: {e}"))?)
+    }else{cd};
+    let fixed=fixed.into_iter().map(disks::Disk::fixed_file).collect::<Result<Vec<_>,_>>()?;
+    start(floppy,fixed,cd,drive)
 }
-fn start(floppy:Option<(u8,disks::Disk)>,fixed:Vec<disks::Disk>,drive:u8)->Result<Loaded,String>{
+fn start(floppy:Option<(u8,disks::Disk)>,fixed:Vec<disks::Disk>,cd:Option<disks::Disk>,drive:u8)->Result<Loaded,String>{
     let mut p=load(&[0xf4],"BOOT")?;
     p.select_xms(false)?;
-    crate::bios::boot::setup_boot(&mut p,floppy,fixed,drive)?;
+    crate::bios::boot::setup_boot_with_cdrom(&mut p,floppy,fixed,cd,drive)?;
     Ok(p)
 }
 

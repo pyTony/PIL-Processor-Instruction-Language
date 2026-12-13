@@ -269,7 +269,9 @@ pub fn load_boot_sector<F>(p:&mut Machine<F>,drive:u8)->Result<(),String>{
 /// to the loop like any other, which steps over the two bytes of an INT
 /// instruction, so CS:IP is left two bytes before 0000:7C00.
 pub fn bootstrap<F>(p:&mut Machine<F>)->Result<Option<u8>,String>{
-    let drive=if p.disks.get(0xe0).is_some(){0xe0}else if p.disks.get(0).is_some(){0}else{0x80};
+    // Only an active El Torito boot takes priority over the boot disk.
+    let drive=if p.disks.cdrom.as_ref().is_some_and(|cd|cd.el_torito.is_some()){0xe0}
+        else if p.disks.has_floppy(0){0}else{0x80};
     load_boot_sector(p,drive)?;
     p.cpu.eip=p.cpu.eip.wrapping_sub(2);
     Ok(None)

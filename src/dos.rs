@@ -69,7 +69,7 @@ mod boot;
 #[path="host/guest_keymap.rs"]
 pub(crate) mod guest_keymap;
 pub use boot::{probe as boot_probe,parse_script as boot_script,script_probe as boot_script_probe,tar_floppy};
-pub(crate) use boot::boot_command;
+pub(crate) use boot::{boot_command,cdrom_arg};
 #[cfg(test)]
 pub(crate) use boot::{boot,boot_with_hard_disk};
 #[path="dos/xms.rs"]

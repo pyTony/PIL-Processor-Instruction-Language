@@ -20,8 +20,9 @@ steps, about 11 s headless here.
   with `--tty`, or an X11 window with `--window` on Linux and Termux:X11
   (build with `--features x11`, see [DOS_CONSOLE.md](DOS_CONSOLE.md#linux-and-termuxx11-window)).
   `--hd-image DISK` adds a fixed disk (drive 80h, `/dev/hda`)
-  next to a `--boot` diskette.
-- `--boot-probe IMAGE [--hd] [--hd-image DISK] [--steps N] [--keys TEXT]
+  next to a `--boot` diskette. `--cdrom ISO` attaches a read-only data CD
+  when booting a fixed disk or diskette.
+- `--boot-probe IMAGE [--hd] [--cdrom ISO] [--hd-image DISK] [--steps N] [--keys TEXT]
   [--keys-after N] [--type STEPS:TEXT]... [--ram MB] [--guest-keymap us|uk|fi]` runs
   headless and prints the text screen and why the run stopped. `--keys` is typed when the program
   first waits for a key, or after `--keys-after` steps (default 5,000,000)
@@ -310,9 +311,33 @@ next coprocessor instruction wait until OUT F0h clears it. Linux 1.0
 checks this at boot ("Checking 386/387 coupling... Ok, fpu using irq13
 error reporting."). Without it, Linux emulates the coprocessor itself.
 
+## Booting a hard disk with the installation CD attached
+
+To resume an interrupted installation, close the emulator and make a backup
+of the fixed disk image. Once the disk has a bootable system, use
+`--boot-hd` for that disk and `--cdrom` for the installation media.
+
+```powershell
+pil --dos-console --window --config pildos.conf --boot-hd images/system.img --cdrom "images/setup disc.iso"
+```
+
+The hard disk remains BIOS drive `80h`, including after an INT 19h restart.
+The CD is read-only at `E0h` and on the secondary IDE channel. The guest
+needs a CD driver to assign a drive letter. A DOS boot may need both an
+ATAPI driver and MSCDEX. Whether Setup resumes depends on what it saved.
+
+`--cdrom` accepts a single ISO 9660 image with or without a boot catalog.
+It also works with a floppy boot and the headless probe.
+
+```powershell
+pil --dos-console --boot images/boot.img --hd-image images/system.img --cdrom images/setup.iso
+pil --boot-probe images/system.img --hd --cdrom images/setup.iso --steps 1000000
+```
+
 ## Booting a CD with two fixed disks
 
-An El Torito ISO remains available to a guest CD driver as the secondary
+Booting an El Torito ISO with `--boot` uses the only CD drive, so omit
+`--cdrom` in that case. The ISO remains available to a guest CD driver as the secondary
 IDE master (170h–177h, 376h, IRQ15), including during floppy emulation.
 The read-only drive supports 12-byte ATAPI packets, programmed I/O, one
 data track and 2048-byte sectors. Audio, DMA, tray changes and raw-sector

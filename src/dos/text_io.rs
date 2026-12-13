@@ -85,6 +85,7 @@ pub(crate) fn cli(args:&[String],text_alias:bool,log_path:&str)->Result<i32,Stri
     let mut plain=false;
     let mut net=false;
     let mut boot:Option<(String,u8)>=None;
+    let mut cdrom=None;
     let mut hard_disk:Option<String>=None;
     let mut folder:Option<String>=None;
     let mut floppies:Vec<std::path::PathBuf>=Vec::new();
@@ -113,6 +114,7 @@ pub(crate) fn cli(args:&[String],text_alias:bool,log_path:&str)->Result<i32,Stri
                 ram_mb=Some(crate::bios::boot::parse_ram_mb(value)?);at+=1;
             },
             "--floppy"=>{floppies.push(std::path::PathBuf::from(args.get(at+1).ok_or("--floppy takes a diskette image")?));at+=1;},
+            "--cdrom"=>{dos::cdrom_arg(&mut cdrom,args.get(at+1))?;at+=1;},
             "--hd-image"=>{hard_disk=Some(args.get(at+1).ok_or("--hd-image takes a fixed-disk image")?.clone());at+=1;},
             "--hd-folder"=>{folder=Some(args.get(at+1).ok_or("--hd-folder takes a host folder")?.clone());at+=1;},
             "--rtc-year"=>{
@@ -135,6 +137,7 @@ pub(crate) fn cli(args:&[String],text_alias:bool,log_path:&str)->Result<i32,Stri
             path=>if program.replace(path.to_string()).is_some(){return Err("only one DOS program is allowed".into());},
         }at+=1;
     }
+    if cdrom.is_some()&&boot.is_none(){return Err("--cdrom needs --boot-hd or --boot with a diskette".into());}
     let defaults=crate::dos_config::console_settings(config)?;
     options.ansi|=defaults.ansi;options.mouse|=defaults.mouse;
     options.utc_offset=options.utc_offset.or(defaults.utc_offset);
@@ -149,7 +152,7 @@ pub(crate) fn cli(args:&[String],text_alias:bool,log_path:&str)->Result<i32,Stri
             if let Some((_,notes))=&folder{for note in notes{eprintln!("--hd-folder: {note}");}}
             let mut restart=None;
             let result=(||{
-                let mut machine=dos::boot_command(&image,drive,hard_disk.as_deref(),folder.as_ref().map(|f|f.0.image.as_path()))?;
+                let mut machine=dos::boot_command(&image,drive,hard_disk.as_deref(),folder.as_ref().map(|f|f.0.image.as_path()),cdrom)?;
                 if let Some(mb)=ram_mb.or(defaults.ram_mb){machine.select_ram_mb(mb)?;}
                 let cpu=cpu.or(defaults.cpu.map(|c|c.name()));
                 let fpu=fpu.or(defaults.fpu.map(|on|if on{"80387"}else{"none"}));

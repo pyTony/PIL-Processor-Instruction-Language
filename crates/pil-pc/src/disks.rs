@@ -10,7 +10,7 @@ pub struct ElTorito{pub load_lba:u32,pub sector_count:u16,pub load_segment:u16,p
 pub struct Disk{pub data:Vec<u8>,pub cylinders:u32,pub heads:u32,pub sectors:u32,
     /// Bytes per sector (512 for floppy/fixed disks, 2048 for ISO 9660 CD-ROMs).
     pub sector_size:u32,
-    /// Present when this disk is a bootable El Torito CD-ROM image.
+    /// Present only when this CD is being used for El Torito boot.
     pub el_torito:Option<ElTorito>,
     /// The file a fixed disk came from: written sectors go back to it.
     pub file:Option<std::path::PathBuf>,
@@ -23,6 +23,16 @@ impl Disk{
     /// True when `data` carries an ISO 9660 Primary Volume Descriptor (`CD001`) at LBA 16.
     pub fn is_iso(data:&[u8])->bool{
         data.len()>=18*2048&&&data[16*2048+1..16*2048+6]==b"CD001"
+    }
+    /// Attach an ISO as data even if it also contains a boot catalog.
+    pub fn data_cdrom(data:Vec<u8>)->Result<Self,String>{
+        if !Self::is_iso(&data){return Err("image is not an ISO 9660 CD-ROM".into());}
+        if data.len()%2048!=0{return Err("CD-ROM image has an incomplete 2048-byte sector".into());}
+        Ok(Self::cd_media(data,None))
+    }
+    fn cd_media(data:Vec<u8>,el_torito:Option<ElTorito>)->Self{
+        Self{data,cylinders:1,heads:1,sectors:1,sector_size:2048,el_torito,
+            file:None,backing:None,file_len:None}
     }
     /// A bootable El Torito CD-ROM image (2048-byte sectors, BIOS drive E0h).
     pub fn cdrom(data:Vec<u8>)->Result<Self,String>{
@@ -46,11 +56,7 @@ impl Disk{
         if boot_start.checked_add(boot_bytes).is_none_or(|end|end>data.len()){
             return Err("El Torito boot image extends past end of ISO".into());
         }
-        Ok(Self{
-            data,cylinders:1,heads:1,sectors:1,sector_size:2048,
-            el_torito:Some(ElTorito{load_lba,sector_count,load_segment,media_type}),
-            file:None,backing:None,file_len:None,
-        })
+        Ok(Self::cd_media(data,Some(ElTorito{load_lba,sector_count,load_segment,media_type})))
     }
     /// Extract a floppy-emulation image, keeping the original ISO available.
     pub fn boot_floppy(&self)->Result<Option<Self>,String>{
@@ -119,6 +125,7 @@ impl Disk{
     /// Write whole sectors at the requested LBA. File-backed images are
     /// updated in place without keeping a second, stale memory copy.
     pub fn write(&mut self,lba:u32,bytes:&[u8])->Result<(),String>{
+        if self.sector_size==2048{return Err("CD-ROM media is read-only".into());}
         if bytes.len()%self.sector_size as usize!=0{
             return Err("disk write must contain complete sectors".into());
         }
@@ -160,7 +167,7 @@ impl Disk{
 }
 
 /// The BIOS drives: floppies 00h and 01h, fixed disks 80h and 81h (the
-/// master and slave on the AT controller), and El Torito CD-ROM E0h.
+/// master and slave on the AT controller), and CD-ROM E0h.
 #[derive(Clone,Debug,Default)]
 pub struct Disks{pub floppy:[Option<Disk>;2],pub fixed:[Option<Disk>;2],pub cdrom:Option<Disk>,
     /// Each diskette drive's change line: set when another disk goes in,
