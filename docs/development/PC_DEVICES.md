@@ -70,6 +70,19 @@ and `crates/pil-bios`), independent of any guest program.
 - **Absent game port:** Port `201h` reads `FFh` and ignores writes; `INT 15h
   AH=84h` returns unsupported (`AH=86h`, `CF=1`).
 
+## Primary DMA controller
+
+Windows 95 Setup reported a word read at port `0Ah`. The primary 8237
+uses two adjacent byte ports for a word transfer. The single-channel
+mask (`0Ah`) and mode (`0Bh`) are write-only, so both reads float high
+and the guest receives `AX=FFFFh`. Reading them leaves the mask intact.
+
+Word transfers must fit within `00h` through `0Fh`. Each byte uses the
+same channel and register logic as a byte instruction, low port first.
+To read both halves of a channel address or count, issue two byte reads
+at the same port. A word starting at `0Fh` and doubleword accesses still
+stop before changing controller state.
+
 ## Serial port detection
 
 The standard UART bases for COM1 through COM4 are `3F8h`, `2F8h`, `3E8h`
