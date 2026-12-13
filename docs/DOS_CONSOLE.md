@@ -102,6 +102,7 @@ in [DOS_CONFIG.md](DOS_CONFIG.md).
 | Option | Effect |
 |---|---|
 | `--tty` | Use the host terminal. This is the default except on Windows. |
+| `--cdrom ISO` | Attach one read-only ISO 9660 CD to a hard disk (`--boot-hd DISK`) or floppy (`--boot IMAGE`) boot. See [booting with the installation CD](DOS_CONFIG.md#sharing-d-with-a-booted-guest). |
 | `--window` | Use a window: Win32 on Windows (the default there), or on Linux and Termux:X11 an X11 window, in a build made with `--features x11` ([below](#linux-and-termuxx11-window)). Without the feature it works only on Windows. |
 | `--mouse` | Install the INT 33h driver, like `mouse on` in a session. Without it no mouse is offered. |
 | `--host-pointer` | The host pointer over the window: `auto` (default) hides it while the program's INT 33h cursor is shown, `show` never hides it, `hide` always does. It changes at the pointer's next move. |
