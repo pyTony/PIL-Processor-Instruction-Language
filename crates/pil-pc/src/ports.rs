@@ -683,6 +683,8 @@ mod ps2_pointer_regressions{
         // A 300-pixel Windows host pointer movement previously became 127,
         // visibly separating the 16-colour guest cursor from host motion.
         let mut s=Speaker::default();s.ps2_mouse_enabled=true;
+        // Guest enables the AUX interrupt in the 8042 command byte.
+        s.kbc_cmd_byte=Some(0x47);
         s.ps2_mouse_motion(300,-300,1);
         let b:Vec<u8>=s.kbc_reply.iter().map(|(byte,aux)|{
             assert!(*aux,"every PS/2 mouse byte belongs to the AUX port");
