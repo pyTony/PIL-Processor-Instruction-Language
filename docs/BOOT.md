@@ -348,7 +348,10 @@ or as many as the folder needs plus 16 MB free, up to 504 MB; at most
 8,000 entries, 511 in the top folder, 64 MiB a file and 384 MiB in all.
 PIL reports and skips host entries with reserved DOS device names such as
 `LPT1` or `NUL.txt` before opening them. If a guest creates a reserved name,
-PIL rejects the write-back and retains the temporary image for recovery.
+PIL skips the reserved guest entry during host write-back, copies other safe
+files, and retains the temporary disk image for recovery. The summary names
+the skipped entry and the saved image. No host file called `LPT1` or similar
+device name is created, and the guest's data is not silently discarded.
 
 Linux mounts it with its msdos file system:
 
