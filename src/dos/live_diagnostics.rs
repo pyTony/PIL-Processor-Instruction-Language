@@ -57,6 +57,29 @@ fn text_cells_hex(p:&Loaded,mode:Option<u32>)->Option<String>{
     }
     Some(hex)
 }
+/// On-demand, byte-exact VGA12 validation data. The old snapshot only
+/// contained a whole-screen RGB hash and BIOS/idle register values; that
+/// could not distinguish a damaged 16-colour plane, palette or cursor mask.
+/// This never reads via the guest A0000h bus, so it leaves VGA latches intact.
+fn mode12_profile(p:&Loaded)->String{
+    let Some(planes)=p.ram.planar() else{return r#"{"mapped":false}"#.into();};
+    const LEN:usize=80*480; // 640 pixels per scanline, 8 pixels per byte
+    let hash=|bytes:&[u8]|bytes.iter().take(LEN).fold(0xcbf29ce484222325u64,
+        |h,b|(h^u64::from(*b)).wrapping_mul(0x100000001b3));
+    let plane_hashes=(0..4).map(|n|format!(r#""{:016x}""#,hash(planes.plane(n))))
+        .collect::<Vec<_>>().join(",");
+    let mut histogram=[0usize;16];
+    for offset in 0..LEN{for bit in 0..8{
+        histogram[usize::from(planes.pixel(offset,bit))]+=1;
+    }}
+    let palette=p.vga.planar_rgb().iter().map(|[r,g,b]|
+        format!(r#""{r:02x}{g:02x}{b:02x}""#)).collect::<Vec<_>>().join(",");
+    format!(
+        r#"{{"mapped":true,"active_seq":{:?},"active_gc":{:?},"latches":{:?},"plane_visible_hashes":[{plane_hashes}],"indexed_pixel_histogram":{histogram:?},"palette_rgb_hex":[{palette}]}}"#,
+        planes.seq,planes.gc,planes.latch_bytes()
+    )
+}
+
 /// One JSON object, with no embedded newlines, for the append-only log.
 /// The initial executable name belongs to the session; PSP and EXEC depth
 /// distinguish a running child from the original COMMAND.COM loader.
@@ -82,6 +105,9 @@ pub(super) fn capture(p:&Loaded,steps:usize,host_pending:usize,status:&str,recen
         mouse.max_y,p.speaker.ps2_mouse_active(),
         p.com1.as_ref().is_some_and(crate::pc::serial::Serial::mouse_active)
     );
+    let mode12_memory=if mode==Some(0x12)&&p.vga.vbe.active.is_none(){
+        mode12_profile(p)
+    }else{"null".into()};
     let scanout_frame=super::desktop_vga_raw(p).map(|(width,height,pixels)|{
         let non_black=pixels.iter().filter(|&&pixel|pixel!=0).count();
         let hash=pixels.iter().fold(0xcbf29ce484222325u64,|hash,pixel|(hash^u64::from(*pixel)).wrapping_mul(0x100000001b3));
@@ -127,7 +153,7 @@ pub(super) fn capture(p:&Loaded,steps:usize,host_pending:usize,status:&str,recen
     let program=stoplog::quote(&String::from_utf8_lossy(&p.dos.own_name));
     let active=current_program(p).map_or_else(||"null".into(),|s|stoplog::quote(&s));
     format!(
-        r#"{{"schema":1,"time_unix_ms":{timestamp},"status":{},"steps":{steps},"initial_executable":{program},"active_executable":{active},"current_psp":"{:04X}","exec_depth":{},"current_instruction":{pc},"history_enabled":{},"history_capacity":{},"recent_dispatches":{recent},"recent_exceptions":{exceptions_json},"video":{video},"pointer":{pointer},"scanout_frame":{scanout_frame},"mode13_memory":{mode13_memory},"text_cells_first5_hex":{text_cells},"text_write_watch":{text_write_watch},"service_trace":{service_trace},"planar_trace":{planar_trace},"pit_trace":{pit_trace},"keyboard":{keyboard}}}"#,
+        r#"{{"schema":1,"time_unix_ms":{timestamp},"status":{},"steps":{steps},"initial_executable":{program},"active_executable":{active},"current_psp":"{:04X}","exec_depth":{},"current_instruction":{pc},"history_enabled":{},"history_capacity":{},"recent_dispatches":{recent},"recent_exceptions":{exceptions_json},"video":{video},"pointer":{pointer},"scanout_frame":{scanout_frame},"mode12_memory":{mode12_memory},"mode13_memory":{mode13_memory},"text_cells_first5_hex":{text_cells},"text_write_watch":{text_write_watch},"service_trace":{service_trace},"planar_trace":{planar_trace},"pit_trace":{pit_trace},"keyboard":{keyboard}}}"#,
         stoplog::quote(status),p.dos.psp,p.dos.exec.len(),p.history.enabled(),p.history.capacity()
     )
 }
@@ -195,6 +221,25 @@ mod tests{
         assert_eq!(hex.len(),80*5*4);
         assert_eq!(text_cells_hex(&p,Some(0x13)),None);
     }
+    #[test]
+    fn win95_mode12_snapshot_exposes_active_planes_palette_and_histogram(){
+        let mut p=load(&[0x90],"VGA12.COM").unwrap();
+        p.booted=true;p.cpu.regs[0]=0x12;console::display(&mut p,0).unwrap();
+        let profile=mode12_profile(&p);
+        assert!(profile.contains(r#""mapped":true"#),"{profile}");
+        assert!(profile.contains(r#""active_gc":[0,0,0,0,0,0,5,15,255]"#),"{profile}");
+        assert!(profile.contains(r#""indexed_pixel_histogram":[307200, 0"#),"{profile}");
+        assert_eq!(profile.matches("palette_rgb_hex").count(),1);
+        assert!(profile.contains("palette_rgb_hex"));
+        p.ram.planar_mut().unwrap().set_pixel(0,0,7);
+        let before=p.ram.planar().unwrap().latch_bytes();
+        let json=capture(&p,0,0,"running",&[]);
+        assert!(json.contains(r#""mode12_memory":{"mapped":true"#),"{json}");
+        assert!(json.contains(r#""indexed_pixel_histogram":[307199, 0, 0, 0, 0, 0, 0, 1"#),"{json}");
+        assert_eq!(p.ram.planar().unwrap().latch_bytes(),before,
+            "screen-mode diagnostics must not disturb guest VGA latches");
+    }
+
     #[test]
     fn graphics_snapshot_reports_framebuffer_content_summary(){
         let mut p=load(&[0xcd,0x20],"FRAME.COM").unwrap();
