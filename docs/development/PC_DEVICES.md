@@ -74,9 +74,9 @@ and `crates/pil-bios`), independent of any guest program.
 
 - **Configuration (`crates/pil-pc/src/soundblaster.rs`):** Emulates the **8-bit
   unsigned mono PCM DSP** of a Sound Blaster 2.0 (`BLASTER=A220 I5 D1 T3`,
-  inherited by EXEC children). No OPL2/OPL3 FM, MIDI/UART, stereo, 16-bit DMA,
-  recording/ADC DMA, or SB16 commands; FM aliases `228h`/`229h` and `388h`/`389h`
-  read `FFh` and ignore writes.
+  inherited by EXEC children). The OPL2 synthesizer uses `388h`/`389h` and
+  their Sound Blaster aliases `228h`/`229h`. OPL3, MIDI/UART, stereo, 16-bit DMA,
+  recording/ADC DMA and SB16 commands remain unsupported.
 - **Ports & DMA:** Reset via `226h` (`1` then `0` -> `AAh` at `22Ah`), write
   status at `22Ch`, read status/IRQ ack at `22Eh`, DSP version `2.01` (`E1h`).
   Supports `10h` direct DAC, `14h` single-cycle DMA, `1Ch` auto-init DMA,
@@ -84,6 +84,12 @@ and `crates/pil-bios`), independent of any guest program.
   `E0h`/`E1h`/`E4h`/`E8h`, and `F2h` software IRQ (IRQ5 via master 8259A, or
   IRQ7 via mixer `80h`; 8-bit DMA channel 1 / page `83h` with 64 KiB page wrap
   and bounded `4,000`–`44,100 Hz` rates).
+- **DSP status word reads** use two ISA byte accesses. `IN AX,DX` at `22Eh`
+  puts the reply-ready bit in `AL` and the `22Fh` acknowledgement value in
+  `AH`. This yields `0080h` when a reply is waiting and `0000h` otherwise.
+  The read acknowledges the DSP interrupt and leaves the reply available
+  at `22Ah`. Both status ports ignore writes. The boot sector regression
+  covers the word probe that stopped Windows 95 OSR2 Setup at `1A47:DE1F`.
 - **Host output:** Queues up to 8 PCM blocks to Rust host audio (`--dos-console`
   / `--pildos`; muted with `speaker_volume=0`). Note: `tools/dos_terminal.py`
   exercises guest DMA/IRQ logic without forwarding PCM audio to the host.
