@@ -113,6 +113,15 @@ pub fn dispatch<F>(p:&mut Machine<F>,vector:u8)->Result<Option<Option<u8>>,Strin
             p.cpu.regs[0]=(p.cpu.regs[0]&0xffff00ff)|0x8600;
             p.cpu.eflags|=1;p.cpu.undefined_flags&=!1;None
         },
+        // Windows 95 hardware detection probes HP palmtop/OmniBook firmware
+        // via AX=4DD4h. On this ordinary PC/AT, no HP firmware is installed.
+        // Return a conventional unsupported BIOS service result instead of
+        // stopping the entire guest. In particular do not fake the "HP" BX
+        // signature; preserve AL, all unrelated registers, and other flags.
+        (0x15,0x4d) if p.cpu.regs[0]as u8==0xd4=>{
+            p.cpu.regs[0]=(p.cpu.regs[0]&!0xff00)|0x8600;
+            p.cpu.eflags|=1;p.cpu.undefined_flags&=!1;None
+        },
         // AH=F9h is not part of this AT BIOS's advertised interface.
         // Firmware-specific probes must receive a conventional unsupported
         // result, not a fatal DOS service stop. Preserve AL, all unrelated
