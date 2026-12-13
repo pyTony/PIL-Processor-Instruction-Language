@@ -1,5 +1,18 @@
 use super::*;
 #[test]
+fn cdrom_option_requires_one_image_and_a_boot_disk(){
+    for (args,message) in [
+        ("--cdrom","takes an ISO"),
+        ("--cdrom --boot-hd disk.img","takes an ISO"),
+        ("--cdrom one.iso --cdrom two.iso","only one"),
+        ("--cdrom one.iso","needs --boot-hd"),
+    ]{
+        let args:Vec<_>=args.split_whitespace().map(str::to_owned).collect();
+        let err=cli(&args,false,"").unwrap_err();
+        assert!(err.contains(message),"{err}");
+    }
+}
+#[test]
 fn timing_stops_at_exit_or_input_wait_and_bounds_busy_programs(){
     let mut exits=session(&[0xb8,7,0x4c,0xcd,0x21]);
     let (_,steps,boundary)=timed(&mut exits,100).unwrap();

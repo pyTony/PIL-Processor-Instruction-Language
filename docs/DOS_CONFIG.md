@@ -17,9 +17,16 @@ With one fixed disk, pass `--config` explicitly to attach the configuration's
 pil --dos-console --window --config pildos.conf --boot images/setup.iso --hd-image images/system.img
 ```
 
+For later boots from the installed disk, keep the same configuration and
+attach the ISO with `--cdrom`. The CD does not use either fixed disk slot.
+
+```powershell
+pil --dos-console --window --config pildos.conf --boot-hd images/system.img --cdrom images/setup.iso
+```
+
 The guest assigns drive letters. With a formatted primary partition on the
 first disk, DOS normally assigns C to that partition and D to the folder.
-A bootable CD also appears as a read-only secondary IDE master, accessible
+The CD appears as a read-only secondary IDE master, accessible
 through a guest ATAPI driver. The DOS startup program, arguments and other
 DOS drive mappings do not run inside a booted system.
 

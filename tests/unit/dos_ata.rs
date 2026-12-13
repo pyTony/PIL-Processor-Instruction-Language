@@ -318,7 +318,7 @@ fn a_disk_over_1024_cylinders_is_translated_and_reached_by_the_extensions(){
     assert_eq!(p.cpu.eflags&1,1);
 }
 
-fn attach_cd(p:&mut Loaded){
+fn bootable_iso()->Vec<u8>{
     let mut iso=vec![0u8;22*2048];
     iso[16*2048+1..16*2048+6].copy_from_slice(b"CD001");
     let br=&mut iso[17*2048..18*2048];
@@ -328,7 +328,10 @@ fn attach_cd(p:&mut Loaded){
     let cat=&mut iso[19*2048..20*2048];
     cat[0]=1;cat[30..33].copy_from_slice(&[0x55,0xaa,0x88]);cat[40]=20;
     for (i,b) in iso[20*2048..].iter_mut().enumerate(){*b=(i^i>>8)as u8;}
-    p.disks.attach(0xe0,Disk::cdrom(iso).unwrap()).unwrap();
+    iso
+}
+fn attach_cd(p:&mut Loaded){
+    p.disks.attach(0xe0,Disk::cdrom(bootable_iso()).unwrap()).unwrap();
 }
 fn cd_word(p:&mut Loaded)->u16{Ata::io(p,0x170,true,true,0).unwrap().unwrap()}
 fn packet(p:&mut Loaded,limit:u16,cdb:&[u8]){
@@ -344,6 +347,61 @@ fn cd_reply(p:&mut Loaded,n:usize)->Vec<u8>{
     assert_eq!(inp(p,0x172),2);
     assert_eq!(u16::from_le_bytes([inp(p,0x174),inp(p,0x175)])as usize,n);
     (0..n.div_ceil(2)).flat_map(|_|cd_word(p).to_le_bytes()).collect()
+}
+
+#[test]
+fn cdrom_attachment_preserves_hard_disk_boot_and_secondary_ide_reads(){
+    let dir=std::env::temp_dir().join(format!("pil-cdrom-{}",std::process::id()));
+    std::fs::create_dir(&dir).unwrap();
+    struct Cleanup(std::path::PathBuf);
+    impl Drop for Cleanup{fn drop(&mut self){let _=std::fs::remove_dir_all(&self.0);}}
+    let _cleanup=Cleanup(dir.clone());
+    let hd=dir.join("disk.img");
+    let second=dir.join("second.img");
+    let cd=dir.join("setup disc.iso");
+    let mut system=disk();
+    system[..2].copy_from_slice(&[0xfa,0xf4]);
+    system[510..512].copy_from_slice(&[0x55,0xaa]);
+    std::fs::write(&hd,&system).unwrap();
+    std::fs::write(&second,&system).unwrap();
+    let mut iso=bootable_iso();
+    std::fs::write(&cd,&iso).unwrap();
+    let hd=hd.to_str().unwrap();
+    let cd=cd.to_str().unwrap();
+    let mut p=boot_command(hd,0x80,None,Some(&second),Some(cd)).unwrap();
+    assert_eq!((p.cpu.regs[2],p.disks.fixed_count(),p.disks.floppies()),(0x80,2,0));
+    assert_eq!(p.ram.load(0x7c00,MemWidth::Word).unwrap(),0xf4fa);
+    assert!(p.disks.get(0xe0).unwrap().el_torito.is_none());
+    packet(&mut p,2048,&[0x28,0,0,0,0,20,0,0,1]);
+    assert_eq!(cd_reply(&mut p,2048),iso[20*2048..21*2048]);
+    assert!(p.disks.get_mut(0xe0).unwrap().write(20,&[0;2048]).is_err());
+    p.ram.store(0x7c00,MemWidth::Word,0).unwrap();
+    bios_disk::bootstrap(&mut p).unwrap();
+    assert_eq!(p.cpu.regs[2],0x80);
+    assert_eq!(p.ram.load(0x7c00,MemWidth::Word).unwrap(),0xf4fa);
+    drop(p);
+    assert_eq!(std::fs::read(cd).unwrap(),iso);
+
+    // Explicit ISO boot still uses the catalog and owns the only CD drive.
+    let mut p=boot_command(cd,0,Some(hd),None,None).unwrap();
+    bios_disk::bootstrap(&mut p).unwrap();
+    assert_eq!(p.cpu.regs[2],0xe0);
+    assert!(boot_command(cd,0,None,None,Some(cd)).is_err());
+    drop(p);
+
+    // A data disc needs no El Torito record. A floppy remains drive A:.
+    iso[17*2048..18*2048].fill(0);
+    std::fs::write(cd,&iso).unwrap();
+    let floppy=dir.join("boot.img");
+    std::fs::write(&floppy,&system[..1_474_560]).unwrap();
+    let mut p=boot_command(floppy.to_str().unwrap(),0,None,None,Some(cd)).unwrap();
+    bios_disk::bootstrap(&mut p).unwrap();
+    assert_eq!(p.cpu.regs[2],0);
+    assert_eq!(p.disks.read_sector(0xe0,20).unwrap(),iso[20*2048..21*2048]);
+    assert!(boot_command(cd,0,None,None,None).is_err());
+    assert!(boot_command(hd,0x80,None,None,Some(hd)).is_err());
+    iso.pop();
+    assert!(Disk::data_cdrom(iso).is_err());
 }
 
 #[test]
