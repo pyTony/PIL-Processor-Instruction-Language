@@ -794,6 +794,12 @@ const DEFAULT_GRAPHICS_MOUSE_ARROW:(i16,i16,[u16;32])=(0,0,[
 /// The output never aliases guest RAM and cannot mutate VGA/CPU state.
 #[cfg(any(windows,unix,test))]
 fn overlay_mouse_cursor(p:&Loaded,width:usize,height:usize,pixels:&mut [u32]){
+    // A booted OS with a live hardware mouse owns its graphical pointer.
+    // If the optional DOS INT 33h shim was also enabled, compositing its
+    // software arrow on top of the guest VGA pixels creates a second cursor.
+    // DOS-only sessions still use the host-rendered INT 33h graphics cursor.
+    if p.booted&&(p.speaker.ps2_mouse_active()
+        ||p.com1.as_ref().is_some_and(crate::pc::serial::Serial::mouse_active)){return;}
     let view=p.dos.mouse.view();
     if !view.visible{return;}
     let (hx,hy,rows)=p.dos.mouse.shape().unwrap_or(DEFAULT_GRAPHICS_MOUSE_ARROW);
@@ -1102,6 +1108,32 @@ mod desktop_scanout_tests{
         pil_pc::vga_regs::controller_io(&mut p,0x3cf,false,0x45,false).unwrap();
         assert_eq!(p.ram.planar().unwrap().peek(0,0),1);
     }
+    #[test]
+    fn booted_vga16_hardware_mouse_does_not_double_dos_software_pointer(){
+        // Recreate the Windows 95 setup screen's 640x480x16 mode. In a
+        // booted session the guest PS/2 driver draws its own cursor into
+        // VGA memory, whereas DOS-only sessions composite an INT 33h arrow.
+        let mut p=load(&[0xcd,0x20],"WIN95-VGA16.COM").unwrap();
+        p.cpu.regs[0]=0x12;console::display(&mut p,0).unwrap();
+        p.dos.mouse.enable(0);
+        p.cpu.regs[0]=0x0000;mouse::service(&mut p).unwrap();
+        p.cpu.regs[0]=0x0001;mouse::service(&mut p).unwrap();
+        assert!(p.dos.mouse.view().visible);
+        let raw=desktop_vga_raw(&p).unwrap();
+        let software=desktop_vga_frame(&p).unwrap();
+        assert_eq!((software.0,software.1),(640,480));
+        assert_ne!(software.2,raw.2,"the DOS-only cursor must remain visible");
+        // Program a PS/2 mouse through real 8042 controller commands.
+        p.booted=true;
+        p.cpu.regs[0]=0xd4;
+        crate::pc::ports::transfer(&mut p,0xee,0x64,1).unwrap();
+        p.cpu.regs[0]=0xf4;
+        crate::pc::ports::transfer(&mut p,0xee,0x60,1).unwrap();
+        assert!(p.speaker.ps2_mouse_active());
+        assert_eq!(desktop_vga_frame(&p).unwrap().2,raw.2,
+            "a hardware-owned Win95 cursor must not get a second DOS overlay");
+    }
+
     #[test]
     fn mode13_visible_mouse_draws_default_arrow_without_custom_shape(){
         let mut p=load(&[0xcd,0x20],"PTR.COM").unwrap();

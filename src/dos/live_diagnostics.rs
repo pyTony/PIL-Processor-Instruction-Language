@@ -71,6 +71,17 @@ pub(super) fn capture(p:&Loaded,steps:usize,host_pending:usize,status:&str,recen
         p.vga.start_override,p.vga.cga_mode(),p.vga.attr[16],
         p.vga.idle.seq,p.vga.idle.gc
     );
+    // Distinguish the three possible pointer sources in setup screens.
+    // The host cursor's Auto/Show/Hide policy lives in Front, not Machine.
+    // The DOS software cursor is drawn as an RGB overlay by desktop_vga_frame;
+    // a booted OS using PS/2 or COM1 draws its pointer into VGA guest pixels.
+    let mouse=p.dos.mouse.view();
+    let pointer=format!(
+        r#"{{"dos_driver_present":{},"dos_driver_active":{},"dos_cursor_visible":{},"dos_cursor_x":{},"dos_cursor_y":{},"dos_max_x":{},"dos_max_y":{},"ps2_stream_active":{},"com1_stream_active":{}}}"#,
+        mouse.present,mouse.active,mouse.visible,mouse.x,mouse.y,mouse.max_x,
+        mouse.max_y,p.speaker.ps2_mouse_active(),
+        p.com1.as_ref().is_some_and(crate::pc::serial::Serial::mouse_active)
+    );
     let scanout_frame=super::desktop_vga_raw(p).map(|(width,height,pixels)|{
         let non_black=pixels.iter().filter(|&&pixel|pixel!=0).count();
         let hash=pixels.iter().fold(0xcbf29ce484222325u64,|hash,pixel|(hash^u64::from(*pixel)).wrapping_mul(0x100000001b3));
@@ -116,7 +127,7 @@ pub(super) fn capture(p:&Loaded,steps:usize,host_pending:usize,status:&str,recen
     let program=stoplog::quote(&String::from_utf8_lossy(&p.dos.own_name));
     let active=current_program(p).map_or_else(||"null".into(),|s|stoplog::quote(&s));
     format!(
-        r#"{{"schema":1,"time_unix_ms":{timestamp},"status":{},"steps":{steps},"initial_executable":{program},"active_executable":{active},"current_psp":"{:04X}","exec_depth":{},"current_instruction":{pc},"history_enabled":{},"history_capacity":{},"recent_dispatches":{recent},"recent_exceptions":{exceptions_json},"video":{video},"scanout_frame":{scanout_frame},"mode13_memory":{mode13_memory},"text_cells_first5_hex":{text_cells},"text_write_watch":{text_write_watch},"service_trace":{service_trace},"planar_trace":{planar_trace},"pit_trace":{pit_trace},"keyboard":{keyboard}}}"#,
+        r#"{{"schema":1,"time_unix_ms":{timestamp},"status":{},"steps":{steps},"initial_executable":{program},"active_executable":{active},"current_psp":"{:04X}","exec_depth":{},"current_instruction":{pc},"history_enabled":{},"history_capacity":{},"recent_dispatches":{recent},"recent_exceptions":{exceptions_json},"video":{video},"pointer":{pointer},"scanout_frame":{scanout_frame},"mode13_memory":{mode13_memory},"text_cells_first5_hex":{text_cells},"text_write_watch":{text_write_watch},"service_trace":{service_trace},"planar_trace":{planar_trace},"pit_trace":{pit_trace},"keyboard":{keyboard}}}"#,
         stoplog::quote(status),p.dos.psp,p.dos.exec.len(),p.history.enabled(),p.history.capacity()
     )
 }
@@ -139,6 +150,7 @@ mod tests{
         assert!(first.contains(r#""active_executable":"#));
         assert!(current_program(session.machine().unwrap()).unwrap().to_ascii_uppercase().ends_with("SPIN.COM"));
         assert!(first.contains(r#""bios_mode":3"#));
+        assert!(first.contains(r#""pointer":{"dos_driver_present":false"#));
         assert!(first.contains(r#""scanout_frame":{"width":720,"height":400"#));
         assert!(first.contains(r#""text_cells_first5_hex":"2007"#));
         assert!(first.contains(r#""recent_dispatches":[]"#));
@@ -189,6 +201,8 @@ mod tests{
         p.ram.store(0x449,MemWidth::Byte,0x13).unwrap();
         p.ram.store(0xa0000,MemWidth::Byte,1).unwrap();
         let snapshot=capture(&p,0,0,"running",&[]);
+        assert!(snapshot.contains(r#""pointer":{"dos_driver_present":false"#),"{snapshot}");
+        assert!(snapshot.contains(r#""ps2_stream_active":false"#),"{snapshot}");
         assert!(snapshot.contains(r#""scanout_frame":{"width":320,"height":200,"non_black_pixels":1,"rgb_hash":""#),"{snapshot}");
         assert!(snapshot.contains(r#""mode13_memory":{"linear_nonzero_bytes":1,"linear_hash":""#),"{snapshot}");
     }

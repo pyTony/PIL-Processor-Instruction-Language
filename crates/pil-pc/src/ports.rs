@@ -106,18 +106,30 @@ impl Speaker{
     }
     /// Encode host relative motion and buttons (bit 0 left, 1 right, 2 middle)
     /// into a standard 3-byte PS/2 mouse packet queued on the 8042 AUX buffer.
-    pub fn ps2_mouse_motion(&mut self,dx:i32,dy:i32,buttons:u16){
-        if !self.ps2_mouse_enabled||self.kbc_reply.len()>=64{return;}
+    pub fn ps2_mouse_motion(&mut self,mut dx:i32,mut dy:i32,buttons:u16){
+        if !self.ps2_mouse_enabled{return;}
         let btns=(buttons&7)as u8;
         if dx==0&&dy==0&&btns==self.ps2_mouse_buttons{return;}
-        self.ps2_mouse_buttons=btns;
-        // PS/2 Y is positive upward; host screen Y is positive downward.
-        let mx=dx.clamp(-127,127);
-        let my=(-dy).clamp(-127,127);
-        let status=0x08|btns|(if mx<0{0x10}else{0})|(if my<0{0x20}else{0});
-        self.kbc_reply.push_back((status,true));
-        self.kbc_reply.push_back(((mx as i8)as u8,true));
-        self.kbc_reply.push_back(((my as i8)as u8,true));
+        // A three-byte PS/2 packet represents at most 127 steps in each
+        // direction in this emulator. Previous code clamped a fast host
+        // movement to one packet, silently losing the remaining distance.
+        // Split the motion, as the COM1 serial mouse path already does.
+        // The 8042 queue is bounded; never write a partial packet.
+        let mut first=true;
+        while (first||dx!=0||dy!=0)&&self.kbc_reply.len()+3<=64{
+            first=false;
+            let mx=dx.clamp(-127,127);
+            let host_y=dy.clamp(-127,127);
+            dx-=mx;dy-=host_y;
+            // Host Y grows downward; the PS/2 protocol grows upward.
+            // Negating the bounded component also handles i32::MIN safely.
+            let my=-host_y;
+            let status=0x08|btns|(if mx<0{0x10}else{0})|(if my<0{0x20}else{0});
+            self.kbc_reply.push_back((status,true));
+            self.kbc_reply.push_back(((mx as i8)as u8,true));
+            self.kbc_reply.push_back(((my as i8)as u8,true));
+            self.ps2_mouse_buttons=btns;
+        }
     }
     /// Host PIT time is sampled once, then advances monotonically. Headless
     /// deterministic sessions keep it at zero unless a host clock is selected.
@@ -661,6 +673,51 @@ pub fn retrace_status(retrace:u32,pit_clock:Option<u64>,crtc:&[u8;25])->u8{
     };
     let hblank=vblank||(phase&0x0f)>=8;
     (if hblank{1}else{0})|(if vblank{8}else{0})
+}
+
+#[cfg(test)]
+mod ps2_pointer_regressions{
+    use super::*;
+    #[test]
+    fn fast_diagonal_move_in_vga_640x480_is_not_truncated_to_one_packet(){
+        // A 300-pixel Windows host pointer movement previously became 127,
+        // visibly separating the 16-colour guest cursor from host motion.
+        let mut s=Speaker::default();s.ps2_mouse_enabled=true;
+        // Guest enables the AUX interrupt in the 8042 command byte.
+        s.kbc_cmd_byte=Some(0x47);
+        s.ps2_mouse_motion(300,-300,1);
+        let b:Vec<u8>=s.kbc_reply.iter().map(|(byte,aux)|{
+            assert!(*aux,"every PS/2 mouse byte belongs to the AUX port");
+            *byte
+        }).collect();
+        assert_eq!(b,vec![0x09,127,127,0x09,127,127,0x09,46,46]);
+        assert!(s.ps2_mouse_irq_pending());
+        assert_eq!(s.ps2_mouse_buttons,1);
+    }
+    #[test]
+    fn negative_motion_preserves_sign_and_buttons_and_stays_packet_aligned(){
+        let mut s=Speaker::default();s.ps2_mouse_enabled=true;
+        s.ps2_mouse_motion(-300,300,0b110);
+        let b:Vec<u8>=s.kbc_reply.iter().map(|(byte,aux)|{
+            assert!(*aux);*byte
+        }).collect();
+        assert_eq!(b,vec![0x3e,0x81,0x81,0x3e,0x81,0x81,0x3e,0xd2,0xd2]);
+        s.kbc_reply.clear();
+        // Button-only transitions must still produce a packet.
+        s.ps2_mouse_motion(0,0,0);
+        assert_eq!(s.kbc_reply.iter().map(|v|v.0).collect::<Vec<_>>(),[0x08,0,0]);
+        s.kbc_reply.clear();
+        s.ps2_mouse_motion(0,0,0);
+        assert!(s.kbc_reply.is_empty());
+    }
+    #[test]
+    fn bounded_8042_queue_never_contains_partial_mouse_packet(){
+        let mut s=Speaker::default();s.ps2_mouse_enabled=true;
+        s.ps2_mouse_motion(i32::MIN,i32::MAX,0);
+        assert!(s.kbc_reply.len()<=64);
+        assert_eq!(s.kbc_reply.len()%3,0);
+        assert!(s.kbc_reply.iter().all(|(_,aux)|*aux));
+    }
 }
 
 #[cfg(test)]
