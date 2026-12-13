@@ -158,6 +158,30 @@ impl Speaker{
         }
         now
     }
+    /// 8254 read-back control word (port 43h, channel select 11b).
+    /// Bits 1/2/3 select channels 0/1/2 respectively, unlike the 8253
+    /// individual-channel latch commands. COUNT=0 latches count, STATUS=0
+    /// latches status. The booted Win95 probe D2h selects *only channel 0*
+    /// and latches its count; reuse the fully timed channel-0 latch.
+    ///
+    /// Fail explicitly for channel 1 or status reads until their register
+    /// semantics are modelled; an unimplemented hardware access is not a
+    /// harmless firmware identification probe.
+    fn pit_read_back(&mut self,value:u8,now:u64)->Result<(),String>{
+        if value&0xc0!=0xc0||value&1!=0{
+            return Err(format!("invalid PIT read-back command {value:02x}h"));
+        }
+        if value&0x04!=0{return Err("PIT read-back channel 1 is not modelled".into());}
+        if value&0x10==0{return Err("PIT read-back status latch is not modelled".into());}
+        if value&0x20!=0||value&0x0a==0{
+            return Err(format!("PIT read-back command {value:02x}h does not select a modelled count latch"));
+        }
+        // Validate/latch channel 2 first. If it refuses an unsupported
+        // operating mode, don't partially mutate channel 0.
+        if value&0x08!=0{self.counter2.command(0x80,now)?;}
+        if value&0x02!=0{self.pit.command(0x00,now)?;}
+        Ok(())
+    }
     pub fn enable_pit_trace(&mut self){if self.pit_trace.is_none(){self.pit_trace=Some(PitTrace::default());}}
     fn pit_trace_push(&mut self,out:bool,port:u16,value:u8,now:u64){
         let Some(t)=self.pit_trace.as_mut()else{return;};
@@ -563,6 +587,13 @@ pub fn transfer<F:Firmware>(p:&mut Machine<F>,first:u8,port:u16,width:u8)->Resul
             // Channel 2 mode: access in bits 5..4; the counting mode is not timed.
             0x43 if value>>6==2=>{let now=s.pit_io(p.clock_offset);s.pit_trace_push(true,0x43,value,now);s.counter2.command(value,now)?;if value&0x30!=0{s.access=value>>4&3;s.high_next=s.access==2;}s.sound(now);},
             0x43 if value>>6==0=>{let now=s.pit_io(p.clock_offset);s.pit_trace_push(true,0x43,value,now);s.pit.command(value,now)?;},
+            // 8254 read-back is distinct from 8253 individual counter
+            // commands; D2h latches channel 0 for Windows 95 detection.
+            0x43 if value>>6==3=>{
+                let now=s.pit_io(p.clock_offset);
+                s.pit_read_back(value,now)?;
+                s.pit_trace_push(true,0x43,value,now);
+            },
             0x43=>return Err(format!("PIT command {value:02x}h is not modelled")),
             0x40=>{let now=s.pit_io(p.clock_offset);s.pit_trace_push(true,0x40,value,now);s.pit.write(value,now)?;},
             0x42 if s.access==0=>return Err("PIT channel 2 count written before its mode".into()),
@@ -745,6 +776,56 @@ mod retrace_tests{
         assert_eq!(retrace_status(56,None,&crtc_400)&9,9);
         assert_eq!(retrace_status(8,None,&crtc_400)&9,1);
     }
+    #[test]
+    fn win95_pit_d2_read_back_latches_channel_zero_without_resetting_timer(){
+        let mut s=Speaker::default();
+        s.pit.command(0x34,0).unwrap();
+        s.pit.write(0x34,0).unwrap();
+        s.pit.write(0x12,0).unwrap();
+        let before=s.pit.interrupts(100);
+        let sample=s.pit.count(100);
+        s.pit_read_back(0xd2,100).unwrap();
+        assert_eq!(s.pit.interrupts(100),before,"read-back cannot change PIT IRQ schedule");
+        assert_eq!(s.pit.read(800),sample as u8,"low byte comes from latched clock");
+        // Another read-back while the first latch is half-consumed must
+        // not replace the original high byte.
+        s.pit_read_back(0xd2,900).unwrap();
+        assert_eq!(s.pit.read(1000),(sample>>8)as u8);
+        assert_eq!(s.pit.read(1001),s.pit.count(1001)as u8);
+    }
+
+    #[test]
+    fn pit_read_back_targets_only_selected_supported_channels(){
+        let mut s=Speaker::default();
+        s.counter2.command(0xb6,0).unwrap();
+        s.counter2.write(0x34,0);s.counter2.write(0x12,0);
+        s.counter2.gate(true,10);
+        let (c0,c2)=(s.pit.count(25),s.counter2.count(25));
+        s.pit_read_back(0xd8,25).unwrap(); // channel 2 only
+        assert_eq!(s.counter2.read(100).unwrap(),c2 as u8);
+        assert_eq!(s.counter2.read(101).unwrap(),(c2>>8)as u8);
+        // Channel 0 was not latched by D8h; its count remains live.
+        assert_eq!(s.pit.read(100),s.pit.count(100)as u8);
+        s.pit_read_back(0xda,110).unwrap(); // both channels 0 and 2
+        let now0=s.pit.count(110);let now2=s.counter2.count(110);
+        assert_eq!(s.pit.read(500),now0 as u8);
+        assert_eq!(s.counter2.read(500).unwrap(),now2 as u8);
+        assert_ne!(c0,0);
+    }
+
+    #[test]
+    fn unsupported_pit_read_back_forms_do_not_mutate_timers(){
+        let mut s=Speaker::default();
+        let timer=s.pit.clone();
+        let speaker=format!("{:?}",s.counter2);
+        // Status latch, channel 1, no counter, reserved low bit.
+        for value in [0xe2,0xd4,0xd0,0xd3,0xfa]{
+            assert!(s.pit_read_back(value,55).is_err(),"{value:02x}");
+            assert_eq!(s.pit,timer);
+            assert_eq!(format!("{:?}",s.counter2),speaker);
+        }
+    }
+
     #[test]
     fn pit_trace_is_off_until_enabled_and_keeps_first_and_last_accesses(){
         let mut s=Speaker::default();
