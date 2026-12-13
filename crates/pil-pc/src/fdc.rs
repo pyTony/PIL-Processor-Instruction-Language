@@ -184,7 +184,7 @@ fn transfer<F>(p:&mut Machine<F>,cmd:&[u8])->Result<(),String>{
                 .map_err(|e|format!("diskette DMA read: {e:?}"))?;
             p.disks.write_sector(drive,lba,&data)?;
         }else{
-            let data=p.disks.sector(drive,lba).ok_or("diskette sector outside the image")?.to_vec();
+            let data=p.disks.read_sector(drive,lba)?;
             p.ram.physical(|ram|data.iter().enumerate().try_for_each(|(i,b)|ram.store(dma.at(i),MemWidth::Byte,u32::from(*b))))
                 .map_err(|e|format!("diskette DMA write: {e:?}"))?;
         }
