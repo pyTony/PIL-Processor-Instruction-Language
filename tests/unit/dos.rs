@@ -409,7 +409,25 @@ fn ioctl_device_info_validates_handles_and_preserves_unrelated_state(){
  }
  p.cpu.regs[3]=1;p.cpu.regs[0]=0x3e00;service(&mut p,0x21,&mut out).unwrap();
  p.cpu.regs[0]=0x4400;service(&mut p,0x21,&mut out).unwrap();assert_eq!(p.cpu.regs[0],6);
- p.cpu.regs[0]=0x4401;let old=p.clone();assert!(service(&mut p,0x21,&mut out).is_err());assert_eq!(p.cpu,old.cpu);assert_eq!(p.ram,old.ram);
+ p.cpu.regs[0]=0xabcd4401;p.cpu.eflags&=!1;p.cpu.undefined_flags|=1;
+ let old=p.clone();let mut expected=old.cpu.clone();expected.regs[0]=0xabcd0006;
+ expected.eflags|=1;expected.undefined_flags&=!1;
+ assert_eq!(service(&mut p,0x21,&mut out),Ok(None));
+ assert_eq!(p.cpu,expected);assert_eq!(p.ram,old.ram);assert!(out.is_empty());
+}
+#[test]
+fn ioctl_set_device_info_returns_to_guest_on_malformed_prn_request(){
+ // The captured call: AX=4401h, BX=4, DX=FF98h. The guest checks
+ // DOS carry and the error code, then exits to prove it resumed.
+ let bytes=[
+  0xb8,0x01,0x44, 0xbb,0x04,0x00, 0xba,0x98,0xff, 0xcd,0x21,
+  0x73,0x0a, // JNC failure
+  0x3d,0x0d,0x00, 0x75,0x05, // CMP AX,000Dh; JNE failure
+  0xb8,0x00,0x4c, 0xcd,0x21,
+  0xb8,0x01,0x4c, 0xcd,0x21,
+ ];
+ let report=run(load(&bytes,"ioctl-prn.com").unwrap(),64).unwrap();
+ assert!(matches!(report.stop,Stop::Exit(0)),"{:?}",report.stop);
 }
 #[test]
 fn ioctl_console_raw_mode_roundtrip_and_io(){
@@ -1763,6 +1781,9 @@ fn host_folder_takes_creates_writes_deletes_renames_and_directories(){
  assert_eq!(std::fs::read(dir.join("OUT.TXT")).unwrap(),b"DIR!");
  // Bit 6 of the device information clears once the file is written.
  assert_eq!(svc(&mut p,0x4400,1,0,b"").1,0);assert_eq!(p.cpu.regs[2]&0xffff,2);
+ // Handle 1 now refers to a file: setting device information returns a DOS
+ // error instead of hitting the console setter or stopping the emulator.
+ assert_eq!(svc(&mut p,0x4401,1,0,b""),(1,1));
  // Seek back and write over, past the end, then CX=0 truncates at the position.
  p.cpu.regs[2]=1;p.cpu.regs[1]=0;p.cpu.regs[3]=1;p.cpu.regs[0]=0x4200;service(&mut p,0x21,&mut vec![]).unwrap();
  assert_eq!(svc(&mut p,0x4000,1,5,b"xyzzy"),(5,0));assert_eq!(std::fs::read(dir.join("OUT.TXT")).unwrap(),b"Dxyzzy");

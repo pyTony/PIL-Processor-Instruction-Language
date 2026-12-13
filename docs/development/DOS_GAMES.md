@@ -257,6 +257,20 @@ drive allocation support, the IDE created a project, compiled both files
 and linked with zero errors and warnings. The executable ran in FreeCOM.
 The test used original sample code in place of Borland's FIGDEMO sources.
 
+### Returning from FIGDEMO to the IDE
+
+In the Windows-host session, the linked BGI demo could draw and run.
+The executable returned to FreeCOM when invoked directly, but on exit
+from the IDE launch path Dine stopped at INT 21h with AX=4401h, BX=0004h
+and DX=FF98h. This is a set-device-information request, not a graphics call.
+
+The IOCTL dispatcher now returns a DOS error for malformed device data
+or a closed or unsupported handle instead of stopping the session.
+The synthetic regression exercises the captured registers through INT 21h.
+For the real demo, run `FIGDEMO.EXE` both from the DOS prompt and from
+the IDE. Press Enter to advance from the arc to the circle, then Enter
+again to exit. Verify that each launch returns to its own prompt or IDE.
+
 ### Why the allocation failed
 
 Dine counted the entire 1,263,536-byte file against conventional memory.
