@@ -74,6 +74,20 @@ impl Serial{
         if active&&!self.irq_line{pic.raise(4);}
         self.irq_line=active;
     }
+    /// Receive one byte from the emulated 16450 holding register.
+    /// The host queue is not a hardware FIFO: it contains bytes waiting
+    /// to arrive on a UART that only presents one byte at a time. When the
+    /// guest consumes the current byte, present the next queued byte as a
+    /// *new* receive interrupt edge. Without this a driver that handles one
+    /// byte per IRQ4 can see only the first byte of a three-byte mouse
+    /// packet, because the 8259 PIC is edge-triggered.
+    fn read_rbr(&mut self)->u8{
+        let byte=self.rx.pop_front().unwrap_or(0);
+        if !self.rx.is_empty()&&self.ier&1!=0{
+            self.irq_line=false;
+        }
+        byte
+    }
     /// Attach a Microsoft 2-button serial mouse to COM1.
     pub fn attach_mouse(&mut self){self.mouse=true;}
     /// True while a guest driver has DTR, RTS, OUT2 and receive interrupts enabled.
@@ -131,7 +145,7 @@ pub fn io<F>(p:&mut Machine<F>,port_number:u16,input:bool,value:u8)->Result<Opti
         (1,true) if latch=>(s.divisor>>8)as u8,
         (0,false) if latch=>{s.divisor=s.divisor&0xff00|u16::from(value);0},
         (1,false) if latch=>{s.divisor=s.divisor&0xff|u16::from(value)<<8;0},
-        (0,true)=>s.rx.pop_front().unwrap_or(0),
+        (0,true)=>s.read_rbr(),
         (0,false)=>{
             if s.mcr&0x10!=0{if s.rx.len()<RX_LIMIT{s.rx.push_back(value);}}
             else{s.tx.push(value);}
@@ -212,6 +226,50 @@ mod tests{
         s.thre_int=false;
         assert_eq!(s.iir_peek(),0x01);
         assert!(!s.irq_active());
+    }
+    #[test]
+    fn queued_serial_mouse_packet_gets_one_irq4_per_received_byte(){
+        let mut pic=crate::ports::pic::Pair::default();
+        let mut s=Serial{info:0xc0,msr_state:MSR,..Serial::default()};
+        s.attach_mouse();s.mcr=0x0b;s.ier=1;
+        s.mouse_motion(10,-5,1,&mut pic);
+        assert!(pic.master_ready(4));
+        for n in 0..3{
+            // The Windows 95 serial mouse driver can read only one received
+            // character per IRQ, acknowledge the 8259 and return. A queued
+            // packet must still yield three receive interrupts in order.
+            assert!(pic.master_ready(4),"missing UART IRQ4 for byte {n}");
+            pic.acknowledge_master(4);
+            pic.write(0x20,0x20).unwrap(); // EOI
+            let byte=s.read_rbr();
+            if n==0{assert_eq!(byte,0x6c);}
+            if n==1{assert_eq!(byte,10);}
+            if n==2{assert_eq!(byte,(-5i8 as u8)&0x3f);}
+            s.update_irq(&mut pic);
+        }
+        assert!(s.rx.is_empty());
+        assert!(!pic.master_ready(4),"no fourth phantom mouse byte IRQ");
+        assert!(!s.irq_active());
+    }
+    #[test]
+    fn masked_rx_interrupt_does_not_pulse_until_enabled(){
+        let mut pic=crate::ports::pic::Pair::default();
+        let mut s=Serial{info:0xc0,msr_state:MSR,..Serial::default()};
+        s.attach_mouse();s.mcr=0x0b;
+        s.mouse_motion(0,0,0,&mut pic);
+        assert!(!pic.master_ready(4));
+        assert_eq!(s.read_rbr(),0x40);
+        s.update_irq(&mut pic);
+        assert!(!pic.master_ready(4));
+        s.ier=1;s.update_irq(&mut pic);
+        assert!(pic.master_ready(4));
+        pic.acknowledge_master(4);pic.write(0x20,0x20).unwrap();
+        s.read_rbr();s.update_irq(&mut pic);
+        assert!(pic.master_ready(4));
+        pic.acknowledge_master(4);pic.write(0x20,0x20).unwrap();
+        s.read_rbr();s.update_irq(&mut pic);
+        assert!(s.rx.is_empty());
+        assert!(!pic.master_ready(4));
     }
     #[test]fn serial_mouse_sends_id_on_dtr_rts_and_encodes_packets(){
         let mut pic=crate::ports::pic::Pair::default();
