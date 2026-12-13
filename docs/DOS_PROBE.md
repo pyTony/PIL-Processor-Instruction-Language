@@ -145,6 +145,21 @@ INT 13h AH=08h returns CF set and AH=01h (unsupported operation). DOS-mounted
 images and folders are accessible through DOS file services but are not BIOS
 sector devices; this response does not provide or claim physical disk geometry.
 
+## Drive allocation information
+
+INT 21h AH=1Bh queries the current drive. AH=1Ch uses DL (0 for the
+current drive, 1 for A:, 2 for B: and so on). Both return sectors per
+cluster in AL, 512 bytes per sector in CX and total clusters in DX,
+using the same geometry as AH=36h. DS:BX points to a media descriptor
+byte kept separately for each DOS drive. Images use the first FAT byte.
+Host folders and the memory drive report F8h. The empty A: placeholder
+reports F0h and zero clusters. A missing drive returns AL=FFh. The calls
+leave carry unchanged.
+
+DOS IDEs can query the project drive while opening a project or saving
+the desktop. These calls supply geometry without walking the host folder
+to calculate free space.
+
 # Keyboard BIOS and echo — 7 November 2026
 
 INT 16h AH=10h/11h reads or checks the BIOS key ring using enhanced key words;
