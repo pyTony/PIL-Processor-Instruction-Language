@@ -309,8 +309,9 @@ impl Vga {
                 if (value^self.cga_mode)&0x13!=0{return Err("CGA mode-control width/graphics/pixel-layout change is not modelled".into());}
                 self.cga_mode=value;self.attr[16]=(self.attr[16]&!8)|((value&0x20)>>2);return Ok(Some(0));
             },
-            // No Tseng bank switch or Oak indexed extension on plain VGA.
-            (0x3cd|0x3de|0x3df,_)=>return Ok(Some(if input{0xff}else{0})),
+            // Plain VGA lacks the Tseng bank switch and the Chips & Technologies
+            // (3D6h/3D7h) and Oak (3DEh/3DFh) extension index/data pairs.
+            (0x3cd|0x3d6|0x3d7|0x3de|0x3df,_)=>return Ok(Some(if input{0xff}else{0})),
             (0x3d9,false)=>{self.set_cga_color(value);return Ok(Some(0));},
             (0x3d9,true)=>return Ok(Some(0xff)),
             (0x3c6,true)=>return Ok(Some(self.dac_mask)),

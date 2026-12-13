@@ -133,9 +133,45 @@ fn the_cursor_shape_survives_an_os_writing_over_the_bios_data_area(){
     assert_eq!(host_console::cursor_shape(&r.loaded),Some((13,14)));
 }
 
-/// IN or OUT through DX in a booted machine: EC/ED in, EE out; AL or AX.
+/// IN or OUT through DX in a booted machine: EC/ED in, EE/EF out; AL or AX.
 fn port_io(p:&mut Loaded,first:u8,port:u16,value:u32)->u32{
     p.cpu.regs[0]=value;ports::transfer(p,first,port,if first&1==0{1}else{2}).unwrap();p.cpu.regs[0]
+}
+
+#[test]
+fn vga_extension_probe_takes_the_absent_branch_in_planar_mode(){
+    let mut disk=image();
+    let code=[
+        0xb8,0x12,0,0xcd,0x10,          // select VGA mode 12h
+        0xba,0xd6,3,0xec,               // mov dx,03D6h; in al,dx
+        0x8a,0xd8,0x3c,0xff,0x74,3,     // mov bl,al; cmp al,FFh; je done
+        0xba,0xc4,3,                    // only probe the sequencer if present
+        0xfa,0xf4,                      // done: cli; hlt
+    ];
+    disk[..code.len()].copy_from_slice(&code);
+    let r=run(boot(&disk,0).unwrap(),100).unwrap();
+    assert!(matches!(r.stop,Stop::Monitor(_)),"{:?}",r.stop);
+    assert_eq!(r.loaded.cpu.regs[3]&0xff,0xff);
+    assert_eq!(r.loaded.cpu.regs[2]&0xffff,0x3d6);
+}
+
+#[test]
+fn vga_extension_index_and_data_float_high_without_changing_the_display(){
+    let mut p=boot(&image(),0).unwrap();
+    let vga=p.vga.clone();
+    let ram=p.ram.clone();
+    let flags=p.cpu.eflags;
+    for port in [0x3d6,0x3d7]{
+        port_io(&mut p,0xee,port,0x5a);
+        assert_eq!(port_io(&mut p,0xec,port,0x1234_5600),0x1234_56ff);
+    }
+    port_io(&mut p,0xef,0x3d6,0x550f);
+    assert_eq!(port_io(&mut p,0xed,0x3d6,0x1234_0000),0x1234_ffff);
+    assert_eq!(p.cpu.eflags,flags);
+    assert_eq!(p.vga,vga);
+    assert!(p.ram==ram);
+    // Unmodelled video ports still report an error.
+    assert!(ports::transfer(&mut p,0xec,0x3dc,1).is_err());
 }
 
 #[test]
