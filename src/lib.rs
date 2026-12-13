@@ -90,9 +90,10 @@ DOS and ROM:
       --country 1|358 and --utc-offset SECONDS (default: host time zone).
       --rtc-year YEAR (1980-2099) runs the RTC and DOS date in that year
       from today's date and time, for systems that cannot read this
-      century (Linux 0.99). --boot IMAGE, --boot-hd IMAGE and --hd-image
-      DISK start a disk instead of DOS (docs/BOOT.md); --hd-folder DIR
-      adds a host folder as a FAT16 fixed disk, changes copied back;
+      century (Linux 0.99). --boot IMAGE boots a floppy or El Torito ISO.
+      --boot-hd DISK boots a fixed disk. --cdrom ISO adds a read-only
+      ATAPI CD to a hard disk or floppy boot. --hd-image DISK adds a
+      fixed disk. --hd-folder DIR adds a FAT16 disk with copy-back.
       --guest-keymap us|uk|fi is the booted system's keyboard layout for
       pasted text. In DOS mode --hd-image DISK gives the program a fixed
       disk for INT 13h and the AT controller (not a DOS drive).
@@ -100,6 +101,7 @@ DOS and ROM:
       fpu, mouse, ansi, utc_offset and host_pointer apply unless options
       are given. --host-pointer: the window's own arrow is hidden while the
       DOS mouse cursor shows (auto, default), never (show) or always (hide).
+  --boot-probe IMAGE [--hd] [--cdrom ISO] [--steps N]  Headless boot (docs/BOOT.md)
   --dos-probe [--steps N] PROGRAM...   Bounded DOS compatibility probe
   --run-rom PATH [--steps N]          Run a 64 or 128 KiB ROM
   --dos-list [--all] IMAGE|ZIP        List container entries
@@ -247,13 +249,15 @@ pub fn run_cli() -> Result<(), String> {
         return Ok(());
     }
     if dos_args.get(1).map(String::as_str)==Some("--boot-probe"){
-        let usage="usage: pil --boot-probe IMAGE [--config FILE] [--hd] [--hd-image DISK] [--hd-folder DIR] [--steps N] [--keys TEXT] [--keys-after N] [--type STEPS:TEXT]... [--change-floppy STEPS:IMAGE]... [--script FILE] [--fpu none|80387] [--cpu 386|486dx|586|686] [--ram MB] [--net] [--rtc-year YEAR] [--guest-keymap us|uk|fi]";
+        let usage="usage: pil --boot-probe IMAGE [--config FILE] [--hd] [--cdrom ISO] [--hd-image DISK] [--hd-folder DIR] [--steps N] [--keys TEXT] [--keys-after N] [--type STEPS:TEXT]... [--change-floppy STEPS:IMAGE]... [--script FILE] [--fpu none|80387] [--cpu 386|486dx|586|686] [--ram MB] [--net] [--rtc-year YEAR] [--guest-keymap us|uk|fi]";
         let(mut image,mut drive,mut steps,mut at,mut keys,mut keys_after)=(None,0u8,10_000_000usize,2,String::new(),5_000_000usize);
+        let mut cdrom=None;
         let mut config=None;let mut hard_disk=None;let mut folder=None;let mut typed=Vec::new();let mut changes=Vec::new();let mut rtc_year=None;let mut script=None;let mut fpu:Option<bool>=None;let mut cpu:Option<address::CpuModel>=None;let mut ram_mb:Option<u32>=None;let mut net=false;let mut keymap=dos::guest_keymap::Keymap::default();
         while at<dos_args.len(){
             match dos_args[at].as_str(){
                 "--config"=>{config=Some(dos_args.get(at+1).ok_or(usage)?.as_str());at+=1;},
                 "--hd"=>drive=0x80,
+                "--cdrom"=>{dos::cdrom_arg(&mut cdrom,dos_args.get(at+1))?;at+=1;},
                 "--type"=>{
                     let value=dos_args.get(at+1).ok_or(usage)?;
                     let (when,text)=value.split_once(':').ok_or("--type takes STEPS:TEXT")?;
@@ -300,7 +304,7 @@ pub fn run_cli() -> Result<(), String> {
         let folder=defaults.boot_folder(folder,drive,hard_disk.is_some());
         let folder=folder.map(|dir|dos::FolderDisk::create(&dir)).transpose()?;
         if let Some((_,notes))=&folder{for note in notes{eprintln!("--hd-folder: {note}");}}
-        let machine=dos::boot_command(image,drive,hard_disk.as_deref(),folder.as_ref().map(|f|f.0.image.as_path()));
+        let machine=dos::boot_command(image,drive,hard_disk.as_deref(),folder.as_ref().map(|f|f.0.image.as_path()),cdrom);
         let machine=machine.and_then(|mut m|{if let Some(mb)=ram_mb{m.select_ram_mb(mb)?;}if let Some(model)=cpu{m.select_cpu(model)?;}if let Some(present)=fpu{m.select_fpu(present)?;}if net{m.nic=Some(pc::rtl8139::Rtl8139::new(true));}Ok(m)});
         let report=machine.and_then(|m|match &script{
             Some(script)=>{
