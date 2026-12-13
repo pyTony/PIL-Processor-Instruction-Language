@@ -8,7 +8,7 @@
 //! One thread reads X events and sends `Input` (keys through
 //! `dine_x11_keys`); the caller's thread draws, scaled in whole numbers
 //! (`dine_window::view`), under a lock shared with the event thread.
-use crate::dine_window::{border_rects,initial_scale,view,Frame,Input,MenuGroups};
+use crate::dine_window::{border_rects,AutoSize,view,Frame,Input,MenuGroups};
 use crate::dine_x11_keys::{self as keys,Keymap};
 use crate::dine_x11_menu::{Action as MenuAction,PopupMenu,Rect};
 use std::io::Write as _;
@@ -84,6 +84,8 @@ struct Shared{
     net_wm_name:x::Atom,
     utf8:x::Atom,
     frame:Mutex<Option<Frame>>,
+    room:(i32,i32),
+    auto_size:Mutex<AutoSize>,
     /// The window's client size.
     client:Mutex<(i32,i32)>,
     last_view:Mutex<Option<(i32,i32,i32,i32)>>,
@@ -223,8 +225,9 @@ fn open(title:&str,frame_w:i32,frame_h:i32)->Result<Arc<Shared>,String>{
     if bits!=32||visual.red_mask==0{return Err(format!("the X server's pixel format ({depth} bits deep, {bits} per pixel) is not supported; a 24-bit TrueColor screen is needed"));}
     let format=Format{red:visual.red_mask,green:visual.green_mask,blue:visual.blue_mask,msb_first:setup.image_byte_order==x::ImageOrder::MSB_FIRST};
     let setting=std::env::var("DINE_WINDOW_SCALE").ok();
-    let scale=initial_scale(setting.as_deref(),i32::from(screen.width_in_pixels)-16,i32::from(screen.height_in_pixels)-48,frame_w,frame_h);
-    let (width,height)=((frame_w*scale).clamp(1,16000),(frame_h*scale).clamp(1,16000));
+    let room=(i32::from(screen.width_in_pixels)-16,i32::from(screen.height_in_pixels)-48);
+    let size=AutoSize::new((frame_w,frame_h),room,setting.as_deref());
+    let (width,height)=size.client;
     let win=conn.generate_id().map_err(|e|e.to_string())?;
     let events=x::EventMask::KEY_PRESS|x::EventMask::KEY_RELEASE|x::EventMask::BUTTON_PRESS|x::EventMask::BUTTON_RELEASE
         |x::EventMask::POINTER_MOTION|x::EventMask::EXPOSURE|x::EventMask::STRUCTURE_NOTIFY|x::EventMask::FOCUS_CHANGE|x::EventMask::KEYMAP_STATE;
@@ -259,7 +262,7 @@ fn open(title:&str,frame_w:i32,frame_h:i32)->Result<Arc<Shared>,String>{
     let max_bytes=conn.maximum_request_bytes().min(1<<20);
     let font=crate::bios::rom_font::font().unwrap_or_else(|_|vec![0;256*crate::bios::rom_font::CELL_HEIGHT]);
     let shared=Arc::new(Shared{conn,win,gc,blank,format,max_bytes,wake,net_wm_name,utf8,
-        frame:Mutex::new(None),client:Mutex::new((width,height)),last_view:Mutex::new(None),
+        room,auto_size:Mutex::new(size),frame:Mutex::new(None),client:Mutex::new((width,height)),last_view:Mutex::new(None),
         last_pointer:Mutex::new((24,24)),menu:Mutex::new(None),font,draw:Mutex::new(()),
         closed:AtomicBool::new(false),stop:AtomicBool::new(false),hidden:AtomicBool::new(false),keymap:Mutex::new(Keymap::default())});
     shared.set_title(title);
@@ -460,6 +463,15 @@ impl Window{
             }
         }
         let Some(s)=self.shared.as_ref() else{return;};
+        let dims=(frame.width,frame.height);
+        if let (Ok(mut size),Ok(client))=(s.auto_size.lock(),s.client.lock()){
+            if size.changed(dims,*client){
+                let setting=std::env::var("DINE_WINDOW_SCALE").ok();
+                let next=AutoSize::new(dims,s.room,setting.as_deref());
+                let config=x::ConfigureWindowAux::new().width(next.client.0 as u32).height(next.client.1 as u32);
+                if s.conn.configure_window(s.win,&config).is_ok(){*size=next;}
+            }
+        }
         if let Ok(mut slot)=s.frame.lock(){*slot=Some(frame);}
         s.draw();
     }

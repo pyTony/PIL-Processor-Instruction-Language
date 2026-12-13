@@ -52,6 +52,44 @@ fn native_focus_loss_releases_simultaneous_keys_once_and_discards_late_text(){
     assert!(keys.input(text(0x1e,'a',NONE)).is_empty());
 }
 #[test]
+fn menu_belongs_to_host_and_ctrl_alt_belong_to_guest(){
+    let mut keys=host_keys::WindowKeys::default();
+    let both=Mods{alt:true,..CTRL};
+    assert_eq!(keys.input(physical(0x11,0x1d,false,true,CTRL)),[native(0x1d,false,true,None)]);
+    assert_eq!(keys.input(physical(0x12,0x38,false,true,both)),[native(0x38,false,true,None)]);
+    assert_eq!(keys.input(physical(0x5d,0x5d,true,true,both)),[Event::HostMenu]);
+    assert!(keys.input(physical(0x5d,0x5d,true,false,both)).is_empty());
+    assert_eq!(keys.input(Input::FocusLost),[native(0x1d,false,false,None),native(0x38,false,false,None)]);
+}
+
+#[test]
+fn menu_shortcuts_send_one_complete_chord_to_booted_guests_only(){
+    let mut disk=vec![0u8;1_474_560];disk[510]=0x55;disk[511]=0xaa;
+    let session=Session::new(crate::dos::boot::boot(&disk,0).unwrap());
+    let codes=|id|{
+        let mut bytes=Vec::new();
+        for edge in guest_shortcut(&session,id).unwrap(){
+            let PendingKey::Native{scan,extended,down,..}=edge else{panic!("expected scan code")};
+            if extended{bytes.push(0xe0);}
+            bytes.push(if down{scan}else{scan|0x80});
+        }
+        bytes
+    };
+    assert_eq!(codes(40),[0x38,0x0f,0x8f,0xb8]);
+    assert_eq!(codes(41),[0x38,0x2a,0x0f,0x8f,0xaa,0xb8]);
+    assert_eq!(codes(42),[0x38,0x01,0x81,0xb8]);
+    assert_eq!(codes(43),[0x1d,0x01,0x81,0x9d]);
+    assert_eq!(codes(44),[0x38,0x39,0xb9,0xb8]);
+    assert_eq!(codes(45),[0x2a,0x44,0xc4,0xaa]);
+    assert_eq!(codes(46),[0x2a,0xe0,0x52,0xe0,0xd2,0xaa]);
+    assert_eq!(codes(47),[0x38,0x3e,0xbe,0xb8]);
+    assert_eq!(codes(48),[0x1d,0x38,0xe0,0x53,0xe0,0xd3,0xb8,0x9d]);
+    assert!(guest_shortcut(&session,0).is_none());
+    let mut dos=crate::dos::boot::boot(&disk,0).unwrap();dos.booted=false;
+    assert!(guest_shortcut(&Session::new(dos),40).is_none());
+}
+
+#[test]
 fn native_alt_f_reaches_edit_even_without_syschar_and_does_not_duplicate(){
     // Windows may consume WM_SYSCHAR on the host. Physical Alt+F still needs
     // the IBM BIOS key word 2100h for FreeDOS EDIT's File menu.
@@ -432,27 +470,42 @@ fn a_child_started_by_exec_shows_its_graphics_frame(){
     std::fs::remove_dir_all(dir).unwrap();
 }
 
-/// The window shows the picture at a whole-number size, centred, unless
-/// that leaves most of the window empty.
+/// Native pixels are the minimum whenever they fit.
 #[test]
 fn window_view_uses_whole_number_scaling(){
     use crate::dine_window::{view,initial_scale};
     assert_eq!(view(1440,800,720,400),(0,0,1440,800));
     assert_eq!(view(1500,900,720,400),(30,50,1440,800));
-    assert_eq!(view(1439,800,720,400),(0,0,1439,799));        // one pixel short of 2x: fitted
-    assert_eq!(view(1440,800,640,480),(187,0,1066,800));      // 1x would use 60%: fitted
+    assert_eq!(view(1439,800,720,400),(359,200,720,400));     // one pixel short of 2x
+    assert_eq!(view(1440,800,640,480),(400,160,640,480));     // 1x with borders
     assert_eq!(view(1500,1000,640,480),(110,20,1280,960));    // 2x fits
-    assert_eq!(view(1500,900,640,480),(150,0,1200,900));      // 1x 53%: fitted
+    assert_eq!(view(1500,900,640,480),(430,210,640,480));
     assert_eq!(view(1300,850,1200,800),(50,25,1200,800));     // 1x uses 94%: kept
     assert_eq!(view(360,300,720,400),(0,50,360,200));       // smaller: shrunk, proportions kept
     assert_eq!(view(0,0,720,400),(0,0,0,0));
     // 1920x1080 desktop less the window frame and taskbar.
     assert_eq!(initial_scale(None,1904,1001,720,400),2);
     assert_eq!(initial_scale(None,1904,1001,640,480),2);
-    assert_eq!(initial_scale(None,1904,1001,320,200),5);
+    assert_eq!(initial_scale(None,1904,1001,320,200),2);
     assert_eq!(initial_scale(None,700,380,720,400),1);
     assert_eq!(initial_scale(Some("3"),1904,1001,720,400),3);
     assert_eq!(initial_scale(Some("0"),1904,1001,720,400),2);
+}
+
+#[test]
+fn automatic_window_size_follows_boot_video_modes_until_manually_resized(){
+    use crate::dine_window::AutoSize;
+    let room=(1904,1001);
+    let text=AutoSize::new((720,400),room,None);
+    assert_eq!(text.client,(1440,800));
+    assert!(!text.changed((720,400),text.client));
+    assert!(!text.changed((640,480),(1500,850)));
+    assert!(text.changed((640,480),text.client));
+    let graphics=AutoSize::new((640,480),room,None);
+    assert_eq!(graphics.client,(1280,960));
+    assert!(graphics.changed((720,400),graphics.client));
+    assert_eq!(AutoSize::new((640,480),(1904,959),None).client,(640,480));
+    assert_eq!(AutoSize::new((640,480),room,Some("1")).client,(640,480));
 }
 
 #[test]
