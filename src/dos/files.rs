@@ -1019,6 +1019,18 @@ pub(super) fn service(p:&mut Loaded,ah:u8)->Result<(),String>{
                 store_ds(p,offset+1,&[1])?;ok(p);
             }else{fail(p,1);}
         },
+        0x44 if al==1=>{
+            // CON and attached AUX setters are dispatched before this
+            // fallback. Reject the remaining cases as DOS errors, not stops.
+            let handle=p.cpu.regs[3]as u16;
+            let code=match system_file(p,handle)?{
+                Some(3|4|NUL) if p.cpu.regs[2]&0xff00!=0=>0x0d, // invalid device data
+                Some(3|4|NUL)=>1, // no mutable device state for these devices
+                Some(sft) if p.dos.drive.files.iter().any(|f|f.sft==sft)=>1, // not a character device
+                _=>6, // invalid or closed handle
+            };
+            fail(p,code);
+        },
         0x44=>{
             // AL=00 device information: CON for 0..2, AUX/PRN for 3..4, with
             // bit 6 (not at end of input) set as FreeDOS opens devices, and a
