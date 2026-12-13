@@ -39,10 +39,41 @@ fn write_modes_one_two_and_three(){
     let mut p=filled([0xff,0x00,0xff,0x00]);p.read(7);p.gc[5]=2;p.gc[8]=0x18;p.write(7,0x06);
     assert_eq!([0,1,2,3].map(|n|p.peek(n,7)),[0xe7,0x18,0xff,0x00]);
     assert_eq!(p.pixel(7,3),6);assert_eq!(p.pixel(7,0),5);
-    // Mode 3: set/reset colour, mask = bit mask AND rotated data, XOR function.
+    // Mode 3: set/reset colour, mask = bit mask AND rotated data. The
+    // Function Select bits (XOR here) do not participate in write mode 3.
     let mut p=filled([0x0f,0,0,0]);p.read(7);p.gc[5]=3;p.gc[0]=0b0001;p.gc[3]=3<<3;p.gc[8]=0x3c;p.write(7,0xff);
-    assert_eq!([0,1,2,3].map(|n|p.peek(n,7)),[0x33,0,0,0]);
+    assert_eq!([0,1,2,3].map(|n|p.peek(n,7)),[0x3f,0,0,0]);
 }
+#[test]
+fn write_mode_three_preserves_masked_cursor_background_even_with_xor_selected(){
+    // A VGA16 cursor draws and restores narrow masks on coloured pixels.
+    // The XOR flag may be left in GC03 by the previous raster operation,
+    // but write mode 3 bypasses it. Verify all four planes independently.
+    let mut p=filled([0x55,0xaa,0x33,0xcc]);
+    p.read(7); // load the background for a read/modify/write
+    p.gc[5]=3;                 // write mode 3
+    p.gc[0]=0b0101;           // draw colour 5 in the selected pixels
+    p.gc[1]=0;                // ignored in mode 3
+    p.gc[3]=(3<<3)|1;         // XOR selected + rotate right by 1
+    p.gc[8]=0b0011_1110;     // programmed bit mask
+    p.write(7,0b0000_1111);  // rotated host mask 1000_0111, effective mask 0000_0110
+    assert_eq!([0,1,2,3].map(|n|p.peek(n,7)),[0x57,0xa8,0x37,0xc8]);
+    // The guest can restore the original 16-colour pattern with latch copy.
+    let restored=[0x55,0xaa,0x33,0xcc];
+    for (n,&byte) in restored.iter().enumerate(){p.poke(n,9,byte);}
+    p.read(9);p.gc[5]=1;p.write(7,0);
+    assert_eq!([0,1,2,3].map(|n|p.peek(n,7)),restored);
+}
+
+#[test]
+fn write_mode_two_xor_still_uses_the_logical_function(){
+    let mut p=filled([0x55,0xaa,0,0]);
+    p.read(7);
+    p.gc[5]=2;p.gc[3]=3<<3;p.gc[8]=0xff;p.write(7,0b0001);
+    // Plane 0 XORs FF into 55; planes 1-3 XOR 00, so are unchanged.
+    assert_eq!([0,1,2,3].map(|n|p.peek(n,7)),[0xaa,0xaa,0,0]);
+}
+
 #[test]
 fn ram_routes_the_window_only_while_planar_memory_is_mapped(){
     let mut ram=Ram::new(0x110000);
