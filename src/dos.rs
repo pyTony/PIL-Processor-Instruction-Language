@@ -1393,17 +1393,14 @@ fn run_with_backend_inner(mut p:Loaded,budget:usize,output:&mut impl crate::host
             }
         }
         // IRQ6 from the diskette controller, through the master PIC.
-        if p.fdc.irq&&p.cpu.eflags&0x200!=0&&p.image.sti_shadow==0&&p.image.ss_shadow==0{
-            p.speaker.pic.raise(6);
-            if p.speaker.pic.master_ready(6){
-                lazy.flush(&mut p.cpu.eflags,&mut p.cpu.undefined_flags);
-                let vector=p.speaker.pic.master_vector(6);
-                match vectors::deliver_irq(&mut p,vector){
-                    Ok(())=>{
-                        p.fdc.irq=false;p.speaker.pic.acknowledge_master(6);execution_steps+=1;
-                        *instructions.entry(format!("IRQ6 to INT {vector:02X}h")).or_insert(0)+=1;continue;},
-                    Err(message)=>break Stop::Service(message),
-                }
+        if p.booted&&p.cpu.eflags&0x200!=0&&p.image.sti_shadow==0&&p.image.ss_shadow==0&&p.speaker.pic.master_ready(6){
+            lazy.flush(&mut p.cpu.eflags,&mut p.cpu.undefined_flags);
+            let vector=p.speaker.pic.master_vector(6);
+            match vectors::deliver_irq(&mut p,vector){
+                Ok(())=>{
+                    p.speaker.pic.acknowledge_master(6);execution_steps+=1;
+                    *instructions.entry(format!("IRQ6 to INT {vector:02X}h")).or_insert(0)+=1;continue;},
+                Err(message)=>break Stop::Service(message),
             }
         }
         // IRQ13 from the 387's ERROR# through the AT busy latch.

@@ -64,8 +64,6 @@ pub struct Fdc{
     cylinder:[u8;4],
     /// Interrupt status for SENSE INTERRUPT STATUS: ST0 and cylinder.
     sense:VecDeque<(u8,u8)>,
-    /// IRQ6 raised and not yet delivered.
-    pub irq:bool,
 }
 
 /// Command bytes (opcode included) by the opcode's low five bits.
@@ -85,20 +83,25 @@ impl Fdc{
         Ok(Some(match(port,input){
             (0x3f2,false)=>{
                 let was=p.fdc.dor;p.fdc.dor=value;
-                // Leaving reset (bit 2 from 0 to 1) resets the controller:
-                // four drives report a status change, and IRQ6 follows.
-                if was&4==0&&value&4!=0{
-                    let f=&mut p.fdc;f.command.clear();f.result.clear();f.sense.clear();
-                    for d in 0..4{f.sense.push_back((0xc0|d,f.cylinder[usize::from(d)]));}
-                    f.raise();
+                if value&4==0{
+                    p.fdc.clear_commands();
+                }else if was&4==0{
+                    reset_complete(p);
                 }
                 0
             },
             (0x3f2,true)=>p.fdc.dor,
+            // DOR reset holds the command interface inactive, including
+            // writes to the FIFO. The external DMA registers remain live.
+            (0x3f4|0x3f5,_) if p.fdc.dor&4==0=>if input&&port==0x3f5{0xff}else{0},
             // Main status: ready for a byte (RQM), with result bytes to read
             // (DIO, busy) or command bytes to take.
             (0x3f4,true)=>if !p.fdc.result.is_empty(){0xd0}else if !p.fdc.command.is_empty(){0x90}else{0x80},
-            (0x3f4,false)=>0, // data rate select: the image has no rate
+            (0x3f4,false)=>{
+                // 82077 DSR bit 7 pulses reset without changing the DOR.
+                if value&0x80!=0{p.fdc.clear_commands();reset_complete(p);}
+                0
+            },
             (0x3f5,true)=>{
                 let v=p.fdc.result.pop_front().unwrap_or(0xff);v
             },
@@ -117,7 +120,20 @@ impl Fdc{
             _=>unreachable!(),
         }))
     }
-    fn raise(&mut self){if self.dor&8!=0{self.irq=true;}}
+    fn clear_commands(&mut self){
+        self.command.clear();self.result.clear();self.sense.clear();
+    }
+}
+
+fn reset_complete<F>(p:&mut Machine<F>){
+    for d in 0..4{p.fdc.sense.push_back((0xc0|d,p.fdc.cylinder[usize::from(d)]));}
+    raise(p);
+}
+
+// The edge reaches the PIC even under CLI or with IRQ6 masked. CPU interrupt
+// acceptance is separate, and the PIC owns the pending request until INTA.
+fn raise<F>(p:&mut Machine<F>){
+    if p.fdc.dor&8!=0{p.speaker.pic.raise(6);}
 }
 
 fn execute<F>(p:&mut Machine<F>,cmd:&[u8])->Result<(),String>{
@@ -135,7 +151,7 @@ fn execute<F>(p:&mut Machine<F>,cmd:&[u8])->Result<(),String>{
             // RECALIBRATE: to cylinder 0, seek end.
             p.fdc.cylinder[usize::from(drive)]=0;p.disks.stepped(drive);
             let st0=0x20|drive|if p.disks.has_floppy(drive){0}else{0x50};
-            p.fdc.sense.push_back((st0,0));p.fdc.raise();
+            p.fdc.sense.push_back((st0,0));raise(p);
         },
         0x08=>{
             // SENSE INTERRUPT STATUS: the next pending status, else invalid.
@@ -146,14 +162,14 @@ fn execute<F>(p:&mut Machine<F>,cmd:&[u8])->Result<(),String>{
         },
         0x0f=>{
             p.fdc.cylinder[usize::from(drive)]=cmd[2];p.disks.stepped(drive);
-            p.fdc.sense.push_back((0x20|head<<2|drive,cmd[2]));p.fdc.raise();
+            p.fdc.sense.push_back((0x20|head<<2|drive,cmd[2]));raise(p);
         },
         0x05|0x06=>transfer(p,cmd)?,
         0x0a=>{
             // READ ID: the next sector header under the head.
             let cyl=p.fdc.cylinder[usize::from(drive)];
             let st0=if p.disks.has_floppy(drive){head<<2|drive}else{0x48|head<<2|drive};
-            p.fdc.result.extend([st0,0,0,cyl,head,1,2]);p.fdc.raise();
+            p.fdc.result.extend([st0,0,0,cyl,head,1,2]);raise(p);
         },
         0x10=>p.fdc.result.push_back(0x80), // VERSION: an NEC uPD765A
         _=>p.fdc.result.push_back(0x80),     // invalid command: ST0 80h
@@ -170,7 +186,7 @@ fn transfer<F>(p:&mut Machine<F>,cmd:&[u8])->Result<(),String>{
     let (c,h,r,n,eot)=(cmd[2],cmd[3],cmd[4],cmd[5],cmd[6]);
     let write=op&0x1f==0x05;let multi=op&0x80!=0;
     let geometry=p.disks.floppy_geometry(drive);
-    let fail=|p:&mut Machine<F>,st0:u8,st1:u8|{p.fdc.result.extend([st0|head<<2|drive,st1,0,c,h,r,n]);p.fdc.raise();};
+    let fail=|p:&mut Machine<F>,st0:u8,st1:u8|{p.fdc.result.extend([st0|head<<2|drive,st1,0,c,h,r,n]);raise(p);};
     let Some((cylinders,heads,sectors))=geometry else{fail(p,0x48,0);return Ok(())};
     if n!=2||u32::from(c)>=cylinders||u32::from(h)>=heads||r==0||u32::from(r)>sectors{fail(p,0x40,0x04);return Ok(());}
     let (mut cur_h,mut cur_r)=(h,r);
@@ -206,7 +222,7 @@ fn transfer<F>(p:&mut Machine<F>,cmd:&[u8])->Result<(),String>{
     // of a masked or short DMA count) ends it abnormally.
     let (st0,st1)=if p.fdc.dma.terminal{(0,0)}else{(0x40,0x80)};
     p.fdc.result.extend([st0|cur_h<<2|drive,st1,0,rc,rh,rr,n]);
-    p.fdc.raise();
+    raise(p);
     Ok(())
 }
 
