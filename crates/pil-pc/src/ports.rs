@@ -374,19 +374,19 @@ pub fn transfer<F:Firmware>(p:&mut Machine<F>,first:u8,port:u16,width:u8)->Resul
         if p.speaker.ignored_out.insert(port){eprintln!("Ignored unassigned OUT port {port:04X}h, width {}, value {:04X}, CS:IP={:04X}:{:04X}",if word{16}else{8},p.cpu.regs[0]&if word{65535}else{255},p.selectors[1],p.cpu.eip);}
         return Ok(());
     }
-    if word&&matches!(port,0x224|0x228|0x388){
-        // The 8-bit ISA Sound Blaster mixer uses consecutive index/data
-        // ports (224h/225h), as do its FM aliases (228h/229h). An AT word I/O to an 8-bit card is split
-        // into two byte cycles, not treated as a native 16-bit register.
+    if word&&matches!(port,0x224|0x228|0x22e|0x388){
+        // AT word I/O to the 8-bit ISA mixer, FM or DSP status pair
+        // uses two byte cycles. At 22Eh the low byte reads DSP status
+        // and acknowledges the IRQ, then the high byte reads 22Fh.
         // Stage both accesses so an unsupported second byte cannot leave
-        // partially changed mixer/PIC state.
+        // partially changed device state.
         let mut sb=p.sb.clone();let mut pic=p.speaker.pic.clone();
         let now=p.clock_offset.map(|_|p.speaker.pit_now(p.clock_offset));
         sb.tick(now,&p.ram,&mut pic)?;
         let lo=sb.io(port,input,p.cpu.regs[0]as u8,&p.ram,&mut pic)?
-            .ok_or("Sound Blaster index port unavailable")?;
+            .ok_or("Sound Blaster low byte port unavailable")?;
         let hi=sb.io(port+1,input,(p.cpu.regs[0]>>8)as u8,&p.ram,&mut pic)?
-            .ok_or("Sound Blaster data port unavailable")?;
+            .ok_or("Sound Blaster high byte port unavailable")?;
         p.sb=sb;p.speaker.pic=pic;
         if input{p.cpu.regs[0]=(p.cpu.regs[0]&!0xffff)|u32::from(lo)|(u32::from(hi)<<8);}
         return Ok(());

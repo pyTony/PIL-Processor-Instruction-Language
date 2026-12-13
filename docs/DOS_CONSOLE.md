@@ -305,10 +305,12 @@ setup screen's "Speaker volume") or `--speaker-volume` sets the level
 (0 starts no sound at all). The Tk terminal (`--python`) still plays one
 click per switch-on.
 
+The Rust console also plays Sound Blaster 2.0 PCM and OPL2 FM audio.
+Programs can read DSP status at `22Eh` as a byte or a word. Both reads
+acknowledge the DSP interrupt and leave any pending reply at `22Ah`.
+
 ## Not done yet
 
-- No Sound Blaster or AdLib (ports 220h-22Fh and 388h stop as not
-  modelled); PC speaker only.
 - No drive menu or key log.
 - A program's own text-mode font is not used: plane 2 and AX=1100h are
   ignored, and the console draws text modes with Dine's 8x16 font.

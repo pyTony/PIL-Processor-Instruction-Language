@@ -220,6 +220,43 @@ fn absent_epp_ports_float_high_and_leave_legacy_and_pnp_ports_alone(){
 }
 
 #[test]
+fn sound_blaster_status_word_probe_runs_in_a_boot_sector(){
+    let mut disk=image();
+    let code=[
+        0xfa,                         // cli
+        0xba,0x2e,0x02,               // mov dx,022Eh
+        0x66,0xb8,0xff,0xff,0x34,0x12,// mov eax,1234FFFFh
+        0xed,0xf4,                    // in ax,dx; hlt
+    ];
+    disk[..code.len()].copy_from_slice(&code);
+    let r=run(boot(&disk,0).unwrap(),100).unwrap();
+    assert!(matches!(r.stop,Stop::Monitor(_)),"{:?}",r.stop);
+    assert_eq!(r.loaded.cpu.regs[0],0x1234_0000);
+}
+
+#[test]
+fn sound_blaster_status_word_acknowledges_irq_without_consuming_the_reply(){
+    let mut p=boot(&image(),0).unwrap();
+    port_io(&mut p,0xee,0x226,1);
+    port_io(&mut p,0xee,0x226,0); // queue reset reply AAh
+    port_io(&mut p,0xee,0x22c,0xf2); // raise a DSP interrupt
+    assert!(p.sb.pending_irq());
+    let pic=p.speaker.pic.clone();
+    let flags=p.cpu.eflags;
+    // Both status ports ignore writes. Wider or misaligned probes still stop.
+    assert_eq!(port_io(&mut p,0xef,0x22e,0x55aa),0x55aa);
+    assert!(ports::transfer(&mut p,0xed,0x22e,4).is_err());
+    assert!(ports::transfer(&mut p,0xed,0x22f,2).is_err());
+    assert!(p.sb.pending_irq());
+    assert_eq!(port_io(&mut p,0xed,0x22e,0xabcd_ffff),0xabcd_0080);
+    assert!(!p.sb.pending_irq());
+    assert_eq!(p.speaker.pic,pic);
+    assert_eq!(p.cpu.eflags,flags);
+    assert_eq!(port_io(&mut p,0xec,0x22a,0),0xaa);
+    assert_eq!(port_io(&mut p,0xed,0x22e,0xffff),0);
+}
+
+#[test]
 fn probes_of_absent_isa_cards_read_the_open_bus(){
     let mut disk=vec![0u8;1_228_800];disk[510]=0x55;disk[511]=0xaa;
     let mut p=boot(&disk,0).unwrap();
