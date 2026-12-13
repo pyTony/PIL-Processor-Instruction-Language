@@ -676,6 +676,49 @@ pub fn retrace_status(retrace:u32,pit_clock:Option<u64>,crtc:&[u8;25])->u8{
 }
 
 #[cfg(test)]
+mod ps2_pointer_regressions{
+    use super::*;
+    #[test]
+    fn fast_diagonal_move_in_vga_640x480_is_not_truncated_to_one_packet(){
+        // A 300-pixel Windows host pointer movement previously became 127,
+        // visibly separating the 16-colour guest cursor from host motion.
+        let mut s=Speaker::default();s.ps2_mouse_enabled=true;
+        s.ps2_mouse_motion(300,-300,1);
+        let b:Vec<u8>=s.kbc_reply.iter().map(|(byte,aux)|{
+            assert!(*aux,"every PS/2 mouse byte belongs to the AUX port");
+            *byte
+        }).collect();
+        assert_eq!(b,vec![0x09,127,127,0x09,127,127,0x09,46,46]);
+        assert!(s.ps2_mouse_irq_pending());
+        assert_eq!(s.ps2_mouse_buttons,1);
+    }
+    #[test]
+    fn negative_motion_preserves_sign_and_buttons_and_stays_packet_aligned(){
+        let mut s=Speaker::default();s.ps2_mouse_enabled=true;
+        s.ps2_mouse_motion(-300,300,0b110);
+        let b:Vec<u8>=s.kbc_reply.iter().map(|(byte,aux)|{
+            assert!(*aux);*byte
+        }).collect();
+        assert_eq!(b,vec![0x3e,0x81,0x81,0x3e,0x81,0x81,0x3e,0xd2,0xd2]);
+        s.kbc_reply.clear();
+        // Button-only transitions must still produce a packet.
+        s.ps2_mouse_motion(0,0,0);
+        assert_eq!(s.kbc_reply.iter().map(|v|v.0).collect::<Vec<_>>(),[0x08,0,0]);
+        s.kbc_reply.clear();
+        s.ps2_mouse_motion(0,0,0);
+        assert!(s.kbc_reply.is_empty());
+    }
+    #[test]
+    fn bounded_8042_queue_never_contains_partial_mouse_packet(){
+        let mut s=Speaker::default();s.ps2_mouse_enabled=true;
+        s.ps2_mouse_motion(i32::MIN,i32::MAX,0);
+        assert!(s.kbc_reply.len()<=64);
+        assert_eq!(s.kbc_reply.len()%3,0);
+        assert!(s.kbc_reply.iter().all(|(_,aux)|*aux));
+    }
+}
+
+#[cfg(test)]
 mod retrace_tests{
     use super::*;
     #[test]
