@@ -1464,6 +1464,32 @@ fn country_information_is_us_code_page_437_with_a_working_case_map(){
  let r=run(load(&code,"casemap.com").unwrap(),20).unwrap();assert!(matches!(r.stop,Stop::Monitor(_)),"{:?}",r.stop);assert_eq!(r.loaded.cpu.regs[0]&255,0x8e);
 }
 #[test]
+fn allocation_info_default_explicit_and_invalid_drive(){
+    use crate::containers::FatTree;
+    let tree=FatTree::from_memory(vec![vec![]],vec![],None,8,5000);
+    let mut p=load_with_drives(&[0xcd,0x21],"drive.com",
+        vec![Source::Image(std::sync::Arc::new(tree)),Source::Memory(MemDir::default())],None).unwrap();
+    let ds=SegmentRegister::Ds.index();
+    for (ah,dl,sectors,total) in [(0x1b,26,8,5000),(0x1c,0,8,5000),(0x1c,26,4,16384)]{
+        p.cpu.regs[..4].copy_from_slice(&[0xabcd0000|ah<<8,0x12340000,0x56780000|dl,0x98760000]);
+        p.cpu.eflags=0x243;
+        service(&mut p,0x21,&mut vec![]).unwrap();
+        assert_eq!(p.cpu.regs[..3],[0xabcd0000|ah<<8|sectors,0x12340200,0x56780000|total]);
+        assert_eq!(p.cpu.regs[3]>>16,0x9876);
+        assert_eq!(p.cpu.eflags,0x243);
+        assert_eq!((p.selectors[ds],p.image.selectors[ds]),(DOSDATA,DOSDATA));
+        let at=p.image.segments[ds].base+(p.cpu.regs[3]&0xffff);
+        assert_eq!(p.ram.load(at,MemWidth::Byte).unwrap(),0xf8);
+    }
+    let mut p=load(&[0xcd,0x21],"invalid.com").unwrap();
+    p.cpu.regs[0]=0xabcd1c00;p.cpu.regs[2]=5;
+    let mut expected=p.cpu.clone();expected.regs[0]|=0xff;
+    service(&mut p,0x21,&mut vec![]).unwrap();
+    assert_eq!(p.cpu,expected);
+    assert_eq!(p.image.selectors[ds],PSP);
+}
+
+#[test]
 fn image_is_drive_c_with_its_label_and_the_host_folder_is_drive_d(){
  use crate::containers::{FatEntry,FatNode,FatTree};use std::sync::Arc;
  let entry=|name:&[u8;11],attr,size,node|FatEntry{name:*name,attr,time:0x8000,date:0x5d5e,size,node};
@@ -3086,6 +3112,18 @@ fn session_mounts_and_unmounts_fat12_floppy_and_host_folders_live(){
  assert!(files::program(p,b"A:\\DISK1.TXT").unwrap().is_ok());
  assert_eq!(&files::program(p,b"A:\\DISK1.TXT").unwrap().unwrap().0[..],b"disk-one");
  assert_eq!(&files::program(p,b"D:\\NOTE.TXT").unwrap().unwrap().0[..],b"from-usb");
+ // The first pointer must still identify the floppy after a host drive query.
+ let p=s.machine_mut().unwrap();
+ let query=|p:&mut Loaded,dl,total|{
+    p.cpu.regs[0]=0x1c00;p.cpu.regs[2]=dl;
+    service(p,0x21,&mut vec![]).unwrap();
+    assert_eq!((p.cpu.regs[0]&255,p.cpu.regs[1]&0xffff,p.cpu.regs[2]&0xffff),(1,512,total));
+    p.image.segments[SegmentRegister::Ds.index()].base+(p.cpu.regs[3]&0xffff)
+ };
+ let floppy_byte=query(p,1,706);
+ let host_byte=query(p,4,65535);
+ assert_eq!(p.ram.load(floppy_byte,MemWidth::Byte).unwrap(),0xf9);
+ assert_eq!(p.ram.load(host_byte,MemWidth::Byte).unwrap(),0xf8);
  let (reply,_)=s.command(3,"unmount D").unwrap();
  assert!(reply.contains("\"ok\":true"),"{reply}");
  assert!(files::program(s.loaded().unwrap(),b"D:\\NOTE.TXT").unwrap().is_err());
