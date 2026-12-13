@@ -806,6 +806,7 @@ mod retrace_tests{
         assert_eq!(s.counter2.read(101).unwrap(),(c2>>8)as u8);
         // Channel 0 was not latched by D8h; its count remains live.
         assert_eq!(s.pit.read(100),s.pit.count(100)as u8);
+        s.pit.read(101); // Finish the live low/high pair before the next latch.
         s.pit_read_back(0xda,110).unwrap(); // both channels 0 and 2
         let now0=s.pit.count(110);let now2=s.counter2.count(110);
         assert_eq!(s.pit.read(500),now0 as u8);
