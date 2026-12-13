@@ -139,6 +139,18 @@ Windows 95 OSR2 Setup stopped at `1A67:0C4D` on `IN AL,DX` with
 - **Target boot ladder:** FreeDOS 1.4 / DOS → Windows 3.1 Standard Mode
   (`win /s`) → Windows 3.1 / WfW 3.11 386 Enhanced Mode (`win /3`) → Windows 95.
 
+### Enhanced parallel port detection
+
+Windows 95 OSR2 Setup passed the VGA probe and stopped at `1A57:DE19`
+on `IN AL,DX` with `DX=027Ch`. This is the first Enhanced Parallel Port
+(EPP) data register at the `0278h` base.
+
+Dine has no EPP controller. Reads within `027Bh–027Fh` and `037Bh–037Fh`
+return all ones, and writes have no effect. Byte, word and dword accesses
+must fit entirely within one of these ranges. The legacy printer registers
+and ISA Plug and Play address writes at `0279h` keep their existing behavior.
+The boot tests in `tests/unit/dos_boot.rs` cover the probe and these boundaries.
+
 ---
 
 ## Principles

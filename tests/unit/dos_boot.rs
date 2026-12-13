@@ -175,6 +175,51 @@ fn vga_extension_index_and_data_float_high_without_changing_the_display(){
 }
 
 #[test]
+fn absent_epp_data_probe_completes_in_a_boot_sector(){
+    let mut disk=image();
+    let code=[
+        0xba,0x7c,0x02,               // mov dx,027Ch
+        0x66,0xb8,0x07,0x56,0x34,0x12,// mov eax,12345607h
+        0xec,0x89,0xc3,               // in al,dx; mov bx,ax
+        0x66,0xef,0x66,0xed,          // out dx,eax; in eax,dx
+        0xfa,0xf4,                    // cli; hlt
+    ];
+    disk[..code.len()].copy_from_slice(&code);
+    let r=run(boot(&disk,0).unwrap(),100).unwrap();
+    assert!(matches!(r.stop,Stop::Monitor(_)),"{:?}",r.stop);
+    assert_eq!(r.loaded.cpu.regs[3]&0xffff,0x56ff);
+    assert_eq!(r.loaded.cpu.regs[0],u32::MAX);
+}
+
+#[test]
+fn absent_epp_ports_float_high_and_leave_legacy_and_pnp_ports_alone(){
+    let mut p=boot(&image(),0).unwrap();
+    let flags=p.cpu.eflags;
+    for base in [0x278,0x378]{
+        for port in base+3..=base+7{
+            port_io(&mut p,0xee,port,0x5a);
+            assert_eq!(port_io(&mut p,0xec,port,0x1234_5600),0x1234_56ff);
+        }
+        port_io(&mut p,0xef,base+4,0x55aa);
+        assert_eq!(port_io(&mut p,0xed,base+4,0x1234_0000),0x1234_ffff);
+        // A wide access crossing the end of the EPP window is still unsupported.
+        assert!(ports::transfer(&mut p,0xed,base+7,2).is_err());
+        assert!(ports::transfer(&mut p,0xef,base+5,4).is_err());
+        for port in base..=base+2{
+            assert_eq!(port_io(&mut p,0xec,port,0),0x80);
+        }
+    }
+    assert_eq!(p.cpu.eflags,flags);
+    // Select a nonzero ISA PnP register first, then set the read-data port.
+    port_io(&mut p,0xee,0x279,1);
+    port_io(&mut p,0xee,0xa79,0xf6);
+    assert!(ports::transfer(&mut p,0xec,0x3db,1).is_err());
+    port_io(&mut p,0xee,0x279,0);
+    port_io(&mut p,0xee,0xa79,0xf6);
+    assert_eq!(port_io(&mut p,0xec,0x3db,0),0xff);
+}
+
+#[test]
 fn probes_of_absent_isa_cards_read_the_open_bus(){
     let mut disk=vec![0u8;1_228_800];disk[510]=0x55;disk[511]=0xaa;
     let mut p=boot(&disk,0).unwrap();

@@ -308,6 +308,19 @@ pub fn transfer<F:Firmware>(p:&mut Machine<F>,first:u8,port:u16,width:u8)->Resul
         p.nic=Some(nic);
         return Ok(());
     }
+    // Neither LPT base has an Enhanced Parallel Port controller. Its address
+    // (+3) and data (+4..+7) registers float high. Only handle transfers
+    // wholly inside that window, leaving legacy LPT and ISA PnP (279h) alone.
+    if matches!(port,0x27b..=0x27f|0x37b..=0x37f) {
+        let mask=match width {
+            1=>0xff,
+            2 if port&7<=6=>0xffff,
+            4 if port&7<=4=>u32::MAX,
+            _=>return Err(format!("unsupported EPP transfer of {width} bytes at port {port:04x}h")),
+        };
+        if input{p.cpu.regs[0]|=mask;}
+        return Ok(());
+    }
     if width==4{return Err(format!("dword I/O at port {port:04x}h is not modelled in Dine"));}
     if matches!(port,0x3c0|0x3c1|0x3c4|0x3c5|0x3ce|0x3cf){
         let word=first&1!=0;
