@@ -38,7 +38,8 @@ fn cga_mode_control_out_retains_latch_without_touching_bios_shadow(){
 #[test]
 fn cga_mode_control_rejects_layout_changes_atomically_and_bios_resets_it(){
  let mut p=load(&[0xee],"cga-control.com").unwrap();
- for mode in [3,4,5,6,0x12,0x13]{
+ // CGA modes keep their strict mode/width/pixel-layout protection.
+ for mode in [3,4,5,6]{
   int10(&mut p,mode,0,0,0);
   let original=p.vga.cga_mode();let ram=p.ram.clone();
   for bit in [1,2,0x10]{
@@ -48,6 +49,20 @@ fn cga_mode_control_rejects_layout_changes_atomically_and_bios_resets_it(){
   p.cpu.regs[0]=u32::from(original^0x28);p.cpu.regs[2]=0x3d8;
   assert_eq!(ports::io(&mut p).unwrap(),Some(1));
   assert_eq!(p.vga.cga_mode(),original^0x28);
+  int10(&mut p,mode,0,0,0);assert_eq!(p.vga.cga_mode(),original);
+ }
+ // An EGA/VGA mode does not use 3D8h to select its graphics layout.
+ // Both the legacy layout-changing values and Win95's FFh probe must be
+ // inert, including the CGA shadow, full video controller and guest RAM.
+ for mode in [0x0d,0x0e,0x10,0x11,0x12,0x13]{
+  int10(&mut p,mode,0,0,0);
+  let original=p.vga.cga_mode();let before=p.vga.clone();let ram=p.ram.clone();
+  for value in [original^1,original^2,original^0x10,original^0x28,0xff]{
+   p.cpu.regs[0]=u32::from(value);p.cpu.regs[2]=0x3d8;
+   assert_eq!(ports::io(&mut p).unwrap(),Some(1),"mode {mode:02x}, value {value:02x}");
+   assert_eq!(p.vga,before,"mode {mode:02x}, value {value:02x}");
+   assert_eq!(p.ram,ram,"mode {mode:02x}, value {value:02x}");
+  }
   int10(&mut p,mode,0,0,0);assert_eq!(p.vga.cga_mode(),original);
  }
 }
