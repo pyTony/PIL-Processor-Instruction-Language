@@ -259,6 +259,7 @@ impl FolderDisk{
 
 /// Copy new and changed files of the FAT volume in `image` back to the
 /// folder `snapshot` was taken of. Returns a summary of what was done.
+#[cfg(test)]
 pub(crate) fn write_back(image:&[u8],snapshot:&Snapshot)->Result<String,String>{
     write_back_checked(image,snapshot).map(|(report,_)|report)
 }
