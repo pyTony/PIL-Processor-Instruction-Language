@@ -295,8 +295,17 @@ impl Vga {
         match (port,input) {
             (0x3d8,true)=>return Ok(Some(0xff)),
             (0x3d8,false)=>{
-                // Width, text/graphics and pixel packing need CRTC programming
-                // beyond this profile. Refuse before changing the latch.
+                // EGA/VGA planar/256-colour modes program their geometry and
+                // pixel packing through VGA sequencer, GC, CRTC and attribute
+                // registers. The old CGA mode latch is not a mode setter for
+                // these modes. Windows 95 setup writes FFh here while running
+                // VGA graphics: acknowledge it without altering the working
+                // display, palette, controller state, or CGA shadow.
+                if matches!(self.display.mode,0x0d..=0x13)||self.vbe.active.is_some(){
+                    return Ok(Some(0));
+                }
+                // In CGA-compatible modes retain the strict layout check:
+                // we must not silently claim to switch the pixel format.
                 if (value^self.cga_mode)&0x13!=0{return Err("CGA mode-control width/graphics/pixel-layout change is not modelled".into());}
                 self.cga_mode=value;self.attr[16]=(self.attr[16]&!8)|((value&0x20)>>2);return Ok(Some(0));
             },
@@ -420,6 +429,35 @@ mod tests{
         v.io(0x3c2,false,0).unwrap();assert_eq!(v.misc_output,0);
     }
     #[test]fn locked_timing_and_unimplemented_mode_changes(){let mut v=Vga::default();write(&mut v,0,0);assert_eq!(v.regs[0],0x5f);write(&mut v,17,0x0e);v.io(0x3d4,false,0).unwrap();v.io(0x3d5,false,0).unwrap();assert_eq!(v.regs[0],0);}    #[test]
+    fn cga_port_write_does_not_change_ega_vga_graphics_layout(){
+        // Windows 95 Setup probes/writes legacy CGA port 3D8h in mode
+        // 12h. This must not change its 640x480 planar memory mapping.
+        for mode in [0x0du8,0x10,0x11,0x12,0x13]{
+            let mut v=Vga::default();
+            v.display.mode=mode;
+            v.graphics_registers(u32::from(mode));
+            v.bios_cga_mode(u32::from(mode));
+            let original=v.clone();
+            assert_eq!(v.io(0x3d8,false,0xff),Ok(Some(0)),"mode {mode:02x}");
+            assert_eq!(v,original,"the CGA write must not touch VGA state in mode {mode:02x}");
+            assert_eq!(v.io(0x3d8,false,0x00),Ok(Some(0)));
+            assert_eq!(v,original);
+        }
+    }
+
+    #[test]
+    fn cga_mode_layout_change_still_refuses_in_cga_compatible_mode(){
+        let mut v=Vga::default();
+        for mode in [3u8,4,5,6]{
+            v.display.mode=mode;
+            v.bios_cga_mode(u32::from(mode));
+            let before=v.clone();
+            assert!(v.io(0x3d8,false,0xff).unwrap_err().contains("layout change"),"mode {mode:02x}");
+            assert_eq!(v,before,"reject before mutation");
+        }
+    }
+
+    #[test]
     fn cga_mode_control_io_toggles_video_and_blink_and_rejects_layout_change(){
         let mut v=Vga::default();
         assert_eq!(v.cga_mode(),0x29);
