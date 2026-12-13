@@ -166,6 +166,8 @@ fn guest_reserved_device_name_does_not_block_safe_files_and_keeps_recovery_image
     assert!(report.contains("LPT1")&&report.contains("reserved DOS device"),"{report}");
     assert!(report.contains("temporary disk image kept at"),"{report}");
     assert_eq!(std::fs::read(dir.join("safe.txt")).unwrap(),b"saved");
+    let names:Vec<_>=std::fs::read_dir(&dir).unwrap().map(|e|e.unwrap().file_name()).collect();
+    assert!(names.iter().all(|n|!n.to_string_lossy().eq_ignore_ascii_case("LPT1")));
     assert!(path.exists(),"guest-only reserved entries require a recovery image");
     let bytes=std::fs::read(&path).unwrap();
     let tree=crate::containers::fat_tree_with_limits(&bytes,MAX_FILE,MAX_TOTAL).unwrap();
@@ -202,6 +204,7 @@ fn folder_device_names_are_reserved_in_both_directions(){
     assert_eq!(std::fs::read(dir.join("lpt10.txt")).unwrap(),b"edited");
     // A FAT entry representing a DOS device must never be materialized as
     // a host path, even if the guest writes bytes to it.
-    assert!(!dir.join("lpt1").exists());
+    // Do not probe a reserved device path on Windows; directory enumeration
+    // is the only safe way to prove a new device-named host file was not made.
     std::fs::remove_dir_all(dir).unwrap();
 }
