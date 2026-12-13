@@ -938,3 +938,21 @@ fn numlock_sync_aligns_hooked_guest_leds_with_host_numlock_and_respects_cooldown
     assert!(!session.machine().unwrap().speaker.kbd.pending());
     assert!(sync.sync(&mut session,t1+Duration::from_millis(300)).unwrap());
 }
+
+#[test]
+fn raw_vga_bmp_is_exact_bottom_up_rgb_and_rejects_bad_geometry(){
+    // Two rows: top red, green; bottom blue, white. A 24-bit BMP stores BGR
+    // pixels bottom-up, with each 6-byte scanline padded to 8 bytes.
+    let bytes=guest_frame_bmp(2,2,&[0xff0000,0x00ff00,0x0000ff,0xffffff]).unwrap();
+    assert_eq!(&bytes[..2],b"BM");
+    assert_eq!(u32::from_le_bytes(bytes[2..6].try_into().unwrap()),70);
+    assert_eq!(u32::from_le_bytes(bytes[10..14].try_into().unwrap()),54);
+    assert_eq!(u32::from_le_bytes(bytes[18..22].try_into().unwrap()),2);
+    assert_eq!(u32::from_le_bytes(bytes[22..26].try_into().unwrap()),2);
+    assert_eq!(u16::from_le_bytes(bytes[28..30].try_into().unwrap()),24);
+    assert_eq!(&bytes[54..62],[0xff,0,0,0xff,0xff,0xff,0,0]);
+    assert_eq!(&bytes[62..70],[0,0,0xff,0,0xff,0,0,0]);
+    assert!(guest_frame_bmp(2,2,&[0;3]).is_err());
+    assert!(guest_frame_bmp(0,480,&[]).is_err());
+    assert!(guest_frame_bmp(8192,8192,&[]).is_err());
+}
