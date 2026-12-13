@@ -227,7 +227,7 @@ mod tests{
         p.booted=true;p.cpu.regs[0]=0x12;console::display(&mut p,0).unwrap();
         let profile=mode12_profile(&p);
         assert!(profile.contains(r#""mapped":true"#),"{profile}");
-        assert!(profile.contains(r#""active_gc":[0,0,0,0,0,0,5,15,255]"#),"{profile}");
+        assert!(profile.contains(r#""active_gc":[0, 0, 0, 0, 0, 0, 5, 15, 255]"#),"{profile}");
         assert!(profile.contains(r#""indexed_pixel_histogram":[307200, 0"#),"{profile}");
         assert_eq!(profile.matches("palette_rgb_hex").count(),1);
         assert!(profile.contains("palette_rgb_hex"));
