@@ -1571,6 +1571,8 @@ fn run_with_backend_inner(mut p:Loaded,budget:usize,output:&mut impl crate::host
                         let kind=if p.dos.resident.is_some(){3}else{0};
                         if let Err(message)=exec::terminate(&mut p,code,kind){break Stop::Service(message);}
                     }continue;},
+                // A boot loader explicitly gave up. Guest hooks were dispatched above.
+                Err(message) if p.booted&&vector==0x18=>break Stop::Monitor(message),
                 Err(message) if message==console::BREAK=>match brk::start(&mut p,output){
                     Ok(())=>{execution_steps+=1;*instructions.entry("DOS ^C -> INT23".into()).or_insert(0)+=1;continue;},
                     Err(message)=>break Stop::Service(message),

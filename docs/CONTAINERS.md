@@ -28,6 +28,14 @@ A ZIP package works with the same commands:
 ./target/debug/pil --dos-extract CHOICE.ZIP choice-files
 ```
 
+To inspect one file on a large FAT12 or FAT16 disk, close the guest first.
+For example, `pil --dos-read images/system.img SETUPLOG.TXT setup-log.txt`
+opens the disk read-only and creates a new host file. Omit the destination
+to write the file bytes to standard output. Above 64 MiB this command uses
+the mounted image reader, loading directory metadata and the requested
+file on demand. Use short DOS names. Nested ZIP expansion is unavailable
+on this route. The 16 MiB limit on individual files remains in effect.
+
 The REPL's isolated `dosprobe PATH [steps]` also accepts these container paths.
 Paths containing spaces should be quoted on the CLI; REPL arguments remain
 whitespace-separated. Containers are selected by `.img`, `.ima` or `.zip` suffix.
@@ -70,7 +78,8 @@ declared sizes and CRC32. FAT checks validate volume/partition spans, mirrored
 FAT agreement, file sizes and cluster/directory chains. Unsupported layouts are
 reported explicitly; this is not a claim of complete FAT or ZIP compatibility.
 
-Bounds:64MiB input container,16MiB per file/chain,128MiB total expanded bytes,
+Whole-container imports allow 64 MiB of input, 16 MiB per file or chain,
+128 MiB total expanded bytes,
 8,192 regular files,32 FAT directory levels,and1,024 bytes per path. Probe
 input files still obey the DOS loader's own size/format limits.
 

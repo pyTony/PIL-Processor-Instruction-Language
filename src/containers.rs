@@ -297,6 +297,14 @@ pub fn split_container_path(path:&str)->Option<(&str,&str)>{
     if inner.is_empty(){return None;}Some((container,inner))
 }
 pub fn read_entry(container:&Path,inner_path:&str)->Result<Vec<u8>,String>{
+    // Keep nested archive support for ordinary inputs. Larger FAT images
+    // use the same read-only, on-demand file access as mounted DOS drives.
+    if container.extension().and_then(|e|e.to_str()).is_some_and(|e|
+        e.eq_ignore_ascii_case("img")||e.eq_ignore_ascii_case("ima"))
+        &&container.metadata().map_err(|e|e.to_string())?.len()>MAX_INPUT as u64{
+        let bytes=mount_fat(container)?.read_entry(inner_path)?;
+        return Ok(std::sync::Arc::unwrap_or_clone(bytes));
+    }
     let a=open(container)?.ok_or("use .img/.ima FAT16 image or .zip archive")?;
     let target=safe_name(inner_path)?;
     for e in a.files{
@@ -442,6 +450,8 @@ mod storage_tests {
         assert_eq!(tree.dirs[0][0].size,1);
         assert_eq!(tree.read_entry("HELLO.COM").unwrap().as_slice(),&[0xc3]);
         assert!(read_image(&path).is_err());
+        assert_eq!(read_entry(&path,"hello.com").unwrap(),[0xc3]);
+        assert!(read_entry(&path,"../hello.com").is_err());
     }
 
 }

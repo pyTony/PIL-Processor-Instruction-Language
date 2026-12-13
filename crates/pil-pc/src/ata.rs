@@ -45,9 +45,9 @@ impl Ata{
     /// `word` is a 16-bit access, valid at the data port only.
     pub fn io<F>(p:&mut Machine<F>,port:u16,input:bool,word:bool,value:u16)->Result<Option<u16>,String>{
         if matches!(port,0x170..=0x177|0x376){
-            let Some(cd)=&p.disks.cdrom else{return Ok(None)};
+            let Some(cd)=&mut p.disks.cdrom else{return Ok(None)};
             let drive=p.ata.secondary.get_or_insert_with(Default::default);
-            return Ok(Some(drive.io(port,input,word,value,&cd.data,&mut p.speaker.pic)));
+            return Ok(Some(drive.io(port,input,word,value,cd,&mut p.speaker.pic)));
         }
         if p.disks.fixed().is_none()||!matches!(port,0x1f0..=0x1f7|0x3f6){return Ok(None);}
         if word!=(port==0x1f0){return Err(format!("{} ATA access to port {port:03X}h is not modelled",if word{"word"}else{"byte"}));}
@@ -129,7 +129,9 @@ fn done<F>(p:&mut Machine<F>){p.ata.status=READY|SEEK;p.ata.transfer=Transfer::N
 fn load_sector<F>(p:&mut Machine<F>,left:u32)->Result<(),String>{
     let Some(lba)=target(p)else{fail(p,IDNF);return Ok(())};
     // `target` keeps LBAs inside the whole cylinders the image holds.
-    let data=p.disks.read_sector(0x80|unit(p),lba)?;
+    let drive=0x80|unit(p);
+    let data=p.disks.read_sector(drive,lba)?;
+    p.disks.get_mut(drive).unwrap().bytes_read+=data.len() as u64;
     p.ata.buffer.copy_from_slice(&data);p.ata.at=0;
     p.ata.transfer=Transfer::Read{left};p.ata.status=READY|SEEK|DRQ;interrupt(p);Ok(())
 }

@@ -143,6 +143,10 @@ pub(super) fn capture(p:&Loaded,steps:usize,host_pending:usize,status:&str,recen
         number(head),number(tail),number(bios_queued),
         number(controller_latch.map(u32::from))
     );
+    let disk_io=[0x80,0x81,0xe0].into_iter().filter_map(|drive|{
+        let disk=p.disks.get(drive)?;
+        Some(format!(r#""{drive:02X}":{{"bytes_read":{},"bytes_written":{}}}"#,disk.bytes_read,disk.bytes_written))
+    }).collect::<Vec<_>>().join(",");
     let pc=history::Dispatch::capture(p).json();
     let recent=p.history.recent_json(16);
     let exceptions_json=format!("[{}]",recent_exceptions.iter().map(|e|format!(
@@ -153,7 +157,7 @@ pub(super) fn capture(p:&Loaded,steps:usize,host_pending:usize,status:&str,recen
     let program=stoplog::quote(&String::from_utf8_lossy(&p.dos.own_name));
     let active=current_program(p).map_or_else(||"null".into(),|s|stoplog::quote(&s));
     format!(
-        r#"{{"schema":1,"time_unix_ms":{timestamp},"status":{},"steps":{steps},"initial_executable":{program},"active_executable":{active},"current_psp":"{:04X}","exec_depth":{},"current_instruction":{pc},"history_enabled":{},"history_capacity":{},"recent_dispatches":{recent},"recent_exceptions":{exceptions_json},"video":{video},"pointer":{pointer},"scanout_frame":{scanout_frame},"mode12_memory":{mode12_memory},"mode13_memory":{mode13_memory},"text_cells_first5_hex":{text_cells},"text_write_watch":{text_write_watch},"service_trace":{service_trace},"planar_trace":{planar_trace},"pit_trace":{pit_trace},"keyboard":{keyboard}}}"#,
+        r#"{{"schema":1,"time_unix_ms":{timestamp},"status":{},"steps":{steps},"initial_executable":{program},"active_executable":{active},"current_psp":"{:04X}","exec_depth":{},"current_instruction":{pc},"history_enabled":{},"history_capacity":{},"recent_dispatches":{recent},"recent_exceptions":{exceptions_json},"disk_io":{{{disk_io}}},"video":{video},"pointer":{pointer},"scanout_frame":{scanout_frame},"mode12_memory":{mode12_memory},"mode13_memory":{mode13_memory},"text_cells_first5_hex":{text_cells},"text_write_watch":{text_write_watch},"service_trace":{service_trace},"planar_trace":{planar_trace},"pit_trace":{pit_trace},"keyboard":{keyboard}}}"#,
         stoplog::quote(status),p.dos.psp,p.dos.exec.len(),p.history.enabled(),p.history.capacity()
     )
 }
@@ -172,6 +176,7 @@ mod tests{
         assert!(started);
         assert!(first.contains(r#""history_enabled":true"#));
         assert!(first.contains(r#""host_pending":3"#));
+        assert!(first.contains(r#""disk_io":{}"#));
         assert!(first.contains(r#""current_psp":"#));
         assert!(first.contains(r#""active_executable":"#));
         assert!(current_program(session.machine().unwrap()).unwrap().to_ascii_uppercase().ends_with("SPIN.COM"));

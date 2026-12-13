@@ -18,7 +18,9 @@ pub struct Disk{pub data:Vec<u8>,pub cylinders:u32,pub heads:u32,pub sectors:u32
     /// writable file-backed disk intentionally see the same persistent bytes.
     backing:Option<std::sync::Arc<std::sync::Mutex<FileStorage>>>,
     /// Length is captured when the file is attached; it never grows on write.
-    file_len:Option<u64>}
+    file_len:Option<u64>,
+    /// Guest transfers since attachment. Host inspection does not count.
+    pub bytes_read:u64,pub bytes_written:u64}
 impl Disk{
     /// True when `data` carries an ISO 9660 Primary Volume Descriptor (`CD001`) at LBA 16.
     pub fn is_iso(data:&[u8])->bool{
@@ -32,7 +34,7 @@ impl Disk{
     }
     fn cd_media(data:Vec<u8>,el_torito:Option<ElTorito>)->Self{
         Self{data,cylinders:1,heads:1,sectors:1,sector_size:2048,el_torito,
-            file:None,backing:None,file_len:None}
+            file:None,backing:None,file_len:None,bytes_read:0,bytes_written:0}
     }
     /// A bootable El Torito CD-ROM image (2048-byte sectors, BIOS drive E0h).
     pub fn cdrom(data:Vec<u8>)->Result<Self,String>{
@@ -74,7 +76,7 @@ impl Disk{
             737_280=>(80,2,9),1_228_800=>(80,2,15),1_474_560=>(80,2,18),2_949_120=>(80,2,36),
             n=>return Err(format!("{n} bytes is not a PC floppy image size (160K-2.88M)")),
         };
-        Ok(Self{data,cylinders,heads,sectors,sector_size:512,el_torito:None,file:None,backing:None,file_len:None})
+        Ok(Self{data,cylinders,heads,sectors,sector_size:512,el_torito:None,file:None,backing:None,file_len:None,bytes_read:0,bytes_written:0})
     }
     /// A fixed-disk image: 16 heads and 63 sectors per track (what the AT
     /// controller's CHS addressing reaches) and as many whole cylinders as
@@ -84,7 +86,7 @@ impl Disk{
     pub fn fixed(data:Vec<u8>)->Result<Self,String>{
         let cylinders=(data.len()/(16*63*512)) as u32;
         if cylinders==0||cylinders>16383{return Err(format!("{} bytes is not a fixed-disk image of 1-16383 cylinders (16 heads, 63 sectors)",data.len()));}
-        Ok(Self{data,cylinders,heads:16,sectors:63,sector_size:512,el_torito:None,file:None,backing:None,file_len:None})
+        Ok(Self{data,cylinders,heads:16,sectors:63,sector_size:512,el_torito:None,file:None,backing:None,file_len:None,bytes_read:0,bytes_written:0})
     }
     /// Attach an existing, writable fixed-disk image without copying it to
     /// memory. Host writes are immediately visible to another machine clone
@@ -100,7 +102,7 @@ impl Disk{
         Ok(Self{data:Vec::new(),cylinders:cylinders as u32,heads:16,sectors:63,
             sector_size:512,el_torito:None,file:Some(path.to_path_buf()),
             backing:Some(std::sync::Arc::new(std::sync::Mutex::new(backing))),
-            file_len:Some(len)})
+            file_len:Some(len),bytes_read:0,bytes_written:0})
     }
     fn byte_len(&self)->u64{self.file_len.unwrap_or(self.data.len() as u64)}
     /// Read one or more complete sectors with bounded, checked offsets. The
@@ -140,6 +142,7 @@ impl Disk{
             let start=usize::try_from(at).map_err(|_|"disk offset too large")?;
             self.data[start..start+bytes.len()].copy_from_slice(bytes);
         }
+        self.bytes_written+=bytes.len() as u64;
         Ok(())
     }
     pub fn geometry(&self)->(u32,u32,u32){(self.cylinders,self.heads,self.sectors)}
