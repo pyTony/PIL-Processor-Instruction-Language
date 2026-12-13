@@ -2,6 +2,7 @@
 //! The transfer cursor borrows ISO bytes only during each port access.
 use super::{ABRT,BUSY,DRQ,ERR,READY};
 use crate::ports::pic::Pair;
+use crate::disks::Disk;
 
 #[derive(Clone,Debug,PartialEq,Eq)]
 enum Phase { Idle, Packet, Identify, Reply, Disc }
@@ -21,7 +22,7 @@ impl Default for Cdrom {
 }
 
 impl Cdrom {
-    pub(super) fn io(&mut self,port:u16,input:bool,word:bool,value:u16,iso:&[u8],pic:&mut Pair)->u16 {
+    pub(super) fn io(&mut self,port:u16,input:bool,word:bool,value:u16,cd:&mut Disk,pic:&mut Pair)->u16 {
         let v=value as u8;
         if port==0x376 && !input {
             if v&4!=0 { self.status=BUSY; self.phase=Phase::Idle; }
@@ -33,11 +34,11 @@ impl Cdrom {
         if self.head&0x10!=0 { return 0; }
         if port==0x170 {
             if !word { return 0xff; }
-            if input { return self.read(iso,pic); }
+            if input { return self.read(cd,pic); }
             if self.phase==Phase::Packet {
                 self.buf[self.pos..self.pos+2].copy_from_slice(&value.to_le_bytes());
                 self.pos+=2;
-                if self.pos==12 { self.packet(iso.len()/2048,pic); }
+                if self.pos==12 { self.packet(cd.data.len()/2048,pic); }
             }
             return 0;
         }
@@ -124,14 +125,15 @@ impl Cdrom {
         self.irq(pic);
     }
 
-    fn read(&mut self,iso:&[u8],pic:&mut Pair)->u16 {
+    fn read(&mut self,cd:&mut Disk,pic:&mut Pair)->u16 {
         let bytes=match self.phase {
-            Phase::Disc=>iso,Phase::Reply|Phase::Identify=>&self.buf[..],_=>return 0xffff,
+            Phase::Disc=>&cd.data[..],Phase::Reply|Phase::Identify=>&self.buf[..],_=>return 0xffff,
         };
         if self.phase_end>bytes.len(){
             self.illegal(0x21,pic);
             return 0xffff;
         }
+        if self.phase==Phase::Disc { cd.bytes_read+=(self.phase_end-self.pos).min(2) as u64; }
         let lo=bytes[self.pos];
         let hi=if self.pos+1<self.phase_end { bytes[self.pos+1] } else { 0 };
         self.pos=(self.pos+2).min(self.phase_end);

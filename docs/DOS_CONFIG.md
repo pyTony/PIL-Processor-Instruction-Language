@@ -24,6 +24,12 @@ attach the ISO with `--cdrom`. The CD does not use either fixed disk slot.
 pil --dos-console --window --config pildos.conf --boot-hd images/system.img --cdrom images/setup.iso
 ```
 
+If the installed disk fails to boot, close PIL and run
+`pil --check-hd images/system.img` for a read-only report. A boot sector
+that immediately calls INT 18h signals boot failure. Adding a CD with
+`--cdrom` still starts the guest from the hard disk. To start from the
+installation CD, use the first command above on a backup copy.
+
 The guest assigns drive letters. With a formatted primary partition on the
 first disk, DOS normally assigns C to that partition and D to the folder.
 The CD appears as a read-only secondary IDE master, accessible

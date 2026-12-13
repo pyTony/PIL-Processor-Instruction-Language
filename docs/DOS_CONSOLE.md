@@ -273,6 +273,14 @@ keyboard queue, and host keystrokes awaiting delivery. The initial
 executable name may still be COMMAND.COM when it launched a DOS child;
 active path lookup is bounded and may report null if guest data is absent.
 
+For installation stalls, compare two snapshots from the same session
+taken 30 to 60 seconds apart. The `disk_io` object reports cumulative
+`bytes_read` and `bytes_written` for attached fixed disks (`80`, `81`)
+and the CD (`E0`). This includes BIOS transfers, ATA sector traffic and
+ATAPI disc data. Repeated reads and metadata writes count too. Increasing
+counters show device activity, while unchanged counters can also occur
+during decompression or other work in memory.
+
 The **first capture enables a 32-entry pre-dispatch history ring** if history
 was disabled. Give the DOS program a moment to run, then capture again.
 The subsequent record includes the 16 most recent pre-dispatch addresses

@@ -37,6 +37,8 @@ mod dos_config;
 #[path="host/own_programs.rs"]
 mod dos_own_programs;
 mod containers;
+#[path="host/hd_check.rs"]
+mod hd_check;
 mod inflate;
 mod native;
 mod mandelbrot;
@@ -101,6 +103,7 @@ DOS and ROM:
       fpu, mouse, ansi, utc_offset and host_pointer apply unless options
       are given. --host-pointer: the window's own arrow is hidden while the
       DOS mouse cursor shows (auto, default), never (show) or always (hide).
+  --check-hd IMAGE    Inspect MBR and partition boot sectors read-only
   --boot-probe IMAGE [--hd] [--cdrom ISO] [--steps N]  Headless boot (docs/BOOT.md)
   --dos-probe [--steps N] PROGRAM...   Bounded DOS compatibility probe
   --run-rom PATH [--steps N]          Run a 64 or 128 KiB ROM
@@ -331,6 +334,13 @@ pub fn run_cli() -> Result<(), String> {
         let mut f=std::fs::OpenOptions::new().write(true).create_new(true).open(image).map_err(|e|format!("{image}: {e}"))?;
         f.write_all(&bytes).map_err(|e|format!("{image}: {e}"))?;
         println!("{image}: {} file(s) in a {kilobytes} KB ustar diskette",files.len());return Ok(());
+    }
+    if dos_args.get(1).map(String::as_str)==Some("--check-hd"){
+        let [_,_,file]=dos_args.as_slice() else{return Err("usage: pil --check-hd IMAGE".into())};
+        let disk=pc::storage::FileStorage::open(std::path::Path::new(file),false)
+            .map_err(|e|format!("{file}: {e}"))?;
+        print!("{}",hd_check::report(&disk).map_err(|e|format!("{file}: {e}"))?);
+        return Ok(());
     }
     if dos_args.get(1).map(String::as_str)==Some("--new-hd-image"){
         let usage="usage: pil --new-hd-image FILE MEGABYTES (a new, empty fixed-disk image: 16 heads, 63 sectors, up to 1024 cylinders)";

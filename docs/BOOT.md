@@ -334,6 +334,35 @@ pil --dos-console --boot images/boot.img --hd-image images/system.img --cdrom im
 pil --boot-probe images/system.img --hd --cdrom images/setup.iso --steps 1000000
 ```
 
+### Check an interrupted installation before retrying
+
+After the guest has stopped and PIL has closed the image, keep a backup.
+Use the current image to check what Setup left behind. Both commands open
+the image read-only and run no guest code.
+
+```powershell
+pil --check-hd images/system.img
+pil --dos-read images/system.img SETUPLOG.TXT setup-log.txt
+```
+
+The second command applies to a FAT12 or FAT16 disk with that file in the
+root. Choose a new output name for each attempt. The log can contain personal
+details. Review it before sharing.
+
+`--check-hd` assumes a raw MBR disk with 512-byte sectors. It reports the
+four primary slots in use, active flags, bounds, and sector signatures. It
+recognizes an immediate `INT 18h` or an initial short or near jump to one.
+A partition can have a valid `55 AA` signature and still contain this
+placeholder. Booting it invokes the BIOS boot failure service. PIL has no
+ROM BASIC, so the monitor stops at the call unless a guest hook handles it.
+
+For supported FAT layouts the report samples only the first root directory
+sector for short names with the system attribute. Files may exist elsewhere.
+The check cannot verify an arbitrary loader or establish that Setup finished.
+If the disk still has a placeholder, boot the original installation media
+with `--boot` and attach a copy of the disk with `--hd-image` to investigate
+recovery. Preserve the original before trying a fresh installation.
+
 ## Booting a CD with two fixed disks
 
 Booting an El Torito ISO with `--boot` uses the only CD drive, so omit

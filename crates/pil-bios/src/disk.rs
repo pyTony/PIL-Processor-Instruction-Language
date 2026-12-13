@@ -110,6 +110,7 @@ pub fn int13<F>(p:&mut Machine<F>)->Result<Option<u8>,String>{
                         disk.data.get(at..end).ok_or("CHS sector outside the CD image")?.to_vec()
                     };
                     p.ram.write_bytes(buffer,&bytes).map_err(|e|format!("INT 13h read into {buffer:05x}h: {e:?}"))?;
+                    p.disks.get_mut(drive).unwrap().bytes_read+=bytes.len() as u64;
                 },
                 0x03=>{
                     let bytes:Vec<u8>=(0..count*512).map(|i|p.ram.load(buffer+i,MemWidth::Byte).map(|b|b as u8)).collect::<Result<_,_>>().map_err(|e|format!("INT 13h write from {buffer:05x}h: {e:?}"))?;
@@ -190,6 +191,7 @@ pub fn int13<F>(p:&mut Machine<F>)->Result<Option<u8>,String>{
             if ah==0x42{
                 let bytes=disk.read(first,count)?;
                 p.ram.write_bytes(buffer,&bytes).map_err(|e|format!("INT 13h read into {buffer:05x}h: {e:?}"))?;
+                p.disks.get_mut(drive).unwrap().bytes_read+=bytes.len() as u64;
             }else{
                 let bytes:Vec<u8>=(0..count*512).map(|i|p.ram.load(buffer+i,MemWidth::Byte).map(|b|b as u8)).collect::<Result<_,_>>().map_err(|e|format!("INT 13h write from {buffer:05x}h: {e:?}"))?;
                 p.disks.get_mut(drive).unwrap().write(first,&bytes)?;

@@ -80,6 +80,8 @@ fn an_lba_write_and_errors(){
     out(&mut p,0x1f3,0x00);out(&mut p,0x1f4,0x00);out(&mut p,0x1f5,0x10);out(&mut p,0x1f6,0xe0);out(&mut p,0x1f7,0x20);
     assert!(irq(&mut p));assert_eq!((inp(&mut p,0x1f7),inp(&mut p,0x1f1)),(0x51,0x10));
     out(&mut p,0x1f7,0xc6);assert!(irq(&mut p));assert_eq!((inp(&mut p,0x1f7),inp(&mut p,0x1f1)),(0x51,0x04));
+    let disk=p.disks.fixed().unwrap();
+    assert_eq!((disk.bytes_read,disk.bytes_written),(0,512));
     // nIEN masks the interrupt.
     out(&mut p,0x3f6,2);out(&mut p,0x1f7,0x10);assert!(!irq(&mut p));
 }
@@ -170,7 +172,10 @@ fn sparse_504_mib_fixed_disk_is_boot_accessible_via_bios_and_ata(){
     out(&mut p,0x1f4,0);out(&mut p,0x1f5,0);
     out(&mut p,0x1f6,0xe0);out(&mut p,0x1f7,0x20);
     assert_eq!(word(&mut p),0xb7b7);
-    drop(p);
+    let mut session=crate::dos::session::Session::new(p);
+    let (snapshot,_)=session.live_snapshot(0).unwrap();
+    assert!(snapshot.contains(r#""disk_io":{"80":{"bytes_read":1024,"bytes_written":0}}"#));
+    drop(session);
 }
 
 #[test]
@@ -444,6 +449,7 @@ fn atapi_pio_respects_byte_limits_and_handles_short_final_words(){
     assert_eq!(cd_reply(&mut p,5),[5,128,0,0x21,31,0]);
     packet(&mut p,2048,&[0x25]);
     assert_eq!(cd_reply(&mut p,8),[0,0,0,21,0,0,8,0]);
+    assert_eq!(p.disks.cdrom.as_ref().unwrap().bytes_read,4096);
     packet(&mut p,2048,&[0x43,2,0,0,0,0,0,0,20]);
     assert_eq!(cd_reply(&mut p,20),[0,18,1,1,0,0x14,1,0,0,0,2,0,0,0x14,0xaa,0,0,0,2,22]);
 }

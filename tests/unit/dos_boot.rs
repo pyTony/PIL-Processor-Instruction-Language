@@ -41,6 +41,32 @@ fn a_boot_sector_runs_with_bios_disk_and_video_services(){
 }
 
 #[test]
+fn int18_boot_failure_stops_at_the_caller_without_entering_the_ivt(){
+    let mut disk=vec![0;16*63*512];
+    disk[..4].copy_from_slice(&[0xcd,0x18,0xeb,0xfe]);
+    disk[510..512].copy_from_slice(&[0x55,0xaa]);
+    let p=boot(&disk,0x80).unwrap();
+    let r=run(p,100).unwrap();
+    assert!(matches!(&r.stop,Stop::Monitor(m) if m.contains("INT 18h")),"{:?}",r.stop);
+    assert_eq!(r.exception_count,0);
+    assert_eq!((r.loaded.selectors[1],r.loaded.cpu.eip,r.loaded.cpu.regs[4]),(0,0x7c00,0x7c00));
+    assert_eq!(r.loaded.disks.read_sector(0x80,0).unwrap(),disk[..512]);
+}
+
+#[test]
+fn int18_can_still_return_through_a_guest_boot_handler(){
+    let mut disk=image();
+    disk[..4].copy_from_slice(&[0xcd,0x18,0xfa,0xf4]);
+    let mut p=boot(&disk,0).unwrap();
+    assert_eq!(p.ram.load(0x18*4,MemWidth::Dword).unwrap(),vectors::entry(0x18));
+    p.ram.store(0x18*4,MemWidth::Dword,0x600).unwrap();
+    p.ram.write_bytes(0x600,&[0xb8,0x34,0x12,0xcf]).unwrap(); // mov ax,1234h; iret
+    let r=run(p,100).unwrap();
+    assert!(matches!(r.stop,Stop::Monitor(_)));
+    assert_eq!((r.loaded.cpu.regs[0],r.loaded.cpu.regs[4]),(0x1234,0x7c00));
+}
+
+#[test]
 fn drive_parameters_cmos_type_and_equipment_follow_the_image(){
     let mut disk=vec![0u8;1_228_800];disk[510]=0x55;disk[511]=0xaa;
     let mut p=boot(&disk,0).unwrap();
