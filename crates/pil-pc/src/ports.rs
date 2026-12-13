@@ -374,6 +374,26 @@ pub fn transfer<F:Firmware>(p:&mut Machine<F>,first:u8,port:u16,width:u8)->Resul
         if p.speaker.ignored_out.insert(port){eprintln!("Ignored unassigned OUT port {port:04X}h, width {}, value {:04X}, CS:IP={:04X}:{:04X}",if word{16}else{8},p.cpu.regs[0]&if word{65535}else{255},p.selectors[1],p.cpu.eip);}
         return Ok(());
     }
+    // The primary 8237 has an 8-bit data bus. A word addresses two
+    // adjacent registers, never two halves of the same register. Validate
+    // both ports before advancing either channel's byte flip-flop.
+    if port<=0x0f && (!word||port<0x0f){
+        let [lo,hi]=(p.cpu.regs[0] as u16).to_le_bytes();
+        let audio=|port|matches!(port,0x02|0x03|0x08|0x0a..=0x0f);
+        if audio(port)||(word&&audio(port+1)){
+            let now=p.clock_offset.map(|_|p.speaker.pit_now(p.clock_offset));
+            p.sb.tick(now,&p.ram,&mut p.speaker.pic)?;
+        }
+        let mut cycle=|port,value|->Result<u8,String>{
+            // Shared control writes reach both floppy and audio DMA.
+            if let Some(v)=fdc::Fdc::io(p,port,input,value)?{return Ok(v);}
+            Ok(p.sb.io(port,input,value,&p.ram,&mut p.speaker.pic)?.unwrap_or(0xff))
+        };
+        let lo=cycle(port,lo)?;
+        let hi=if word{cycle(port+1,hi)?}else{hi};
+        if input{p.cpu.regs[0]=(p.cpu.regs[0]&!0xffff)|u32::from(u16::from_le_bytes([lo,hi]));}
+        return Ok(());
+    }
     // A word transfer to an 8-bit UART uses two ordered byte cycles.
     // Check the whole span before a read can consume data or clear a latch.
     if word && serial::handles(port) && port & 7 != 7 {
@@ -408,8 +428,7 @@ pub fn transfer<F:Firmware>(p:&mut Machine<F>,first:u8,port:u16,width:u8)->Resul
         return Ok(());
     }
     if first&1!=0{return Err(format!("word {} port {port:02x}h is not modelled",if input{"IN from"}else{"OUT to"}));}
-    // The diskette controller and DMA channel 2. Writes to the DMA
-    // registers channels share also reach the channel-1 model below.
+    // The diskette controller and channel-2 DMA page register.
     if let Some(value)=fdc::Fdc::io(p,port,input,p.cpu.regs[0]as u8)?{
         if input{p.cpu.regs[0]=(p.cpu.regs[0]&!255)|u32::from(value);}
         return Ok(());
@@ -421,7 +440,7 @@ pub fn transfer<F:Firmware>(p:&mut Machine<F>,first:u8,port:u16,width:u8)->Resul
     // Digital audio card and its ISA channel-1 DMA controller. Route
     // only the documented DMA registers; other channels keep their current
     // compatibility behaviour until their devices are implemented.
-    if matches!(port,0x02|0x03|0x08|0x0a|0x0b|0x0c|0x0d|0x0e|0x0f|0x83|0x220..=0x22f|0x388|0x389){
+    if matches!(port,0x83|0x220..=0x22f|0x388|0x389){
         let now=p.clock_offset.map(|_|p.speaker.pit_now(p.clock_offset));
         p.sb.tick(now,&p.ram,&mut p.speaker.pic)?;
         if let Some(value)=p.sb.io(port,input,p.cpu.regs[0]as u8,&p.ram,&mut p.speaker.pic)?{
@@ -567,7 +586,6 @@ pub fn transfer<F:Firmware>(p:&mut Machine<F>,first:u8,port:u16,width:u8)->Resul
     let s=&mut p.speaker;
     if input{
         let value=match port{
-            0x00..=0x0f=>0xff,
             0x200..=0x207=>0xff, // no game adapter decodes them: open bus
             // The ISA PnP read-data port the program placed: no card drives
             // it, so isolation and register reads float high.
@@ -598,7 +616,6 @@ pub fn transfer<F:Firmware>(p:&mut Machine<F>,first:u8,port:u16,width:u8)->Resul
     }else{
         let value=p.cpu.regs[0]as u8;
         match port{
-            0x00..=0x0f=>{},
             0x200..=0x207=>{}, // no game adapter to receive the write
             0x81..=0x8f=>{},
             0x61=>{
