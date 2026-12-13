@@ -136,9 +136,41 @@ fn a_fixed_disk_file_gets_its_written_sectors(){
     let mut p=boot_with_hard_disk(Some(&floppy),&path,0).unwrap();
     out(&mut p,0x1f2,1);out(&mut p,0x1f3,7);out(&mut p,0x1f6,0xe0);out(&mut p,0x1f7,0x30);
     for _ in 0..256{Ata::io(&mut p,0x1f0,false,true,0x5a5a).unwrap();}
-    let file=std::fs::read(&path).unwrap();std::fs::remove_file(&path).unwrap();
+    assert!(p.disks.fixed().unwrap().data.is_empty(),"fixed file must not have a RAM copy");
+    let file=std::fs::read(&path).unwrap();drop(p);std::fs::remove_file(&path).unwrap();
     assert!(file[7*512..8*512].iter().all(|&b|b==0x5a));
     assert_eq!(&file[6*512..6*512+2],&6u16.to_le_bytes());
+}
+
+
+#[test]
+fn sparse_504_mib_fixed_disk_is_boot_accessible_via_bios_and_ata(){
+    use std::io::{Seek,SeekFrom,Write};
+    let path=std::env::temp_dir().join(format!(
+        "pil-ata-sparse-{}-{:?}.img",std::process::id(),std::thread::current().id()));
+    let mut image=std::fs::OpenOptions::new().read(true).write(true).create_new(true)
+        .open(&path).unwrap();
+    struct Cleanup(std::path::PathBuf);
+    impl Drop for Cleanup {fn drop(&mut self){let _=std::fs::remove_file(&self.0);}}
+    let _cleanup=Cleanup(path.clone());
+    image.set_len(504*1024*1024).unwrap();
+    image.seek(SeekFrom::Start(63*512)).unwrap();
+    image.write_all(&[0xb7;512]).unwrap();drop(image);
+    let mut floppy=vec![0u8;1_474_560];floppy[510]=0x55;floppy[511]=0xaa;
+    let mut p=boot_with_hard_disk(Some(&floppy),&path,0).unwrap();
+    assert!(p.disks.fixed().unwrap().data.is_empty());
+    assert_eq!(p.disks.fixed().unwrap().total(),504*1024*1024/512);
+    // BIOS CHS 0/1/1 is absolute LBA 63 on a 16-head, 63-sector disk.
+    p.cpu.regs[0]=0x0201;p.cpu.regs[1]=1;p.cpu.regs[2]=0x0180;p.cpu.regs[3]=0x8000;
+    bios_disk::int13(&mut p).unwrap();
+    assert_eq!(p.cpu.eflags&1,0);
+    assert_eq!(p.ram.load(0x8000,MemWidth::Byte).unwrap(),0xb7);
+    // The primary ATA controller sees the same on-disk bytes.
+    out(&mut p,0x1f2,1);out(&mut p,0x1f3,63);
+    out(&mut p,0x1f4,0);out(&mut p,0x1f5,0);
+    out(&mut p,0x1f6,0xe0);out(&mut p,0x1f7,0x20);
+    assert_eq!(word(&mut p),0xb7b7);
+    drop(p);
 }
 
 #[test]
