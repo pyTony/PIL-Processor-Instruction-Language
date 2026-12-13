@@ -235,6 +235,29 @@ fn dma_mask_and_mode_word_probe_reads_open_bus_in_a_boot_sector(){
 }
 
 #[test]
+fn dma_insw_writes_one_word_to_es_di_even_with_zero_cx(){
+    let mut disk=image();
+    let code=[
+        0xfa,0xfc,                     // cli; cld
+        0x31,0xc0,0x8e,0xc0,           // xor ax,ax; mov es,ax
+        0x31,0xc9,                     // xor cx,cx
+        0xba,0x0a,0x00,                // mov dx,000Ah
+        0xbf,0x01,0x06,                // mov di,0601h
+        0x66,0xb8,0x78,0x56,0x34,0x12, // mov eax,12345678h
+        0x6d,0xf4,                     // insw; hlt
+    ];
+    disk[..code.len()].copy_from_slice(&code);
+    let mut p=boot(&disk,0).unwrap();
+    p.ram.store(0x600,MemWidth::Dword,0x5a00_00a5).unwrap();
+    let r=run(p,100).unwrap();
+    assert!(matches!(r.stop,Stop::Monitor(_)),"{:?}",r.stop);
+    assert_eq!(r.loaded.cpu.regs[0],0x1234_5678);
+    assert_eq!(r.loaded.cpu.regs[1]&0xffff,0);
+    assert_eq!(r.loaded.cpu.regs[7]&0xffff,0x603);
+    assert_eq!(r.loaded.ram.load(0x600,MemWidth::Dword).unwrap(),0x5aff_ffa5);
+}
+
+#[test]
 fn dma_word_cycles_preserve_masks_and_use_adjacent_registers(){
     let mut p=boot(&image(),0).unwrap();
     let flags=p.cpu.eflags;

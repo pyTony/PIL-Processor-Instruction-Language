@@ -75,7 +75,16 @@ and `crates/pil-bios`), independent of any guest program.
 Windows 95 Setup reported a word read at port `0Ah`. The primary 8237
 uses two adjacent byte ports for a word transfer. The single-channel
 mask (`0Ah`) and mode (`0Bh`) are write-only, so both reads float high
-and the guest receives `AX=FFFFh`. Reading them leaves the mask intact.
+and a scalar word read returns `AX=FFFFh`. Reading them leaves the mask intact.
+
+The recorded stop at `03AF:598D` was an unprefixed `INSW` (`6Dh`) with
+`DX=000Ah` and `CX=0`. It writes one word to `ES:DI`, preserves `EAX` and
+advances `DI` by two with the direction flag clear. The bytes at the
+instruction pointer also spell `meMSMOUSE.INF`. This suggests a possible
+control flow or memory problem. The stop alone cannot establish how the
+guest arrived there. For a repeat stop, enable **Diagnostics > Enable
+256-entry dispatch history** shortly before the failure and check
+`recent_dispatches` in the last record of `PILdos-stops.jsonl`.
 
 Word transfers must fit within `00h` through `0Fh`. Each byte uses the
 same channel and register logic as a byte instruction, low port first.
