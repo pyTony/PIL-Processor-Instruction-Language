@@ -29,6 +29,18 @@ than static file offsets:
 
 ## Opt-in pre-dispatch history (`PIL_DOS_HISTORY`)
 
+Delivered non-page-fault exceptions now retain a `pre_fault` object in the
+stop log before the handler changes the machine. It contains the CS cache,
+VM86 state and a bounded stack sample (no page walks; absent when paging is
+on). With dispatch history enabled, it also retains up to 32 preceding
+dispatches and the existing bounded mode/interrupt and far-CS rings. The
+first record per vector/CS:EIP survives later ring rollover. VM86 transitions
+are recorded even if the CS selector and machine-status word do not change.
+History records materialized flags; instruction windows are not proof of
+retirement. The first live snapshot enables history for subsequent execution,
+so an empty initial ring is expected. Enable history before the fault to
+capture its predecessor. These changes do not alter instruction semantics.
+
 Set `PIL_DOS_HISTORY=N` (`0..256`, capped at 256) before launching to record up
 to `N` **pre-dispatch** snapshots (`recent_dispatches`: sequence, `CS:EIP`, up
 to 8 bytes, GPRs, selectors, `EFLAGS`, `MSW`) in `PILdos-stops.jsonl` on an
