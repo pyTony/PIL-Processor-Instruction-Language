@@ -1,4 +1,4 @@
-# PIL / Dine 0.38.0-alpha.1 feature matrix
+# PIL / Dine 0.40.0-alpha.1 feature matrix
 
 This runtime is a bounded DOS compatibility environment and CPU-language proof,
 not a complete PC emulator or DOS kernel. Supported subsets retain explicit
