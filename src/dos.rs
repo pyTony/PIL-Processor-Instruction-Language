@@ -623,7 +623,7 @@ mod live_diagnostics;
 #[derive(Clone,Debug)]
 pub struct ExceptionSite{pub vector:u8,pub detail:String,pub diagnostic:String,pub cs:u16,pub eip:u32}
 impl ExceptionSite{
-    fn capture(p:&Loaded,vector:u8,detail:&str)->Self{Self{vector,detail:detail.into(),diagnostic:stoplog::diagnostic(p),cs:p.selectors[1],eip:p.cpu.eip}}
+    fn capture(p:&Loaded,vector:u8,detail:&str)->Self{Self{vector,detail:detail.into(),diagnostic:stoplog::exception_diagnostic(p,vector),cs:p.selectors[1],eip:p.cpu.eip}}
 }
 fn bytes_at(p:&Loaded,n:u32)->Result<Vec<u8>,String>{
     p.image.fetch_signature(&p.ram,p.cpu.eip,n).map(|b|b[..n as usize].to_vec()).map_err(|e|format!("{e:?}"))
@@ -1224,16 +1224,18 @@ fn precompiled_step(m:crate::precompiled::Mode,decoded:&super::guest::Decoded,p:
     Some(result)
 }
 #[inline]
-fn note_step_transition(p:&mut Loaded,before:(u16,u32,u16,bool)){
-    if p.image.msw==before.2&&p.image.real_mode==before.3&&p.selectors[1]==before.0{return;}
-    let kind=if p.image.msw!=before.2||p.image.real_mode!=before.3{"mode_change"}else{"far_cs"};
+fn note_step_transition(p:&mut Loaded,before:(u16,u32,u16,bool,bool)){
+    let vm=p.cpu.eflags&0x20000!=0;
+    if p.image.msw==before.2&&p.image.real_mode==before.3&&p.selectors[1]==before.0&&vm==before.4{return;}
+    let kind=if vm!=before.4{if vm{"vm86_enter"}else{"vm86_leave"}}
+        else if p.image.msw!=before.2||p.image.real_mode!=before.3{"mode_change"}else{"far_cs"};
     let t=history::Transition{
         seq:0,instructions:p.blocks.instructions,kind,vector:None,
         from_cs:before.0,from_eip:before.1,from_msw:before.2,from_real_mode:before.3,
         to_cs:p.selectors[1],to_eip:p.cpu.eip,to_msw:p.image.msw,to_real_mode:p.image.real_mode,
         ss:p.selectors[2],sp:p.cpu.regs[4],eflags:p.cpu.eflags,
     };
-    if kind=="mode_change"{p.transitions.record_event(t);}else{p.transitions.record_cs(t);}
+    if kind!="far_cs"{p.transitions.record_event(t);}else{p.transitions.record_cs(t);}
 }
 pub(crate) fn run_with_backend(p:Loaded,budget:usize,output:&mut impl crate::host_io::Output,backend:Option<&mut dyn InstructionBackend>)->Result<Probe,String>{
     run_with_backend_inner(p,budget,output,backend,true)
@@ -1266,6 +1268,8 @@ fn run_with_backend_inner(mut p:Loaded,budget:usize,output:&mut impl crate::host
         if execution_steps==budget{break Stop::Budget;}
         if watched{p.ram.text_watch_site(p.selectors[1],p.cpu.eip);p.ram.planar_trace_context(p.selectors[2],p.cpu.regs);}
         if history_enabled{
+            // Report architectural flags, not the previous lazy-flags backing value.
+            lazy.flush(&mut p.cpu.eflags,&mut p.cpu.undefined_flags);
             let entry=history::Dispatch::capture(&p);
             p.history.record(entry);
         }
@@ -1666,7 +1670,7 @@ fn run_with_backend_inner(mut p:Loaded,budget:usize,output:&mut impl crate::host
                     let mut handled=false;
                     if may_compiled{
                         lazy.flush(&mut p.cpu.eflags,&mut p.cpu.undefined_flags);
-                        let before=(p.selectors[1],p.cpu.eip,p.image.msw,p.image.real_mode);
+                        let before=(p.selectors[1],p.cpu.eip,p.image.msw,p.image.real_mode,p.cpu.eflags&0x20000!=0);
                         if let Some((n,result))=b.block(&p.image,&mut p.cpu,&mut p.ram,&mut machine,block_budget,chain){
                             handled=true;
                             p.image.set_segment_state(machine);p.selectors=machine.selectors;
@@ -1682,7 +1686,7 @@ fn run_with_backend_inner(mut p:Loaded,budget:usize,output:&mut impl crate::host
                         // One shared block per pass, so the next compiled block start is seen
                         // (chaining kept hot loops in the shared engine for most slices).
                         let fallback_chain=false;
-                        let before=(p.selectors[1],p.cpu.eip,p.image.msw,p.image.real_mode);
+                        let before=(p.selectors[1],p.cpu.eip,p.image.msw,p.image.real_mode,p.cpu.eflags&0x20000!=0);
                         if let Some(r)=p.blocks.run(&mut p.cache,&p.image,&mut p.cpu,&mut p.ram,&mut p.fpu,&mut machine,block_budget,fallback_chain){
                             p.image.set_segment_state(machine);p.selectors=machine.selectors;
                             note_step_transition(&mut p,before);
@@ -1699,7 +1703,7 @@ fn run_with_backend_inner(mut p:Loaded,budget:usize,output:&mut impl crate::host
                     // the loop: a scan code or mouse event could become
                     // deliverable at any boundary.
                     let chain=!p.speaker.kbd.pending()&&(p.rom_mode||!mouse::ready(&p));
-                    let before=(p.selectors[1],p.cpu.eip,p.image.msw,p.image.real_mode);
+                    let before=(p.selectors[1],p.cpu.eip,p.image.msw,p.image.real_mode,p.cpu.eflags&0x20000!=0);
                     if let Some(r)=p.blocks.run(&mut p.cache,&p.image,&mut p.cpu,&mut p.ram,&mut p.fpu,&mut machine,block_budget,chain){
                         p.image.set_segment_state(machine);p.selectors=machine.selectors;
                         note_step_transition(&mut p,before);
@@ -1911,7 +1915,7 @@ fn run_with_backend_inner(mut p:Loaded,budget:usize,output:&mut impl crate::host
                 if mode==crate::precompiled::Mode::Required && decoded.native().is_none(){
                     break Stop::Service(format!("native form required for {} at {:04x}:{:08x}; interpreter fallback refused",decoded.label,p.selectors[1],p.cpu.eip));
                 }
-                let before=(p.selectors[1],p.cpu.eip,p.image.msw,p.image.real_mode);
+                let before=(p.selectors[1],p.cpu.eip,p.image.msw,p.image.real_mode,p.cpu.eflags&0x20000!=0);
                 let mut machine=p.image.segment_state();
                 // One instruction, or one element of a repeated string
                 // instruction (REP leaves EIP on itself until it is done).

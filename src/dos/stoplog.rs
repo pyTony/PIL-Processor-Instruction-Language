@@ -8,6 +8,22 @@ pub(super) fn diagnostic(p:&Loaded)->String{
     format!("\"cpu_model\":{},\"cs\":{},\"eip\":{},\"location\":\"{:04X}:{:04X}\",\"instruction_bytes\":{},\"registers\":{:?},\"selectors\":{:?},\"eflags\":{},\"msw\":{},\"control_registers\":[{},{},{}]",
         quote(p.image.cpu_model.name()),p.selectors[1],p.cpu.eip,p.selectors[1],p.cpu.eip,quote(&bytes.iter().map(|b|format!("{b:02X}")).collect::<Vec<_>>().join(" ")),p.cpu.regs,p.selectors,p.cpu.eflags,p.image.msw,p.image.segment_state().machine_status(),p.image.controls[0],p.image.controls[1])
 }
+/// Freeze diagnostic context before delivering an exception changes registers,
+/// stack, or execution mode. The larger trace is opt-in and excludes routine
+/// page faults. Keep the existing flat diagnostic keys for log consumers.
+pub(super) fn exception_diagnostic(p:&Loaded,vector:u8)->String{
+    let mut out=diagnostic(p);
+    if vector==14{return out;}
+    use std::fmt::Write as _;
+    let _=write!(out,r#","pre_fault":{{"cs_cache":{},"stack_words":{:?},"stack_sample_available":{},"vm86":{},"history_enabled":{},"history_capacity":{}"#,
+        cs_cache_json(p),sample_stack_words(p),!p.image.paging,p.image.segment_state().v86(),p.history.enabled(),p.history.capacity());
+    if p.history.enabled(){
+        let _=write!(out,r#","dispatches":{},"transitions":{},"recent_cs":{}"#,
+            p.history.recent_json(32),p.transitions.events_json(),p.transitions.cs_changes_json());
+    }
+    out.push('}');
+    out
+}
 fn cs_cache_json(p:&Loaded)->String{
     use crate::address::SegmentAccess;
     let cs=p.image.segments[1];
@@ -132,6 +148,54 @@ mod tests{
         p.image.paging=true;
         selector_fault(&p,8,&mut out);
         assert!(out.is_empty());
+    }
+
+    #[test]
+    fn vm86_exception_keeps_pre_delivery_boundary_history(){
+        let mut p=load(&[0x90],"BOUNDARY.COM").unwrap();
+        p.image.real_mode=false;
+        p.image.msw|=1;
+        p.cpu.eflags|=0x20000;
+        p.image.segments[1]=SegmentCache::v86(p.selectors[1]);
+        p.image.segments[2]=SegmentCache::v86(p.selectors[2]);
+        p.cpu.regs[4]=0x100;
+        let ss=p.image.segments[2].base;
+        p.ram.store(ss+0x100,MemWidth::Word,0x1234).unwrap();
+        p.history=history::History::new(32);
+        p.cpu.eip=0xffff;
+        let dispatch=history::Dispatch::capture(&p);
+        p.history.record(dispatch);
+        p.cpu.eip=0x10000;
+        let site=ExceptionSite::capture(&p,13,"boundary");
+        // Simulate subsequent handler execution and ring replacement.
+        p.history=history::History::default();
+        p.cpu.eip=0x100;
+        p.cpu.eflags&=!0x20000;
+        p.ram.store(ss+0x100,MemWidth::Word,0x5678).unwrap();
+        let d=&site.diagnostic;
+        assert!(d.contains(r#""eip":65536"#),"{d}");
+        assert!(d.contains(r#""limit":65535"#),"{d}");
+        assert!(d.contains(r#""stack_words":[4660,"#),"{d}");
+        assert!(d.contains(r#""vm86":true"#),"{d}");
+        assert!(d.contains(r#":FFFF""#),"{d}");
+        assert!(d.contains(r#""dispatches":[{"sequence":0"#),"{d}");
+        assert!(!ExceptionSite::capture(&p,14,"page fault").diagnostic.contains("pre_fault"));
+        assert!(!ExceptionSite::capture(&p,13,"no history").diagnostic.contains(r#""dispatches""#));
+    }
+
+    #[test]
+    fn same_cs_vm86_transition_is_not_lost(){
+        let mut p=load(&[0x90],"MODE.COM").unwrap();
+        p.image.real_mode=false;
+        p.image.msw|=1;
+        let before=(p.selectors[1],p.cpu.eip,p.image.msw,p.image.real_mode,false);
+        p.cpu.eflags|=0x20000;
+        super::super::note_step_transition(&mut p,before);
+        assert!(p.transitions.events_json().contains(r#""kind":"vm86_enter""#));
+        let before=(p.selectors[1],p.cpu.eip,p.image.msw,p.image.real_mode,true);
+        p.cpu.eflags&=!0x20000;
+        super::super::note_step_transition(&mut p,before);
+        assert!(p.transitions.events_json().contains(r#""kind":"vm86_leave""#));
     }
 
     #[test]

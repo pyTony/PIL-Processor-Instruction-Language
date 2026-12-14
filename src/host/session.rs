@@ -34,7 +34,7 @@ pub(crate) enum FolderMenu{
     #[cfg_attr(not(any(windows,all(unix,feature="x11"),test)),allow(dead_code))]
     Restart(Option<std::path::PathBuf>),
 }
-pub struct Session{pub(crate) folder_menu:FolderMenu,loaded:Option<Loaded>,stop:Stop,steps:usize,started:bool,exceptions:Vec<ExceptionSite>,recent_exceptions:std::collections::VecDeque<ExceptionSite>,ud_seen:std::collections::HashSet<(u16,u32)>,ud_pending:Vec<ExceptionSite>,exception_count:usize,idle_hint:bool,native_video:bool,backend:Option<Box<dyn InstructionBackend>>,disk_sets:BTreeMap<u8,disk_set::DiskSet>,
+pub struct Session{pub(crate) folder_menu:FolderMenu,loaded:Option<Loaded>,stop:Stop,steps:usize,started:bool,exceptions:Vec<ExceptionSite>,recent_exceptions:std::collections::VecDeque<ExceptionSite>,ud_seen:std::collections::HashSet<(u8,u16,u32)>,ud_pending:Vec<ExceptionSite>,exception_count:usize,idle_hint:bool,native_video:bool,backend:Option<Box<dyn InstructionBackend>>,disk_sets:BTreeMap<u8,disk_set::DiskSet>,
     /// The guest's keyboard layout for pasted text in a booted machine.
     pub(crate) keymap:super::guest_keymap::Keymap}
 impl Session{
@@ -138,7 +138,7 @@ impl Session{
         self.exception_count+=probe.exception_count;
         for site in probe.exceptions{
             if site.vector!=14{
-                if self.ud_seen.insert((site.cs,site.eip)){
+                if self.ud_seen.insert((site.vector,site.cs,site.eip)){
                     self.ud_pending.push(site.clone());
                 }
                 if self.recent_exceptions.len()>=16{self.recent_exceptions.pop_front();}
@@ -220,7 +220,7 @@ impl Session{
         p.history=history::History::default();
         Ok(())
     }
-    /// Drain newly seen delivered `#UD` exceptions (deduplicated per CS:EIP)
+    /// Drain newly seen delivered non-page-fault exceptions (per vector and CS:EIP)
     /// so the host console can append them to `PILdos-stops.jsonl`.
     pub(crate) fn drain_new_ud(&mut self)->Vec<ExceptionSite>{
         std::mem::take(&mut self.ud_pending)
