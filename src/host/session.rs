@@ -19,6 +19,9 @@ pub(crate) fn open_mount_source(path:&str)->Result<Source,String>{
     if p.is_dir(){return Ok(Source::Host(p.to_path_buf()));}
     Err(format!("mount {path} is not a folder or .img/.ima image"))
 }
+#[cfg(any(windows,all(unix,feature="x11"),test))]
+#[path="blank_floppy.rs"]
+pub(super) mod blank_floppy;
 #[path="disk_set.rs"]
 mod disk_set;
 /// A booted OS discovers fixed disks at startup. The host console closes
@@ -59,7 +62,10 @@ impl Session{
         self.disk_sets.remove(&letter);Ok(format!("{}: {path}",char::from(letter)))
     }
     pub(crate) fn unmount_media(&mut self,letter:u8)->Result<String,String>{
-        self.loaded.as_mut().ok_or("session state lost")?.dos.drive.unmount(letter)?;
+        let p=self.loaded.as_mut().ok_or("session state lost")?;
+        if p.booted&&matches!(letter,b'A'|b'B')&&p.disks.get(letter-b'A').is_some_and(|d|d.file.is_some()){
+            crate::bios::disk::set_floppy(p,letter-b'A',None)?;
+        }else{p.dos.drive.unmount(letter)?;}
         self.disk_sets.remove(&letter);Ok(format!("{}: unmounted",char::from(letter)))
     }
     pub fn new(loaded:Loaded)->Self{Self{folder_menu:Default::default(),loaded:Some(loaded),stop:Stop::Budget,steps:0,started:false,exceptions:Vec::new(),recent_exceptions:std::collections::VecDeque::new(),ud_seen:std::collections::HashSet::new(),ud_pending:Vec::new(),exception_count:0,idle_hint:false,native_video:false,backend:None,disk_sets:BTreeMap::new(),keymap:Default::default()}}

@@ -188,6 +188,13 @@ file modification timestamps still come from the host filesystem. Invalid BCD or
 year that would make the current month/day invalid stops without changing RTC
 state. Writes to other clock fields and RTC control modes remain unsupported.
 
+# Interrupt-controller update — 14 December 2026
+
+Master and slave PICs now support OCW3 special-mask mode. A single
+`6Bh` command enables the mode and selects ISR reads. This resolves the
+unimplemented command reported during manual Windows startup. Booting
+through the remainder of initialization still needs guest verification.
+
 # Interrupt-controller status — 7 November 2026
 
 The DOS machine models the primary and secondary PIC mask registers and the

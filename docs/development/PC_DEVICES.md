@@ -70,6 +70,20 @@ and `crates/pil-bios`), independent of any guest program.
 - **Absent game port:** Port `201h` reads `FFh` and ignores writes; `INT 15h
   AH=84h` returns unsupported (`AH=86h`, `CF=1`).
 
+## 8259A special-mask mode
+
+Both controllers accept OCW3 at their command ports (`20h` and `A0h`).
+`68h` enables special-mask mode and `48h` restores normal priority rules.
+`6Bh` also selects the in-service register (ISR) for command-port reads.
+`0Ah` and `0Bh` switch between request and service reads without changing
+the mode. ICW1 resets it separately on each controller.
+
+In special-mask mode, a masked in-service line no longer blocks lower
+priorities. Its ISR bit stays visible until cleared. A nonspecific EOI
+skips masked service bits, while a specific EOI can still clear one.
+Slave interrupts must also pass the master cascade priority check.
+Polling and priority rotation remain unsupported.
+
 ## Primary DMA controller
 
 Windows 95 Setup reported a word read at port `0Ah`. The primary 8237

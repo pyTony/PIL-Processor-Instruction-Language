@@ -52,6 +52,18 @@ attach the ISO with `--cdrom`. The CD does not use either fixed disk slot.
 pil --dos-console --window --config pildos.conf --boot-hd images/system.img --cdrom images/setup.iso
 ```
 
+For a repeatable machine profile, put `cpu=686` in a separate file such as
+`pc686.conf`. Add `ram=64` only if you intend to use 64 MiB. Keep the same
+RAM size as the original run when comparing boot paths. A machine profile
+can omit `program` when you give the boot image on the command line.
+
+```powershell
+pil --dos-console --window --config pc686.conf --boot-hd images/system.img
+```
+
+Use `--rtc-year` and `--guest-keymap` on the command line if needed. The
+interrupt controllers use the same hardware model for every guest.
+
 If the installed disk fails to boot, close PIL and run
 `pil --check-hd images/system.img` for a read-only report. A boot sector
 that immediately calls INT 18h signals boot failure. Adding a CD with
@@ -194,7 +206,8 @@ country=358
 | `args` | DOS command tail. `/K D:\AUTOEXEC.BAT` runs that batch file in FreeCOM and keeps the shell open. Optional. |
 | `A` through `E` | Mount a host folder or FAT IMG/IMA image. A colon is allowed in the key, such as `D:`. |
 | `country` | `1` for USA or `358` for Finland. Optional; the engine defaults to USA. |
-| `fpu` | `none` (default) or `80387` to enable the optional 80387 FPU backend. |
+| `cpu` | `386` (default), `486dx`, `586` or `686`. The latter three enable the FPU. |
+| `fpu` | `none` (default on `386`) or `80387` to enable the optional 80387 FPU backend. |
 | `mouse` | Boolean (`true`/`false` or `1`/`0`). Enables a COM1 serial mouse for disk boots or the experimental INT 33h mouse driver for DOS programs. |
 | `ansi` | Boolean (`true`/`false` or `1`/`0`). Loads an ANSI.SYS-style console driver. |
 | `headless` | Boolean (`true`/`false` or `1`/`0`). Runs the frontend without a window, interacting through the terminal (opens a window only when graphics output is active). |

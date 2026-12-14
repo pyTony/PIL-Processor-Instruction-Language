@@ -6,8 +6,7 @@
 //!
 //! Function numbers, register use, status codes and the 11-byte parameter
 //! table follow the IBM PC AT BIOS technical reference and RBIL INT 13h.
-//! Diskette writes change the image held in memory only; a fixed disk read
-//! from a file writes each changed sector back to that file.
+//! File-backed disks persist writes, while memory images change only in RAM.
 use super::*;
 use pil_pc::disks::Disk;
 
@@ -24,14 +23,36 @@ const DPT_OFFSET:u16=0xefc7;
 /// and pointed to by INT 1Eh.
 pub fn install_table<F>(p:&mut Machine<F>)->Result<(),String>{
     let sectors=p.disks.floppy[0].as_ref().map_or(18,|d|d.sectors) as u8;
+    refresh_table(&mut p.ram,sectors)?;
+    p.ram.store(0x1e*4,MemWidth::Dword,u32::from(DPT_SEGMENT)<<16|u32::from(DPT_OFFSET)).map_err(|e|format!("INT 1Eh vector: {e:?}"))?;
+    Ok(())
+}
+fn refresh_table(ram:&mut Ram,sectors:u8)->Result<(),String>{
     // The table is BIOS ROM contents: written while the bytes are
     // writable, then ROM again, so a guest store there is dropped.
     let table=[0xdf,0x02,0x25,0x02,sectors,0x1b,0xff,0x54,0xf6,0x0f,0x08];
     let rom=|e|format!("diskette parameter table: {e:?}");
-    p.ram.unrom(DPT,table.len()).map_err(rom)?;
-    p.ram.write_bytes(DPT,&table).map_err(rom)?;
-    p.ram.rom(DPT,table.len()).map_err(rom)?;
-    p.ram.store(0x1e*4,MemWidth::Dword,u32::from(DPT_SEGMENT)<<16|u32::from(DPT_OFFSET)).map_err(|e|format!("INT 1Eh vector: {e:?}"))?;
+    ram.unrom(DPT,table.len()).map_err(rom)?;
+    ram.write_bytes(DPT,&table).map_err(rom)?;
+    ram.rom(DPT,table.len()).map_err(rom)?;
+    Ok(())
+}
+
+/// Host drive reconfiguration. Preserve guest hooks and use physical addresses
+/// even if the running OS has paged out low memory.
+pub fn set_floppy<F>(p:&mut Machine<F>,drive:u8,disk:Option<Disk>)->Result<(),String>{
+    let slot=usize::from(drive);
+    if slot>=2{return Err("invalid floppy drive".into());}
+    let count=u16::from(disk.is_some())+u16::from(p.disks.floppy[1-slot].is_some());
+    p.ram.physical(|ram|{
+        let err=|e|format!("BIOS floppy equipment: {e:?}");
+        let equipment=ram.load(0x410,MemWidth::Word).map_err(err)?;
+        let bits=if count==0{0}else{1|(u32::from(count-1)<<6)};
+        if drive==0{refresh_table(ram,disk.as_ref().map_or(18,|d|d.sectors as u8))?;}
+        ram.store(0x410,MemWidth::Word,(equipment&!0xc1)|bits).map_err(err)
+    })?;
+    p.disks.floppy[slot]=disk;
+    p.disks.changed[slot]=true;
     Ok(())
 }
 

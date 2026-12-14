@@ -36,7 +36,7 @@ pub struct Disk{pub data:Vec<u8>,pub cylinders:u32,pub heads:u32,pub sectors:u32
     pub sector_size:u32,
     /// Present only when this CD is being used for El Torito boot.
     pub el_torito:Option<ElTorito>,
-    /// The file a fixed disk came from: written sectors go back to it.
+    /// The file a writable disk came from: written sectors go back to it.
     pub file:Option<std::path::PathBuf>,
     /// Open random-access file, shared by machine clones. Clones of a
     /// writable file-backed disk intentionally see the same persistent bytes.
@@ -101,6 +101,23 @@ impl Disk{
             n=>return Err(format!("{n} bytes is not a PC floppy image size (160K-2.88M)")),
         };
         Ok(Self{data,cylinders,heads,sectors,sector_size:512,el_torito:None,file:None,backing:None,file_len:None,bytes_read:0,bytes_written:0})
+    }
+    /// Create exclusively and retain the same handle for guest sector writes.
+    pub fn create_floppy(path:&std::path::Path,data:Vec<u8>)->Result<Self,String>{
+        use std::io::Write;
+        let mut disk=Self::floppy(data)?;
+        let mut file=std::fs::OpenOptions::new().read(true).write(true).create_new(true)
+            .open(path).map_err(|e|format!("{}: {e}",path.display()))?;
+        let backing=file.write_all(&disk.data).and_then(|_|FileStorage::from_file(file,true))
+            .map_err(|e|{
+                let _=std::fs::remove_file(path);
+                format!("{}: {e}",path.display())
+            })?;
+        disk.data=Vec::new();
+        disk.file_len=Some(backing.len());
+        disk.file=Some(path.to_owned());
+        disk.backing=Some(std::sync::Arc::new(std::sync::Mutex::new(backing)));
+        Ok(disk)
     }
     /// A fixed-disk image: 16 heads and 63 sectors per track (what the AT
     /// controller's CHS addressing reaches) and as many whole cylinders as
@@ -224,7 +241,7 @@ impl Disks{
     pub fn change_floppy(&mut self,drive:u8,disk:Disk)->Result<(),String>{
         let slot=self.floppy.get_mut(usize::from(drive)).ok_or_else(||format!("BIOS drive {drive:02x}h is not a diskette drive"))?;
         let old=slot.as_ref().ok_or_else(||format!("there is no diskette drive {drive:02x}h"))?;
-        if old.geometry()!=disk.geometry(){return Err(format!("the new diskette is {}K, the drive's is {}K",disk.data.len()/1024,old.data.len()/1024));}
+        if old.geometry()!=disk.geometry(){return Err(format!("the new diskette is {}K, the drive's is {}K",disk.byte_len()/1024,old.byte_len()/1024));}
         *slot=Some(disk);self.changed[usize::from(drive)]=true;Ok(())
     }
     /// The drive's change line (a diskette went in since the last step).
