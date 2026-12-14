@@ -93,6 +93,10 @@ pub fn dispatch<F>(p:&mut Machine<F>,vector:u8)->Result<Option<Option<u8>>,Strin
         // Device busy / interrupt complete hooks. No task dispatcher is
         // installed, so the caller performs its own wait (CF clear).
         (0x15,0x90|0x91)=>{p.cpu.eflags&=!1;p.cpu.undefined_flags&=!1;None},
+        // Keyboard intercept hook (IBM PC/AT BIOS): with no intercept
+        // installed, preserve AL (and all other registers) and return with
+        // CF set so the caller continues processing the scan code.
+        (0x15,0x4f)=>{p.cpu.eflags|=1;p.cpu.undefined_flags&=!1;None},
         // Optional external-event wait (Convertible/PS/2): this AT BIOS
         // does not advertise it through AH=C0h. Report unsupported without
         // accessing the caller's ES:DI byte or DX port and without waiting.

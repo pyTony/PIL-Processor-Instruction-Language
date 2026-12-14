@@ -833,3 +833,27 @@ fn bios_rom_8x16_reload_reprograms_text_geometry(){
     let font=p.vga.font.as_ref().unwrap();
     assert!((0..16).any(|i|font.peek(2,65*32+i)!=0));
 }
+
+#[test]
+fn bios_keyboard_intercept_returns_carry_and_preserves_registers_in_dos(){
+    // MOV AX,4F1Eh; MOV BX,1234h; MOV CX,5678h; MOV DX,9ABCh; CLC; INT 15h; PUSHF; POP SI; CLI; HLT.
+    let code=[
+        0xb8,0x1e,0x4f,
+        0xbb,0x34,0x12,
+        0xb9,0x78,0x56,
+        0xba,0xbc,0x9a,
+        0xf8,
+        0xcd,0x15,
+        0x9c,
+        0x5e,
+        0xfa,0xf4,
+    ];
+    let r=run(load(&code,"kbd-intercept.com").unwrap(),50).unwrap();
+    assert!(matches!(r.stop,Stop::Monitor(_)),"{:?}",r.stop);
+    assert_eq!(r.loaded.cpu.regs[0]&0xffff,0x4f1e);
+    assert_eq!(r.loaded.cpu.regs[3]&0xffff,0x1234);
+    assert_eq!(r.loaded.cpu.regs[1]&0xffff,0x5678);
+    assert_eq!(r.loaded.cpu.regs[2]&0xffff,0x9abc);
+    assert_eq!(r.loaded.cpu.regs[6]&1,1);
+    assert_eq!(r.dos_calls,1);
+}
