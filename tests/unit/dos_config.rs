@@ -185,3 +185,20 @@ fn explicit_boot_configuration_uses_the_second_slot_and_honours_overrides(){
     assert_eq!(defaults.boot_folder(Some("other".into()),0,true),Some("other".into()));
     std::fs::remove_file(config).unwrap();std::fs::remove_dir(root.join("shared")).unwrap();std::fs::remove_dir(root).unwrap();
 }
+
+#[test]
+fn boot_profile_is_separate_from_dos_startup(){
+    let profile=parse(include_str!("../../win95.conf"),Path::new("base")).unwrap();
+    assert_eq!(profile.cpu,Some(crate::address::CpuModel::I686));
+    assert_eq!(profile.mouse,Some(true));
+    assert_eq!(profile.guest_keymap,Some(dos::guest_keymap::Keymap::Fi));
+    assert_eq!(profile.host_pointer,Some(HostPointer::Auto));
+    assert!(profile.program.is_none()&&profile.args.is_none());
+    assert_eq!(profile.drives,vec![(b'D',Path::new("base").join("driveD"))]);
+    assert_eq!(profile.boot_hd.as_deref(),Path::new("base").join("images/win95-install-ready.img").to_str());
+    assert_eq!(profile.cdrom.as_deref(),Path::new("base").join("images/Win95 OSR2.ISO").to_str());
+    for bad in ["boot-hd=","cdrom=","boot_hd=a\nboot-hd=b","cdrom=a\nCDROM=b",
+        "program=x\nboot_hd=y","boot_hd=x\nargs=y","guest_keymap=invalid"]{
+        assert!(parse(bad,Path::new("base")).is_err(),"{bad}");
+    }
+}

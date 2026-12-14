@@ -8,6 +8,34 @@ The Python-free Rust route is `pil --dos-text` (Windows:
 `sh tools/PILdos.sh --rust-text`. It reads the same startup and drive configuration.
 See [Rust DOS console](DOS_CONSOLE.md) for options and redirected I/O behavior.
 
+## Separate disk boot profiles
+
+Start the supplied Windows 95 profile `win95.conf` from the project directory.
+
+```powershell
+.\target\release\pil.exe --dos-console --window --config .\win95.conf
+```
+
+This leaves `pildos.conf` and the DOS startup command alone. The profile
+boots the writable `images/win95-install-ready.img` and attaches
+`images/Win95 OSR2.ISO` read-only. Comment out `cdrom=` if the ISO is
+unavailable. The profile selects the 686 CPU, unlimited speed, a COM1
+serial mouse, automatic host pointer visibility and Finnish paste mapping.
+RAM and the RTC retain the emulator defaults.
+
+If `driveD` exists it becomes a second hard disk. Use it for existing DOS
+programs. New and changed files copy back on exit. The CD drive letter
+may change when a second disk is present. The guest controls drive letters.
+The profile does not execute the shared AUTOEXEC.BAT or replace COMMAND.COM.
+If installed, 4DOS can be started manually in a DOS window.
+
+For another guest, copy the file and adjust the paths relative to its
+directory. The Rust console reads `boot_hd` and `cdrom` only from an explicit
+`--config`. An explicit program or `--boot` bypasses both media defaults.
+`--boot-hd` and `--cdrom` override the corresponding paths. Use `boot_hd`
+without `program` or `args`. Use `guest_keymap=us`, `uk` or `fi` to match
+the keyboard layout installed in the guest.
+
 ## Sharing D with a booted guest
 
 With one fixed disk, pass `--config` explicitly to attach the configuration's
@@ -179,9 +207,8 @@ country=358
 | `A` through `E` | Mount a host folder or FAT IMG/IMA image. A colon is allowed in the key, such as `D:`. |
 | `country` | `1` for USA or `358` for Finland. Optional; the engine defaults to USA. |
 | `cpu` | `386` (default), `486dx`, `586` or `686`. The latter three enable the FPU. |
-| `ram` or `ram_mb` | Guest RAM in MiB, from 2 to 1024. |
-| `fpu` | `none` or `80387`. The 386 defaults to no FPU. |
-| `mouse` | Boolean (`true`/`false` or `1`/`0`). Enables the experimental INT 33h mouse driver. |
+| `fpu` | `none` (default on `386`) or `80387` to enable the optional 80387 FPU backend. |
+| `mouse` | Boolean (`true`/`false` or `1`/`0`). Enables a COM1 serial mouse for disk boots or the experimental INT 33h mouse driver for DOS programs. |
 | `ansi` | Boolean (`true`/`false` or `1`/`0`). Loads an ANSI.SYS-style console driver. |
 | `headless` | Boolean (`true`/`false` or `1`/`0`). Runs the frontend without a window, interacting through the terminal (opens a window only when graphics output is active). |
 | `rust_graphics` / `rust-graphics` | Boolean (`true`/`false` or `1`/`0`). Enables native Windows CGA/VGA graphics with `headless` and terminal BIOS keys. |

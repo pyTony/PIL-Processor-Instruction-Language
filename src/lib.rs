@@ -100,7 +100,8 @@ DOS and ROM:
       --guest-keymap us|uk|fi is the booted system's keyboard layout for
       pasted text. In DOS mode --hd-image DISK gives the program a fixed
       disk for INT 13h and the AT controller (not a DOS drive).
-      Without PROGRAM, the configuration's program and args start; its
+      With --config FILE, boot_hd and cdrom can select a hard disk and CD.
+      Without a boot image or PROGRAM, the configuration's program and args start. Its
       fpu, mouse, ansi, utc_offset and host_pointer apply unless options
       are given. --host-pointer: the window's own arrow is hidden while the
       DOS mouse cursor shows (auto, default), never (show) or always (hide).

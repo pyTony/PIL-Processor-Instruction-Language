@@ -137,8 +137,15 @@ pub(crate) fn cli(args:&[String],text_alias:bool,log_path:&str)->Result<i32,Stri
             path=>if program.replace(path.to_string()).is_some(){return Err("only one DOS program is allowed".into());},
         }at+=1;
     }
-    if cdrom.is_some()&&boot.is_none(){return Err("--cdrom needs --boot-hd or --boot with a diskette".into());}
     let defaults=crate::dos_config::console_settings(config)?;
+    if boot.is_none()&&program.is_none(){
+        boot=defaults.boot_hd.clone().map(|path|(path,0x80));
+    }
+    if let Some((_,0x80))=&boot{
+        cdrom=cdrom.or(defaults.cdrom.as_deref());
+    }
+    if cdrom.is_some()&&boot.is_none(){return Err("--cdrom needs --boot-hd or --boot with a diskette".into());}
+    options.guest_keymap=options.guest_keymap.or(defaults.guest_keymap);
     options.ansi|=defaults.ansi;options.mouse|=defaults.mouse;
     options.utc_offset=options.utc_offset.or(defaults.utc_offset);
     options.host_pointer=host_pointer.or(defaults.host_pointer).unwrap_or_default();
