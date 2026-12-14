@@ -1,6 +1,6 @@
 # PIL PC boot handoff · 14 December 2026
 
-**Next checkpoint:** Start Windows 95 normally from a working copy of the installed disk on `dev` with [#442](https://github.com/pyTony/PIL-Processor-Instruction-Language/pull/442) merged. Record whether it reaches the desktop, stops again or keeps running without progress. A full desktop boot remains unverified.
+**Next checkpoint:** Identify the instruction at `0945:0213` and how the 686 guest enters the observed real-mode loop. A full desktop boot remains unverified.
 
 ## Reproduce
 
@@ -23,6 +23,29 @@ The user reached the hard disk startup menu and **Command prompt only** on the 6
 - [#440](https://github.com/pyTony/PIL-Processor-Instruction-Language/pull/440) added reusable boot profiles. Keep guest-specific preferences in configuration.
 - [#441](https://github.com/pyTony/PIL-Processor-Instruction-Language/pull/441) adds blank FAT12 floppies. For a startup disk try **Ctrl+Shift+M → Drive A: → New blank floppy** and select 1440 KiB. Booted guests can write to the file. Verify detection and persistence during Setup. Direct Dine DOS image mounts remain read-only.
 - The latest supplied stop before #442 occurred at `0028:C0379506` after 77,713,262 steps on IN from secondary DMA status port `00D0h`. Execution continued past the earlier #GP at `0000:D240`. #442 implements register access. Full 16-bit DMA transfers and cascade arbitration remain open.
+
+## Latest live stall
+
+The later run added four #GP records and no new terminal stop. The last
+`00D0h` stop belongs to an earlier run. The new faults occurred at
+`0000:D240`, `020F:006C` (STI in VM86), `F000:F018` (the BIOS INT 08h
+entry in VM86) and `FFFE:D240`. The guest continued executing. These
+faults alone do not establish why it returned to real mode.
+
+At 311,444,545 steps the 686 snapshot shows `MSW=0012h`, `FLAGS=7046h`
+(IF clear), `AX=160Eh` and `0945:0214 EB FD`. This jumps back to
+`0945:0213`, one byte before the captured instruction window. All six
+performance samples show the jump, with zero disk or CD traffic in the
+sampled intervals. Throughput fell from about 13.4 to 6.6 Msteps/s as
+native block use fell from 100% to zero, consistent with enabling history
+during capture. The loop was present before that change.
+
+Only the last snapshot belongs to this run. Its newly enabled history is
+empty. **Save a second live snapshot in the same session** after a moment
+of execution, before disabling history. If restarting, take two captures.
+Inspect the preceding opcode and flags in `recent_dispatches`. If this
+confirms a deliberate halt loop, capture earlier transitions and guest
+screen output to locate its entry. Avoid patching the jump or forcing IF.
 
 ## Collect the next failure
 
