@@ -270,6 +270,15 @@ available with right-click when the guest mouse is inactive, or with
 Shift+right-click or Ctrl+Shift+M. It does not require the guest to exit or
 raise an exception.
 
+To watch disk activity, press **Ctrl+Shift+M** and choose **Diagnostics >
+Toggle live performance monitor (window title)**. The title updates about
+once a second while the guest runs. For example, `HD0 W | CD R` means the
+first fixed disk received writes and the CD was read during the last
+interval. `HD1` is the second fixed disk. `RW` means both reads and writes,
+and `-` means no traffic was detected. Only attached drives appear.
+These indicators use the guest disk counters from live snapshots. An idle
+interval can occur during decompression or other work in memory.
+
 For Windows 95 or another **VGA mode 12h (640×480×16)** guest,
 **Diagnostics > Save raw VGA framebuffer BMP (no host cursor)** also writes
 `PILdos-frame-PID-TIMESTAMP.bmp` in the current working directory. This is

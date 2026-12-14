@@ -512,17 +512,33 @@ impl NumLockSync{
     }
 }
 
+// Keep independent baselines so replacing one disk cannot hide another's I/O.
+type DiskSample = [Option<(u64,u64)>;3];
+fn disk_activity(current:DiskSample,previous:DiskSample)->String{
+    let mut title=String::new();
+    for ((label,now),before) in ["HD0","HD1","CD"].into_iter().zip(current).zip(previous){
+        let Some((reads,writes))=now else{continue};
+        let (r,w)=before.unwrap_or((reads,writes));
+        let activity=match (reads>r,writes>w){
+            (true,true)=>"RW",(true,false)=>"R",(false,true)=>"W",(false,false)=>"-",
+        };
+        title.push_str(&format!(" | {label} {activity}"));
+    }
+    title
+}
+
 /// Host-only periodic sample. Steps include machine services; native share
 /// uses only classified PIL instruction retirements, not all machine steps.
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
-struct PerfSample{steps:u64,native:u64,interpreted:u64,hits:u64,misses:u64,single:u64,block_steps:u64,blocks:u64,runs:u64}
+struct PerfSample{disks:DiskSample,steps:u64,native:u64,interpreted:u64,hits:u64,misses:u64,single:u64,block_steps:u64,blocks:u64,runs:u64}
 #[derive(Debug,PartialEq)]
 struct PerfRates{steps:f64,native:Option<f64>,cache:Option<f64>,block_share:Option<f64>,block_length:Option<f64>,chain_length:Option<f64>}
 impl PerfSample{
     fn read(session:&Session)->Option<Self>{
         let p=session.machine()?;
         let cache=p.cache.stats();
-        Some(Self{steps:session.steps() as u64,native:p.blocks.native_instructions+p.blocks.single_instructions,
+        let disks=[0x80,0x81,0xe0].map(|drive|p.disks.get(drive).map(|d|(d.bytes_read,d.bytes_written)));
+        Some(Self{disks,steps:session.steps() as u64,native:p.blocks.native_instructions+p.blocks.single_instructions,
             interpreted:p.blocks.interpreted_instructions,hits:cache.hits,misses:cache.misses,
             single:p.blocks.single_instructions,block_steps:p.blocks.instructions,blocks:p.blocks.blocks,runs:p.blocks.runs})
     }
@@ -763,8 +779,8 @@ fn drive(session:&mut Session,front:&mut Front,rx:&mpsc::Receiver<Event>,sound:&
                     perf=Some((now,sample));
                     if let Some(rate)=sample.rates(previous,elapsed){
                         if let Some(p)=session.machine(){
-                            front.title(&format!("{} | {:.2} Msteps/s | native {} | block/native {} | ins/block {} | blocks/run {} | decode {} | {:04X}:{:08X}",
-                                window_title(p.booted),rate.steps/1_000_000.0,perf_percent(rate.native),perf_percent(rate.block_share),
+                            front.title(&format!("{}{} | {:.2} Msteps/s | native {} | block/native {} | ins/block {} | blocks/run {} | decode {} | {:04X}:{:08X}",
+                                window_title(p.booted),disk_activity(sample.disks,previous.disks),rate.steps/1_000_000.0,perf_percent(rate.native),perf_percent(rate.block_share),
                                 perf_average(rate.block_length),perf_average(rate.chain_length),perf_percent(rate.cache),p.selectors[1],p.cpu.eip));
                         }
                     }
@@ -1489,9 +1505,20 @@ mod text_cursor_font_regressions {
     }
 
     #[test]
+    fn title_disk_activity_tracks_each_interval_and_omits_absent_drives(){
+        let initial=[Some((512,0)),Some((0,512)),Some((0,0))];
+        let busy=[Some((1024,512)),Some((0,1024)),Some((2048,0))];
+        assert_eq!(disk_activity(busy,initial)," | HD0 RW | HD1 W | CD R");
+        assert_eq!(disk_activity(busy,busy)," | HD0 - | HD1 - | CD -");
+        assert_eq!(disk_activity([Some((1536,512)),None,Some((0,0))],busy)," | HD0 R | CD -");
+        assert_eq!(disk_activity(initial,[None;3])," | HD0 - | HD1 - | CD -");
+        assert_eq!(disk_activity([None;3],busy),"");
+    }
+
+    #[test]
     fn performance_sample_rates_are_interval_based(){
-        let a=PerfSample{steps:100,native:10,interpreted:20,hits:30,misses:10,single:2,block_steps:8,blocks:2,runs:1};
-        let b=PerfSample{steps:300,native:70,interpreted:40,hits:60,misses:20,single:22,block_steps:48,blocks:12,runs:6};
+        let a=PerfSample{disks:[None;3],steps:100,native:10,interpreted:20,hits:30,misses:10,single:2,block_steps:8,blocks:2,runs:1};
+        let b=PerfSample{disks:[None;3],steps:300,native:70,interpreted:40,hits:60,misses:20,single:22,block_steps:48,blocks:12,runs:6};
         assert_eq!(b.rates(a,Duration::from_secs(2)),Some(PerfRates{steps:100.0,native:Some(75.0),cache:Some(75.0),block_share:Some(100.0*40.0/60.0),block_length:Some(4.0),chain_length:Some(2.0)}));
         assert_eq!(a.rates(a,Duration::from_secs(1)),Some(PerfRates{steps:0.0,native:None,cache:None,block_share:None,block_length:None,chain_length:None}));
         assert_eq!(b.rates(a,Duration::ZERO),None);
