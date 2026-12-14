@@ -163,6 +163,22 @@ impl Rtc{
         }
         self.update_irq(pic);
     }
+    /// Clear interrupt enables, pending status flags and staging state on BIOS
+    /// reboot while preserving the battery-backed clock offset and setup RAM.
+    pub fn reset_irqs(&mut self){
+        self.frozen=None;
+        self.divider_reset=false;
+        self.rate=6;
+        self.pie=false;
+        self.uie=false;
+        self.sqwe=false;
+        self.status_c=0;
+        self.irq_raised=false;
+        self.periodic_edge=None;
+        self.update_edge=None;
+        self.next_event=None;
+        self.probe_ticks=0;
+    }
     /// Recompute the IRQ pin after changing enables, without advancing time.
     pub fn update_irq(&mut self,pic:&mut crate::ports::pic::Pair){
         let active=(self.status_c&0x40!=0&&self.pie)||(self.status_c&0x10!=0&&self.uie);

@@ -1485,6 +1485,18 @@ fn run_with_backend_inner(mut p:Loaded,budget:usize,output:&mut impl crate::host
         // Dine's BIOS and DOS entries and its INT n services are real-mode
         // only; in protected mode INT n goes through the IDT below.
         let dine=p.image.real_mode;
+        if dine&&p.booted&&linear==crate::bios::rom_font::RESET_ENTRY{
+            lazy=super::LazyFlags::None;
+            match crate::bios::boot::reset(&mut p){
+                Ok(())=>{
+                    p.ram.set_paging(p.image.segment_state().ram_paging());
+                    execution_steps+=1;completed+=1;dos_calls+=1;
+                    *instructions.entry("BIOS reset (F000:E05B)".into()).or_insert(0)+=1;
+                    continue;
+                },
+                Err(message)=>break Stop::Service(message),
+            }
+        }
         match if dine{vectors::leave(&mut p)}else{Ok(false)}{
             Ok(true)=>{execution_steps+=1;completed+=1;*instructions.entry("IRET (Dine interrupt entry)".into()).or_insert(0)+=1;continue;},
             Ok(false)=>{},

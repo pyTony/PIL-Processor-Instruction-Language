@@ -92,6 +92,76 @@ pub fn setup_boot_with_cdrom<F>(p:&mut Machine<F>,floppy:Option<(u8,Disk)>,fixed
     disk::load_boot_sector(p,drive)
 }
 
+/// Re-run PC/AT POST and bootstrap the active drive when execution reaches the
+/// BIOS reset vector (`F000:FFF0` -> `F000:E05B`). Attached disks, host clock
+/// offset, NIC and FPU/serial mouse configuration persist across the reset.
+pub fn reset<F>(p:&mut Machine<F>)->Result<(),String>{
+    if !p.booted{return Err("BIOS reset requires a booted machine".into());}
+    let fpu_present=p.fpu.available();
+    let serial_mouse=p.com1.as_ref().is_some_and(|s|s.mouse);
+    p.ram.host_access();
+    p.ram.set_a20_enabled(false);
+    p.ram.set_planar(None);
+    p.vga=pil_pc::vga::Vga::default();
+    p.vga.free=true;
+    p.ram.write_bytes(0x400,&vec![0;0xa0000-0x400]).map_err(|e|format!("clearing conventional memory: {e:?}"))?;
+    console::initialize(&mut p.ram)?;
+    p.ram.store(0x410,MemWidth::Word,0x0025).map_err(|e|format!("BIOS equipment init: {e:?}"))?;
+    p.ram.store(0x460,MemWidth::Word,0x0607).map_err(|e|format!("BIOS cursor init: {e:?}"))?;
+    p.ram.store(0x413,MemWidth::Word,0x0280).map_err(|e|format!("BIOS base memory write: {e:?}"))?;
+    for n in 0..=255u8{
+        let vector=match n{
+            0x1f=>console::graphics_text::UPPER_FONT,
+            0x43=>0xf000_0000|(console::graphics_text::FONT&0xffff),
+            0x77 if p.disks.cdrom.is_some()=>0xf000_0000|u32::from(vectors::IRQ_SLAVE_OFFSET),
+            _ if BIOS.contains(&n)=>vectors::entry(n),
+            _ if dummy(n)=>vectors::entry(n)+2,
+            _=>0,
+        };
+        p.ram.store(u32::from(n)*4,MemWidth::Dword,vector).map_err(|e|format!("INT {n:02x}h vector: {e:?}"))?;
+    }
+    disk::install_table(p)?;
+    disk::install_fixed_table(p)?;
+    pil_pc::serial::attach(p)?;
+    if serial_mouse{if let Some(s)=p.com1.as_mut(){s.attach_mouse();}}
+    let floppies=p.disks.floppies();
+    let equipment=p.ram.load(0x410,MemWidth::Word).map_err(|e|format!("BIOS equipment read: {e:?}"))? as u16;
+    let equipment=(equipment&!0x00c1)|if floppies>0{1|((floppies-1)&3)<<6}else{0};
+    p.fpu=if fpu_present{pil_cpu::fpu::Fpu::present()}else{pil_cpu::fpu::Fpu::default()};
+    p.fpu.set_error_irq(true);
+    p.ram.store(0x410,MemWidth::Word,u32::from(p.fpu.equipment(equipment))).map_err(|e|format!("BIOS equipment write: {e:?}"))?;
+    p.speaker=pil_pc::ports::Speaker::default();
+    p.sb=pil_pc::soundblaster::SoundBlaster::default();
+    p.rtc.reset_irqs();
+    p.fdc=pil_pc::fdc::Fdc::default();
+    p.ata=pil_pc::ata::Ata::default();
+    p.cmos_index=0;
+    p.cmos_shutdown=0;
+    p.halted=false;
+    p.timer_ticks=0;
+    p.timer_tick_adjust=0;
+    p.image.real_mode=true;
+    p.image.paging=false;
+    p.image.msw=if fpu_present{0x12}else{0x10};
+    p.image.cr0_hi=0;
+    p.image.cr4=0;
+    p.image.ss_shadow=0;
+    p.image.sti_shadow=0;
+    p.image.tables=[(0,0),pil_cpu::interrupt::RESET_IDTR];
+    p.image.controls=[0;2];
+    p.image.flag_checkpoint=None;
+    p.image.ldt_tr=[Default::default(),pil_cpu::address::TR_RESET];
+    p.image.debug=pil_cpu::address::DEBUG_RESET;
+    p.image.fetch_base=0;
+    p.image.start=0;
+    p.image.end=p.ram.bytes().len() as u32;
+    p.cache.clear();
+    p.blocks.clear();
+    let drive=if p.disks.cdrom.as_ref().is_some_and(|cd|cd.el_torito.is_some()){0xe0}
+        else if p.disks.has_floppy(0){0}else{0x80};
+    disk::load_boot_sector(p,drive)
+}
+
 /// Build a freshly POSTed `Machine<F>` and boot `drive` without touching any DOS layer.
 pub fn prepare<F>(dos:F,ram_bytes:usize,floppy:Option<(u8,Disk)>,fixed:Vec<Disk>,drive:u8)->Result<Machine<F>,String>{
     let mut ram=Ram::new(ram_bytes);ram.set_a20_enabled(false);
