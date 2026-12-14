@@ -34,8 +34,9 @@ pub fn parse_ram_mb(text:&str)->Result<u32,String>{
 pub const BIOS:[u8;15]=[0x08,0x09,0x10,0x11,0x12,0x13,0x14,0x15,0x16,0x17,0x18,0x19,0x1a,0x1b,0x1c];
 
 /// Vectors a BIOS points at a bare IRET: the CPU exceptions 00h-07h, the
-/// master PIC's IRQs 2-7 (0Ah-0Fh) and the slave PIC's IRQs 70h-77h.
-pub fn dummy(n:u8)->bool{n<8||(0x0a..=0x0f).contains(&n)||(0x70..=0x77).contains(&n)}
+/// master PIC's IRQs 2-7 (0Ah-0Fh), reserved vectors 68h-6Fh, and the
+/// slave PIC's IRQs 70h-77h. User/EMS vectors 60h-67h remain 0000:0000.
+pub fn dummy(n:u8)->bool{n<8||(0x0a..=0x0f).contains(&n)||(0x68..=0x77).contains(&n)}
 
 /// Give a machine that did not boot (Dine's DOS) a fixed disk: INT 13h, the
 /// AT controller, the parameter table and the BIOS data area see it as on a

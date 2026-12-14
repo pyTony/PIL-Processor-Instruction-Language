@@ -192,4 +192,25 @@ mod tests{
         assert_eq!(m.ram.load(0x10000,MemWidth::Word).unwrap(),0);
         assert_eq!(m.ram.load(0x13*4,MemWidth::Dword).unwrap(),vectors::entry(0x13));
     }
+
+    #[test]
+    fn bios_post_initializes_vectors_68h_to_6fh_to_iret_and_keeps_user_vectors_null(){
+        let mut disk_bytes=vec![0u8;1440*1024];
+        disk_bytes[510..512].copy_from_slice(&[0x55,0xaa]);
+        let mut m=boot::boot_bios(&disk_bytes,0).unwrap();
+        let check=|m:&Machine<Bios>|{
+            for n in 0x60..=0x67u8{
+                assert_eq!(m.ram.load(u32::from(n)*4,MemWidth::Dword).unwrap(),0,"vector {n:02x}h");
+            }
+            for n in 0x68..=0x6fu8{
+                let vec_ptr=m.ram.load(u32::from(n)*4,MemWidth::Dword).unwrap();
+                assert_eq!(vec_ptr,vectors::entry(n)+2,"vector {n:02x}h");
+                let linear=((vec_ptr>>16)<<4)+(vec_ptr&0xffff);
+                assert_eq!(m.ram.load(linear,MemWidth::Byte).unwrap(),0xcf);
+            }
+        };
+        check(&m);
+        boot::reset(&mut m).unwrap();
+        check(&m);
+    }
 }
