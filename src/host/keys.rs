@@ -7,6 +7,7 @@ use crate::dine_window::Input;
 #[derive(Default)]
 pub(super) struct WindowKeys{
     held:Vec<(u8,bool)>,
+    capture_key_down:bool,
     delivered:Vec<(u8,bool)>,
     // TranslateMessage follows a printable down with Text or DeadKey. Wait
     // for that translation so a chained BIOS handler receives the right word.
@@ -36,12 +37,16 @@ impl WindowKeys{
                 // whereas PC/AT Set 1 NumLock is non-extended 45h/C5h.
                 let extended=extended&&vk!=0x90;
                 let id=(scan,extended);
+                if vk==0x7a&&!down{self.capture_key_down=false;}
                 if !down{
                     self.alt_letters.retain(|k|*k!=id);
                     if self.last_text.is_some_and(|(last_id,_)|last_id==id){self.last_text=None;}
                     if let Some(at)=self.held.iter().position(|k|*k==id){
                         self.held.remove(at);out.push(edge(scan,extended,false,false,None));
                     }
+                }else if vk==0x7a&&(self.capture_key_down||ctrl&&shift&&!alt)&&!self.held.contains(&id){
+                    if !self.capture_key_down{out.push(Event::Key(Key::F(11),Mods{shift,ctrl,alt}));}
+                    self.capture_key_down=true;
                 }else if scan!=0{
                     let m=Mods{shift,ctrl,alt};
                     // Host shortcuts never acquire a guest-held key. Their
@@ -108,6 +113,7 @@ impl WindowKeys{
                 }
             },
             Input::FocusLost=>{
+                self.capture_key_down=false;
                 self.flush(&mut out);
                 self.alt_letters.clear();
                 self.last_text=None;

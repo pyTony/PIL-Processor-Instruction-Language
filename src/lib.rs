@@ -88,6 +88,7 @@ DOS and ROM:
       (--tty, default except on Windows) or a window (--window: Win32 on
       Windows; on Linux and Termux:X11 an X11 window, in a build made with
       --features x11).
+      Ctrl+Shift+F11 toggles VGA text capture (PILdos-text-*.txt).
       Ctrl+] in a terminal ends it. Same OPTIONS as --dos-session, plus
       --country 1|358 and --utc-offset SECONDS (default: host time zone).
       --rtc-year YEAR (1980-2099) runs the RTC and DOS date in that year
