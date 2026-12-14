@@ -1,3 +1,14 @@
+# PIL 0.40.0-alpha.1
+
+Development milestone — 14 December 2026
+
+- Tiny Core Linux reached a shell in a guest boot test. Windows 95 Setup
+  remains under investigation. The full 486DX platform milestone is open.
+- Release the mouse with the Menu key and use Shift-drag to select text.
+  Toggle scrolling VGA text capture with Ctrl+Shift+F11 or the console menu.
+- Protected-mode selector faults can now include descriptor and stack
+  details in the stop log when paging is off.
+
 # PIL 0.38.0-alpha.1
 
 Runtime refresh — 12 December 2026:

@@ -6,9 +6,9 @@
 
 PIL = Processor Instruction Language, the project's architecture description language (ADL) for x86.
 
-## Current development status: 0.38.0-alpha.1
+## Current development status: 0.40.0-alpha.1
 
-The version in [`Cargo.toml`](Cargo.toml) is **0.38.0-alpha.1**. This `dev`
+The version in [`Cargo.toml`](Cargo.toml) is **0.40.0-alpha.1**. This `dev`
 branch contains the full development tree; [`main`](https://github.com/pyTony/PIL-Processor-Instruction-Language/tree/main)
 is a separately exported runtime-oriented delivery, not a direct merge of `dev`.
 

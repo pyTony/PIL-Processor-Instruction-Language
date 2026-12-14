@@ -1,3 +1,5 @@
+See the [current runtime feature matrix](../delivery/source/FEATURE_MATRIX.md). The following document covers the historical 0.35 alpha.
+
 # PIL 0.35.0-alpha.1 feature matrix
 
 An alpha of the processor-language and host execution proof. It is not yet a
