@@ -527,6 +527,19 @@ fn disk_activity(current:DiskSample,previous:DiskSample)->String{
     title
 }
 
+/// Wall time on the console thread. File calls are nested inside run().
+#[derive(Default)]
+struct PerfTime{run:Duration,file:Duration,display:Duration,throttle:Duration,wait:Duration}
+impl PerfTime{
+    fn summary(&self,elapsed:Duration)->String{
+        let pct=|t:Duration|100.0*t.as_secs_f64()/elapsed.as_secs_f64();
+        let other=elapsed.saturating_sub(self.run+self.display+self.throttle+self.wait);
+        format!("run {:.0}% file {:.0}% draw {:.0}% cap {:.0}% wait {:.0}% other {:.0}%",
+            pct(self.run.saturating_sub(self.file)),pct(self.file),pct(self.display),
+            pct(self.throttle),pct(self.wait),pct(other))
+    }
+}
+
 /// Host-only periodic sample. Steps include machine services; native share
 /// uses only classified PIL instruction retirements, not all machine steps.
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
@@ -587,6 +600,8 @@ fn drive(session:&mut Session,front:&mut Front,rx:&mpsc::Receiver<Event>,sound:&
     // instruction while paused. Device state remains available for snapshots.
     let mut paused=false;
     let mut perf:Option<(Instant,PerfSample)>=None;
+    let mut timing=PerfTime::default();
+    let mut resample=false;
     loop{
         // Input first: keys wait while the BIOS ring is full.
         let now=Instant::now();
@@ -659,7 +674,7 @@ fn drive(session:&mut Session,front:&mut Front,rx:&mpsc::Receiver<Event>,sound:&
                     else if id==14{note=Some(save_guest_frame(session).unwrap_or_else(|e|e));}
                     else if id==30{
                         if perf.is_some(){perf=None;front.title(window_title(session.machine().is_some_and(|p|p.booted)));}
-                        else if let Some(sample)=PerfSample::read(session){perf=Some((now,sample));front.title("PIL performance monitor: sampling");}
+                        else if let Some(sample)=PerfSample::read(session){timing=PerfTime::default();perf=Some((now,sample));front.title("PIL performance monitor: sampling");}
                     }
                     else if let Some(keys)=guest_shortcut(session,id){pending.extend(keys);}
                     else if let Some((mode,msg))=host_pointer_command(id){front.host_pointer=mode;note=Some(msg.into());}
@@ -724,6 +739,7 @@ fn drive(session:&mut Session,front:&mut Front,rx:&mpsc::Receiver<Event>,sound:&
                 },
             }
         }
+        if host_menu_open||paused{resample=true;}
         if host_menu_open{cpu_pacer.reset(Instant::now());last_serial_mouse=None;std::thread::sleep(Duration::from_millis(10));continue;}
         if paused{
             cpu_pacer.reset(Instant::now());
@@ -737,6 +753,13 @@ fn drive(session:&mut Session,front:&mut Front,rx:&mpsc::Receiver<Event>,sound:&
             if front.closed(){trace_snapshot_at_end(session);return Ok("DOS console window closed".into());}
             std::thread::sleep(Duration::from_millis(10));
             continue;
+        }
+        if resample{
+            if perf.is_some(){
+                perf=PerfSample::read(session).map(|sample|(Instant::now(),sample));
+                timing=PerfTime::default();
+            }
+            resample=false;
         }
         let hold_keypad=numlock_sync.sync(session,Instant::now())?;
         while let Some(&key)=pending.front(){
@@ -754,7 +777,13 @@ fn drive(session:&mut Session,front:&mut Front,rx:&mpsc::Receiver<Event>,sound:&
             let slice=cpu_pacer.take_slice(max_slice);
             if slice==0{throttled_sleep=true;break;}
             let before=session.steps();
-            session.run(slice)?;
+            if perf.is_some(){
+                let start=Instant::now();
+                let (result,file)=disks::measure_file_io(||session.run(slice));
+                timing.run+=start.elapsed();
+                timing.file+=file;
+                result?;
+            }else{session.run(slice)?;}
             if let Some(active)=capture.as_mut(){
                 if let Err(e)=active.sample(session){capture=None;note=Some(e);}
             }
@@ -777,10 +806,11 @@ fn drive(session:&mut Session,front:&mut Front,rx:&mpsc::Receiver<Event>,sound:&
             if elapsed>=Duration::from_secs(1){
                 if let Some(sample)=PerfSample::read(session){
                     perf=Some((now,sample));
+                    let interval=std::mem::take(&mut timing);
                     if let Some(rate)=sample.rates(previous,elapsed){
                         if let Some(p)=session.machine(){
-                            front.title(&format!("{}{} | {:.2} Msteps/s | native {} | block/native {} | ins/block {} | blocks/run {} | decode {} | {:04X}:{:08X}",
-                                window_title(p.booted),disk_activity(sample.disks,previous.disks),rate.steps/1_000_000.0,perf_percent(rate.native),perf_percent(rate.block_share),
+                            front.title(&format!("{}{} | {:.2} Msteps/s | {} | native {} | block/native {} | ins/block {} | blocks/run {} | decode {} | {:04X}:{:08X}",
+                                window_title(p.booted),disk_activity(sample.disks,previous.disks),rate.steps/1_000_000.0,interval.summary(elapsed),perf_percent(rate.native),perf_percent(rate.block_share),
                                 perf_average(rate.block_length),perf_average(rate.chain_length),perf_percent(rate.cache),p.selectors[1],p.cpu.eip));
                         }
                     }
@@ -791,14 +821,20 @@ fn drive(session:&mut Session,front:&mut Front,rx:&mpsc::Receiver<Event>,sound:&
         let halted=session.machine().is_some_and(|p|p.halted);
         let waiting=status=="waiting_input";
         if (waiting&&!halted)||last_present.elapsed()>=FRAME{
+            let start=perf.map(|_|Instant::now());
             front.present(session,note.take())?;
             last_present=Instant::now();
+            if let Some(start)=start{timing.display+=last_present.duration_since(start);}
         }
         match status{
             "running"=>{
                 if throttled_sleep{
                     let rem=until.saturating_duration_since(Instant::now());
-                    if !rem.is_zero(){std::thread::sleep(rem.min(Duration::from_millis(2)));}
+                    if !rem.is_zero(){
+                        let start=perf.map(|_|Instant::now());
+                        std::thread::sleep(rem.min(Duration::from_millis(2)));
+                        if let Some(start)=start{timing.throttle+=start.elapsed();}
+                    }
                 }
             },
             "waiting_input"=>{
@@ -806,7 +842,9 @@ fn drive(session:&mut Session,front:&mut Front,rx:&mpsc::Receiver<Event>,sound:&
                 // Nothing to do until a key/mouse event arrives or the host timer advances.
                 if pending.is_empty()||hold_keypad{
                     let wait_ms=if halted{2}else{10};
+                    let start=perf.map(|_|Instant::now());
                     if let Ok(event)=rx.recv_timeout(Duration::from_millis(wait_ms)){front.unpoll(event);}
+                    if let Some(start)=start{timing.wait+=start.elapsed();}
                 }
             },
             "exit"=>{front.present(session,None)?;trace_snapshot_at_end(session);return Ok(format!("DOS program ended: {detail}"));},
@@ -1502,6 +1540,15 @@ mod text_cursor_font_regressions {
         let font=visible_text_font(&p,&rom);
         assert_eq!(font[0xc4*16+7],0x55);
         assert_eq!(&font[0xb3*16..0xb3*16+16],&rom[0xb3*16..0xb3*16+16]);
+    }
+
+    #[test]
+    fn performance_time_counts_file_access_once_and_resets(){
+        let ms=Duration::from_millis;
+        let mut timing=PerfTime{run:ms(1400),file:ms(200),display:ms(300),throttle:ms(100),wait:ms(100)};
+        let interval=std::mem::take(&mut timing);
+        assert_eq!(interval.summary(ms(2000)),"run 60% file 10% draw 15% cap 5% wait 5% other 5%");
+        assert_eq!(timing.summary(ms(1000)),"run 0% file 0% draw 0% cap 0% wait 0% other 100%");
     }
 
     #[test]

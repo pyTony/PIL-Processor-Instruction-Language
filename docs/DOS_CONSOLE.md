@@ -279,6 +279,24 @@ and `-` means no traffic was detected. Only attached drives appear.
 These indicators use the guest disk counters from live snapshots. An idle
 interval can occur during decompression or other work in memory.
 
+The monitor measures machine steps per second of host wall time.
+At **CPU speed > Max (unlimited)**, `cap` should stay at zero. Compare
+several slow and fast samples during the same operation.
+
+| Title field | Share of the interval |
+| --- | --- |
+| `run` | Guest execution and device emulation, excluding timed disk file operations |
+| `file` | Synchronous reads and writes to host disk image files, including lock and seek time |
+| `draw` | Preparing and presenting the console frame on the emulation thread |
+| `cap` | Sleeping to enforce the configured speed limit |
+| `wait` | Waiting for input or a timer when the guest is idle |
+| `other` | Remaining time, including event processing, audio and text capture |
+
+These rounded percentages measure elapsed time, including host scheduling
+delays. A memory-backed CD can show `CD R` with `file 0%`. The separate
+`decode` figure is the decode cache hit rate. It does not measure time.
+Opening the host menu or pausing discards the partial interval.
+
 For Windows 95 or another **VGA mode 12h (640×480×16)** guest,
 **Diagnostics > Save raw VGA framebuffer BMP (no host cursor)** also writes
 `PILdos-frame-PID-TIMESTAMP.bmp` in the current working directory. This is
