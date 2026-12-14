@@ -1,6 +1,6 @@
 # PIL PC boot handoff · 14 December 2026
 
-**Next checkpoint:** Identify the instruction at `0945:0213` and how the 686 guest enters the observed real-mode loop. A full desktop boot remains unverified.
+**Next checkpoint:** Identify which startup phase precedes the Windows protection error. Try Logged startup and compare with Safe mode on a working copy.
 
 ## Reproduce
 
@@ -24,7 +24,7 @@ The user reached the hard disk startup menu and **Command prompt only** on the 6
 - [#441](https://github.com/pyTony/PIL-Processor-Instruction-Language/pull/441) adds blank FAT12 floppies. For a startup disk try **Ctrl+Shift+M → Drive A: → New blank floppy** and select 1440 KiB. Booted guests can write to the file. Verify detection and persistence during Setup. Direct Dine DOS image mounts remain read-only.
 - The latest supplied stop before #442 occurred at `0028:C0379506` after 77,713,262 steps on IN from secondary DMA status port `00D0h`. Execution continued past the earlier #GP at `0000:D240`. #442 implements register access. Full 16-bit DMA transfers and cascade arbitration remain open.
 
-## Latest live stall
+## Earlier live stall
 
 The later run added four #GP records and no new terminal stop. The last
 `00D0h` stop belongs to an earlier run. The new faults occurred at
@@ -40,12 +40,25 @@ sampled intervals. Throughput fell from about 13.4 to 6.6 Msteps/s as
 native block use fell from 100% to zero, consistent with enabling history
 during capture. The loop was present before that change.
 
-Only the last snapshot belongs to this run. Its newly enabled history is
-empty. **Save a second live snapshot in the same session** after a moment
-of execution, before disabling history. If restarting, take two captures.
-Inspect the preceding opcode and flags in `recent_dispatches`. If this
-confirms a deliberate halt loop, capture earlier transitions and guest
-screen output to locate its entry. Avoid patching the jump or forcing IF.
+## Windows protection error on a subsequent boot
+
+The screen reports “Windows protection error. You need to restart your
+computer.” A new 686 capture at 213,438,290 steps shows real-mode
+`FF33:432E` in text mode 03h and the same four #GP locations. The dispatch
+ring is empty. This is a separate run and does not identify the byte at
+`0945:0213` in the earlier run. The fault sequence alone cannot identify
+the failing driver or prove an emulator defect.
+
+1. Choose **Logged (BOOTLOG.TXT)** from the Windows 95 startup menu.
+   After the failure close PIL and extract the log before another boot
+   can rotate it. Use a fresh output name and review it before sharing.
+   `pil --dos-read images/win95-install-ready.img BOOTLOG.TXT bootlog-01.txt`
+2. Inspect the final initialization entries and any unmatched starts.
+   Individual LoadFailed entries can be normal. Compare with Safe mode.
+3. For CPU evidence, enable 256-entry dispatch history near the failure.
+   The buffer rolls over quickly. A snapshot taken at the prompt may
+   only show the error handler. If needed, add bounded tracing of mode
+   transitions and exception context in shared code.
 
 ## Collect the next failure
 
