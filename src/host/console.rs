@@ -1159,7 +1159,7 @@ impl Front{
                 let base=100+index as u16*10;
                 if *drive=='D' && session.machine().is_some_and(|p|p.booted){continue;}
                 let mut items=vec![(base+1,"Mount image...".into()),(base+2,"Mount folder...".into())];
-                if index<2{items.extend([(base+3,"Open disk set...".into()),(base+4,"Next disk".into()),(base+5,"Previous disk".into()),(base+6,"Current disk".into())]);}
+                if index<2{items.extend([(base+9,"New blank floppy...".into()),(base+3,"Open disk set...".into()),(base+4,"Next disk".into()),(base+5,"Previous disk".into()),(base+6,"Current disk".into())]);}
                 items.push((base+8,"Mount clipboard path".into()));
                 items.push((base+7,"Unmount".into()));groups.push((format!("Drive {drive}:"),items));
             }
@@ -1167,6 +1167,7 @@ impl Front{
             for (index,drive) in ['A','B'].iter().enumerate(){
                 let base=100+index as u16*10;
                 let items=vec![
+                    (base+9,"New blank floppy (clipboard: KiB path)".into()),
                     (base+4,"Next disk".into()),
                     (base+5,"Previous disk".into()),
                     (base+6,"Current disk".into()),
@@ -1252,6 +1253,20 @@ impl Front{
                         if matches!(drive,b'A'|b'B')&&is_image{
                             session.floppy_media(drive,std::path::Path::new(path))
                         }else{media_launch::mount_path(session,drive,std::path::Path::new(path))}
+                    }),
+                #[cfg(windows)]
+                9 if matches!(drive,b'A'|b'B')=>match media_dialog::new_floppy(drive){
+                    Ok(Some((path,size)))=>session.new_floppy(drive,&path,size),
+                    Ok(None)=>return None,
+                    Err(e)=>Err(e),
+                },
+                #[cfg(all(unix,feature="x11"))]
+                9 if matches!(drive,b'A'|b'B')=>crate::dine_window::clipboard()
+                    .ok_or_else(||"Copy a size and filename first, e.g. 1440 disk.img".to_string())
+                    .and_then(|text|{
+                        let (size,name)=text.trim().split_once(' ').ok_or("Copy e.g. 1440 disk.img")?;
+                        let size=size.parse().map_err(|_|"Expected a floppy size in KiB")?;
+                        session.new_floppy(drive,std::path::Path::new(clipboard_mount_path(name)?),size)
                     }),
                 _=>return None,
             };

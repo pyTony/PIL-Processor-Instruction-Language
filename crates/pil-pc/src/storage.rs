@@ -50,6 +50,9 @@ pub struct FileStorage {
 impl FileStorage {
     pub fn open(path: &Path, writable: bool) -> io::Result<Self> {
         let file = OpenOptions::new().read(true).write(writable).open(path)?;
+        Self::from_file(file, writable)
+    }
+    pub(crate) fn from_file(file: File, writable: bool) -> io::Result<Self> {
         let metadata = file.metadata()?;
         if !metadata.is_file() {
             return Err(io::Error::new(io::ErrorKind::InvalidInput, "not a regular image file"));

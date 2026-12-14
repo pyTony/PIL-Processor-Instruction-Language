@@ -225,6 +225,12 @@ Drive A:/B: disk swap and clipboard mount, Mouse pointer, Diagnostics/live
 snapshot; Windows-only Explorer file/folder picker dialogs are omitted). Sound
 is as with `--tty`.
 
+## Create a floppy image
+
+Use **Ctrl+Shift+M → Drive A: or B: → New blank floppy** to choose a
+capacity and filename. A booted PC writes directly to the new image.
+See [blank floppy formats and X11 input](DOS_INSTALL_MEDIA.md#create-a-blank-floppy).
+
 ## Capture scrolling text
 
 In a VGA text console, open the host menu with **Menu** and choose

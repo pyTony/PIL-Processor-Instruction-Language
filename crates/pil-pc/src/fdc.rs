@@ -3,7 +3,7 @@
 //! the controller itself (Dine's DOS and BIOS use INT 13h on the images).
 //! Commands complete at once: the result and IRQ6 are there as soon as the
 //! last command byte is written. Disks are the BIOS drives' images
-//! (`bios_disk`), so a write changes the image in memory only.
+//! and share their memory or writable file backing.
 //!
 //! Ports: 3F2h digital output (drive select, reset, DMA/IRQ enable,
 //! motors), 3F4h main status (read) / data-rate select (write), 3F5h data,
