@@ -687,3 +687,60 @@ fn booted_keyboard_controller_reports_unlocked_with_and_without_data(){
     assert_eq!(port_io(&mut p,0xec,0x60,0),0xab);
     assert_eq!(port_io(&mut p,0xec,0x64,0)&0x31,0x10);
 }
+
+#[test]
+fn booted_int15_4f_keyboard_intercept_preserves_registers_sets_carry_and_returns(){
+    let code:&[u8]=&[
+        0xb8,0x1e,0x4f,             // mov ax, 4f1eh
+        0xbb,0x34,0x12,             // mov bx, 1234h
+        0xb9,0x78,0x56,             // mov cx, 5678h
+        0xba,0xbc,0x9a,             // mov dx, 9abch
+        0xbe,0x11,0x11,             // mov si, 1111h
+        0xbf,0x22,0x22,             // mov di, 2222h
+        0xbd,0x33,0x33,             // mov bp, 3333h
+        0xf8,                       // clc
+        0xcd,0x15,                  // int 15h
+        0x9c,                       // pushf
+        0x8f,0x06,0x00,0x06,        // pop word ptr [0600h]
+        0xa3,0x02,0x06,             // mov [0602h], ax
+        0xb0,0x9e,                  // mov al, 9eh
+        0xf9,                       // stc
+        0xcd,0x15,                  // int 15h
+        0x9c,                       // pushf
+        0x8f,0x06,0x04,0x06,        // pop word ptr [0604h]
+        0xa3,0x06,0x06,             // mov [0606h], ax
+        0xfa,0xf4,                  // cli; hlt
+    ];
+    let mut disk=vec![0u8;1_474_560];
+    disk[..code.len()].copy_from_slice(code);
+    disk[510]=0x55;disk[511]=0xaa;
+
+    let check=|r:crate::dos::Probe|{
+        assert!(matches!(r.stop,Stop::Monitor(_)),"{:?}",r.stop);
+        assert_eq!(r.exception_count,0);
+        assert_eq!(r.dos_calls,2);
+        assert_eq!(r.loaded.ram.load(0x0600,MemWidth::Word).unwrap()&1,1);
+        assert_eq!(r.loaded.ram.load(0x0602,MemWidth::Word).unwrap(),0x4f1e);
+        assert_eq!(r.loaded.ram.load(0x0604,MemWidth::Word).unwrap()&1,1);
+        assert_eq!(r.loaded.ram.load(0x0606,MemWidth::Word).unwrap(),0x4f9e);
+        assert_eq!(r.loaded.cpu.regs[0]&0xffff,0x4f9e);
+        assert_eq!(r.loaded.cpu.regs[3]&0xffff,0x1234);
+        assert_eq!(r.loaded.cpu.regs[1]&0xffff,0x5678);
+        assert_eq!(r.loaded.cpu.regs[2]&0xffff,0x9abc);
+        assert_eq!(r.loaded.cpu.regs[4]&0xffff,0x7c00);
+        assert_eq!(r.loaded.cpu.regs[5]&0xffff,0x3333);
+        assert_eq!(r.loaded.cpu.regs[6]&0xffff,0x1111);
+        assert_eq!(r.loaded.cpu.regs[7]&0xffff,0x2222);
+    };
+
+    // Direct BIOS IVT entry path on a booted machine.
+    let p=boot(&disk,0).unwrap();
+    check(run(p,200).unwrap());
+
+    // Guest-hooked INT 15h chaining back to the BIOS entry.
+    let mut p=boot(&disk,0).unwrap();
+    let entry=vectors::entry(0x15);
+    p.ram.store(0x15*4,MemWidth::Dword,0x0000_0700).unwrap();
+    p.ram.write_bytes(0x0700,&[0xea,entry as u8,(entry>>8)as u8,(entry>>16)as u8,(entry>>24)as u8]).unwrap();
+    check(run(p,200).unwrap());
+}

@@ -135,4 +135,29 @@ mod tests{
         // It must not sit on the fixed disk parameter tables (E401h, E411h).
         assert!(!(0xe401..0xe421).contains(&at),"banner at {at:#x} overlaps the disk tables");
     }
+
+    #[test]
+    fn bios_keyboard_intercept_preserves_registers_and_sets_carry(){
+        let disk_bytes=vec![0u8;1440*1024];
+        let mut m=boot::boot_bios(&disk_bytes,0).unwrap();
+        for al in [0x00u32,0x1c,0x1e,0x39,0x80,0x9e,0xe0,0xff]{
+            for carry in [0u32,1]{
+                m.cpu.regs=[0x1234_4f00|al,0x7654_3210,0x99aa_bbcc,0x1020_3040,
+                    0xaabb_ccdd,0x5566_7788,0x1122_3344,0xfedc_ba98];
+                m.cpu.eflags=0x0ad6|carry;
+                m.cpu.undefined_flags=0xdead_ffff;
+                let mut expected=m.cpu.clone();
+                expected.eflags|=1;
+                expected.undefined_flags&=!1;
+                let ram=m.ram.clone();
+                let image=m.image.clone();
+                let rtc=m.rtc.clone();
+                assert_eq!(dispatch(&mut m,0x15).unwrap(),Some(None));
+                assert_eq!(m.cpu,expected);
+                assert_eq!(m.ram,ram);
+                assert_eq!(m.image,image);
+                assert_eq!(m.rtc,rtc);
+            }
+        }
+    }
 }
