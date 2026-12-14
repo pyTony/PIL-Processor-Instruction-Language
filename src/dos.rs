@@ -601,7 +601,7 @@ fn load_program(bytes:&[u8],name:&str,drives:Vec<Source>,path:Option<&str>,compi
     system[1]=(vectors::ENTRIES,vectors::END);
     // Raw DOS extenders load executable code above 1 MiB themselves.
     system[2]=(0x100000,PHYSICAL_RAM as u32);
-    with_upper_memory(Loaded{dos:Dos{arena,format,relocations,module_bytes,header_bytes,module_base,allocated_end:allocation_end as u32,trailing_bytes:trailing,open_handles:0x1f,dos_error:0,dta:(PSP,0x80),pending_scan:None,flushed:false,line:None,input_wait:false,alloc_strategy:0,resident:None,inactive_handles:Default::default(),own_file:std::sync::Arc::new(if compiled { Vec::new() } else { bytes.to_vec() }),own_name:base_name(name.as_bytes()),drive,psp:PSP,exec:Vec::new(),in_memory:Vec::new(),load_only:Vec::new(),return_code:0,con_pending:Vec::new(),con_info:[0xc3;3],break_check:false,verify:false,dos_date_adjust:0,country:1,breaks:Vec::new(),mouse:mouse::Mouse::default(),xms:xms::Xms::default()},cpu,ram,image:Image{fetch_base:psp_base,start:0,end:allocation_end as u32-psp_base,system,segments,selectors,msw:0x10,real_mode:true,ss_shadow:0,sti_shadow:0,tables:[(0,0),crate::interrupt::RESET_IDTR],controls:[0;2],flag_checkpoint:None,ldt_tr:[Default::default(),super::address::TR_RESET],paging:false,debug:super::address::DEBUG_RESET,cpu_model:super::address::CpuModel::I386,cr0_hi:0,cr4:0},selectors,timer_ticks:0,timer_tick_adjust:0,speaker:ports::Speaker::default(),sb:soundblaster::SoundBlaster::default(),clock_offset:None,cmos_index:0,cmos_shutdown:0,rtc:rtc::Rtc::default(),com1:None,cache:super::cache::DecodeCache::default(),rom_mode:false,fpu:super::fpu::Fpu::default(),vga:vga::Vga::default(),blocks:Default::default(),history:history::History::from_env(),services_trace:history::ServiceTrace::default(),disks:Default::default(),booted:false,fdc:Default::default(),ata:Default::default(),halted:false,nic:None})
+    with_upper_memory(Loaded{dos:Dos{arena,format,relocations,module_bytes,header_bytes,module_base,allocated_end:allocation_end as u32,trailing_bytes:trailing,open_handles:0x1f,dos_error:0,dta:(PSP,0x80),pending_scan:None,flushed:false,line:None,input_wait:false,alloc_strategy:0,resident:None,inactive_handles:Default::default(),own_file:std::sync::Arc::new(if compiled { Vec::new() } else { bytes.to_vec() }),own_name:base_name(name.as_bytes()),drive,psp:PSP,exec:Vec::new(),in_memory:Vec::new(),load_only:Vec::new(),return_code:0,con_pending:Vec::new(),con_info:[0xc3;3],break_check:false,verify:false,dos_date_adjust:0,country:1,breaks:Vec::new(),mouse:mouse::Mouse::default(),xms:xms::Xms::default()},cpu,ram,image:Image{fetch_base:psp_base,start:0,end:allocation_end as u32-psp_base,system,segments,selectors,msw:0x10,real_mode:true,ss_shadow:0,sti_shadow:0,tables:[(0,0),crate::interrupt::RESET_IDTR],controls:[0;2],flag_checkpoint:None,ldt_tr:[Default::default(),super::address::TR_RESET],paging:false,debug:super::address::DEBUG_RESET,cpu_model:super::address::CpuModel::I386,cr0_hi:0,cr4:0},selectors,timer_ticks:0,timer_tick_adjust:0,speaker:ports::Speaker::default(),sb:soundblaster::SoundBlaster::default(),clock_offset:None,cmos_index:0,cmos_shutdown:0,rtc:rtc::Rtc::default(),com1:None,cache:super::cache::DecodeCache::default(),rom_mode:false,fpu:super::fpu::Fpu::default(),vga:vga::Vga::default(),blocks:Default::default(),history:history::History::from_env(),services_trace:history::ServiceTrace::default(),transitions:history::TransitionRing::default(),disks:Default::default(),booted:false,fdc:Default::default(),ata:Default::default(),halted:false,nic:None})
 }
 /// DOS=UMB comes with the XMS driver (dos_memory_arena::set_umbs).
 fn with_upper_memory(mut p:Loaded)->Result<Loaded,String>{
@@ -1223,6 +1223,18 @@ fn precompiled_step(m:crate::precompiled::Mode,decoded:&super::guest::Decoded,p:
     }
     Some(result)
 }
+#[inline]
+fn note_step_transition(p:&mut Loaded,before:(u16,u32,u16,bool)){
+    if p.image.msw==before.2&&p.image.real_mode==before.3&&p.selectors[1]==before.0{return;}
+    let kind=if p.image.msw!=before.2||p.image.real_mode!=before.3{"mode_change"}else{"far_cs"};
+    let t=history::Transition{
+        seq:0,instructions:p.blocks.instructions,kind,vector:None,
+        from_cs:before.0,from_eip:before.1,from_msw:before.2,from_real_mode:before.3,
+        to_cs:p.selectors[1],to_eip:p.cpu.eip,to_msw:p.image.msw,to_real_mode:p.image.real_mode,
+        ss:p.selectors[2],sp:p.cpu.regs[4],eflags:p.cpu.eflags,
+    };
+    if kind=="mode_change"{p.transitions.record_event(t);}else{p.transitions.record_cs(t);}
+}
 pub(crate) fn run_with_backend(p:Loaded,budget:usize,output:&mut impl crate::host_io::Output,backend:Option<&mut dyn InstructionBackend>)->Result<Probe,String>{
     run_with_backend_inner(p,budget,output,backend,true)
 }
@@ -1642,9 +1654,11 @@ fn run_with_backend_inner(mut p:Loaded,budget:usize,output:&mut impl crate::host
                     let mut handled=false;
                     if may_compiled{
                         lazy.flush(&mut p.cpu.eflags,&mut p.cpu.undefined_flags);
+                        let before=(p.selectors[1],p.cpu.eip,p.image.msw,p.image.real_mode);
                         if let Some((n,result))=b.block(&p.image,&mut p.cpu,&mut p.ram,&mut machine,block_budget,chain){
                             handled=true;
                             p.image.set_segment_state(machine);p.selectors=machine.selectors;
+                            note_step_transition(&mut p,before);
                             execution_steps+=n;completed+=n;pil_steps+=n;
                             native_block_count+=n;
                             if let Err(e)=result{match exception(&mut p,&e,&mut lazy){Some(Ok(site))=>{exception_count+=1;if exceptions.len()<64{exceptions.push(site);}execution_steps+=1;continue;},Some(Err(message))=>break Stop::Fault(message),None=>break Stop::Fault(format!("{e:?}"))}}
@@ -1656,8 +1670,10 @@ fn run_with_backend_inner(mut p:Loaded,budget:usize,output:&mut impl crate::host
                         // One shared block per pass, so the next compiled block start is seen
                         // (chaining kept hot loops in the shared engine for most slices).
                         let fallback_chain=false;
+                        let before=(p.selectors[1],p.cpu.eip,p.image.msw,p.image.real_mode);
                         if let Some(r)=p.blocks.run(&mut p.cache,&p.image,&mut p.cpu,&mut p.ram,&mut p.fpu,&mut machine,block_budget,fallback_chain){
                             p.image.set_segment_state(machine);p.selectors=machine.selectors;
+                            note_step_transition(&mut p,before);
                             execution_steps+=r.steps;completed+=r.steps;pil_steps+=r.pil_steps;
                             if r.error_signalled{p.speaker.pic.raise_slave(5);}
                             if let Err(e)=r.result{match exception(&mut p,&e,&mut lazy){Some(Ok(site))=>{exception_count+=1;*instructions.entry(format!("{} (vector {:02x}h)",crate::interrupt::name(site.vector),site.vector)).or_insert(0)+=1;if exceptions.len()<64{exceptions.push(site);}execution_steps+=1;continue;},Some(Err(message))=>break Stop::Fault(message),None=>break Stop::Fault(format!("{e:?}"))}}
@@ -1671,8 +1687,10 @@ fn run_with_backend_inner(mut p:Loaded,budget:usize,output:&mut impl crate::host
                     // the loop: a scan code or mouse event could become
                     // deliverable at any boundary.
                     let chain=!p.speaker.kbd.pending()&&(p.rom_mode||!mouse::ready(&p));
+                    let before=(p.selectors[1],p.cpu.eip,p.image.msw,p.image.real_mode);
                     if let Some(r)=p.blocks.run(&mut p.cache,&p.image,&mut p.cpu,&mut p.ram,&mut p.fpu,&mut machine,block_budget,chain){
                         p.image.set_segment_state(machine);p.selectors=machine.selectors;
+                        note_step_transition(&mut p,before);
                         execution_steps+=r.steps;completed+=r.steps;pil_steps+=r.pil_steps;
                         if r.error_signalled{p.speaker.pic.raise_slave(5);}
                         if let Err(e)=r.result{match exception(&mut p,&e,&mut lazy){Some(Ok(site))=>{exception_count+=1;*instructions.entry(format!("{} (vector {:02x}h)",crate::interrupt::name(site.vector),site.vector)).or_insert(0)+=1;if exceptions.len()<64{exceptions.push(site);}execution_steps+=1;continue;},Some(Err(message))=>break Stop::Fault(message),None=>break Stop::Fault(format!("{e:?}"))}}
@@ -1881,6 +1899,7 @@ fn run_with_backend_inner(mut p:Loaded,budget:usize,output:&mut impl crate::host
                 if mode==crate::precompiled::Mode::Required && decoded.native().is_none(){
                     break Stop::Service(format!("native form required for {} at {:04x}:{:08x}; interpreter fallback refused",decoded.label,p.selectors[1],p.cpu.eip));
                 }
+                let before=(p.selectors[1],p.cpu.eip,p.image.msw,p.image.real_mode);
                 let mut machine=p.image.segment_state();
                 // One instruction, or one element of a repeated string
                 // instruction (REP leaves EIP on itself until it is done).
@@ -1956,7 +1975,7 @@ fn run_with_backend_inner(mut p:Loaded,budget:usize,output:&mut impl crate::host
                         if p.cpu.eip!=old_ip{break;}
                     }
                 }
-                p.image.set_segment_state(machine);p.selectors=machine.selectors;result
+                p.image.set_segment_state(machine);p.selectors=machine.selectors;note_step_transition(&mut p,before);result
             },
             Operation::Halt if p.cpu.eflags&0x200!=0=>{
                 // With IF=1 the timer or another hardware interrupt ends HLT.

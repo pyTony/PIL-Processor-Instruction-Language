@@ -106,20 +106,45 @@ fn changed_fetch_limits_permissions_and_image_extent_are_rechecked() {
     }
 }
 #[test]
-fn data_segment_context_changes_replace_decoded_memory_binding() {
-    let (mut image,ram)=Image::load(&[0x8b,0x07,0xf4]).unwrap();let mut c=DecodeCache::default();
-    let old=c.fetch(&image,&ram,ENTRY).unwrap();image.segments[SegmentRegister::Ds.index()].base=0x500;
-    let new=c.fetch(&image,&ram,ENTRY).unwrap();assert!(!Rc::ptr_eq(&old,&new));assert_eq!(c.stats().invalidations,1);
-    if let super::super::guest::Operation::Pil{address:Some(a),..}=&new.operation {
-        assert_eq!(a.segments[SegmentRegister::Ds.index()].base,0x500);
-    }else{panic!("memory operation");}
+fn data_segment_context_changes_preserve_decoded_entry_and_use_live_segment() {
+    use super::super::{Cpu, MemWidth, execute_machine};
+    let (mut image, mut ram) = Image::load(&[0x8b, 0x07, 0xf4]).unwrap();
+    ram.store(0x200, MemWidth::Word, 0x1122).unwrap();
+    ram.store(0x500, MemWidth::Word, 0x3344).unwrap();
+    let mut c = DecodeCache::default();
+    let old = c.fetch(&image, &ram, ENTRY).unwrap();
+    image.segments[SegmentRegister::Ds.index()].base = 0x500;
+    let new = c.fetch(&image, &ram, ENTRY).unwrap();
+    assert!(Rc::ptr_eq(&old, &new));
+    assert_eq!(c.stats().invalidations, 0);
+    let super::super::guest::Operation::Pil { program, dst, src, flow, address } = &new.operation else {
+        panic!("memory operation");
+    };
+    let mut cpu = Cpu { eip: ENTRY, ..Cpu::default() };
+    let mut machine = image.segment_state();
+    machine.segments[SegmentRegister::Ds.index()].base = 0x200;
+    execute_machine(program, &mut cpu, *dst, *src, *flow, &mut ram, *address, &mut machine).unwrap();
+    assert_eq!(cpu.regs[0] & 0xffff, 0x1122);
+    cpu.eip = ENTRY;
+    machine.segments[SegmentRegister::Ds.index()].base = 0x500;
+    execute_machine(program, &mut cpu, *dst, *src, *flow, &mut ram, *address, &mut machine).unwrap();
+    assert_eq!(cpu.regs[0] & 0xffff, 0x3344);
 }
 #[test]
-fn entry_capacity_is_bounded_and_flushes_without_changing_decode() {
-    const N:usize=256;
-    let (image,ram)=Image::load(&vec![0xf4;N+1]).unwrap();let mut c=DecodeCache::with_capacity(N);
-    for i in 0..=N {assert_eq!(c.fetch(&image,&ram,ENTRY+i as u32).unwrap().length,1);}
-    assert_eq!(c.entries.len(),1);assert_eq!(c.stats().evictions,N as u64);assert_eq!(c.stats().misses,(N+1) as u64);
+fn entry_capacity_is_bounded_and_evicts_incrementally_without_changing_decode() {
+    const N: usize = 256;
+    let (image, ram) = Image::load(&vec![0xf4; N + 1]).unwrap();
+    let mut c = DecodeCache::with_capacity(N);
+    for i in 0..N {
+        assert_eq!(c.fetch(&image, &ram, ENTRY + i as u32).unwrap().length, 1);
+    }
+    let last_in_cap = c.fetch(&image, &ram, ENTRY + (N - 1) as u32).unwrap();
+    assert_eq!(c.fetch(&image, &ram, ENTRY + N as u32).unwrap().length, 1);
+    assert!(c.entries.len() <= N);
+    assert!(c.entries.len() > 1);
+    assert!(c.stats().evictions >= 1);
+    assert_eq!(c.stats().misses, (N + 1) as u64);
+    assert!(Rc::ptr_eq(&last_in_cap, &c.fetch(&image, &ram, ENTRY + (N - 1) as u32).unwrap()));
     assert!(DecodeCache::default().summary().contains(&format!("entries=0/{CAPACITY}")));
 }
 #[test]
@@ -173,6 +198,8 @@ fn decoded_code_survives_page_faults_and_task_switches_but_not_a_new_code_segmen
     other.segments[SegmentRegister::Cs.index()].base+=0x10;other.selectors[1]+=1;
     assert!(!other.same_code_context(&image));
     let mut stack=image.clone();stack.selectors[SegmentRegister::Ss.index()]^=8;
+    assert!(stack.same_code_context(&image));
+    stack.segments[SegmentRegister::Ss.index()].access=SegmentAccess::Data{writable:true,expand_down:false,big:true,dpl:0};
     assert!(!stack.same_code_context(&image));
 }
 
@@ -183,13 +210,67 @@ fn selector_and_paged_context_changes_preserve_distinct_variants() {
     let mut cache = DecodeCache::default();
     user_img.real_mode = false;
     user_img.selectors[1] = 0x1b;
+    user_img.segments[1].access = SegmentAccess::Code { readable: true, conforming: false, big: false, dpl: 3 };
     let first = cache.fetch(&user_img, &ram, ENTRY).unwrap();
     let mut kernel_img = user_img.clone();
     kernel_img.selectors[1] = 0x10;
+    kernel_img.segments[1].access = SegmentAccess::Code { readable: true, conforming: false, big: false, dpl: 0 };
     let second = cache.fetch(&kernel_img, &ram, ENTRY).unwrap();
     assert!(!Rc::ptr_eq(&first, &second));
     assert_eq!(cache.stats().invalidations, 0);
     assert!(Rc::ptr_eq(&first, &cache.fetch(&user_img, &ram, ENTRY).unwrap()));
     assert!(Rc::ptr_eq(&second, &cache.fetch(&kernel_img, &ram, ENTRY).unwrap()));
     assert_eq!(cache.stats().misses, 2);
+}
+
+#[test]
+fn multiple_protected_code_segments_sharing_ip_do_not_collide() {
+    let mut ram = Ram::new(0x10000);
+    ram.write_bytes(0x1100, &[0x40, 0xf4]).unwrap();
+    ram.write_bytes(0x2100, &[0x41, 0xf4]).unwrap();
+    let (mut seg1, _) = Image::load(&[0x40, 0xf4]).unwrap();
+    seg1.real_mode = false;
+    seg1.start = 0x1000;
+    seg1.end = 0x3000;
+    seg1.segments[1] = super::super::address::SegmentCache {
+        base: 0x1000,
+        limit: 0xffff,
+        access: SegmentAccess::Code { readable: true, conforming: false, big: false, dpl: 0 },
+    };
+    seg1.selectors[1] = 0x0087;
+    let mut seg2 = seg1.clone();
+    seg2.segments[1].base = 0x2000;
+    seg2.selectors[1] = 0x008f;
+
+    let mut cache = DecodeCache::default();
+    let a = cache.fetch(&seg1, &ram, 0x100).unwrap();
+    let b = cache.fetch(&seg2, &ram, 0x100).unwrap();
+    assert_eq!(a.label, "INC AX");
+    assert_eq!(b.label, "INC CX");
+    assert_eq!(cache.entries.len(), 2);
+    assert_eq!(cache.stats().invalidations, 0);
+    assert!(Rc::ptr_eq(&a, &cache.fetch(&seg1, &ram, 0x100).unwrap()));
+    assert!(Rc::ptr_eq(&b, &cache.fetch(&seg2, &ram, 0x100).unwrap()));
+    assert_eq!(cache.stats().misses, 2);
+    assert_eq!(cache.stats().hits, 2);
+}
+
+#[test]
+fn incremental_eviction_retains_recent_entries() {
+    const N: usize = 8;
+    let (image, ram) = Image::load(&[0x90; 16]).unwrap();
+    let mut cache = DecodeCache::with_capacity(N);
+    for i in 0..N as u32 {
+        cache.fetch(&image, &ram, ENTRY + i).unwrap();
+    }
+    let recent: Vec<_> = (4..N as u32)
+        .map(|i| cache.fetch(&image, &ram, ENTRY + i).unwrap())
+        .collect();
+    cache.fetch(&image, &ram, ENTRY + N as u32).unwrap();
+    assert!(cache.entries.len() <= N);
+    assert!(!cache.entries.contains_key(&ENTRY));
+    for (offset, prev) in (4..N as u32).zip(recent) {
+        let now = cache.fetch(&image, &ram, ENTRY + offset).unwrap();
+        assert!(Rc::ptr_eq(&prev, &now));
+    }
 }

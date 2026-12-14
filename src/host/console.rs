@@ -404,7 +404,8 @@ pub(crate) fn run_on(session:&mut Session,options:&Options,front:&mut Front,rx:&
     configure(session,options)?;
     if std::env::var_os("PIL_SERVICE_TRACE").is_some(){let _=session.enable_service_trace();}
     front.reset();
-    front.title(window_title(session.machine().is_some_and(|p|p.booted)));
+    let initial_disks=sample_disks(session);
+    front.title(&console_title(session.machine().is_some_and(|p|p.booted),&disk_activity(initial_disks,initial_disks),None));
     front.host_pointer=options.host_pointer;
     front.cpu_khz=options.cpu_khz;
     // Changes from before this run (a setup screen, an earlier program) are not sounded.
@@ -514,6 +515,9 @@ impl NumLockSync{
 
 // Keep independent baselines so replacing one disk cannot hide another's I/O.
 type DiskSample = [Option<(u64,u64)>;3];
+fn sample_disks(session:&Session)->DiskSample{
+    session.machine().map_or([None;3],|p|[0x80,0x81,0xe0].map(|drive|p.disks.get(drive).map(|d|(d.bytes_read,d.bytes_written))))
+}
 fn disk_activity(current:DiskSample,previous:DiskSample)->String{
     let mut title=String::new();
     for ((label,now),before) in ["HD0","HD1","CD"].into_iter().zip(current).zip(previous){
@@ -525,6 +529,12 @@ fn disk_activity(current:DiskSample,previous:DiskSample)->String{
         title.push_str(&format!(" | {label} {activity}"));
     }
     title
+}
+fn console_title(booted:bool,disks:&str,note:Option<&str>)->String{
+    match note{
+        Some(note)=>format!("{}{disks} - {note}",window_title(booted)),
+        None=>format!("{}{disks}",window_title(booted)),
+    }
 }
 
 /// Wall time on the console thread. File calls are nested inside run().
@@ -563,7 +573,7 @@ impl PerfSample{
     fn read(session:&Session)->Option<Self>{
         let p=session.machine()?;
         let cache=p.cache.stats();
-        let disks=[0x80,0x81,0xe0].map(|drive|p.disks.get(drive).map(|d|(d.bytes_read,d.bytes_written)));
+        let disks=sample_disks(session);
         Some(Self{disks,steps:session.steps() as u64,native:p.blocks.native_instructions+p.blocks.single_instructions,
             interpreted:p.blocks.interpreted_instructions,hits:cache.hits,misses:cache.misses,
             single:p.blocks.single_instructions,block_steps:p.blocks.instructions,blocks:p.blocks.blocks,runs:p.blocks.runs})
@@ -616,6 +626,12 @@ fn drive(session:&mut Session,front:&mut Front,rx:&mpsc::Receiver<Event>,sound:&
     let mut timing=PerfTime::default();
     let mut history=StepHistory::default();
     let mut resample=false;
+    const DISK_POLL:Duration=Duration::from_millis(250);
+    let mut disk_at=Instant::now();
+    let mut prev_disks=sample_disks(session);
+    let mut disk_text=disk_activity(prev_disks,prev_disks);
+    let mut last_title=String::new();
+    let mut active_note:Option<(Instant,String)>=None;
     loop{
         // Input first: keys wait while the BIOS ring is full.
         let now=Instant::now();
@@ -687,8 +703,20 @@ fn drive(session:&mut Session,front:&mut Front,rx:&mpsc::Receiver<Event>,sound:&
                     else if id==16{note=Some(session.stop_planar_trace().map(|_|"Planar write trace disabled".to_string()).unwrap_or_else(|e|e));}
                     else if id==14{note=Some(save_guest_frame(session).unwrap_or_else(|e|e));}
                     else if id==30{
-                        if perf.is_some(){perf=None;front.title(window_title(session.machine().is_some_and(|p|p.booted)));}
-                        else if let Some(sample)=PerfSample::read(session){history=StepHistory::default();timing=PerfTime::default();perf=Some((now,sample));front.title("PIL performance monitor: sampling");}
+                        let booted=session.machine().is_some_and(|p|p.booted);
+                        if perf.is_some(){
+                            perf=None;
+                            prev_disks=sample_disks(session);
+                            disk_at=now;
+                            disk_text=disk_activity(prev_disks,prev_disks);
+                            let title=console_title(booted,&disk_text,active_note.as_ref().map(|(_,s)|s.as_str()));
+                            front.title(&title);
+                            last_title=title;
+                        }else if let Some(sample)=PerfSample::read(session){
+                            history=StepHistory::default();timing=PerfTime::default();perf=Some((now,sample));
+                            front.title(&format!("{}{} | PIL performance monitor: sampling",window_title(booted),disk_activity(sample.disks,sample.disks)));
+                            last_title.clear();
+                        }
                     }
                     else if let Some(keys)=guest_shortcut(session,id){pending.extend(keys);}
                     else if let Some((mode,msg))=host_pointer_command(id){front.host_pointer=mode;note=Some(msg.into());}
@@ -761,6 +789,14 @@ fn drive(session:&mut Session,front:&mut Front,rx:&mpsc::Receiver<Event>,sound:&
             // Keep pumping host events, but do not inject queued keys, poll
             // guest DMA, or execute an instruction. Snapshot and copy still work.
             if last_present.elapsed()>=Duration::from_millis(16)||note.is_some(){
+                if perf.is_none(){
+                    if let Some(ref msg)=note{
+                        active_note=Some((Instant::now()+Duration::from_secs(3),msg.clone()));
+                        let booted=session.machine().is_some_and(|p|p.booted);
+                        let title=console_title(booted,&disk_text,Some(msg));
+                        if title!=last_title{front.title(&title);last_title=title;}
+                    }
+                }
                 front.present(session,note.clone())?;
                 last_present=Instant::now();
             }
@@ -833,12 +869,33 @@ fn drive(session:&mut Session,front:&mut Front,rx:&mpsc::Receiver<Event>,sound:&
                 }
             }
         }
+        let current_note=note.take();
+        if perf.is_none(){
+            let now=Instant::now();
+            if let Some(ref msg)=current_note{
+                active_note=Some((now+Duration::from_secs(3),msg.clone()));
+            }else if active_note.as_ref().is_some_and(|(until,_)|now>=*until){
+                active_note=None;
+            }
+            if now.saturating_duration_since(disk_at)>=DISK_POLL||last_title.is_empty(){
+                let now_disks=sample_disks(session);
+                disk_text=disk_activity(now_disks,prev_disks);
+                prev_disks=now_disks;
+                disk_at=now;
+            }
+            let booted=session.machine().is_some_and(|p|p.booted);
+            let title=console_title(booted,&disk_text,active_note.as_ref().map(|(_,s)|s.as_str()));
+            if title!=last_title{
+                front.title(&title);
+                last_title=title;
+            }
+        }
         let (status,detail)=session.status();
         let halted=session.machine().is_some_and(|p|p.halted);
         let waiting=status=="waiting_input";
         if (waiting&&!halted)||last_present.elapsed()>=FRAME{
             let start=perf.map(|_|Instant::now());
-            front.present(session,note.take())?;
+            front.present(session,current_note)?;
             last_present=Instant::now();
             if let Some(start)=start{timing.display+=last_present.duration_since(start);}
         }
@@ -1268,8 +1325,6 @@ impl Front{
             if grid!=self.grid{self.selecting.clear();self.grid=grid;}
             let selection=self.selecting.selection.map(|s|(s,grid.0,grid.1));
             if let Some(w)=self.window.as_mut(){
-                let base=window_title(p.booted);
-                if let Some(ref note)=note{w.window.title(&format!("{base} - {note}"));}
                 w.window.hide_pointer(self.host_pointer.hides(guest_mouse_visible(p)));
                 w.window.confine_pointer(relative_mouse_active(p));
                 w.present(session,selection)?;
@@ -1604,5 +1659,15 @@ mod text_cursor_font_regressions {
     fn window_title_uses_pil_pc_for_booted_and_dine_dos_for_dos() {
         assert_eq!(window_title(true), "PIL PC console");
         assert_eq!(window_title(false), "Dine DOS console");
+    }
+
+    #[test]
+    fn console_title_keeps_disk_indicators_with_and_without_notes() {
+        let busy=[Some((1024,0)),None,Some((0,0))];
+        let prev=[Some((512,0)),None,Some((0,0))];
+        let disks=disk_activity(busy,prev);
+        assert_eq!(console_title(true,&disks,None),"PIL PC console | HD0 R | CD -");
+        assert_eq!(console_title(false,&disks,Some("paused")),"Dine DOS console | HD0 R | CD - - paused");
+        assert_eq!(console_title(true,"",Some("note")),"PIL PC console - note");
     }
 }

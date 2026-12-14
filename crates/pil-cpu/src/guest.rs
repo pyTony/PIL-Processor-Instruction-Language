@@ -66,6 +66,7 @@ impl Decoded {
     }
 }
 pub const SYSTEM_RANGES:usize=10;
+pub type FetchWindow=(u32,u32,u32,[(u32,u32);SYSTEM_RANGES]);
 #[derive(Clone,Debug,PartialEq,Eq)]
 /// `fetch_base+start..fetch_base+end` is the program; `system` holds host-provided
 /// code ranges (such as Dine's case-map routine and interrupt entries) and waiting
@@ -81,11 +82,20 @@ impl Image {
         (at>=u64::from(self.fetch_base)+u64::from(self.start)&&at<u64::from(self.fetch_base)+u64::from(self.end))
             ||self.system.iter().any(|&(s,e)|at>=u64::from(s)&&at<u64::from(e))
     }
+    pub fn fetch_window(&self)->FetchWindow{(self.fetch_base,self.start,self.end,self.system)}
+    pub fn code_context(&self)->CodeContext{
+        CodeContext{
+            cs:self.segments[1],
+            ss_big:matches!(self.segments[2].access,SegmentAccess::Data{big:true,..}),
+            real_mode:self.real_mode,
+            paging:self.paging,
+            cpu_model:self.cpu_model,
+        }
+    }
     /// Whether code decoded under `other` serves this image too (see
     /// SegmentState::same_code_context); the fetch window must match.
     pub fn same_code_context(&self,other:&Self)->bool{
-        self.fetch_base==other.fetch_base&&self.start==other.start&&self.end==other.end&&self.system==other.system
-            &&self.segment_state().same_code_context(&other.segment_state())
+        self.fetch_window()==other.fetch_window()&&self.code_context()==other.code_context()
     }
     pub fn retired(&mut self){let mut s=self.segment_state();s.retired();self.set_segment_state(s);}
     pub fn segment_state(&self)->SegmentState{SegmentState{controls:self.controls,msw:self.msw,segments:self.segments,selectors:self.selectors,real_mode:self.real_mode,ss_shadow:self.ss_shadow,sti_shadow:self.sti_shadow,tables:self.tables,flag_checkpoint:self.flag_checkpoint,ldt_tr:self.ldt_tr,paging:self.paging,debug:self.debug,cpu_model:self.cpu_model,cr0_hi:self.cr0_hi,cr4:self.cr4}}
@@ -446,12 +456,15 @@ impl Image {
                 let mut text=description(name).map_err(GuestError::Decode)?
                     .replace("$S",&stack_bits.to_string()).replace("$BYTES",&(w/8).to_string()).replace("$REG",&reg.to_string());
                 let operand=if (0x50..=0x5f).contains(&opcode){dst=view(reg,w);register_name(dst).to_string()}
-                else {
-                    let (v,label)=if opcode==0x68{let v=r.unsigned(w)?;(v,format!("0x{v:x}"))}
-                    else if opcode==0x6a{let v=r.byte()? as i8 as i32 as u32 & super::mask(w)as u32;(v,format!("0x{v:x}"))}
-                    else {let seg=push_selector.unwrap_or(match opcode{0x06=>SegmentRegister::Es,0x0e=>SegmentRegister::Cs,0x16=>SegmentRegister::Ss,_=>SegmentRegister::Ds});(u32::from(self.selectors[seg.index()]),format!("{seg:?}").to_ascii_uppercase())};
-                    if matches!(opcode,0x06|0x0e|0x16|0x1e){let seg=push_selector.unwrap_or(match opcode{0x06=>SegmentRegister::Es,0x0e=>SegmentRegister::Cs,0x16=>SegmentRegister::Ss,_=>SegmentRegister::Ds});text=text.replace("read data dst $W",&format!("read_segment selector {}\nzext data selector $W",seg.index()));}
-                    else{text=text.replace("read data dst $W",&format!("const data $W {v}"));}label
+                else if matches!(opcode,0x06|0x0e|0x16|0x1e) {
+                    let seg=push_selector.unwrap_or(match opcode{0x06=>SegmentRegister::Es,0x0e=>SegmentRegister::Cs,0x16=>SegmentRegister::Ss,_=>SegmentRegister::Ds});
+                    text=text.replace("read data dst $W",&format!("read_segment selector {}\nzext data selector $W",seg.index()));
+                    format!("{seg:?}").to_ascii_uppercase()
+                } else {
+                    let v=if opcode==0x68{r.unsigned(w)?}
+                    else{r.byte()? as i8 as i32 as u32 & super::mask(w)as u32};
+                    text=text.replace("read data dst $W",&format!("const data $W {v}"));
+                    format!("0x{v:x}")
                 };
                 (format!("{} {operand}",name.to_ascii_uppercase()),compile(&instantiate(text,w),w))
             }
