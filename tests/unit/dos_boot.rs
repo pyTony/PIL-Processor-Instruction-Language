@@ -779,6 +779,59 @@ fn jump_to_reset_vector_reboots_machine_without_invalid_opcode(){
 }
 
 #[test]
+fn int_68h_returns_cleanly_via_bios_iret_without_exceptions(){
+    let mut disk=vec![0u8;1440*1024];
+    let code:[u8;33]=[
+        0xb8,0x8e,0x4f,             // mov ax,4f8eh
+        0xbf,0x85,0x10,             // mov di,1085h
+        0xcd,0x68,                  // int 68h
+        0x3d,0x8e,0x4f,0x75,0x0d,   // cmp ax,4f8eh; jnz fail
+        0x81,0xff,0x85,0x10,0x75,0x07, // cmp di,1085h; jnz fail
+        0xb8,0x4f,0x0e,0xcd,0x10,0xeb,0x05, // mov ax,0e4fh ('O'); int 10h; jmp halt
+        0xb8,0x46,0x0e,0xcd,0x10,   // fail: mov ax,0e46h ('F'); int 10h
+        0xfa,0xf4,                  // halt: cli; hlt
+    ];
+    disk[..code.len()].copy_from_slice(&code);
+    disk[510..512].copy_from_slice(&[0x55,0xaa]);
+    let p=boot(&disk,0).unwrap();
+    let result=run(p,1_000).unwrap();
+    assert!(matches!(&result.stop,Stop::Monitor(s) if s.contains("HLT with IF=0")),"{:?}",result.stop);
+    assert!(result.exceptions.is_empty(),"unexpected exceptions: {:?}",result.exceptions);
+    assert_eq!(result.loaded.cpu.regs[7]&0xffff,0x1085);
+    assert_eq!(screen_lines(&result.loaded)[0],"O");
+}
+
+#[test]
+fn boot_invalid_opcode_stops_before_dummy_iret_and_respects_cpu_model(){
+    let mut disk=image();
+    // BSWAP EAX is unavailable on a 386. A 486 can reach CLI; HLT.
+    disk[..5].copy_from_slice(&[0x66,0x0f,0xc8,0xfa,0xf4]);
+    let r=run(boot(&disk,0).unwrap(),16).unwrap();
+    assert!(matches!(&r.stop,Stop::Fault(m) if m.contains("unhandled #UD")&&m.contains("CPU 386")),"{:?}",r.stop);
+    assert_eq!((r.loaded.cpu.eip,r.loaded.cpu.regs[4]),(0x7c00,0x7c00));
+    let mut p=boot(&disk,0).unwrap();
+    p.image.cpu_model=crate::address::CpuModel::I486Dx;
+    p.cpu.regs[0]=0x12345678;
+    let r=run(p,16).unwrap();
+    assert_eq!(r.loaded.cpu.regs[0],0x78563412);
+    assert!(matches!(r.stop,Stop::Monitor(_)),"{:?}",r.stop);
+}
+
+#[test]
+fn boot_invalid_opcode_reaches_guest_handler_in_relocated_ivt(){
+    let mut disk=image();
+    disk[..4].copy_from_slice(&[0x0f,0x0b,0xfa,0xf4]);
+    let mut p=boot(&disk,0).unwrap();
+    p.image.tables[1]=(0x3ff,0x1000);
+    p.ram.store(0x1000+6*4,MemWidth::Dword,0x600).unwrap();
+    p.ram.write_bytes(0x600,&[0xbb,0x34,0x12,0xfa,0xf4]).unwrap();
+    let r=run(p,16).unwrap();
+    assert_eq!(r.exception_count,1);
+    assert_eq!(r.loaded.cpu.regs[3],0x1234);
+    assert!(matches!(r.stop,Stop::Monitor(_)),"{:?}",r.stop);
+}
+
+#[test]
 fn boot_program_can_select_special_mask_and_read_both_pic_isrs(){
     let mut disk=image();
     let code=[
