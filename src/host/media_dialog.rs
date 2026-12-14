@@ -10,7 +10,7 @@ struct OpenFile{
     data:isize,hook:usize,template:*const u16,reserved:*mut c_void,reserved_num:u32,flags_ex:u32,
 }
 #[link(name="comdlg32")]
-extern "system"{fn GetOpenFileNameW(info:*mut OpenFile)->i32;fn CommDlgExtendedError()->u32;}
+extern "system"{fn GetOpenFileNameW(info:*mut OpenFile)->i32;fn GetSaveFileNameW(info:*mut OpenFile)->i32;fn CommDlgExtendedError()->u32;}
 #[repr(C)]
 struct Browse{owner:Handle,root:*const c_void,display:*mut u16,title:*const u16,flags:u32,callback:usize,data:isize,image:i32}
 #[link(name="shell32")]
@@ -24,8 +24,24 @@ fn path(buffer:&[u16])->PathBuf{
 }
 pub(super) fn file(manifest:bool)->Result<Option<PathBuf>,String>{
     let filter=if manifest{"Disk-set manifests\0*.lst;*.txt\0All files\0*.*\0\0"}else{"DOS media\0*.img;*.ima;*.lst\0All files\0*.*\0\0"};
+    let title=if manifest{"Select ordered disk-set manifest"}else{"Mount read-only disk image"};
+    choose_file(filter,title,false).map(|selection|selection.map(|(path,_)|path))
+}
+pub(super) fn new_floppy(drive:u8)->Result<Option<(PathBuf,u16)>,String>{
+    use crate::dos::session::blank_floppy::FORMATS;
+    let mut filter=String::new();
+    for size in FORMATS{
+        filter.push_str(&format!("{size} KiB FAT12 (*.img, *.ima)\0*.img;*.ima\0"));
+    }
+    filter.push('\0');
+    let title=format!("Create blank floppy in {}: - choose capacity under Save as type",char::from(drive));
+    let Some((path,index))=choose_file(&filter,&title,true)? else{return Ok(None)};
+    let size=FORMATS.get(index.wrapping_sub(1) as usize).ok_or("Invalid floppy format")?;
+    Ok(Some((path,*size)))
+}
+fn choose_file(filter:&str,title:&str,save:bool)->Result<Option<(PathBuf,u32)>,String>{
     let filter:Vec<u16>=filter.encode_utf16().collect();
-    let title:Vec<u16>=if manifest{"Select ordered disk-set manifest\0"}else{"Mount read-only disk image\0"}.encode_utf16().collect();
+    let title:Vec<u16>=title.encode_utf16().chain(Some(0)).collect();
     let mut buffer=vec![0u16;32768];
     let mut info:OpenFile=unsafe{std::mem::zeroed()};
     info.size=std::mem::size_of::<OpenFile>() as u32;info.filter=filter.as_ptr();
@@ -37,9 +53,20 @@ pub(super) fn file(manifest:bool)->Result<Option<PathBuf>,String>{
         p.as_os_str().encode_wide().chain(Some(0)).collect()
     });
     if let Some(initial)=initial.as_ref(){info.initial=initial.as_ptr();}
-    // Existing files only; do not change the process working directory.
-    info.flags=0x1000|0x800|0x8|0x80000;
-    if unsafe{GetOpenFileNameW(&mut info)}!=0{return Ok(Some(path(&buffer)));}
+    // Existing parent, no process directory changes. The creator enforces
+    // exclusive creation. Disable the Save dialog's own test-file creation.
+    info.flags=0x800|0x8|0x80000;
+    info.filter_index=1;
+    let extension=[105u16,109,103,0]; // img
+    let ok=if save{
+        info.flags|=0x10000;
+        info.default_extension=extension.as_ptr();
+        unsafe{GetSaveFileNameW(&mut info)}
+    }else{
+        info.flags|=0x1000;
+        unsafe{GetOpenFileNameW(&mut info)}
+    };
+    if ok!=0{return Ok(Some((path(&buffer),info.filter_index)));}
     let error=unsafe{CommDlgExtendedError()};
     if error==0{Ok(None)}else{Err(format!("file dialog failed: {error:08X}"))}
 }
