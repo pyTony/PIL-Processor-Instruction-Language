@@ -1,6 +1,6 @@
 # PIL PC boot handoff · 14 December 2026
 
-**Next checkpoint:** Try Safe mode on the same working disk with the same CPU and peripherals. Record whether the protection error recurs. The first logged startup captured driver loads only.
+**Next checkpoint:** Capture the control transfer preceding the VM86 #GP at `0174:10000`. Normal and Safe mode both show the Windows protection error.
 
 ## Reproduce
 
@@ -76,6 +76,30 @@ changing BIOS behavior. If Safe mode also fails, prioritize tracing the
 transition from protected mode to the real-mode error path. If Safe mode
 boots, use step-by-step confirmation to narrow down normal startup drivers.
 Keep the original disk and the first boot log for comparison.
+
+## Safe mode comparison
+
+The user reproduced the protection error in Safe mode. The only snapshot
+from that run was taken at the boot menu at 60,943,536 steps, before the
+faults. The older snapshot belongs to a different boot. The Safe mode log
+contains 13 distinct #GP sites, including VM86 VGA I/O and HLT at the
+BIOS stubs from `F000:F018` to `F000:F027`. VM86 monitors can handle
+such traps normally. Check how those stubs are reached, especially where
+POST initially points dummy vectors to the IRET two bytes later.
+
+The last new site at 95,323,165 steps is `0174:10000` with VM set,
+EFLAGS `23817h` and no instruction bytes. EIP exceeds the usual VM86
+code limit by one. The log records a delivered exception, not a terminal
+stop. It deduplicates sites and cannot establish the triggering instruction
+or whether Windows recovered. Avoid assuming that EIP must be truncated.
+
+Next diagnostic PR: when history is enabled, preserve a bounded tail of
+pre-fault dispatches and control transfers at exception delivery, including
+CS cache, instruction size and stack context. Attach it to the first
+record for each site. Test with synthetic VM86 boundary and return cases.
+Compare normal and Safe mode traces before changing execution semantics.
+A later snapshot at the error prompt can recover recent exceptions but
+the short instruction ring will likely have overwritten the transition.
 
 ## Collect the next failure
 
