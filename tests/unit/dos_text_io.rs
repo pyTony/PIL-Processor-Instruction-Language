@@ -119,3 +119,27 @@ fn ram_option_validates_bounds_and_missing_value(){
     for v in ["0","1","2048","abc","64K"]{assert!(cli(&args(v),false,"").unwrap_err().contains("2..=1024 MiB"),"{v}");}
     assert!(cli(&["--ram".to_string()],false,"").unwrap_err().contains("missing"));
 }
+
+#[test]
+fn explicit_profile_boots_relative_disk_and_accepts_media_overrides(){
+    let dir=std::env::temp_dir().join(format!("pil-profile-{}",std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let config=dir.join("machine.conf");
+    let mut disk=vec![0;16*63*512];
+    disk[..2].copy_from_slice(&[0xcd,0x18]); // BIOS boot failure proves we executed the sector
+    disk[510..512].copy_from_slice(&[0x55,0xaa]);
+    std::fs::write(dir.join("system.img"),disk).unwrap();
+    let mut cd=vec![0;18*2048];
+    cd[16*2048+1..16*2048+6].copy_from_slice(b"CD001");
+    std::fs::write(dir.join("setup disc.iso"),cd).unwrap();
+    let mut args=vec!["--plain".into(),"--config".into(),config.to_str().unwrap().to_owned()];
+    std::fs::write(&config,"boot_hd=system.img\ncdrom=setup disc.iso\ncpu=686\nmouse=true\nguest_keymap=fi").unwrap();
+    let err=cli(&args,false,"").unwrap_err();
+    assert!(err.contains("INT 18h"),"{err}");
+    std::fs::write(&config,"boot_hd=absent.img\ncdrom=absent.iso").unwrap();
+    args.extend(["--boot-hd".into(),dir.join("system.img").to_str().unwrap().into(),
+        "--cdrom".into(),dir.join("setup disc.iso").to_str().unwrap().into()]);
+    let err=cli(&args,false,"").unwrap_err();
+    assert!(err.contains("INT 18h"),"{err}");
+    std::fs::remove_dir_all(dir).unwrap();
+}
