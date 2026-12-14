@@ -540,12 +540,25 @@ impl PerfTime{
     }
 }
 
+/// Weight each of the last five intervals by its actual wall time.
+#[derive(Default)]
+struct StepHistory{intervals:std::collections::VecDeque<(u64,Duration)>}
+impl StepHistory{
+    fn steps_per_second(&mut self,steps:u64,elapsed:Duration)->f64{
+        if self.intervals.len()==5{self.intervals.pop_front();}
+        self.intervals.push_back((steps,elapsed));
+        let total=self.intervals.iter().map(|(n,_)|*n).sum::<u64>();
+        let time=self.intervals.iter().map(|(_,dt)|*dt).sum::<Duration>();
+        total as f64/time.as_secs_f64()
+    }
+}
+
 /// Host-only periodic sample. Steps include machine services; native share
 /// uses only classified PIL instruction retirements, not all machine steps.
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
 struct PerfSample{disks:DiskSample,steps:u64,native:u64,interpreted:u64,hits:u64,misses:u64,single:u64,block_steps:u64,blocks:u64,runs:u64}
 #[derive(Debug,PartialEq)]
-struct PerfRates{steps:f64,native:Option<f64>,cache:Option<f64>,block_share:Option<f64>,block_length:Option<f64>,chain_length:Option<f64>}
+struct PerfRates{step_delta:u64,native:Option<f64>,cache:Option<f64>,block_share:Option<f64>,block_length:Option<f64>,chain_length:Option<f64>}
 impl PerfSample{
     fn read(session:&Session)->Option<Self>{
         let p=session.machine()?;
@@ -569,7 +582,7 @@ impl PerfSample{
         let blocks=self.blocks.checked_sub(previous.blocks)?;
         let runs=self.runs.checked_sub(previous.runs)?;
         let average=|n:u64,d:u64|(d!=0).then(||n as f64/d as f64);
-        Some(PerfRates{steps:steps as f64/elapsed.as_secs_f64(),native:ratio(native,native+interpreted),
+        Some(PerfRates{step_delta:steps,native:ratio(native,native+interpreted),
             cache:ratio(hits,hits+misses),block_share:ratio(block_native,native),
             block_length:average(block_steps,blocks),chain_length:average(blocks,runs)})
     }
@@ -601,6 +614,7 @@ fn drive(session:&mut Session,front:&mut Front,rx:&mpsc::Receiver<Event>,sound:&
     let mut paused=false;
     let mut perf:Option<(Instant,PerfSample)>=None;
     let mut timing=PerfTime::default();
+    let mut history=StepHistory::default();
     let mut resample=false;
     loop{
         // Input first: keys wait while the BIOS ring is full.
@@ -674,11 +688,11 @@ fn drive(session:&mut Session,front:&mut Front,rx:&mpsc::Receiver<Event>,sound:&
                     else if id==14{note=Some(save_guest_frame(session).unwrap_or_else(|e|e));}
                     else if id==30{
                         if perf.is_some(){perf=None;front.title(window_title(session.machine().is_some_and(|p|p.booted)));}
-                        else if let Some(sample)=PerfSample::read(session){timing=PerfTime::default();perf=Some((now,sample));front.title("PIL performance monitor: sampling");}
+                        else if let Some(sample)=PerfSample::read(session){history=StepHistory::default();timing=PerfTime::default();perf=Some((now,sample));front.title("PIL performance monitor: sampling");}
                     }
                     else if let Some(keys)=guest_shortcut(session,id){pending.extend(keys);}
                     else if let Some((mode,msg))=host_pointer_command(id){front.host_pointer=mode;note=Some(msg.into());}
-                    else if let Some((khz,msg))=cpu_speed_command(id){front.cpu_khz=khz;cpu_pacer.set_khz(khz,now);note=Some(msg);}
+                    else if let Some((khz,msg))=cpu_speed_command(id){front.cpu_khz=khz;cpu_pacer.set_khz(khz,now);resample=true;note=Some(msg);}
                     else if id>=100{
                         note=front.media_command(session,id);
                         if matches!(session.folder_menu,super::session::FolderMenu::Restart(_)){
@@ -759,6 +773,7 @@ fn drive(session:&mut Session,front:&mut Front,rx:&mpsc::Receiver<Event>,sound:&
                 perf=PerfSample::read(session).map(|sample|(Instant::now(),sample));
                 timing=PerfTime::default();
             }
+            history=StepHistory::default();
             resample=false;
         }
         let hold_keypad=numlock_sync.sync(session,Instant::now())?;
@@ -808,12 +823,13 @@ fn drive(session:&mut Session,front:&mut Front,rx:&mpsc::Receiver<Event>,sound:&
                     perf=Some((now,sample));
                     let interval=std::mem::take(&mut timing);
                     if let Some(rate)=sample.rates(previous,elapsed){
+                        let speed=history.steps_per_second(rate.step_delta,elapsed);
                         if let Some(p)=session.machine(){
-                            front.title(&format!("{}{} | {:.2} Msteps/s | {} | native {} | block/native {} | ins/block {} | blocks/run {} | decode {} | {:04X}:{:08X}",
-                                window_title(p.booted),disk_activity(sample.disks,previous.disks),rate.steps/1_000_000.0,interval.summary(elapsed),perf_percent(rate.native),perf_percent(rate.block_share),
+                            front.title(&format!("{}{} | {:.2} Msteps/s avg | {} | native {} | block/native {} | ins/block {} | blocks/run {} | decode {} | {:04X}:{:08X}",
+                                window_title(p.booted),disk_activity(sample.disks,previous.disks),speed/1_000_000.0,interval.summary(elapsed),perf_percent(rate.native),perf_percent(rate.block_share),
                                 perf_average(rate.block_length),perf_average(rate.chain_length),perf_percent(rate.cache),p.selectors[1],p.cpu.eip));
                         }
-                    }
+                    }else{history=StepHistory::default();}
                 }
             }
         }
@@ -1543,6 +1559,18 @@ mod text_cursor_font_regressions {
     }
 
     #[test]
+    fn trailing_speed_weights_elapsed_time_and_drops_the_oldest_interval(){
+        let mut history=StepHistory::default();
+        let second=Duration::from_secs(1);
+        assert_eq!(history.steps_per_second(900,second),900.0);
+        assert_eq!(history.steps_per_second(300,second*2),400.0);
+        for _ in 0..3{history.steps_per_second(150,second);}
+        assert_eq!(history.steps_per_second(0,second),125.0);
+        history=StepHistory::default();
+        assert_eq!(history.steps_per_second(450,second),450.0);
+    }
+
+    #[test]
     fn performance_time_counts_file_access_once_and_resets(){
         let ms=Duration::from_millis;
         let mut timing=PerfTime{run:ms(1400),file:ms(200),display:ms(300),throttle:ms(100),wait:ms(100)};
@@ -1566,8 +1594,8 @@ mod text_cursor_font_regressions {
     fn performance_sample_rates_are_interval_based(){
         let a=PerfSample{disks:[None;3],steps:100,native:10,interpreted:20,hits:30,misses:10,single:2,block_steps:8,blocks:2,runs:1};
         let b=PerfSample{disks:[None;3],steps:300,native:70,interpreted:40,hits:60,misses:20,single:22,block_steps:48,blocks:12,runs:6};
-        assert_eq!(b.rates(a,Duration::from_secs(2)),Some(PerfRates{steps:100.0,native:Some(75.0),cache:Some(75.0),block_share:Some(100.0*40.0/60.0),block_length:Some(4.0),chain_length:Some(2.0)}));
-        assert_eq!(a.rates(a,Duration::from_secs(1)),Some(PerfRates{steps:0.0,native:None,cache:None,block_share:None,block_length:None,chain_length:None}));
+        assert_eq!(b.rates(a,Duration::from_secs(2)),Some(PerfRates{step_delta:200,native:Some(75.0),cache:Some(75.0),block_share:Some(100.0*40.0/60.0),block_length:Some(4.0),chain_length:Some(2.0)}));
+        assert_eq!(a.rates(a,Duration::from_secs(1)),Some(PerfRates{step_delta:0,native:None,cache:None,block_share:None,block_length:None,chain_length:None}));
         assert_eq!(b.rates(a,Duration::ZERO),None);
         assert_eq!(a.rates(b,Duration::from_secs(1)),None);
     }

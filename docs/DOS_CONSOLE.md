@@ -279,7 +279,11 @@ and `-` means no traffic was detected. Only attached drives appear.
 These indicators use the guest disk counters from live snapshots. An idle
 interval can occur during decompression or other work in memory.
 
-The monitor measures machine steps per second of host wall time.
+`Msteps/s avg` shows millions of machine steps per second over the last
+five completed intervals (about five seconds). It updates once per interval,
+using total steps divided by total wall time. It starts with the first
+available sample and resets after a pause, host menu, speed change or
+monitor restart. Disk indicators and percentages show the latest interval.
 At **CPU speed > Max (unlimited)**, `cap` should stay at zero. Compare
 several slow and fast samples during the same operation.
 
