@@ -9,6 +9,8 @@
 //! Writes to the AT coprocessor ports F0h (clear busy) and F1h (reset) are
 //! taken; reads from them stop.
 use super::*;
+#[path="secondary_dma.rs"]
+mod secondary_dma;
 #[path="pit.rs"]
 mod pit;
 #[path="string_io.rs"]
@@ -54,6 +56,7 @@ pub struct Speaker{
     access:u8,count:u16,high_next:bool,
     counter2:pit::Counter2,
     pub pic:pic::Pair,
+    secondary_dma:secondary_dma::SecondaryDma,
     /// The channel 0 IRQ edge total (BIOS ticks since midnight) last seen;
     /// a different total is a new edge that sets IRR bit 0.
     pub irq_edges:Option<u32>,
@@ -372,6 +375,16 @@ pub fn transfer<F:Firmware>(p:&mut Machine<F>,first:u8,port:u16,width:u8)->Resul
     // Only truly unassigned writes qualify; normal device handlers still run.
     if !input&&assigned.is_none()&&!matches!(port,0xe9|0x190)&&IGNORE_UNASSIGNED_OUT.load(std::sync::atomic::Ordering::Relaxed){
         if p.speaker.ignored_out.insert(port){eprintln!("Ignored unassigned OUT port {port:04X}h, width {}, value {:04X}, CS:IP={:04X}:{:04X}",if word{16}else{8},p.cpu.regs[0]&if word{65535}else{255},p.selectors[1],p.cpu.eip);}
+        return Ok(());
+    }
+    // The AT spaces the second controller's byte registers two ports
+    // apart. A word at an even port touches only one register.
+    if (0xc0..=0xde).contains(&port)&&port&1==0{
+        let byte=p.speaker.secondary_dma.cycle(port,input,p.cpu.regs[0] as u8);
+        if input{
+            p.cpu.regs[0]=(p.cpu.regs[0]&!0xff)|u32::from(byte);
+            if word{p.cpu.regs[0]|=0xff00;}
+        }
         return Ok(());
     }
     // The primary 8237 has an 8-bit data bus. A word addresses two

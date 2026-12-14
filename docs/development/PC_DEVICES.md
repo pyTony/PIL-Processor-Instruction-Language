@@ -106,6 +106,21 @@ To read both halves of a channel address or count, issue two byte reads
 at the same port. A word starting at `0Fh` and doubleword accesses still
 stop before changing controller state.
 
+## Secondary DMA controller
+
+Windows 95 hard-disk startup stopped at `0028:C0379506` while reading
+`00D0h`, the status register of the AT secondary 8237. The idle controller
+returns zero. Bits 4–7 reflect software requests until cleared. Reading
+status leaves requests and masks intact.
+
+The controller uses even ports from `C0h` through `DEh`. Address and count
+registers share a low/high byte pointer independent of the primary DMA
+controller. A word at an even port reads the register once with the high
+byte floating high. Master clear resets requests, masks all channels and
+resets the byte pointer. This models register access only. There is no
+16-bit peripheral transfer engine, cascade arbitration or terminal count
+generation on this controller.
+
 ## Serial port detection
 
 The standard UART bases for COM1 through COM4 are `3F8h`, `2F8h`, `3E8h`

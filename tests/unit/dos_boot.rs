@@ -284,6 +284,48 @@ fn dma_insw_writes_one_word_to_es_di_even_with_zero_cx(){
 }
 
 #[test]
+fn secondary_dma_status_probe_runs_from_a_boot_sector(){
+    let mut disk=image();
+    let code=[
+        0xfa,                           // cli
+        0x66,0xb8,0xff,0x56,0x34,0x12, // mov eax,123456ffh
+        0xe4,0xd0,                      // in al,0d0h
+        0xf4,                           // hlt
+    ];
+    disk[..code.len()].copy_from_slice(&code);
+    let r=run(boot(&disk,0).unwrap(),100).unwrap();
+    assert!(matches!(r.stop,Stop::Monitor(_)),"{:?}",r.stop);
+    assert_eq!(r.loaded.cpu.regs[0],0x1234_5600);
+}
+
+#[test]
+fn secondary_dma_requests_masks_and_byte_pointer_are_independent(){
+    let mut p=boot(&image(),0).unwrap();
+    let flags=p.cpu.eflags;
+    port_io(&mut p,0xee,0x0f,0x0d);
+    port_io(&mut p,0xee,0xda,0);
+    assert_eq!(port_io(&mut p,0xec,0xde,0),15);
+    port_io(&mut p,0xee,0xd4,1);
+    assert_eq!(port_io(&mut p,0xec,0xde,0),13);
+    port_io(&mut p,0xee,0xd2,5);
+    assert_eq!(port_io(&mut p,0xed,0xd0,0x1234_0000),0x1234_ff20);
+    assert_eq!(port_io(&mut p,0xec,0xd0,0),0x20);
+    port_io(&mut p,0xee,0xd2,1);
+    assert_eq!(port_io(&mut p,0xec,0xd0,0),0);
+    port_io(&mut p,0xef,0xc4,0x7734);
+    port_io(&mut p,0xee,0x0c,0); // primary clear must not affect channel 5
+    port_io(&mut p,0xee,0xc4,0x12);
+    assert_eq!(port_io(&mut p,0xec,0xc4,0),0x34);
+    port_io(&mut p,0xee,0xd8,0);
+    assert_eq!(port_io(&mut p,0xec,0xc4,0),0x34);
+    assert_eq!(port_io(&mut p,0xec,0xc4,0),0x12);
+    port_io(&mut p,0xee,0xdc,0);
+    assert_eq!(port_io(&mut p,0xec,0xde,0),0);
+    assert_eq!(port_io(&mut p,0xec,0x0f,0),0x0d);
+    assert_eq!(p.cpu.eflags,flags);
+}
+
+#[test]
 fn dma_word_cycles_preserve_masks_and_use_adjacent_registers(){
     let mut p=boot(&image(),0).unwrap();
     let flags=p.cpu.eflags;
