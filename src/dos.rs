@@ -645,8 +645,11 @@ fn exception(p:&mut Loaded,e:&super::flow::ExecError,lazy:&mut super::LazyFlags)
     if !p.image.real_mode{
         // Protected and virtual-8086 mode: always through the IDT; Dine answers nothing there.
         lazy.flush(&mut p.cpu.eflags,&mut p.cpu.undefined_flags);
-        let site=ExceptionSite::capture(p,vector,&format!("{e:?}"));
+        let mut site=ExceptionSite::capture(p,vector,&format!("{e:?}"));
         let event=crate::interrupt::Event::fault(e,p.cpu.eip)?;
+        if let (13,Some(code))=(vector,event.error_code){
+            stoplog::selector_fault(p,code,&mut site.diagnostic);
+        }
         return Some(vectors::deliver_protected(p,event).map(|()|{crate::interrupt::after_fault(&mut p.cpu,e);site}));
     }
     // A divide error with vector 0 still at its entry goes to the DOS
