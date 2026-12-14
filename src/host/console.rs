@@ -552,7 +552,7 @@ fn drive(session:&mut Session,front:&mut Front,rx:&mpsc::Receiver<Event>,sound:&
     let _timer_period=TimerPeriod::new();
     // Normal native blocks should run in sufficiently large batches to
     // preserve Mandelbrot throughput. Host input is checked at each outer
-    // frame; a short traced batch is used only while history is active.
+    // frame; short batches support dispatch history and scrolling text capture.
     // The target is <=100 ms pause responsiveness, not 1,024-step polling.
     const NORMAL_SLICE:usize=50_000;
     const TRACED_SLICE:usize=128;
@@ -563,6 +563,7 @@ fn drive(session:&mut Session,front:&mut Front,rx:&mpsc::Receiver<Event>,sound:&
     let mut last_present=Instant::now()-Duration::from_secs(1);
     let mut note=None::<String>;
     let mut host_menu_open=false;
+    let mut capture=None;
     let mut numlock_sync=NumLockSync::default();
     let mut right_down=false;
     let mut last_serial_mouse:Option<(i32,i32,u16)>=None;
@@ -579,6 +580,10 @@ fn drive(session:&mut Session,front:&mut Front,rx:&mpsc::Receiver<Event>,sound:&
             match event{
                 Event::Quit=>{trace_snapshot_at_end(session);return Ok("DOS console closed by the user".into());},
                 Event::Break=>{if !paused{if let Err(refused)=session.ctrl_break()?{note=Some(refused);}}}, 
+                Event::Key(Key::F(11),Mods{ctrl:true,shift:true,alt:false})|Event::HostCommand(17)=>{
+                    host_menu_open=false;
+                    note=Some(text_capture::Capture::toggle(&mut capture,session).unwrap_or_else(|e|e));
+                },
                 // Ctrl+Shift+F12 is reserved for the host debugger and never
                 // reaches BIOS INT 09h. Also available from the host menu.
                 Event::Key(Key::F(12),mods) if mods.ctrl&&mods.shift&&!mods.alt=>{
@@ -590,7 +595,7 @@ fn drive(session:&mut Session,front:&mut Front,rx:&mpsc::Receiver<Event>,sound:&
                     let letter=if n%2==1{b'A'}else{b'B'};
                     note=Some(session.disk(letter,Some(if n<=2{"next"}else{"prev"})).unwrap_or_else(|e|e));
                 },
-                Event::KeyRepeat(Key::F(12),mods)|Event::KeyRepeat(Key::F(1..=4),mods) if mods.ctrl&&mods.shift&&!mods.alt=>{},
+                Event::KeyRepeat(Key::F(11..=12),mods)|Event::KeyRepeat(Key::F(1..=4),mods) if mods.ctrl&&mods.shift&&!mods.alt=>{},
                 Event::Key(key,mods)=>{front.clear_selection();pacer.note_press(now);pending.extend(typed(session,key,mods));},
                 Event::KeyRepeat(key,mods)=>{
                     front.clear_selection();
@@ -616,7 +621,7 @@ fn drive(session:&mut Session,front:&mut Front,rx:&mpsc::Receiver<Event>,sound:&
                 Event::HostNumLock(on)=>numlock_sync.note_host(on),
                 Event::Copy=>front.copy(session)?,
                 Event::Paste=>pending.extend(pasted(session,front.paste())),
-                Event::HostMenu=>{host_menu_open=front.media_menu(session);},
+                Event::HostMenu=>{host_menu_open=front.media_menu(session,capture.is_some());},
                 Event::HostCommand(id)=>{
                     host_menu_open=false;
                     if id==1{front.copy(session)?;}
@@ -658,7 +663,7 @@ fn drive(session:&mut Session,front:&mut Front,rx:&mpsc::Receiver<Event>,sound:&
                     // The right press that opens the host menu is the menu's:
                     // the selection gesture must not see it again in a move
                     // with the button still down (that pasted a second time).
-                    if pressed&&(shift||!active){front.selecting.hold(buttons);last_serial_mouse=None;host_menu_open=front.media_menu(session);continue;}
+                    if pressed&&(shift||!active){front.selecting.hold(buttons);last_serial_mouse=None;host_menu_open=front.media_menu(session,capture.is_some());continue;}
                     if front.selects(active,shift){
                         match front.select(session,x,y,width,height,buttons)?{
                             select::Gesture::Copy=>front.copy(session)?,
@@ -728,11 +733,15 @@ fn drive(session:&mut Session,front:&mut Front,rx:&mpsc::Receiver<Event>,sound:&
         loop{
             cpu_pacer.refill(Instant::now());
             let traced=session.machine().is_some_and(|p|p.history.enabled());
-            let max_slice=if traced{TRACED_SLICE}else{NORMAL_SLICE};
+            // Sample scrolling text independently of the host refresh rate.
+            let max_slice=if capture.is_some()||traced{TRACED_SLICE}else{NORMAL_SLICE};
             let slice=cpu_pacer.take_slice(max_slice);
             if slice==0{throttled_sleep=true;break;}
             let before=session.steps();
             session.run(slice)?;
+            if let Some(active)=capture.as_mut(){
+                if let Err(e)=active.sample(session){capture=None;note=Some(e);}
+            }
             cpu_pacer.spend(session.steps().saturating_sub(before));
             let new_ud=session.drain_new_ud();
             if !new_ud.is_empty(){
@@ -980,8 +989,8 @@ impl Front{
         if let Some(window)=self.window.as_ref(){window.window.title(title);}
         let _=title;
     }
-    fn media_menu(&self,session:&Session)->bool{
-        let _=session;
+    fn media_menu(&self,session:&Session,capturing:bool)->bool{
+        let _=(session,capturing);
         #[cfg(any(windows,all(unix,feature="x11")))]
         if let Some(w)=self.window.as_ref(){
             let mut groups=vec![("Clipboard".into(),vec![(1,"Copy".into()),(2,"Paste".into())])];
@@ -1024,6 +1033,7 @@ impl Front{
             groups.push(("Mouse pointer".into(),host_pointer_menu_items(self.host_pointer)));
             groups.push(("CPU speed".into(),cpu_speed_menu_items(self.cpu_khz)));
             groups.push(("Diagnostics".into(),vec![
+                (17,format!("{} text capture (Ctrl+Shift+F11)",if capturing{"Stop"}else{"Start"})),
                 (3,"Save live guest snapshot".into()),
                 (14,"Save raw VGA framebuffer BMP (no host cursor)".into()),
                 (4,"Disable instruction history".into()),
@@ -1438,6 +1448,8 @@ pub(crate) mod speaker;
 mod sb_audio;
 #[path="audio.rs"]
 pub(crate) mod audio;
+#[path="text_capture.rs"]
+mod text_capture;
 #[path="select.rs"]
 pub(crate) mod select;
 #[cfg(windows)]

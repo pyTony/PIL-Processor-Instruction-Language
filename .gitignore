@@ -30,6 +30,7 @@ __pycache__/
 /PILdos-stops.jsonl
 # On-demand host-menu guest-state diagnostics.
 /PILdos-snapshots.jsonl
+/PILdos-text-*.txt
 
 # Local generated HTML / scratch DOS binary.
 /docs/DOS_CONFIG.html

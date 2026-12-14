@@ -223,6 +223,28 @@ Drive A:/B: disk swap and clipboard mount, Mouse pointer, Diagnostics/live
 snapshot; Windows-only Explorer file/folder picker dialogs are omitted). Sound
 is as with `--tty`.
 
+## Capture scrolling text
+
+In a VGA text console, open the host menu with **Menu** and choose
+**Diagnostics > Start text capture**. Run a command such as `dmesg`
+directly. Wait for the prompt to return, then choose **Diagnostics >
+Stop text capture**. **Ctrl+Shift+F11** toggles the same capture in a
+window or an interactive `--tty` terminal that forwards the shortcut.
+
+PIL creates a new UTF-8 file named `PILdos-text-PID-TIMESTAMP.txt` in
+its working directory. It saves rows as they scroll off the top and
+writes the remaining screen when you stop capture or close the session
+normally. The file can include earlier text from the starting screen.
+Run `clear` before starting if you want a clean transcript. Check the
+file for private information before sharing it.
+
+Capture samples VGA character cells using the same CP437 mapping as
+clipboard copy. It preserves screen wrapping, trims trailing spaces and
+skips graphics modes. Sampling can slow execution. Full-screen redraws,
+identical scrolling rows and output that disappears between samples can
+produce missing or repeated lines. For an exact byte stream, use guest
+file redirection if available.
+
 ## Copy and paste (window)
 
 In the window a left drag selects character cells in reading order, shown

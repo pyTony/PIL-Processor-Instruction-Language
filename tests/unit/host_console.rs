@@ -1047,3 +1047,14 @@ fn win95_vga12_uses_com1_serial_mouse_not_ps2_and_hides_host_pointer(){
     }
     assert_eq!(totals,(200,100),"serial pointer displacement through VGA12 driver path");
 }
+
+#[test]
+fn text_capture_shortcut_toggles_once_and_leaves_plain_f11_alone(){
+    let mut mapping=host_keys::WindowKeys::default();
+    let both=Mods{ctrl:true,shift:true,alt:false};
+    let press=physical(0x7a,0x57,false,true,both);
+    assert_eq!(mapping.input(press),[Event::Key(Key::F(11),both)]);
+    assert!(mapping.input(press).is_empty());
+    assert!(mapping.input(physical(0x7a,0x57,false,false,NONE)).is_empty());
+    assert_eq!(mapping.input(physical(0x7a,0x57,false,true,NONE)),[native(0x57,false,true,Some((Key::F(11),NONE)))]);
+}
