@@ -744,3 +744,36 @@ fn booted_int15_4f_keyboard_intercept_preserves_registers_sets_carry_and_returns
     p.ram.write_bytes(0x0700,&[0xea,entry as u8,(entry>>8)as u8,(entry>>16)as u8,(entry>>24)as u8]).unwrap();
     check(run(p,200).unwrap());
 }
+
+#[test]
+fn jump_to_reset_vector_reboots_machine_without_invalid_opcode(){
+    let mut disk=vec![0u8;1440*1024];
+    let code:[u8;80]=[
+        0x31,0xc0,0x8e,0xd8,0x8e,0xc0,          // xor ax,ax; mov ds,ax; mov es,ax
+        0xbb,0x00,0x80,                         // mov bx,8000h
+        0xb8,0x01,0x02,0xb9,0x02,0x00,0xba,0x00,0x00,0xcd,0x13, // read cyl0,sec2
+        0x80,0x3e,0x00,0x80,0x52,               // cmp byte [8000h],'R'
+        0x74,0x20,                              // jz rebooted
+        0xc6,0x06,0x00,0x80,0x52,               // mov byte [8000h],'R'
+        0xb8,0x01,0x03,0xcd,0x13,               // write cyl0,sec2
+        0xb0,0x02,0xe6,0x92,                    // out 92h,2 (enable A20)
+        0xc7,0x06,0x00,0x90,0xef,0xbe,          // mov word [9000h],0beefh
+        0xc7,0x06,0x84,0x00,0x78,0x56,          // dirty INT 21h vector
+        0xfa,                                   // cli
+        0xea,0x00,0x00,0xff,0xff,               // jmp far FFFF:0000h
+        // rebooted:
+        0xa1,0x00,0x90,0x09,0xc0,0x75,0x07,     // mov ax,[9000h]; or ax,ax; jnz fail
+        0xb8,0x52,0x0e,0xcd,0x10,0xeb,0x05,     // int 10h 'R'; jmp halt
+        0xb8,0x46,0x0e,0xcd,0x10,               // fail: int 10h 'F'
+        0xfa,0xf4,                              // halt: cli; hlt
+    ];
+    disk[..code.len()].copy_from_slice(&code);
+    disk[510..512].copy_from_slice(&[0x55,0xaa]);
+    let p=boot(&disk,0).unwrap();
+    let result=run(p,5_000).unwrap();
+    assert!(matches!(&result.stop,Stop::Monitor(s) if s.contains("HLT with IF=0")),"{:?}",result.stop);
+    assert_eq!(result.instructions.get("BIOS reset (F000:E05B)"),Some(&1));
+    assert!(!result.loaded.ram.a20_enabled());
+    assert_eq!(result.loaded.ram.load(0x21*4,MemWidth::Dword).unwrap(),0);
+    assert_eq!(screen_lines(&result.loaded)[0],"R");
+}

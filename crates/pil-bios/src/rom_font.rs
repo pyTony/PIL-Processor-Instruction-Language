@@ -9,6 +9,8 @@ pub const CELL_HEIGHT:usize=16;
 /// graphics mode, and AX=1130h BH=02h/06h returns them.
 pub const ROM_FONT14:u32=0xc000_2000;
 pub const ROM_FONT16:u32=0xc000_3000;
+/// BIOS POST/reboot entry targeted by the reset jump at `F000:FFF0`.
+pub const RESET_ENTRY:u32=0xfe05b;
 
 /// Linear address of a real-mode far pointer.
 pub fn linear(pointer:u32)->u32{(pointer>>16)*16+(pointer&0xffff)}
@@ -47,6 +49,7 @@ pub fn rom(ram:&mut Ram)->Result<(),String>{
     top[5..13].copy_from_slice(b"01/01/89");top[13]=0;top[14]=0xfc;top[15]=0;
     ram.write_bytes(0xc0000,&vec![0xff;0x3fff0]).map_err(|e|format!("{e:?}"))?;
     ram.write_bytes(0xffff0,&top).map_err(|e|format!("{e:?}"))?;
+    ram.write_bytes(RESET_ENTRY,&[0xf4]).map_err(|e|format!("BIOS reset entry: {e:?}"))?;
     ram.write_bytes(0xfe000,b"PIL BIOS (C) 1994, PIL\0").map_err(|e|format!("{e:?}"))?;
     let font8=console::graphics_text::font()?;let upper=console::graphics_text::UPPER_FONT;
     ram.write_bytes(console::graphics_text::FONT,&font8[..1024]).map_err(|e|format!("ROM font: {e:?}"))?;

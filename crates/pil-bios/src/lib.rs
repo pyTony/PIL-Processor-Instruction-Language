@@ -160,4 +160,36 @@ mod tests{
             }
         }
     }
+
+    #[test]
+    fn bios_reset_vector_reinitializes_machine_and_preserves_fpu_and_clock(){
+        let mut disk_bytes=vec![0u8;1440*1024];
+        disk_bytes[..2].copy_from_slice(&[0xeb,0xfe]);
+        disk_bytes[510..512].copy_from_slice(&[0x55,0xaa]);
+        let mut m=boot::boot_bios(&disk_bytes,0).unwrap();
+        let top:Vec<u8>=(0..5u32).map(|i|m.ram.load(0xffff0+i,MemWidth::Byte).unwrap() as u8).collect();
+        assert_eq!(top,[0xea,0x5b,0xe0,0x00,0xf0]);
+        assert_eq!(m.ram.load(rom_font::RESET_ENTRY,MemWidth::Byte).unwrap(),0xf4);
+
+        m.fpu=pil_cpu::fpu::Fpu::present();
+        m.fpu.set_error_irq(true);
+        m.clock_offset=Some(1234);
+        m.ram.set_a20_enabled(true);
+        m.ram.store(0x21*4,MemWidth::Dword,0x1234_5678).unwrap();
+        m.ram.store(0x10000,MemWidth::Word,0xabcd).unwrap();
+        m.image.real_mode=false;
+        m.selectors[1]=8;
+
+        boot::reset(&mut m).unwrap();
+        assert_eq!(m.cpu.eip,0x7c00);
+        assert_eq!(m.selectors[1],0);
+        assert!(m.image.real_mode);
+        assert_eq!(m.image.msw,0x12);
+        assert!(m.fpu.available());
+        assert_eq!(m.clock_offset,Some(1234));
+        assert!(!m.ram.a20_enabled());
+        assert_eq!(m.ram.load(0x21*4,MemWidth::Dword).unwrap(),0);
+        assert_eq!(m.ram.load(0x10000,MemWidth::Word).unwrap(),0);
+        assert_eq!(m.ram.load(0x13*4,MemWidth::Dword).unwrap(),vectors::entry(0x13));
+    }
 }
