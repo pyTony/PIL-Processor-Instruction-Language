@@ -2,6 +2,30 @@
 //! diskette controller reads and the fixed disks behind the AT controller.
 //! The BIOS (INT 13h, bios/disk.rs) reads the same images.
 use crate::storage::{FileStorage,Storage};
+use std::time::{Duration,Instant};
+
+// Only synchronous file-backed image operations on the monitored thread.
+// Scoping this to a run slice excludes snapshots and host disk inspection.
+thread_local! {
+    static FILE_TIME:std::cell::Cell<Option<Duration>>=const{std::cell::Cell::new(None)};
+}
+pub fn measure_file_io<T>(run:impl FnOnce()->T)->(T,Duration){
+    struct Restore(Option<Duration>);
+    impl Drop for Restore{
+        fn drop(&mut self){FILE_TIME.set(self.0);}
+    }
+    let _restore=Restore(FILE_TIME.replace(Some(Duration::ZERO)));
+    let result=run();
+    (result,FILE_TIME.get().unwrap_or_default())
+}
+fn file_io<T>(op:impl FnOnce()->T)->T{
+    let Some(total)=FILE_TIME.get() else{return op()};
+    let start=Instant::now();
+    let result=op();
+    FILE_TIME.set(Some(total+start.elapsed()));
+    result
+}
+
 /// El Torito boot entry parsed from an ISO 9660 boot catalog.
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
 pub struct ElTorito{pub load_lba:u32,pub sector_count:u16,pub load_segment:u16,pub media_type:u8}
@@ -116,8 +140,10 @@ impl Disk{
         let size=usize::try_from(size).map_err(|_|"sector transfer too large")?;
         let mut bytes=vec![0;size];
         if let Some(backing)=&self.backing{
-            let file=backing.lock().map_err(|_|"disk backing lock poisoned")?;
-            file.read_at(at,&mut bytes).map_err(|e|format!("disk image read: {e}"))?;
+            file_io(||{
+                let file=backing.lock().map_err(|_|"disk backing lock poisoned")?;
+                file.read_at(at,&mut bytes).map_err(|e|format!("disk image read: {e}"))
+            })?;
         }else{
             let start=usize::try_from(at).map_err(|_|"disk offset too large")?;
             bytes.copy_from_slice(&self.data[start..start+size]);
@@ -136,8 +162,10 @@ impl Disk{
             return Err("sector outside the image".into());
         }
         if let Some(backing)=&self.backing{
-            let mut file=backing.lock().map_err(|_|"disk backing lock poisoned")?;
-            file.write_at(at,bytes).map_err(|e|format!("disk image write: {e}"))?;
+            file_io(||{
+                let mut file=backing.lock().map_err(|_|"disk backing lock poisoned")?;
+                file.write_at(at,bytes).map_err(|e|format!("disk image write: {e}"))
+            })?;
         }else{
             let start=usize::try_from(at).map_err(|_|"disk offset too large")?;
             self.data[start..start+bytes.len()].copy_from_slice(bytes);
@@ -242,6 +270,21 @@ impl Disks{
 mod file_backed_tests {
     use super::*;
     use std::io::{Read,Seek,SeekFrom,Write};
+    #[test]
+    fn file_timing_is_scoped_to_the_monitored_run(){
+        assert_eq!(FILE_TIME.get(),None);
+        let (value,elapsed)=measure_file_io(||{
+            assert_eq!(FILE_TIME.get(),Some(Duration::ZERO));
+            file_io(||{
+                std::thread::sleep(Duration::from_millis(2));
+                42
+            })
+        });
+        assert_eq!(value,42);
+        assert!(elapsed>=Duration::from_millis(1));
+        assert_eq!(FILE_TIME.get(),None);
+        assert_eq!(measure_file_io(||()).1,Duration::ZERO);
+    }
     #[test]
     fn large_fixed_disk_is_lazy_persistent_and_shared_by_clones() {
         let path=std::env::temp_dir().join(format!(

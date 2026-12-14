@@ -512,17 +512,59 @@ impl NumLockSync{
     }
 }
 
+// Keep independent baselines so replacing one disk cannot hide another's I/O.
+type DiskSample = [Option<(u64,u64)>;3];
+fn disk_activity(current:DiskSample,previous:DiskSample)->String{
+    let mut title=String::new();
+    for ((label,now),before) in ["HD0","HD1","CD"].into_iter().zip(current).zip(previous){
+        let Some((reads,writes))=now else{continue};
+        let (r,w)=before.unwrap_or((reads,writes));
+        let activity=match (reads>r,writes>w){
+            (true,true)=>"RW",(true,false)=>"R",(false,true)=>"W",(false,false)=>"-",
+        };
+        title.push_str(&format!(" | {label} {activity}"));
+    }
+    title
+}
+
+/// Wall time on the console thread. File calls are nested inside run().
+#[derive(Default)]
+struct PerfTime{run:Duration,file:Duration,display:Duration,throttle:Duration,wait:Duration}
+impl PerfTime{
+    fn summary(&self,elapsed:Duration)->String{
+        let pct=|t:Duration|100.0*t.as_secs_f64()/elapsed.as_secs_f64();
+        let other=elapsed.saturating_sub(self.run+self.display+self.throttle+self.wait);
+        format!("run {:.0}% file {:.0}% draw {:.0}% cap {:.0}% wait {:.0}% other {:.0}%",
+            pct(self.run.saturating_sub(self.file)),pct(self.file),pct(self.display),
+            pct(self.throttle),pct(self.wait),pct(other))
+    }
+}
+
+/// Weight each of the last five intervals by its actual wall time.
+#[derive(Default)]
+struct StepHistory{intervals:std::collections::VecDeque<(u64,Duration)>}
+impl StepHistory{
+    fn steps_per_second(&mut self,steps:u64,elapsed:Duration)->f64{
+        if self.intervals.len()==5{self.intervals.pop_front();}
+        self.intervals.push_back((steps,elapsed));
+        let total=self.intervals.iter().map(|(n,_)|*n).sum::<u64>();
+        let time=self.intervals.iter().map(|(_,dt)|*dt).sum::<Duration>();
+        total as f64/time.as_secs_f64()
+    }
+}
+
 /// Host-only periodic sample. Steps include machine services; native share
 /// uses only classified PIL instruction retirements, not all machine steps.
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
-struct PerfSample{steps:u64,native:u64,interpreted:u64,hits:u64,misses:u64,single:u64,block_steps:u64,blocks:u64,runs:u64}
+struct PerfSample{disks:DiskSample,steps:u64,native:u64,interpreted:u64,hits:u64,misses:u64,single:u64,block_steps:u64,blocks:u64,runs:u64}
 #[derive(Debug,PartialEq)]
-struct PerfRates{steps:f64,native:Option<f64>,cache:Option<f64>,block_share:Option<f64>,block_length:Option<f64>,chain_length:Option<f64>}
+struct PerfRates{step_delta:u64,native:Option<f64>,cache:Option<f64>,block_share:Option<f64>,block_length:Option<f64>,chain_length:Option<f64>}
 impl PerfSample{
     fn read(session:&Session)->Option<Self>{
         let p=session.machine()?;
         let cache=p.cache.stats();
-        Some(Self{steps:session.steps() as u64,native:p.blocks.native_instructions+p.blocks.single_instructions,
+        let disks=[0x80,0x81,0xe0].map(|drive|p.disks.get(drive).map(|d|(d.bytes_read,d.bytes_written)));
+        Some(Self{disks,steps:session.steps() as u64,native:p.blocks.native_instructions+p.blocks.single_instructions,
             interpreted:p.blocks.interpreted_instructions,hits:cache.hits,misses:cache.misses,
             single:p.blocks.single_instructions,block_steps:p.blocks.instructions,blocks:p.blocks.blocks,runs:p.blocks.runs})
     }
@@ -540,7 +582,7 @@ impl PerfSample{
         let blocks=self.blocks.checked_sub(previous.blocks)?;
         let runs=self.runs.checked_sub(previous.runs)?;
         let average=|n:u64,d:u64|(d!=0).then(||n as f64/d as f64);
-        Some(PerfRates{steps:steps as f64/elapsed.as_secs_f64(),native:ratio(native,native+interpreted),
+        Some(PerfRates{step_delta:steps,native:ratio(native,native+interpreted),
             cache:ratio(hits,hits+misses),block_share:ratio(block_native,native),
             block_length:average(block_steps,blocks),chain_length:average(blocks,runs)})
     }
@@ -571,6 +613,9 @@ fn drive(session:&mut Session,front:&mut Front,rx:&mpsc::Receiver<Event>,sound:&
     // instruction while paused. Device state remains available for snapshots.
     let mut paused=false;
     let mut perf:Option<(Instant,PerfSample)>=None;
+    let mut timing=PerfTime::default();
+    let mut history=StepHistory::default();
+    let mut resample=false;
     loop{
         // Input first: keys wait while the BIOS ring is full.
         let now=Instant::now();
@@ -643,11 +688,11 @@ fn drive(session:&mut Session,front:&mut Front,rx:&mpsc::Receiver<Event>,sound:&
                     else if id==14{note=Some(save_guest_frame(session).unwrap_or_else(|e|e));}
                     else if id==30{
                         if perf.is_some(){perf=None;front.title(window_title(session.machine().is_some_and(|p|p.booted)));}
-                        else if let Some(sample)=PerfSample::read(session){perf=Some((now,sample));front.title("PIL performance monitor: sampling");}
+                        else if let Some(sample)=PerfSample::read(session){history=StepHistory::default();timing=PerfTime::default();perf=Some((now,sample));front.title("PIL performance monitor: sampling");}
                     }
                     else if let Some(keys)=guest_shortcut(session,id){pending.extend(keys);}
                     else if let Some((mode,msg))=host_pointer_command(id){front.host_pointer=mode;note=Some(msg.into());}
-                    else if let Some((khz,msg))=cpu_speed_command(id){front.cpu_khz=khz;cpu_pacer.set_khz(khz,now);note=Some(msg);}
+                    else if let Some((khz,msg))=cpu_speed_command(id){front.cpu_khz=khz;cpu_pacer.set_khz(khz,now);resample=true;note=Some(msg);}
                     else if id>=100{
                         note=front.media_command(session,id);
                         if matches!(session.folder_menu,super::session::FolderMenu::Restart(_)){
@@ -708,6 +753,7 @@ fn drive(session:&mut Session,front:&mut Front,rx:&mpsc::Receiver<Event>,sound:&
                 },
             }
         }
+        if host_menu_open||paused{resample=true;}
         if host_menu_open{cpu_pacer.reset(Instant::now());last_serial_mouse=None;std::thread::sleep(Duration::from_millis(10));continue;}
         if paused{
             cpu_pacer.reset(Instant::now());
@@ -721,6 +767,14 @@ fn drive(session:&mut Session,front:&mut Front,rx:&mpsc::Receiver<Event>,sound:&
             if front.closed(){trace_snapshot_at_end(session);return Ok("DOS console window closed".into());}
             std::thread::sleep(Duration::from_millis(10));
             continue;
+        }
+        if resample{
+            if perf.is_some(){
+                perf=PerfSample::read(session).map(|sample|(Instant::now(),sample));
+                timing=PerfTime::default();
+            }
+            history=StepHistory::default();
+            resample=false;
         }
         let hold_keypad=numlock_sync.sync(session,Instant::now())?;
         while let Some(&key)=pending.front(){
@@ -738,7 +792,13 @@ fn drive(session:&mut Session,front:&mut Front,rx:&mpsc::Receiver<Event>,sound:&
             let slice=cpu_pacer.take_slice(max_slice);
             if slice==0{throttled_sleep=true;break;}
             let before=session.steps();
-            session.run(slice)?;
+            if perf.is_some(){
+                let start=Instant::now();
+                let (result,file)=disks::measure_file_io(||session.run(slice));
+                timing.run+=start.elapsed();
+                timing.file+=file;
+                result?;
+            }else{session.run(slice)?;}
             if let Some(active)=capture.as_mut(){
                 if let Err(e)=active.sample(session){capture=None;note=Some(e);}
             }
@@ -761,13 +821,15 @@ fn drive(session:&mut Session,front:&mut Front,rx:&mpsc::Receiver<Event>,sound:&
             if elapsed>=Duration::from_secs(1){
                 if let Some(sample)=PerfSample::read(session){
                     perf=Some((now,sample));
+                    let interval=std::mem::take(&mut timing);
                     if let Some(rate)=sample.rates(previous,elapsed){
+                        let speed=history.steps_per_second(rate.step_delta,elapsed);
                         if let Some(p)=session.machine(){
-                            front.title(&format!("{} | {:.2} Msteps/s | native {} | block/native {} | ins/block {} | blocks/run {} | decode {} | {:04X}:{:08X}",
-                                window_title(p.booted),rate.steps/1_000_000.0,perf_percent(rate.native),perf_percent(rate.block_share),
+                            front.title(&format!("{}{} | {:.2} Msteps/s avg | {} | native {} | block/native {} | ins/block {} | blocks/run {} | decode {} | {:04X}:{:08X}",
+                                window_title(p.booted),disk_activity(sample.disks,previous.disks),speed/1_000_000.0,interval.summary(elapsed),perf_percent(rate.native),perf_percent(rate.block_share),
                                 perf_average(rate.block_length),perf_average(rate.chain_length),perf_percent(rate.cache),p.selectors[1],p.cpu.eip));
                         }
-                    }
+                    }else{history=StepHistory::default();}
                 }
             }
         }
@@ -775,14 +837,20 @@ fn drive(session:&mut Session,front:&mut Front,rx:&mpsc::Receiver<Event>,sound:&
         let halted=session.machine().is_some_and(|p|p.halted);
         let waiting=status=="waiting_input";
         if (waiting&&!halted)||last_present.elapsed()>=FRAME{
+            let start=perf.map(|_|Instant::now());
             front.present(session,note.take())?;
             last_present=Instant::now();
+            if let Some(start)=start{timing.display+=last_present.duration_since(start);}
         }
         match status{
             "running"=>{
                 if throttled_sleep{
                     let rem=until.saturating_duration_since(Instant::now());
-                    if !rem.is_zero(){std::thread::sleep(rem.min(Duration::from_millis(2)));}
+                    if !rem.is_zero(){
+                        let start=perf.map(|_|Instant::now());
+                        std::thread::sleep(rem.min(Duration::from_millis(2)));
+                        if let Some(start)=start{timing.throttle+=start.elapsed();}
+                    }
                 }
             },
             "waiting_input"=>{
@@ -790,7 +858,9 @@ fn drive(session:&mut Session,front:&mut Front,rx:&mpsc::Receiver<Event>,sound:&
                 // Nothing to do until a key/mouse event arrives or the host timer advances.
                 if pending.is_empty()||hold_keypad{
                     let wait_ms=if halted{2}else{10};
+                    let start=perf.map(|_|Instant::now());
                     if let Ok(event)=rx.recv_timeout(Duration::from_millis(wait_ms)){front.unpoll(event);}
+                    if let Some(start)=start{timing.wait+=start.elapsed();}
                 }
             },
             "exit"=>{front.present(session,None)?;trace_snapshot_at_end(session);return Ok(format!("DOS program ended: {detail}"));},
@@ -1489,11 +1559,43 @@ mod text_cursor_font_regressions {
     }
 
     #[test]
+    fn trailing_speed_weights_elapsed_time_and_drops_the_oldest_interval(){
+        let mut history=StepHistory::default();
+        let second=Duration::from_secs(1);
+        assert_eq!(history.steps_per_second(900,second),900.0);
+        assert_eq!(history.steps_per_second(300,second*2),400.0);
+        for _ in 0..3{history.steps_per_second(150,second);}
+        assert_eq!(history.steps_per_second(0,second),125.0);
+        history=StepHistory::default();
+        assert_eq!(history.steps_per_second(450,second),450.0);
+    }
+
+    #[test]
+    fn performance_time_counts_file_access_once_and_resets(){
+        let ms=Duration::from_millis;
+        let mut timing=PerfTime{run:ms(1400),file:ms(200),display:ms(300),throttle:ms(100),wait:ms(100)};
+        let interval=std::mem::take(&mut timing);
+        assert_eq!(interval.summary(ms(2000)),"run 60% file 10% draw 15% cap 5% wait 5% other 5%");
+        assert_eq!(timing.summary(ms(1000)),"run 0% file 0% draw 0% cap 0% wait 0% other 100%");
+    }
+
+    #[test]
+    fn title_disk_activity_tracks_each_interval_and_omits_absent_drives(){
+        let initial=[Some((512,0)),Some((0,512)),Some((0,0))];
+        let busy=[Some((1024,512)),Some((0,1024)),Some((2048,0))];
+        assert_eq!(disk_activity(busy,initial)," | HD0 RW | HD1 W | CD R");
+        assert_eq!(disk_activity(busy,busy)," | HD0 - | HD1 - | CD -");
+        assert_eq!(disk_activity([Some((1536,512)),None,Some((0,0))],busy)," | HD0 R | CD -");
+        assert_eq!(disk_activity(initial,[None;3])," | HD0 - | HD1 - | CD -");
+        assert_eq!(disk_activity([None;3],busy),"");
+    }
+
+    #[test]
     fn performance_sample_rates_are_interval_based(){
-        let a=PerfSample{steps:100,native:10,interpreted:20,hits:30,misses:10,single:2,block_steps:8,blocks:2,runs:1};
-        let b=PerfSample{steps:300,native:70,interpreted:40,hits:60,misses:20,single:22,block_steps:48,blocks:12,runs:6};
-        assert_eq!(b.rates(a,Duration::from_secs(2)),Some(PerfRates{steps:100.0,native:Some(75.0),cache:Some(75.0),block_share:Some(100.0*40.0/60.0),block_length:Some(4.0),chain_length:Some(2.0)}));
-        assert_eq!(a.rates(a,Duration::from_secs(1)),Some(PerfRates{steps:0.0,native:None,cache:None,block_share:None,block_length:None,chain_length:None}));
+        let a=PerfSample{disks:[None;3],steps:100,native:10,interpreted:20,hits:30,misses:10,single:2,block_steps:8,blocks:2,runs:1};
+        let b=PerfSample{disks:[None;3],steps:300,native:70,interpreted:40,hits:60,misses:20,single:22,block_steps:48,blocks:12,runs:6};
+        assert_eq!(b.rates(a,Duration::from_secs(2)),Some(PerfRates{step_delta:200,native:Some(75.0),cache:Some(75.0),block_share:Some(100.0*40.0/60.0),block_length:Some(4.0),chain_length:Some(2.0)}));
+        assert_eq!(a.rates(a,Duration::from_secs(1)),Some(PerfRates{step_delta:0,native:None,cache:None,block_share:None,block_length:None,chain_length:None}));
         assert_eq!(b.rates(a,Duration::ZERO),None);
         assert_eq!(a.rates(b,Duration::from_secs(1)),None);
     }

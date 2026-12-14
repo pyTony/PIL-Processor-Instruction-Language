@@ -270,6 +270,37 @@ available with right-click when the guest mouse is inactive, or with
 Shift+right-click or Ctrl+Shift+M. It does not require the guest to exit or
 raise an exception.
 
+To watch disk activity, press **Ctrl+Shift+M** and choose **Diagnostics >
+Toggle live performance monitor (window title)**. The title updates about
+once a second while the guest runs. For example, `HD0 W | CD R` means the
+first fixed disk received writes and the CD was read during the last
+interval. `HD1` is the second fixed disk. `RW` means both reads and writes,
+and `-` means no traffic was detected. Only attached drives appear.
+These indicators use the guest disk counters from live snapshots. An idle
+interval can occur during decompression or other work in memory.
+
+`Msteps/s avg` shows millions of machine steps per second over the last
+five completed intervals (about five seconds). It updates once per interval,
+using total steps divided by total wall time. It starts with the first
+available sample and resets after a pause, host menu, speed change or
+monitor restart. Disk indicators and percentages show the latest interval.
+At **CPU speed > Max (unlimited)**, `cap` should stay at zero. Compare
+several slow and fast samples during the same operation.
+
+| Title field | Share of the interval |
+| --- | --- |
+| `run` | Guest execution and device emulation, excluding timed disk file operations |
+| `file` | Synchronous reads and writes to host disk image files, including lock and seek time |
+| `draw` | Preparing and presenting the console frame on the emulation thread |
+| `cap` | Sleeping to enforce the configured speed limit |
+| `wait` | Waiting for input or a timer when the guest is idle |
+| `other` | Remaining time, including event processing, audio and text capture |
+
+These rounded percentages measure elapsed time, including host scheduling
+delays. A memory-backed CD can show `CD R` with `file 0%`. The separate
+`decode` figure is the decode cache hit rate. It does not measure time.
+Opening the host menu or pausing discards the partial interval.
+
 For Windows 95 or another **VGA mode 12h (640×480×16)** guest,
 **Diagnostics > Save raw VGA framebuffer BMP (no host cursor)** also writes
 `PILdos-frame-PID-TIMESTAMP.bmp` in the current working directory. This is
