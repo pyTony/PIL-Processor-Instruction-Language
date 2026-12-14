@@ -1,6 +1,6 @@
 # PIL PC boot handoff · 14 December 2026
 
-**Next checkpoint:** Identify which startup phase precedes the Windows protection error. Try Logged startup and compare with Safe mode on a working copy.
+**Next checkpoint:** Try Safe mode on the same working disk with the same CPU and peripherals. Record whether the protection error recurs. The first logged startup captured driver loads only.
 
 ## Reproduce
 
@@ -59,6 +59,23 @@ the failing driver or prove an emulator defect.
    The buffer rolls over quickly. A snapshot taken at the prompt may
    only show the error handler. If needed, add bounded tracing of mode
    transitions and exception context in shared code.
+
+## First logged startup
+
+The 96 lines in `bootlog-01.txt` form 48 matched load attempts with 45
+successes and three failures. VSHARE succeeded at line 14 before the
+later vshare failure at line 74. The first ebios failure at line 72
+was followed by successful loads through enable at line 94. The log
+ends with a second EBIOS failure at line 96. There are no device
+initialization records or unmatched starts. The last line cannot
+identify the cause of the protection error.
+
+PIL reports no extended BIOS data area via INT 15h AH=C1h. An EBIOS
+probe declining to load is plausible. Verify the actual probe before
+changing BIOS behavior. If Safe mode also fails, prioritize tracing the
+transition from protected mode to the real-mode error path. If Safe mode
+boots, use step-by-step confirmation to narrow down normal startup drivers.
+Keep the original disk and the first boot log for comparison.
 
 ## Collect the next failure
 
