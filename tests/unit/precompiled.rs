@@ -744,3 +744,125 @@ fn fused_inc_and_dec_branches_keep_the_carry_of_the_previous_block(){
         same_run(&bytes,"INCDECCF.COM",40);
     }
 }
+
+#[test]
+fn data_segment_reloads_and_store_segments_chain_inside_blocks() {
+    if forms()==0{return;}
+    // MOV AX, DS; ADD AX, 2; MOV DS, AX; PUSH 0010h; POP ES; LES BX, [0020h]; MOV DX, ES:[BX];
+    // PUSHF; POP CX; JMP +0; MOV AX, 4C00h; INT 21h
+    // At [old_DS+20h+20h]: pointer 0040:0006 -> ES=0040, BX=0006 -> [0040:0006] = 0xCAFE.
+    let mut code = vec![
+        0x8c, 0xd8,             // mov ax, ds
+        0x05, 0x02, 0x00,       // add ax, 2
+        0x8e, 0xd8,             // mov ds, ax
+        0x6a, 0x10,             // push 10h
+        0x07,                   // pop es
+        0xc4, 0x1e, 0x20, 0x00, // les bx, [0020h]
+        0x26, 0x8b, 0x17,       // mov dx, es:[bx]
+        0x9c,                   // pushf
+        0x59,                   // pop cx
+        0xeb, 0x00,             // jmp +0
+        0xb8, 0x00, 0x4c,       // mov ax, 4c00h
+        0xcd, 0x21,             // int 21h
+    ];
+    code.resize(0x300, 0);
+    let init = |p: &mut dos::Loaded| {
+        let ds_base = p.image.segments[3].base;
+        let ptr_linear = ds_base + 0x20 + 0x20;
+        let target_seg = ((ds_base >> 4) + 8) as u16;
+        p.ram.store(ptr_linear, crate::MemWidth::Word, 0x0006).unwrap();
+        p.ram.store(ptr_linear + 2, crate::MemWidth::Word, u32::from(target_seg)).unwrap();
+        p.ram.store((u32::from(target_seg) << 4) + 6, crate::MemWidth::Word, 0xcafe).unwrap();
+    };
+    let mut a = load_with(&code, "SEGCHAIN.COM", Mode::Off);
+    let mut b = load_with(&code, "SEGCHAIN.COM", Mode::On);
+    init(&mut a);
+    init(&mut b);
+    let mut out_a = CaptureOutput::new(crate::host_io::DOS_OUTPUT_LIMIT);
+    let mut out_b = CaptureOutput::new(crate::host_io::DOS_OUTPUT_LIMIT);
+    let left = dos::run_with_backend(a, 100, &mut out_a, None).unwrap();
+    let right = dos::run_with_backend(b, 100, &mut out_b, None).unwrap();
+    assert_eq!(left.stop, Stop::Exit(0));
+    assert_eq!(right.stop, Stop::Exit(0));
+    assert_eq!(left.loaded.cpu, right.loaded.cpu);
+    assert_eq!(left.loaded.selectors, right.loaded.selectors);
+    assert_eq!(right.loaded.cpu.regs[2] & 0xffff, 0xcafe);
+    // All 11 instructions before INT 21h stay chained in a single Blocks::run.
+    assert_eq!(right.loaded.blocks.runs, 1);
+    assert!(right.loaded.blocks.blocks <= 3, "blocks={}", right.loaded.blocks.blocks);
+    assert_eq!(right.loaded.blocks.instructions, 11);
+}
+
+#[test]
+fn data_segment_reload_before_fpu_load_in_same_block_uses_live_segment() {
+    if forms()==0{return;}
+    // MOV AX, DS; ADD AX, 4; MOV DS, AX; FLD DWORD PTR [0000h];
+    // PUSH DS; POP ES; FSTP DWORD PTR ES:[0004h]; MOV AX, 4C00h; INT 21h
+    let mut code = vec![
+        0x8c, 0xd8,             // mov ax, ds
+        0x05, 0x04, 0x00,       // add ax, 4
+        0x8e, 0xd8,             // mov ds, ax
+        0xd9, 0x06, 0x00, 0x00, // fld dword ptr [0000h]
+        0x1e,                   // push ds
+        0x07,                   // pop es
+        0x26, 0xd9, 0x1e, 0x04, 0x00, // fstp dword ptr es:[0004h]
+        0xb8, 0x00, 0x4c,       // mov ax, 4c00h
+        0xcd, 0x21,             // int 21h
+    ];
+    code.resize(0x200, 0);
+    let init = |p: &mut dos::Loaded| {
+        p.fpu = crate::fpu::Fpu::present();
+        let new_ds = p.image.segments[3].base + 0x40;
+        p.ram.store(new_ds, crate::MemWidth::Dword, 3.5f32.to_bits()).unwrap();
+    };
+    let mut a = load_with(&code, "FPUSEG.COM", Mode::Off);
+    let mut b = load_with(&code, "FPUSEG.COM", Mode::On);
+    init(&mut a);
+    init(&mut b);
+    let mut out_a = CaptureOutput::new(crate::host_io::DOS_OUTPUT_LIMIT);
+    let mut out_b = CaptureOutput::new(crate::host_io::DOS_OUTPUT_LIMIT);
+    let left = dos::run_with_backend(a, 100, &mut out_a, None).unwrap();
+    let right = dos::run_with_backend(b, 100, &mut out_b, None).unwrap();
+    assert_eq!(left.stop, Stop::Exit(0));
+    assert_eq!(right.stop, Stop::Exit(0));
+    assert_eq!(left.loaded.cpu, right.loaded.cpu);
+    assert_eq!(left.loaded.fpu.state(), right.loaded.fpu.state());
+    assert!(left.loaded.ram.bytes() == right.loaded.ram.bytes());
+    let new_ds = right.loaded.image.segments[3].base;
+    assert_eq!(right.loaded.ram.load(new_ds + 4, crate::MemWidth::Dword).unwrap(), 3.5f32.to_bits());
+}
+
+#[test]
+fn store_segment_smc_inside_block_exits_early_and_matches_interpreter() {
+    if forms()==0{return;}
+    // Point ES:DI to the INC AX byte right after STOSB and overwrite it with INC CX (41h):
+    // 0100: MOV AX, CS; 0102: MOV ES, AX; 0104: MOV DI, 010Ch;
+    // 0107: MOV AL, 41h; 0109: STOSB (writes 41h over [010Ch]);
+    // 010A: XOR AX, AX; 010C: INC AX (overwritten to INC CX -> CX+=1);
+    // 010D: MOV DX, CX; 010F: MOV AX, 4C00h; 0112: INT 21h
+    let code = vec![
+        0x8c, 0xc8,             // mov ax, cs
+        0x8e, 0xc0,             // mov es, ax
+        0xbf, 0x0c, 0x01,       // mov di, 010ch
+        0xb0, 0x41,             // mov al, 41h
+        0xaa,                   // stosb
+        0x31, 0xc0,             // xor ax, ax
+        0x40,                   // inc ax -> becomes 41h (inc cx)
+        0x89, 0xca,             // mov dx, cx
+        0xb8, 0x00, 0x4c,       // mov ax, 4c00h
+        0xcd, 0x21,             // int 21h
+    ];
+    let mut a = load_with(&code, "STOSSMC.COM", Mode::Off);
+    a.cpu.regs[1] = 0; // CX = 0
+    let mut b = load_with(&code, "STOSSMC.COM", Mode::On);
+    b.cpu.regs[1] = 0;
+    let mut out_a = CaptureOutput::new(crate::host_io::DOS_OUTPUT_LIMIT);
+    let mut out_b = CaptureOutput::new(crate::host_io::DOS_OUTPUT_LIMIT);
+    let left = dos::run_with_backend(a, 100, &mut out_a, None).unwrap();
+    let right = dos::run_with_backend(b, 100, &mut out_b, None).unwrap();
+    assert_eq!(left.stop, Stop::Exit(0));
+    assert_eq!(right.stop, Stop::Exit(0));
+    assert_eq!(left.loaded.cpu, right.loaded.cpu);
+    assert_eq!(right.loaded.cpu.regs[1] & 0xffff, 1);
+    assert_eq!(right.loaded.cpu.regs[0] & 0xffff, 0x4c00);
+}

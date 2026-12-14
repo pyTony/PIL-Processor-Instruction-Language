@@ -94,10 +94,24 @@ fn emitted_stack_aliases_match_independent_expected_state(){
     let out=Command::new(std::env::var_os("RUSTC").unwrap_or_else(||"rustc".into())).args(["--edition=2021","-O"]).arg(path).arg("-o").arg(&bin).output().unwrap();assert!(out.status.success(),"{}",String::from_utf8_lossy(&out.stderr));assert!(Command::new(bin).status().unwrap().success());fs::remove_dir_all(dir).unwrap();
 }
 #[test]
-fn stack_cache_identity_includes_ss_size_and_visible_selectors(){
-    let (mut image,mut ram,c)=setup(&[0x1e],false);let mut cache=cache::DecodeCache::default();
-    cache.fetch(&image,&ram,c.eip).unwrap();image.selectors[3]^=1;cache.fetch(&image,&ram,c.eip).unwrap();
-    image.segments[2].access=SegmentAccess::Data{writable:true,expand_down:false,big:true,dpl:0};cache.fetch(&image,&ram,c.eip).unwrap();assert_eq!(cache.stats().invalidations,2);
+fn stack_cache_identity_includes_ss_size_and_live_selectors(){
+    use std::rc::Rc;
+    let (mut image,mut ram,mut c)=setup(&[0x1e],false);let mut cache=cache::DecodeCache::default();
+    let first=cache.fetch(&image,&ram,c.eip).unwrap();
+    image.selectors[3]^=1;
+    let second=cache.fetch(&image,&ram,c.eip).unwrap();
+    assert!(Rc::ptr_eq(&first,&second));
+    assert_eq!(cache.stats().invalidations,0);
+    if let guest::Operation::Pil{program,dst,src,flow,address}=&second.operation{
+        let mut machine=image.segment_state();
+        execute_machine(program,&mut c,*dst,*src,*flow,&mut ram,*address,&mut machine).unwrap();
+        assert_eq!(ram.load(0x200+(c.regs[4]&0xffff),MemWidth::Word).unwrap(),u32::from(image.selectors[3]));
+    }else{panic!("expected stack PIL");}
+    image.segments[2].access=SegmentAccess::Data{writable:true,expand_down:false,big:true,dpl:0};
+    let third=cache.fetch(&image,&ram,0x100).unwrap();
+    assert!(!Rc::ptr_eq(&second,&third));
+    assert_eq!(cache.stats().invalidations,1);
+    assert_eq!(cache.stats().misses,2);
     ram.write_bytes(0x100,&[0x66]).unwrap();let old=c.clone();let c=c;assert!(image.decode(&ram,c.eip).is_err());assert_eq!(c,old);
 }
 

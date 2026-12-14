@@ -25,13 +25,13 @@
 //!
 //! The planner knows nothing about which program runs: blocks are keyed by
 //! linear address and validated by state and bytes alone.
-use crate::{address::SegmentState,guest::{self,Decoded,Image,Operation},cache::DecodeCache,Cpu,ExecError,Ram,Token,Flag};
+use crate::{address::{CodeContext,SegmentState},guest::{self,Decoded,Image,Operation},cache::DecodeCache,Cpu,ExecError,Ram,Token,Flag};
 use std::collections::{BTreeMap,HashMap};
 use std::rc::Rc;
 use super::sites::MAX_BLOCK_INSTRUCTIONS;
 
-/// Blocks kept before the table is emptied and rebuilt.
-pub const CAPACITY:usize=16_384;
+/// Blocks kept before incremental slot recycling.
+pub const CAPACITY:usize=32_768;
 
 enum Step {
     Pil(Rc<Decoded>,bool),
@@ -47,7 +47,7 @@ pub struct BlockRun {
 
 struct Block {
     eip:u32,
-    machine:SegmentState,
+    code_context:CodeContext,
     window:(u32,u32,u32,[(u32,u32);guest::SYSTEM_RANGES]),
     fpu_present:bool,
     linear:u32,
@@ -128,6 +128,7 @@ pub struct Blocks {
     /// chain of blocks counts once).
     pub runs:u64,
     next_version:u64,
+    evict_cursor:usize,
 }
 impl Default for Blocks {
     fn default()->Self{
@@ -147,6 +148,7 @@ impl Default for Blocks {
             compare_branches:0,
             runs:0,
             next_version:0,
+            evict_cursor:0,
         }
     }
 }
@@ -187,10 +189,12 @@ fn excluded(image:&Image,ram:&Ram,linear:u32,rom:bool)->bool{
     ram.bus_address(linear,false).map_or(true,|bus|(0xa0000..0x100000).contains(&bus))
 }
 
-/// Does `p` end a block after it runs?
+/// Does `p` end a block after it runs? Data-segment loads (ES/DS/FS/GS) and
+/// memory stores (including segment/flags pushes via `StoreSegment`) stay
+/// inside blocks and re-check code/paging stamps via `writes_memory`.
 fn boundary(p:&crate::Program)->bool{
     p.uses_flow||p.tokens.iter().any(|t|match t{
-        Token::StoreSegment(..)|Token::WriteSegment(..)|Token::WriteControl(..)|
+        Token::WriteSegment(1|2,_)|Token::WriteControl(..)|
         Token::WriteTable(..)|Token::LoadSystem(..)|Token::Invlpg(..)|Token::FarBranch(..)|Token::FarJump(..)|Token::FarCall(..)|
         Token::FarReturn(..)|Token::TaskReturnIf(..)|Token::InterruptShadowIf(..)|Token::CheckIo(..)|Token::CheckpointFlags=>true,
         Token::Flag(f,_)|Token::FlagIf(f,..)=>matches!(f,Flag::TF|Flag::IF|Flag::IOPL0|Flag::IOPL1|Flag::NT|Flag::VM|Flag::AC),
@@ -198,16 +202,16 @@ fn boundary(p:&crate::Program)->bool{
     })
 }
 fn writes_memory(p:&crate::Program)->bool{
-    p.tokens.iter().any(|t|matches!(t,Token::Store(..)|Token::StoreIf(..)))
+    p.tokens.iter().any(|t|matches!(t,Token::Store(..)|Token::StoreIf(..)|Token::StoreSegment(..)|Token::WriteSegment(..)))
 }
 
 /// Does `p` change what the DOS loop or a block's entry guard depends on:
-/// segments, descriptor tables, control registers, the TSS, the interrupt
+/// CS, SS, descriptor tables, control registers, the TSS, the interrupt
 /// shadow, a flag checkpoint, I/O permission, or IF, TF, IOPL, NT, VM?
-/// A near jump, CALL, RET or store does not.
+/// A near jump, CALL, RET, store or ES/DS/FS/GS reload does not.
 fn context(p:&crate::Program)->bool{
     p.partial||p.tokens.iter().any(|t|match t{
-        Token::WriteSegment(..)|Token::WriteControl(..)|Token::WriteTable(..)|Token::LoadSystem(..)|Token::Invlpg(..)|Token::FarBranch(..)|
+        Token::WriteSegment(1|2,_)|Token::WriteControl(..)|Token::WriteTable(..)|Token::LoadSystem(..)|Token::Invlpg(..)|Token::FarBranch(..)|
         Token::FarJump(..)|Token::FarCall(..)|Token::FarReturn(..)|Token::TaskReturnIf(..)|Token::InterruptShadowIf(..)|
         Token::CheckIo(..)|Token::CheckpointFlags|Token::ResumeIf(..)=>true,
         Token::Flag(f,_)|Token::FlagIf(f,..)=>matches!(f,Flag::TF|Flag::IF|Flag::IOPL0|Flag::IOPL1|Flag::NT|Flag::VM|Flag::AC),
@@ -230,6 +234,7 @@ impl Blocks {
         else{self.slots.clear();}
         self.map.clear();
         self.non_block.fill(None);
+        self.evict_cursor=0;
     }
 
     fn plan(cache:&mut DecodeCache,image:&Image,ram:&Ram,eip:u32,rom:bool,fpu_present:bool,required:bool)->Option<Block>{
@@ -287,7 +292,7 @@ impl Blocks {
             [.., Step::Pil(a, _), Step::Pil(b, _)] => super::compare_branch::CompareBranch::suffix(&[a.clone(), b.clone()]),
             _ => None,
         };
-        Some(Block{compare_branch,register_only,eip,machine:image.segment_state(),window:window(image),fpu_present,linear,bytes,stamp,runs:vec![0;steps.len()+1],steps,chains,links:[None;2]})
+        Some(Block{compare_branch,register_only,eip,code_context:image.code_context(),window:window(image),fpu_present,linear,bytes,stamp,runs:vec![0;steps.len()+1],steps,chains,links:[None;2]})
     }
 
     /// Run blocks from `cpu.eip`, at most `budget` instructions in all.
@@ -335,7 +340,7 @@ impl Blocks {
             .filter(|&(_,slot,version)|self.slots.get(slot).is_some_and(|s|s.0==version&&s.1.fpu_present==fpu_present));
         let slot=match linked{
             Some((_,slot,_))=>Some(slot),
-            None=>self.map.get(&linear).and_then(|v|v.iter().copied().filter(|&i|i!=NONE).find(|&i|{let b=&self.slots[i].1;b.eip==eip&&b.fpu_present==fpu_present&&b.machine.same_code_context(machine)&&b.window==window(image)})),
+            None=>self.map.get(&linear).and_then(|v|v.iter().copied().filter(|&i|i!=NONE).find(|&i|{let b=&self.slots[i].1;b.eip==eip&&b.fpu_present==fpu_present&&b.code_context==machine.code_context()&&b.window==window(image)})),
         };
         if let Some(i)=slot{
             let b=&mut self.slots[i].1;
@@ -359,8 +364,7 @@ impl Blocks {
         // so links to the old one stop matching. The block whose code
         // changed is replaced; otherwise a free variant is used, and with
         // none free the least recently planned one gives way.
-        let mut from=from;let mut stale=slot;
-        if self.slots.len()>=CAPACITY{self.clear();from=None;stale=None;}
+        let mut from=from;let stale=slot;
         let Some(planned)=Self::plan(cache,image,ram,eip,self.rom,fpu_present,self.mode.unwrap_or_else(crate::precompiled::mode)==crate::precompiled::Mode::Required) else {
             let len=if image.paging{(0x1000-(linear as usize&0xfff)).min(15)}else{15};
             let watched=ram.watch_code(linear,len).map(|s|(len,s)).or_else(||ram.watch_code(linear,1).map(|s|(1,s)));
@@ -378,8 +382,20 @@ impl Blocks {
             }
             return None;
         };
+        let mut reuse=stale.or_else(||self.map.get(&linear).and_then(|v|v.iter().copied().all(|s|s!=NONE).then(||v[VARIANTS-1])));
+        if reuse.is_none()&&self.slots.len()>=CAPACITY{
+            let victim=self.evict_cursor%self.slots.len();
+            self.evict_cursor=(victim+1)%self.slots.len();
+            if from==Some(victim){from=None;}
+            let old_linear=self.slots[victim].1.linear;
+            if let Some(old_variants)=self.map.get(&old_linear).copied(){
+                let mut out=[NONE;VARIANTS];let mut n=0usize;
+                for s in old_variants{if s!=victim&&s!=NONE{out[n]=s;n+=1;}}
+                if n==0{self.map.remove(&old_linear);}else{self.map.insert(old_linear,out);}
+            }
+            reuse=Some(victim);
+        }
         let mut variants=self.map.get(&linear).copied().unwrap_or([NONE;VARIANTS]);
-        let reuse=stale.or_else(||variants.iter().copied().all(|v|v!=NONE).then(||variants[VARIANTS-1]));
         let i=match reuse{
             Some(i)=>{let (version,old)=&mut self.slots[i];if self.collect_mnemonics{count(old,&mut self.pending);}*old=planned;*version+=1;i},
             None=>{self.slots.push((self.next_version,planned));self.next_version+=1;self.slots.len()-1},
@@ -445,7 +461,9 @@ impl Blocks {
                     }
                     Step::Fpu(ins)=>{
                         ram.set_paging(machine.ram_paging());
-                        match fpu.execute(ins,cpu,ram,image){
+                        let mut fpu_image=image.clone();
+                        fpu_image.set_segment_state(*machine);
+                        match fpu.execute(ins,cpu,ram,&fpu_image){
                             crate::fpu::Outcome::Completed=>{
                                 cpu.eip=cpu.eip.wrapping_add(ins.length)&wrap;
                                 machine.retired();
@@ -542,5 +560,51 @@ mod mnemonic_policy_tests{
         blocks.pending.insert("ADD".into(),3);
         blocks.report(&mut mix);
         assert_eq!(mix.get("ADD"),Some(&3));
+    }
+
+    #[test]
+    fn capacity_recycling_evicts_incrementally_and_preserves_other_blocks() {
+        let mut bytes=vec![0x90u8; 64];
+        bytes.extend_from_slice(&[0xeb, 0xfe]);
+        let (mut image, _)=Image::load(&bytes).unwrap();
+        let mut ram=Ram::new(0x2000);
+        ram.write_bytes(0x1100,&bytes).unwrap();
+        image.segments[1].base=0x1000;
+        image.system[0]=(0x1100,0x40000);
+        let mut cache=DecodeCache::default();
+        let mut blocks=Blocks::default();
+        let sample=Blocks::plan(&mut cache,&image,&ram,0x100,false,false,false).unwrap();
+        for i in 0..CAPACITY {
+            let linear=0x2000u32+(i as u32)*4;
+            let b=Block{
+                eip:linear,
+                code_context:sample.code_context,
+                window:sample.window,
+                fpu_present:false,
+                linear,
+                bytes:sample.bytes.clone(),
+                stamp:sample.stamp,
+                steps:Vec::new(),
+                runs:vec![0;1],
+                chains:true,
+                register_only:true,
+                compare_branch:None,
+                links:[None;2],
+            };
+            let mut variants=[NONE;VARIANTS];
+            variants[0]=blocks.slots.len();
+            blocks.slots.push((blocks.next_version,b));
+            blocks.next_version+=1;
+            blocks.map.insert(linear,variants);
+        }
+        assert_eq!(blocks.slots.len(),CAPACITY);
+        let machine=image.segment_state();
+        let new_slot=blocks.find(&mut cache,&image,&ram,false,&machine,0x100,Some(10)).unwrap();
+        assert_eq!(new_slot,0);
+        assert_eq!(blocks.slots.len(),CAPACITY);
+        assert_eq!(blocks.evict_cursor,1);
+        assert!(blocks.map.contains_key(&0x2004));
+        assert!(!blocks.map.contains_key(&0x2000));
+        assert!(blocks.slots[10].1.links[0].is_some());
     }
 }

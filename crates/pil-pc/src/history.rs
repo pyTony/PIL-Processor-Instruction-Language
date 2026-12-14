@@ -131,3 +131,116 @@ impl ServiceTrace{
         format!(r#"{{"enabled":true,"capacity":{},"total":{},"calls":[{}],"video_mode_calls":[{}],"memory_calls":[{memory}]}}"#,Self::CAPACITY,self.next,entries,modes)
     }
 }
+
+/// Fixed-capacity snapshot of a CPU control, mode or code-segment transition.
+#[derive(Clone,Copy,Debug,PartialEq,Eq)]
+pub struct Transition{
+    pub seq:u64,
+    pub instructions:u64,
+    pub kind:&'static str,
+    pub vector:Option<u8>,
+    pub from_cs:u16,
+    pub from_eip:u32,
+    pub from_msw:u16,
+    pub from_real_mode:bool,
+    pub to_cs:u16,
+    pub to_eip:u32,
+    pub to_msw:u16,
+    pub to_real_mode:bool,
+    pub ss:u16,
+    pub sp:u32,
+    pub eflags:u32,
+}
+impl Transition{
+    pub fn json(&self)->String{
+        let vector=self.vector.map_or_else(||"null".to_string(),|v|v.to_string());
+        format!(
+            r#"{{"seq":{},"ins":{},"kind":"{}","vector":{},"from":"{:04X}:{:04X}","from_msw":{},"from_real_mode":{},"to":"{:04X}:{:04X}","to_msw":{},"to_real_mode":{},"ss":{},"sp":{},"eflags":{}}}"#,
+            self.seq,self.instructions,self.kind,vector,
+            self.from_cs,self.from_eip,self.from_msw,self.from_real_mode,
+            self.to_cs,self.to_eip,self.to_msw,self.to_real_mode,
+            self.ss,self.sp,self.eflags
+        )
+    }
+}
+
+/// Zero-allocation ring buffer of recent mode/IRQ/exception transitions and far CS changes.
+#[derive(Clone,Debug)]
+pub struct TransitionRing{
+    seq:u64,
+    events:[Option<Transition>;64],
+    events_head:usize,
+    cs_changes:[Option<Transition>;32],
+    cs_head:usize,
+}
+impl Default for TransitionRing{
+    fn default()->Self{
+        Self{
+            seq:0,
+            events:[None;64],
+            events_head:0,
+            cs_changes:[None;32],
+            cs_head:0,
+        }
+    }
+}
+impl TransitionRing{
+    #[inline]
+    pub fn record_event(&mut self,mut t:Transition){
+        t.seq=self.seq;
+        self.seq=self.seq.wrapping_add(1);
+        self.events[self.events_head]=Some(t);
+        self.events_head=(self.events_head+1)%self.events.len();
+    }
+    #[inline]
+    pub fn record_cs(&mut self,mut t:Transition){
+        t.seq=self.seq;
+        self.seq=self.seq.wrapping_add(1);
+        self.cs_changes[self.cs_head]=Some(t);
+        self.cs_head=(self.cs_head+1)%self.cs_changes.len();
+    }
+    fn ring_json<const N:usize>(ring:&[Option<Transition>;N],head:usize)->String{
+        let mut items=Vec::with_capacity(N);
+        for offset in 0..N{
+            if let Some(t)=&ring[(head+offset)%N]{items.push(t.json());}
+        }
+        format!("[{}]",items.join(","))
+    }
+    pub fn events_json(&self)->String{Self::ring_json(&self.events,self.events_head)}
+    pub fn cs_changes_json(&self)->String{Self::ring_json(&self.cs_changes,self.cs_head)}
+}
+
+#[cfg(test)]
+mod transition_tests{
+    use super::*;
+    #[test]
+    fn transition_ring_wraps_in_chronological_order(){
+        let mut ring=TransitionRing::default();
+        for i in 0..70u32{
+            ring.record_event(Transition{
+                seq:0,instructions:u64::from(i),kind:"irq",vector:Some(8),
+                from_cs:0x100,from_eip:i,from_msw:0x11,from_real_mode:false,
+                to_cs:0x200,to_eip:0,to_msw:0x10,to_real_mode:true,
+                ss:0x300,sp:0x400,eflags:0x202,
+            });
+        }
+        for i in 0..40u32{
+            ring.record_cs(Transition{
+                seq:0,instructions:100+u64::from(i),kind:"far_cs",vector:None,
+                from_cs:0x10,from_eip:i,from_msw:0x11,from_real_mode:false,
+                to_cs:0x20,to_eip:i+1,to_msw:0x11,to_real_mode:false,
+                ss:0x30,sp:0x40,eflags:0x2,
+            });
+        }
+        let events=ring.events_json();
+        assert!(events.starts_with(r#"[{"seq":6,"ins":6,"#),"{events}");
+        assert!(events.ends_with("}]"),"{events}");
+        assert!(events.contains(r#""seq":69,"ins":69,"kind":"irq","vector":8,"#));
+        assert!(!events.contains(r#""seq":5,"#));
+
+        let cs=ring.cs_changes_json();
+        assert!(cs.starts_with(r#"[{"seq":78,"ins":108,"#),"{cs}");
+        assert!(cs.contains(r#""seq":109,"ins":139,"kind":"far_cs","vector":null,"#));
+        assert!(!cs.contains(r#""seq":77,"#));
+    }
+}

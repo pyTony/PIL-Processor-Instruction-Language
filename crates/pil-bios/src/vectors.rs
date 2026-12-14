@@ -113,15 +113,32 @@ fn stack<F>(p:&Machine<F>,offset:u32,write:bool)->Result<u32,String>{
     let context=MemoryContext{segment:SegmentRegister::Ss,cache:p.image.segments[SegmentRegister::Ss.index()]};
     context.translate(offset&0xffff,MemWidth::Word,write,p.cpu.eip).map_err(|e|format!("interrupt stack access: {e:?}"))
 }
+fn snapshot<F>(p:&Machine<F>)->(u16,u32,u16,bool){
+    (p.selectors[1],p.cpu.eip,p.image.msw,p.image.real_mode)
+}
+fn record_transition<F>(p:&mut Machine<F>,kind:&'static str,vector:Option<u8>,from:(u16,u32,u16,bool)){
+    p.transitions.record_event(pil_pc::history::Transition{
+        seq:0,instructions:p.blocks.instructions,kind,vector,
+        from_cs:from.0,from_eip:from.1,from_msw:from.2,from_real_mode:from.3,
+        to_cs:p.selectors[1],to_eip:p.cpu.eip,to_msw:p.image.msw,to_real_mode:p.image.real_mode,
+        ss:p.selectors[2],sp:p.cpu.regs[4],eflags:p.cpu.eflags,
+    });
+}
 /// INT n at CS:IP (length 2) to a program's handler. All three stack words
 /// and the target are checked before anything changes.
 pub fn deliver<F>(p:&mut Machine<F>,n:u8)->Result<(),String>{
-    deliver_at(p,n,(p.cpu.eip+2)&0xffff)
+    let from=snapshot(p);
+    deliver_at(p,n,(p.cpu.eip+2)&0xffff)?;
+    record_transition(p,"int_rm",Some(n),from);
+    Ok(())
 }
 /// A fault whose vector still holds its entry: the frame is pushed as for
 /// any fault and execution continues at the entry, where firmware answers it.
 pub fn deliver_fault_to_entry<F>(p:&mut Machine<F>,n:u8,fault_ip:u32)->Result<(),String>{
-    let at=entry(n);deliver_to(p,(at>>16)as u16,at&0xffff,fault_ip&0xffff)
+    let from=snapshot(p);
+    let at=entry(n);deliver_to(p,(at>>16)as u16,at&0xffff,fault_ip&0xffff)?;
+    record_transition(p,"exception_rm",Some(n),from);
+    Ok(())
 }
 /// Whether vector n holds its own entry (not 0 and not a program's handler).
 pub fn at_own_entry<F>(p:&Machine<F>,n:u8)->Result<bool,String>{
@@ -146,7 +163,10 @@ pub fn deliver_fault<F>(p:&mut Machine<F>,n:u8,fault_ip:u32)->Result<(),String>{
     if is_default_irq(p,n)?{
         return Err(format!("INT {n:02x}h has no real-mode exception handler"));
     }
-    deliver_at(p,n,fault_ip&0xffff)
+    let from=snapshot(p);
+    deliver_at(p,n,fault_ip&0xffff)?;
+    record_transition(p,"exception_rm",Some(n),from);
+    Ok(())
 }
 fn target<F>(p:&Machine<F>,n:u8)->Result<(u16,u32),String>{
     let(segment,offset)=pil_cpu::interrupt::real_vector(&p.image,&p.ram,n)?;let offset=u32::from(offset);
@@ -161,22 +181,27 @@ pub fn reachable<F>(p:&Machine<F>,n:u8)->Result<bool,String>{Ok(!answered(p,n)?&
 pub fn deliver_timer<F>(p:&mut Machine<F>)->Result<(),String>{
     if !p.image.real_mode||p.cpu.eflags&0x20000!=0{return Err("timer hook outside real mode is not modelled".into());}
     target(p,0x1c)?;
+    let from=snapshot(p);
     deliver_to(p,SEGMENT,u32::from(TIMER_OFFSET),p.cpu.eip&0xffff)?;
     p.halted=false;
+    record_transition(p,"timer_irq",Some(0x08),from);
     Ok(())
 }
 /// A hardware interrupt (IRQ0 as INT 08h) between instructions: the frame
 /// returns to the current IP.
 pub fn deliver_irq<F>(p:&mut Machine<F>,n:u8)->Result<(),String>{
+    let from=snapshot(p);
     if !p.image.real_mode{
         let event=pil_cpu::interrupt::Event{vector:n,error_code:None,return_eip:p.cpu.eip,software:false,cr2:None};
         pil_cpu::interrupt::deliver(&mut p.cpu,&mut p.image,&mut p.ram,event)?;
         p.selectors=p.image.selectors;
         p.halted=false;
+        record_transition(p,"irq",Some(n),from);
         return Ok(());
     }
     deliver_at(p,n,p.cpu.eip&0xffff)?;
     p.halted=false;
+    record_transition(p,"irq",Some(n),from);
     Ok(())
 }
 /// Continue the BIOS INT 08h handler in its wrapper (INT 1Ch, EOI, IRET),
@@ -195,8 +220,12 @@ pub fn at_keyboard_entry<F>(p:&Machine<F>)->bool{linear(p)==ENTRIES+3*9}
 pub fn at_timer_entry<F>(p:&Machine<F>)->bool{linear(p)==ENTRIES+3*8}
 /// Protected-mode delivery through the IDT (see pil_cpu::interrupt::deliver).
 pub fn deliver_protected<F>(p:&mut Machine<F>,event:pil_cpu::interrupt::Event)->Result<(),String>{
+    let from=snapshot(p);
+    let kind=if event.software{"int_pm"}else{"exception_pm"};
+    let vector=event.vector;
     let result=pil_cpu::interrupt::deliver(&mut p.cpu,&mut p.image,&mut p.ram,event);
     p.selectors=p.image.selectors;
+    if result.is_ok(){record_transition(p,kind,Some(vector),from);}
     result
 }
 fn deliver_at<F>(p:&mut Machine<F>,n:u8,return_ip:u32)->Result<(),String>{
@@ -218,9 +247,11 @@ pub fn leave<F>(p:&mut Machine<F>)->Result<bool,String>{
         *word=p.ram.load(address,MemWidth::Word).map_err(|e|format!("interrupt stack read: {e:?}"))?;
     }
     let[ip,cs,flags]=words;
+    let from=snapshot(p);
     const STATUS:u32=0x08d5;
     p.cpu.eflags=(p.cpu.eflags&0xffff0000)|(flags&0x7fd5&!STATUS)|(p.cpu.eflags&STATUS)|2;
     p.cpu.regs[4]=(p.cpu.regs[4]&0xffff0000)|(sp.wrapping_add(6)&0xffff);
     set_cs(p,cs as u16);p.cpu.eip=ip;p.image.retired();
+    record_transition(p,"bios_leave",None,from);
     Ok(true)
 }
