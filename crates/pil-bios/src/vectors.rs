@@ -163,8 +163,18 @@ pub fn deliver_fault<F>(p:&mut Machine<F>,n:u8,fault_ip:u32)->Result<(),String>{
     if is_default_irq(p,n)?{
         return Err(format!("INT {n:02x}h has no real-mode exception handler"));
     }
+    let (segment,offset)=target(p,n)?;
+    // A fault saves the faulting IP. The boot BIOS's bare IRET cannot
+    // advance it. Keep guest handlers (including relocated IVTs) intact.
+    if n==6 && p.booted && !p.rom_mode && p.image.real_mode
+        && (u32::from(segment)<<16|offset)==entry(n)+2
+        && p.ram.load(ENTRIES+3*u32::from(n)+2,MemWidth::Byte)==Ok(0xcf)
+    {
+        return Err(format!("unhandled #UD at {:04X}:{:04X} on CPU {} (INT 06h points to the default BIOS IRET)",
+            p.selectors[1],fault_ip,p.image.cpu_model.name()));
+    }
     let from=snapshot(p);
-    deliver_at(p,n,fault_ip&0xffff)?;
+    deliver_to(p,segment,offset,fault_ip&0xffff)?;
     record_transition(p,"exception_rm",Some(n),from);
     Ok(())
 }
