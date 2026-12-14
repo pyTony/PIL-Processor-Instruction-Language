@@ -36,3 +36,70 @@ impl Logger{
         if let Err(e)=std::fs::OpenOptions::new().create(true).append(true).open(&self.path).and_then(|mut f|f.write_all(line.as_bytes())){eprintln!("Cannot write stop log {}: {e}",self.path);}
     }
 }
+
+/// Sample RAM before delivery overwrites the stack. Avoid page walks, TLB
+/// fills and device reads. IDT errors and #GP(0) do not name a segment.
+pub(super) fn selector_fault(p:&Loaded,code:u16,out:&mut String){
+    use crate::address::SegmentAccess;
+    use std::fmt::Write as _;
+    let state=p.image.segment_state();
+    if code&2!=0 || code&!3==0 || state.paging || state.v86(){return;}
+    let byte=|at|p.ram.bytes().get(p.ram.physical_address(at) as usize).copied();
+    let (table,base,limit)=if code&4==0{
+        ("GDT",state.tables[0].1,u32::from(state.tables[0].0))
+    }else{
+        ("LDT",state.ldt_tr[0].base,state.ldt_tr[0].limit)
+    };
+    let address=state.descriptor_address(code);
+    let descriptor=address.and_then(|at|{
+        (0..8).map(|i|byte(at.wrapping_add(i))).collect::<Option<Vec<_>>>()
+    }).map_or_else(||"null".into(),|bytes|format!("{bytes:?}"));
+    let stack=MemoryContext{segment:SegmentRegister::Ss,cache:state.segments[2]};
+    let big=matches!(stack.cache.access,SegmentAccess::Data{big:true,..});
+    let mask=if big{u32::MAX}else{0xffff};
+    let mut words=Vec::new();
+    for i in 0..8{
+        let offset=p.cpu.regs[4].wrapping_add(i*2)&mask;
+        let Ok(at)=stack.translate(offset,MemWidth::Word,false,p.cpu.eip) else{break};
+        let (Some(lo),Some(hi))=(byte(at),byte(at.wrapping_add(1))) else{break};
+        words.push(u16::from_le_bytes([lo,hi]));
+    }
+    let _=write!(out,r#","selector_fault":{{"error_code":{code},"cpl":{},"table":"{table}","base":{base},"limit":{limit},"index":{},"entry_addressable":{},"descriptor_bytes":{descriptor},"stack_32":{big},"stack_words":{words:?}}}"#,state.cpl(),code>>3,address.is_some());
+}
+
+#[cfg(test)]
+mod tests{
+    use super::*;
+    #[test]
+    fn selector_context_preserves_rpl_and_observes_table_and_stack_limits(){
+        let mut p=load(&[0x1f],"POP.COM").unwrap();
+        p.image.real_mode=false;
+        p.image.tables[0]=(15,0x500);
+        p.ram.store(0x508,MemWidth::Word,0x1234).unwrap();
+        p.image.segments[2]=SegmentCache{limit:0x101,..SegmentCache::real_mode(0)};
+        p.cpu.regs[4]=0x12340100;
+        p.ram.store(0x100,MemWidth::Word,11).unwrap();
+        let mut out=String::new();
+        selector_fault(&p,8,&mut out);
+        assert!(out.contains(r#""descriptor_bytes":[52, 18, 0, 0, 0, 0, 0, 0]"#),"{out}");
+        assert!(out.contains(r#""stack_words":[11]"#));
+        out.clear();
+        p.image.tables[0].0=14;
+        selector_fault(&p,8,&mut out);
+        assert!(out.contains(r#""entry_addressable":false,"descriptor_bytes":null"#));
+        out.clear();
+        selector_fault(&p,0,&mut out);
+        selector_fault(&p,10,&mut out);
+        assert!(out.is_empty());
+        p.image.ldt_tr[0].selector=16;
+        p.image.ldt_tr[0].base=0x508;
+        p.image.ldt_tr[0].limit=7;
+        selector_fault(&p,4,&mut out);
+        assert!(out.contains(r#""table":"LDT""#));
+        assert!(out.contains(r#""index":0,"entry_addressable":true,"descriptor_bytes":[52, 18,"#));
+        out.clear();
+        p.image.paging=true;
+        selector_fault(&p,8,&mut out);
+        assert!(out.is_empty());
+    }
+}

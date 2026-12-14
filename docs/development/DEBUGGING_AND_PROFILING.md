@@ -59,6 +59,24 @@ not benchmark with profiling enabled). `tools/dos_terminal.py` also appends
 deduplicated stop snapshots to `PILdos-stops.jsonl` (override with
 `--stop-log PATH`).
 
+## Diagnosing a protected-mode selector fault
+
+For a delivered `#GP` that names a GDT or LDT entry, check the exception
+record in `PILdos-stops.jsonl`. In protected mode with paging off, PIL records
+`selector_fault` before the guest handler changes the stack. For a failing
+`POP DS`, the first of up to eight `stack_words` is the candidate selector,
+including the two privilege bits missing from the error code. The register
+dump still shows the previous DS. `stack_32` indicates whether ESP or SP
+addresses the stack.
+
+Compare `index * 8 + 7` with the inclusive table `limit`. An unavailable
+table or out-of-range entry gives `entry_addressable: false`. When available,
+`descriptor_bytes` contains eight decimal bytes in memory order. Check byte
+5 for type and privilege against `cpl` and the selector. Samples come from
+RAM backing storage only, without device reads. Review stack data before
+sharing a log. The extra fields are omitted for virtual-8086 mode, paging,
+IDT errors and faults without a selector.
+
 ## Unassigned I/O writes
 
 `--ignore-unassigned-out` (placed before `--pildos` or passed through
