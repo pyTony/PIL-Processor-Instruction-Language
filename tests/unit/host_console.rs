@@ -1047,3 +1047,34 @@ fn win95_vga12_uses_com1_serial_mouse_not_ps2_and_hides_host_pointer(){
     }
     assert_eq!(totals,(200,100),"serial pointer displacement through VGA12 driver path");
 }
+
+#[test]
+fn shift_drag_survives_native_modifiers_until_clipboard_copy(){
+    let mut keys=host_keys::WindowKeys::default();
+    let mut s=select::Selecting::default();
+    keys.input(physical(0x10,0x2a,false,true,SHIFT));
+    s.pointer((0,2),1);
+    s.pointer((0,4),1);
+    let both=Mods{shift:true,ctrl:true,..NONE};
+    let mut copied=None;
+    for input in [
+        physical(0x10,0x2a,false,false,NONE),
+        Input::Mouse{x:4,y:0,width:7,height:1,buttons:0,shift:true,raw_deltas:false},
+        physical(0x11,0x1d,false,true,CTRL),
+        physical(0x10,0x36,false,true,both),
+        physical(0x43,0x2e,false,true,both),
+        text(0x2e,'\u{3}',both),
+    ]{
+        for event in keys.input(input){
+            match event{
+                Event::NativeKey{scan,down,..}=>s.native_key(scan,down),
+                Event::Mouse{buttons,..}=>{assert!(s.dragging());s.pointer((0,4),buttons);},
+                Event::Copy=>copied=Some(select::copy_text(b"abcdefg",7,s.selection)),
+                _=>panic!("unexpected input {event:?}"),
+            }
+        }
+    }
+    assert_eq!(copied.as_deref(),Some("cde"));
+    s.native_key(0x1e,true);
+    assert!(s.selection.is_none());
+}

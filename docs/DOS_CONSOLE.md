@@ -31,7 +31,9 @@ for interactive validation and the next diagnostic milestone.
 
 Press **Menu** (the context-menu key) to open the host controls. On Windows
 this also releases a captured mouse. Press **Esc** to dismiss the menu and
-leave the mouse free. Click inside the console to recapture. **Ctrl+Alt**
+leave the mouse free. Hold **Shift** and drag with the left button to
+select text while the mouse is free. Press **Ctrl+Shift+C** to copy it.
+A plain click inside the console recaptures the mouse. **Ctrl+Alt**
 remains available to the guest. On keyboards without Menu, use
 **Shift+right-click** or **Shift+F10**.
 
@@ -230,7 +232,9 @@ inverted, and Ctrl+Shift+C copies the selection (the whole screen without
 one) to the Windows clipboard as Unicode text, lines ending in CR LF and
 without trailing blanks. Ctrl+Shift+V or Shift+Insert types the clipboard:
 line ends become Enter, characters outside code page 437 are left out.
-A key clears the selection. Plain Ctrl+C and Ctrl+V still reach DOS.
+A normal key press clears the selection. Modifier keys and key releases
+preserve it, so you can release Shift before copying. Plain Ctrl+C and
+Ctrl+V still reach DOS.
 Right-click opens the host menu when the guest mouse is inactive;
 Shift+right-click or Ctrl+Shift+M opens it even with a DOS mouse driver.
 The menu includes clipboard commands and drive/media controls; see

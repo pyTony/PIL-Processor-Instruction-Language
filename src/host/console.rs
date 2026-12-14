@@ -601,7 +601,7 @@ fn drive(session:&mut Session,front:&mut Front,rx:&mpsc::Receiver<Event>,sound:&
                     }
                 },
                 Event::NativeKey{scan,extended,down,repeat,key}=>{
-                    front.clear_selection();
+                    front.selecting.native_key(scan,down);
                     if scan==0x45&&!extended{numlock_sync.note_user_numlock(now);}
                     let word=native_bios_word(scan,key);
                     if down&&repeat{
