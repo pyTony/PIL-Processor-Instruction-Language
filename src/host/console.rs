@@ -531,12 +531,14 @@ fn disk_activity(current:DiskSample,previous:DiskSample)->String{
 #[derive(Default)]
 struct PerfTime{run:Duration,file:Duration,display:Duration,throttle:Duration,wait:Duration}
 impl PerfTime{
-    fn summary(&self,elapsed:Duration)->String{
+    fn percentages(&self,elapsed:Duration)->[f64;6]{
         let pct=|t:Duration|100.0*t.as_secs_f64()/elapsed.as_secs_f64();
         let other=elapsed.saturating_sub(self.run+self.display+self.throttle+self.wait);
-        format!("run {:.0}% file {:.0}% draw {:.0}% cap {:.0}% wait {:.0}% other {:.0}%",
-            pct(self.run.saturating_sub(self.file)),pct(self.file),pct(self.display),
-            pct(self.throttle),pct(self.wait),pct(other))
+        [self.run.saturating_sub(self.file),self.file,self.display,self.throttle,self.wait,other].map(pct)
+    }
+    fn summary(&self,elapsed:Duration)->String{
+        let [run,file,draw,cap,wait,other]=self.percentages(elapsed);
+        format!("run {run:.0}% file {file:.0}% draw {draw:.0}% cap {cap:.0}% wait {wait:.0}% other {other:.0}%")
     }
 }
 
@@ -613,6 +615,7 @@ fn drive(session:&mut Session,front:&mut Front,rx:&mpsc::Receiver<Event>,sound:&
     // instruction while paused. Device state remains available for snapshots.
     let mut paused=false;
     let mut perf:Option<(Instant,PerfSample)>=None;
+    let mut perf_log=None::<perf_log::Log>;
     let mut timing=PerfTime::default();
     let mut history=StepHistory::default();
     let mut resample=false;
@@ -687,8 +690,22 @@ fn drive(session:&mut Session,front:&mut Front,rx:&mpsc::Receiver<Event>,sound:&
                     else if id==16{note=Some(session.stop_planar_trace().map(|_|"Planar write trace disabled".to_string()).unwrap_or_else(|e|e));}
                     else if id==14{note=Some(save_guest_frame(session).unwrap_or_else(|e|e));}
                     else if id==30{
-                        if perf.is_some(){perf=None;front.title(window_title(session.machine().is_some_and(|p|p.booted)));}
-                        else if let Some(sample)=PerfSample::read(session){history=StepHistory::default();timing=PerfTime::default();perf=Some((now,sample));front.title("PIL performance monitor: sampling");}
+                        if perf.take().is_some(){
+                            front.title(window_title(session.machine().is_some_and(|p|p.booted)));
+                            note=perf_log.take().map(|log|log.message("Saved"));
+                        }else if let Some(sample)=PerfSample::read(session){
+                            history=StepHistory::default();
+                            timing=PerfTime::default();
+                            perf=Some((now,sample));
+                            match perf_log::Log::open(now){
+                                Ok(log)=>{note=Some(log.message("Logging to"));perf_log=Some(log);}
+                                Err(e)=>{
+                                    let msg=format!("Performance CSV unavailable: {e}");
+                                    eprintln!("{msg}");
+                                    note=Some(msg);
+                                }
+                            }
+                        }
                     }
                     else if let Some(keys)=guest_shortcut(session,id){pending.extend(keys);}
                     else if let Some((mode,msg))=host_pointer_command(id){front.host_pointer=mode;note=Some(msg.into());}
@@ -825,6 +842,14 @@ fn drive(session:&mut Session,front:&mut Front,rx:&mpsc::Receiver<Event>,sound:&
                     if let Some(rate)=sample.rates(previous,elapsed){
                         let speed=history.steps_per_second(rate.step_delta,elapsed);
                         if let Some(p)=session.machine(){
+                            if let Some(log)=perf_log.as_mut(){
+                                let row=perf_log::Interval{elapsed,rate:&rate,speed,percentages:interval.percentages(elapsed),
+                                    disks:(sample.disks,previous.disks),pc:(p.selectors[1],p.cpu.eip)};
+                                if let Err(e)=log.record(now,&row){
+                                    note=Some(log.message(&format!("CSV write failed ({e}) for")));
+                                    perf_log=None;
+                                }
+                            }
                             front.title(&format!("{}{} | {:.2} Msteps/s avg | {} | native {} | block/native {} | ins/block {} | blocks/run {} | decode {} | {:04X}:{:08X}",
                                 window_title(p.booted),disk_activity(sample.disks,previous.disks),speed/1_000_000.0,interval.summary(elapsed),perf_percent(rate.native),perf_percent(rate.block_share),
                                 perf_average(rate.block_length),perf_average(rate.chain_length),perf_percent(rate.cache),p.selectors[1],p.cpu.eip));
@@ -1115,7 +1140,7 @@ impl Front{
                 (10,"Disable BIOS/DOS service trace".into()),
                 (15,"Trace writes to planar video columns 6,22,38,49,65 (slow)".into()),
                 (16,"Disable planar write trace".into()),
-                (30,"Toggle live performance monitor (window title)".into()),
+                (30,"Toggle live performance monitor (title + CSV)".into()),
             ]));
             w.window.popup(groups);return true;
         }
@@ -1518,6 +1543,8 @@ pub(crate) mod speaker;
 mod sb_audio;
 #[path="audio.rs"]
 pub(crate) mod audio;
+#[path="perf_log.rs"]
+mod perf_log;
 #[path="text_capture.rs"]
 mod text_capture;
 #[path="select.rs"]

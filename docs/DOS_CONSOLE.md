@@ -271,7 +271,7 @@ Shift+right-click or Ctrl+Shift+M. It does not require the guest to exit or
 raise an exception.
 
 To watch disk activity, press **Ctrl+Shift+M** and choose **Diagnostics >
-Toggle live performance monitor (window title)**. The title updates about
+Toggle live performance monitor (title + CSV)**. The title updates about
 once a second while the guest runs. For example, `HD0 W | CD R` means the
 first fixed disk received writes and the CD was read during the last
 interval. `HD1` is the second fixed disk. `RW` means both reads and writes,
@@ -300,6 +300,30 @@ These rounded percentages measure elapsed time, including host scheduling
 delays. A memory-backed CD can show `CD R` with `file 0%`. The separate
 `decode` figure is the decode cache hit rate. It does not measure time.
 Opening the host menu or pausing discards the partial interval.
+
+#### Save and graph a performance run
+
+Each time you enable the monitor, PIL creates
+`PILdos-perf-TIMESTAMP-PID.csv` in its **current working directory**.
+The window briefly shows the full path and PIL also prints it to stderr.
+The header appears immediately. Each completed sample adds one row, so
+you can read the file during Setup. Toggle the monitor off to close it.
+A write error leaves the title monitor running. Builds with the older
+“window title” menu item do not write CSV.
+
+From that directory, graph the newest log with Python 3 and open the SVG
+in a browser. In PowerShell, run
+
+```powershell
+$graph = python .\tools\plot_perf.py
+if ($LASTEXITCODE -eq 0) { Start-Process $graph }
+```
+
+You can also pass a specific CSV path. Rerunning the script replaces
+the SVG beside the CSV. The three plots show current and smoothed speed,
+elapsed time shares and disk throughput. Gaps mark unsampled time.
+The CSV also records the title's CPU statistics and CS:IP. Disk columns
+count bytes per interval. Empty cells indicate unavailable values.
 
 For Windows 95 or another **VGA mode 12h (640×480×16)** guest,
 **Diagnostics > Save raw VGA framebuffer BMP (no host cursor)** also writes
