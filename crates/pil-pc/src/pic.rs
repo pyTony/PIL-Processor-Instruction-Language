@@ -11,28 +11,34 @@
 //! so a pending request is dropped; the in-service register is cleared too,
 //! as PC emulators commonly do (the data sheet does not list it). Level
 //! triggering, single mode, other cascade wiring, buffered mode, special
-//! fully nested mode, polling, priority rotation and special-mask mode stop
+//! fully nested mode, polling and priority rotation stop
 //! the run as not modelled.
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
 enum Init{Ready,Icw2,Icw3,Icw4}
 #[derive(Clone,Debug,PartialEq,Eq)]
-struct Controller{mask:u8,request:u8,in_service:u8,read_service:bool,
+struct Controller{mask:u8,request:u8,in_service:u8,read_service:bool,special_mask:bool,
     /// The vector of IR0 (ICW2 & F8h).
     base:u8,auto_eoi:bool,init:Init,slave:bool}
 impl Controller{
-    fn new(slave:bool,base:u8)->Self{Controller{mask:0,request:0,in_service:0,read_service:false,base,auto_eoi:false,init:Init::Ready,slave}}
+    fn new(slave:bool,base:u8)->Self{Controller{mask:0,request:0,in_service:0,read_service:false,special_mask:false,base,auto_eoi:false,init:Init::Ready,slave}}
     fn name(&self)->&'static str{if self.slave{"slave"}else{"master"}}
     fn command(&mut self,value:u8)->Result<(),String>{
         if value&0x10!=0{return self.icw1(value);}
         if self.init!=Init::Ready{return Err(format!("PIC {} command {value:02X}h during initialization is not modelled",self.name()));}
         if value&8!=0{
-            if value&0xe4!=0{return Err(format!("PIC poll/special-mask command {value:02X}h is not modelled"));}
+            // OCW3: reject poll or reserved bit 7 before changing either latch.
+            if value&0x84!=0{return Err(format!("PIC OCW3 command {value:02X}h is not modelled"));}
+            if value&0x40!=0{self.special_mask=value&0x20!=0;}
             if value&2!=0{self.read_service=value&1!=0;}
             return Ok(());
         }
         match value>>5{
             0|2=>Ok(()), // disable automatic rotation / NOP in normal EOI mode
-            1=>{if self.in_service!=0{self.in_service&=!(1<<self.in_service.trailing_zeros());}Ok(())},
+            1=>{
+                let active=self.blocking_service();
+                if active!=0{self.in_service&=!(1<<active.trailing_zeros());}
+                Ok(())
+            },
             3=>{self.in_service&=!(1<<(value&7));Ok(())},
             _=>Err(format!("PIC rotation/priority command {value:02X}h is not modelled")),
         }
@@ -41,7 +47,7 @@ impl Controller{
     fn icw1(&mut self,value:u8)->Result<(),String>{
         let what=if value&8!=0{"level triggering"}else if value&2!=0{"single (uncascaded) mode"}else if value&1==0{"no ICW4 (8080/8085 mode)"}else{""};
         if !what.is_empty(){return Err(format!("PIC {} initialization command {value:02X}h ({what}) is not modelled",self.name()));}
-        self.mask=0;self.request=0;self.in_service=0;self.read_service=false;self.auto_eoi=false;
+        self.mask=0;self.request=0;self.in_service=0;self.read_service=false;self.special_mask=false;self.auto_eoi=false;
         self.init=Init::Icw2;
         Ok(())
     }
@@ -62,6 +68,11 @@ impl Controller{
             },
         }
     }
+    /// Masked ISR bits in special-mask mode stay visible and can receive
+    /// specific EOIs, but do not block lower priorities or take a nonspecific EOI.
+    fn blocking_service(&self)->u8{
+        if self.special_mask{self.in_service&!self.mask}else{self.in_service}
+    }
     fn read_command(&self)->u8{if self.read_service{self.in_service}else{self.request}}
     /// The interrupt acknowledge for line `bit`: IRR to ISR, or straight
     /// through with automatic EOI.
@@ -81,12 +92,12 @@ impl Pair{
     pub fn raise_timer(&mut self){self.master.request|=1;}
     /// IRQ0 can be taken: requested, unmasked, not in service, and neither
     /// controller halfway through initialization.
-    pub fn timer_ready(&self)->bool{self.ready()&&self.master.request&!self.master.mask&1!=0&&self.master.in_service&1==0}
+    pub fn timer_ready(&self)->bool{self.ready()&&self.master.request&!self.master.mask&1!=0&&self.master.blocking_service()&1==0}
     pub fn acknowledge_timer(&mut self){self.master.acknowledge(1);}
     pub fn finish_timer(&mut self){self.master.in_service&=!1;}
     /// IRQ1 can be taken: unmasked, and neither it nor IRQ0 (higher
     /// priority) in service. The request is raised as the code is latched.
-    pub fn keyboard_ready(&self)->bool{self.ready()&&self.master.mask&2==0&&self.master.in_service&3==0}
+    pub fn keyboard_ready(&self)->bool{self.ready()&&self.master.mask&2==0&&self.master.blocking_service()&3==0}
     pub fn acknowledge_keyboard(&mut self){self.master.acknowledge(2);}
     /// The BIOS handler's specific EOI for IRQ1.
     pub fn end_keyboard(&mut self){self.master.in_service&=!2;}
@@ -101,7 +112,7 @@ impl Pair{
         let bit=1u8<<irq;
         let higher=(u16::from(bit)-1) as u8;
         self.master.request&bit!=0&&self.master.mask&bit==0
-            &&self.master.in_service&(higher|bit)==0
+            &&self.master.blocking_service()&(higher|bit)==0
             &&self.master.request&!self.master.mask&higher==0
     }
     pub fn acknowledge_soundblaster(&mut self,irq:u8){
@@ -116,7 +127,7 @@ impl Pair{
         if irq>=8||!self.ready(){return false;}
         let bit=1u8<<irq;let higher=bit-1;
         self.master.request&bit!=0&&self.master.mask&bit==0
-            &&self.master.in_service&(higher|bit)==0
+            &&self.master.blocking_service()&(higher|bit)==0
             &&self.master.request&!self.master.mask&higher==0
     }
     pub fn acknowledge_master(&mut self,irq:u8){if irq<8{self.master.acknowledge(1<<irq);}}
@@ -131,9 +142,9 @@ impl Pair{
         if irq>=8||!self.ready()||self.slave.init!=Init::Ready{return false;}
         let bit=1u8<<irq;let higher=bit-1;
         self.slave.request&bit!=0&&self.slave.mask&bit==0
-            &&self.slave.in_service&(higher|bit)==0
+            &&self.slave.blocking_service()&(higher|bit)==0
             &&self.slave.request&!self.slave.mask&higher==0
-            &&self.master.mask&4==0&&self.master.in_service&7==0
+            &&self.master.mask&4==0&&self.master.blocking_service()&7==0
             &&self.master.request&!self.master.mask&3==0
     }
     pub fn acknowledge_slave(&mut self,irq:u8){if irq<8{self.slave.acknowledge(1<<irq);self.master.acknowledge(4);}}
@@ -142,6 +153,52 @@ impl Pair{
 #[cfg(test)]
 mod tests{
     use super::*;
+    #[test]fn special_mask_preserves_isr_and_skips_masked_lines_on_nonspecific_eoi(){
+        let mut p=Pair::default();
+        p.raise_timer();p.acknowledge_timer();
+        p.write(0x21,1).unwrap();
+        p.raise_soundblaster(5);
+        assert!(!p.keyboard_ready()&&!p.soundblaster_ready(5));
+        p.write(0x20,0x6b).unwrap(); // enable special mask and select ISR
+        assert_eq!(p.read(0x20),1);
+        assert!(p.keyboard_ready()&&p.soundblaster_ready(5)&&p.master_ready(5));
+        p.write(0x20,0x0a).unwrap(); // select IRR without changing special mask
+        assert_eq!(p.read(0x20),0x20);
+        assert!(p.master_ready(5));
+        p.acknowledge_soundblaster(5);
+        p.write(0x20,0x0b).unwrap();
+        assert_eq!(p.read(0x20),0x21);
+        p.write(0x20,0x20).unwrap();
+        assert_eq!(p.read(0x20),1);
+        p.write(0x20,0x20).unwrap();
+        assert_eq!(p.read(0x20),1);
+        p.write(0x20,0x48).unwrap(); // restore normal mode, retain ISR selection
+        assert!(!p.keyboard_ready());
+        p.write(0x20,0x68).unwrap();
+        p.write(0x21,0).unwrap();
+        assert!(!p.keyboard_ready());
+        p.write(0x21,1).unwrap();
+        p.write(0x20,0x60).unwrap();
+        assert_eq!(p.read(0x20),0);
+    }
+    #[test]fn special_mask_is_local_to_each_pic_and_reset_by_icw1(){
+        let mut p=Pair::default();
+        p.acknowledge_keyboard();
+        p.write(0x21,2).unwrap();
+        p.acknowledge_slave(0);
+        p.write(0x20,0x62).unwrap(); // release cascade only
+        p.write(0xa1,1).unwrap();
+        p.raise_slave(6);
+        p.write(0xa0,0x6b).unwrap();
+        assert!(!p.slave_ready(6)); // master IRQ1 still blocks cascade
+        p.write(0x20,0x68).unwrap();
+        assert!(p.slave_ready(6));
+        p.write(0xa0,0x4a).unwrap();
+        assert_eq!(p.read(0xa0),0x40);
+        assert!(!p.slave_ready(6));
+        p.write(0x20,0x11).unwrap();
+        assert!(!p.master.special_mask);
+    }
     #[test]fn soundblaster_irq_mask_priority_and_eoi(){
         let mut p=Pair::default();
         assert_eq!(p.soundblaster_vector(5),0x0d);
@@ -165,7 +222,7 @@ mod tests{
         p.acknowledge_timer();assert_eq!(p.read(0x20),0);p.write(0x20,0x0b).unwrap();assert_eq!(p.read(0x20),1);assert_eq!(p.read(0x20),1);
         p.raise_timer();assert!(!p.timer_ready());p.write(0x20,0x20).unwrap();assert_eq!(p.read(0x20),0);assert!(p.timer_ready());
         p.acknowledge_timer();p.write(0x20,0x60).unwrap();assert_eq!(p.read(0x20),0);p.write(0x20,0x0a).unwrap();assert_eq!(p.read(0x20),0);
-        let old=p.clone();for value in [0x0c,0xa0,0x68]{assert!(p.write(0x20,value).is_err());assert_eq!(p,old);}
+        let old=p.clone();for value in [0x0c,0xa0,0x6f,0x8b]{assert!(p.write(0x20,value).is_err());assert_eq!(p,old);}
     }
     /// A DPMI host's reinitialization sequence: 11h, base, 04h, 01h.
     #[test]fn reinitialization_moves_the_vector_base_and_resets_state(){

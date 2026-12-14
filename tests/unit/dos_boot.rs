@@ -777,3 +777,22 @@ fn jump_to_reset_vector_reboots_machine_without_invalid_opcode(){
     assert_eq!(result.loaded.ram.load(0x21*4,MemWidth::Dword).unwrap(),0);
     assert_eq!(screen_lines(&result.loaded)[0],"R");
 }
+
+#[test]
+fn boot_program_can_select_special_mask_and_read_both_pic_isrs(){
+    let mut disk=image();
+    let code=[
+        0xfa,                         // CLI
+        0xb0,0x6b,0xe6,0x20,0xe6,0xa0, // OCW3 special mask and ISR selection
+        0xe4,0x20,0x88,0xc3,          // IN AL,20h; MOV BL,AL
+        0xe4,0xa0,0x88,0xc7,          // IN AL,A0h; MOV BH,AL
+        0xb0,0x48,0xe6,0x20,0xe6,0xa0, // restore normal mode
+        0xf4,
+    ];
+    disk[..code.len()].copy_from_slice(&code);
+    let mut p=boot(&disk,0).unwrap();
+    p.speaker.pic.acknowledge_slave(6);
+    let r=run(p,32).unwrap();
+    assert!(matches!(r.stop,Stop::Monitor(_)),"{:?}",r.stop);
+    assert_eq!(r.loaded.cpu.regs[3]&0xffff,0x4004);
+}
