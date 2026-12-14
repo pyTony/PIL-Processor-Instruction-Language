@@ -268,6 +268,27 @@ Shift+right-click or Ctrl+Shift+M opens it even with a DOS mouse driver.
 The menu includes clipboard commands and drive/media controls; see
 [multi-disk installation media](DOS_INSTALL_MEDIA.md).
 
+### Boot stalls and the CPU profile
+
+Use the same CPU and memory settings for installation and hard disk startup.
+For example, if the installer ran with `--cpu 486dx --ram 256`, keep those
+options when changing from `--boot` to `--boot-hd`. Without a CPU selection
+on the command line or in the configuration, PIL uses the 386 profile.
+The CPU speed menu controls pacing only. Check `cpu_model` in the snapshot
+or stop log to confirm the instruction set in use.
+
+During a real-mode disk boot, an invalid opcode (`#UD`) with the original
+BIOS INT 06h return stub now stops at the faulting instruction. Returning
+through that stub would retry the same instruction forever. The stop log
+includes the instruction bytes, stack words and recent control transfers.
+Check how execution reached the address before concluding that a missing
+instruction caused the failure. Guest-installed handlers can still handle
+CPU probes.
+
+The host menu's Ctrl+Alt+Del sends guest keystrokes. When interrupts are
+disabled, the keyboard IRQ can remain queued. This shortcut cannot force
+a hardware reset.
+
 ### Live guest diagnostics (Windows host menu)
 
 If a DOS program shows a black screen or stops responding but the Dine host

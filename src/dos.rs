@@ -1895,7 +1895,7 @@ fn run_with_backend_inner(mut p:Loaded,budget:usize,output:&mut impl crate::host
                             *instructions.entry("#UD (vector 06h)".into()).or_insert(0)+=1;
                             continue;
                         },
-                        Err(message)=>break Stop::Service(message),
+                        Err(message)=>break Stop::Fault(format!("{message}: {detail}")),
                     }
                 }
                 break if detail.starts_with("fetch outside loaded image"){Stop::Boundary(detail)}else{Stop::MissingEncoding{key:opcode_key(&site_bytes(&p)),detail}};

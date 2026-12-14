@@ -50,7 +50,7 @@ See [docs/development/486DX_SVGA_WINDOWS_PLAN.md](docs/development/486DX_SVGA_WI
 - ATAPI CD-ROM on secondary IDE (ISO 9660 / El Torito `no-emul` & floppy-emul CD boot + data reads) and optional direct Linux `bzImage` + `initrd` boot helper (`vmlinuz` + `core.gz`).
 - 32-bit port I/O (`IN EAX, DX` / `OUT DX, EAX` / `INSD` / `OUTSD`) in `crates/pil-pc/src/ports.rs`.
 - BIOS `INT 15h AH=C0h` system configuration table.
-- 8259A PIC OCW3 special-mask mode (`0x48` / `0x68`).
+- [x] 8259A PIC OCW3 special-mask mode, including simultaneous ISR selection (`0x6B`).
 - Soft reset & CMOS shutdown (`0Fh`): wire 8042 `FEh` and port `92h` bit 0 through `cmos_shutdown` (`05h`/`0Ah`).
 - RTC periodic IRQ8 (CMOS status B `PIE` / status C read-to-clear).
 - Optional: Tseng ET4000AX SVGA registers (`3CDh` + extended CRTC/TS/ATC); PS/2 AUX mouse (`IRQ12`, `INT 15h AH=C2h`).
