@@ -1,0 +1,32 @@
+import subprocess
+import sys
+import tempfile
+import unittest
+import xml.etree.ElementTree as ET
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+class PlotTest(unittest.TestCase):
+    def test_graph_live_log(self):
+        with tempfile.TemporaryDirectory() as folder:
+            log = Path(folder) / "PILdos-perf-test.csv"
+            cmd = [sys.executable, str(ROOT / "tools/plot_perf.py")]
+            header = ("elapsed_s,interval_s,msteps_s,avg_msteps_s,run_pct,file_pct,"
+                      "draw_pct,cap_pct,wait_pct,other_pct,hd0_read,hd0_write,"
+                      "hd1_read,hd1_write,cd_read,cd_write,native_pct,block_pct,"
+                      "ins_block,blocks_run,decode_pct,cs_ip\n")
+            log.write_text(header)
+            self.assertNotEqual(subprocess.run(cmd, cwd=folder, capture_output=True).returncode, 0)
+            row = "2,2,1.5,2,80,10,5,0,0,5,512,512,,,2048,0,100,,,,,0001:0000002A\n"
+            log.write_text(header + row + "6" + row[1:] + "7,1,")
+            subprocess.run(cmd, cwd=folder, check=True, capture_output=True)
+            chart = ET.parse(log.with_suffix(".svg"))
+            labels = " ".join(chart.getroot().itertext())
+            self.assertIn("CD read", labels)
+            self.assertNotIn("HD1 read", labels)
+            self.assertIn("Trailing average", labels)
+            lines = [p for p in chart.iter("{http://www.w3.org/2000/svg}path") if p.get("fill") == "none"]
+            self.assertTrue(lines)
+            self.assertTrue(all(p.get("d").count("M") == 2 for p in lines))
