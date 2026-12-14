@@ -673,3 +673,17 @@ fn absent_secondary_floppy_probe_leaves_primary_fifo_alone(){
     port_io(&mut p,0xee,0x3f5,0);
     assert_eq!(port_io(&mut p,0xec,0x3f5,0),0x38);
 }
+
+#[test]
+fn booted_keyboard_controller_reports_unlocked_with_and_without_data(){
+    let mut p=boot(&image(),0).unwrap();
+    assert_eq!(port_io(&mut p,0xec,0x64,0)&0x31,0x10);
+    port_io(&mut p,0xee,0x64,0x20);
+    assert_eq!(port_io(&mut p,0xec,0x64,0)&0x31,0x11);
+    port_io(&mut p,0xec,0x60,0);
+    port_io(&mut p,0xee,0x64,0xd3);
+    port_io(&mut p,0xee,0x60,0xab);
+    assert_eq!(port_io(&mut p,0xec,0x64,0)&0x31,0x31);
+    assert_eq!(port_io(&mut p,0xec,0x60,0),0xab);
+    assert_eq!(port_io(&mut p,0xec,0x64,0)&0x31,0x10);
+}

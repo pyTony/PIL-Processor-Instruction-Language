@@ -182,6 +182,25 @@ the 2-colour modes, SVGA chipsets, then X.
 
 ## Next Linux targets: Microcore and Tiny Core (`0.40` -> `0.50+`)
 
+### Observed Tiny Core shell boot
+
+A Windows host run reached the interactive `tc@box:/$` shell with
+`6.18.35-tinycore` and 256 MiB of guest RAM. The reported `dmesg` screens
+show an 80×25 VGA console, one CPU, the secondary ATAPI CD-ROM as `sr0`,
+`/init`, zram swap and SquashFS. This verifies a text console boot. The
+screens do not establish graphical desktop support or an elapsed boot time.
+
+The clocksource watchdog marked the early TSC unstable after PIT calibration.
+The kernel also reported CMOV without FXSR and missing ACPI tables. Keep
+these open for separate investigation. The i8042 keylock warning matches
+a low bit 4 at port 64h. The booted controller now reports the unlocked
+switch independently of keyboard and auxiliary data availability.
+
+To collect another screen of `dmesg | more` on Windows, press Menu then
+Esc, Shift-drag the desired text and press Ctrl+Shift+C before paging.
+
+### Hardware targets
+
 Once the 486DX + PC platform (`0.40`) is in place, Microcore and Tiny Core Linux
 give clean, modern-toolchain targets whose documented hardware floor matches
 PIL's 486DX and post-486 milestones:

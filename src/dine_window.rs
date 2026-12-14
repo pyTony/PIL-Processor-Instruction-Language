@@ -97,6 +97,18 @@ pub(crate) fn border_rects(client_w:i32,client_h:i32,vx:i32,vy:i32,vw:i32,vh:i32
     rects
 }
 
+// A released relative pointer still supports host gestures. Win32 drag
+// capture (GetCapture) lasts through button-up even if Shift comes up first.
+#[cfg(any(windows,test))]
+#[derive(Debug,PartialEq,Eq)]
+enum FreePointer{Host,Recapture,Ignore}
+#[cfg(any(windows,test))]
+fn free_pointer(press:bool,shift:bool,drag:bool)->FreePointer{
+    if drag||press&&shift{FreePointer::Host}
+    else if press{FreePointer::Recapture}
+    else{FreePointer::Ignore}
+}
+
 #[cfg(windows)]
 mod windows {
     use super::{Frame,Input,MenuGroups,view,AutoSize};
@@ -294,6 +306,7 @@ mod windows {
         fn EmptyClipboard()->i32;
         fn SetClipboardData(format:u32,memory:Handle)->Handle;
         fn GetClipboardData(format:u32)->Handle;
+        fn GetCapture()->Handle;
         fn SetCapture(window:Handle)->Handle;
         fn ReleaseCapture()->i32;
         fn CreatePopupMenu()->Handle;
@@ -552,16 +565,18 @@ mod windows {
                 DefWindowProcW(hwnd,msg,w,l)
             },
             WM_MOUSEMOVE|WM_LBUTTONDOWN|WM_LBUTTONUP|WM_RBUTTONDOWN|WM_RBUTTONUP|WM_MBUTTONDOWN|WM_MBUTTONUP=>{
-                let shift=w&4!=0;
+                let mut shift=w&4!=0;
+                let press=matches!(msg,WM_LBUTTONDOWN|WM_RBUTTONDOWN|WM_MBUTTONDOWN);
                 if CONFINE_WANTED.load(Ordering::Acquire)&&!POINTER_CAPTURED.load(Ordering::Acquire){
-                    // When relative-mouse capture has been released, clicking inside
-                    // the client area (without Shift) re-captures the pointer cleanly.
-                    if matches!(msg,WM_LBUTTONDOWN|WM_RBUTTONDOWN|WM_MBUTTONDOWN)&&!shift{
-                        SetFocus(hwnd);
-                        apply_clip(hwnd,true);
-                        return 0;
+                    match super::free_pointer(press,shift,GetCapture()==hwnd){
+                        super::FreePointer::Host=>shift=true,
+                        super::FreePointer::Recapture=>{
+                            SetFocus(hwnd);
+                            apply_clip(hwnd,true);
+                            return 0;
+                        },
+                        super::FreePointer::Ignore=>return 0,
                     }
-                    if !(matches!(msg,WM_RBUTTONDOWN)&&shift){return 0;}
                 }
                 let mut client=Rect::default();
                 if GetClientRect(hwnd,&mut client)==0{return 0;}
@@ -574,10 +589,10 @@ mod windows {
                 // Keep the pointer while a button is down, so a drag that
                 // leaves the window still ends here.
                 if INPUT.get().is_some(){
-                    if matches!(msg,WM_LBUTTONDOWN|WM_RBUTTONDOWN|WM_MBUTTONDOWN){SetCapture(hwnd);}
+                    if press{SetCapture(hwnd);}
                     else if msg!=WM_MOUSEMOVE&&buttons==0{ReleaseCapture();}
                 }
-                if send(Input::Mouse{x,y,width:pw,height:ph,buttons,shift:w&4!=0,raw_deltas:RAW_RELATIVE.load(Ordering::Acquire)}){return 0;}
+                if send(Input::Mouse{x,y,width:pw,height:ph,buttons,shift,raw_deltas:RAW_RELATIVE.load(Ordering::Acquire)}){return 0;}
                 if pw>0 && ph>0 {
                     let max_x=i32::from(MOUSE_MAX_X.load(Ordering::Relaxed));
                     let max_y=i32::from(MOUSE_MAX_Y.load(Ordering::Relaxed));
@@ -884,6 +899,17 @@ mod windows {
 #[cfg(test)]
 mod tests {
     use super::{border_rects,view};
+
+    #[test]
+    fn released_pointer_keeps_shift_drag_until_button_up(){
+        use super::{free_pointer,FreePointer::*};
+        assert_eq!(free_pointer(false,false,false),Ignore);
+        assert_eq!(free_pointer(true,true,false),Host);
+        assert_eq!(free_pointer(false,true,true),Host);
+        assert_eq!(free_pointer(false,false,true),Host);
+        assert_eq!(free_pointer(false,true,false),Ignore);
+        assert_eq!(free_pointer(true,false,false),Recapture);
+    }
 
     #[test]
     fn border_rects_cover_margins_without_overlapping_the_picture(){
