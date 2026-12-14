@@ -116,5 +116,10 @@ impl Selecting{
     pub(crate) fn hold(&mut self,buttons:u16){self.buttons|=buttons;}
     /// Whether a drag is under way, so its events stay with the host.
     pub(crate) fn dragging(&self)->bool{self.dragging}
+    // A Shift release can finish a host drag. Ctrl and Shift presses
+    // also precede the translated copy shortcut on native keyboards.
+    pub(crate) fn native_key(&mut self,scan:u8,down:bool){
+        if down&&!matches!(scan,0x1d|0x2a|0x36|0x38){self.clear();}
+    }
     pub(crate) fn clear(&mut self){self.selection=None;self.dragging=false;}
 }

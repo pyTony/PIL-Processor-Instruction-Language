@@ -509,7 +509,9 @@ pub fn transfer<F:Firmware>(p:&mut Machine<F>,first:u8,port:u16,width:u8)->Resul
         if input{
             let value=match port{
                 // Output full (a controller/aux reply or a scan code); bit 5 = AUX data.
-                0x64=>match s.kbc_reply.front(){
+                // On the booted AT, bit 4 high means the physical key
+                // switch is unlocked. It is independent of scan inhibition.
+                0x64=>(if p.booted{0x10}else{0})|match s.kbc_reply.front(){
                     Some(&(_,aux))=>1|if aux{0x20}else{0},
                     None=>u8::from(s.kbd.full()),
                 },
