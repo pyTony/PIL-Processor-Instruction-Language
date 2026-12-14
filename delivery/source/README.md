@@ -1,4 +1,4 @@
-# PIL / Dine runtime 0.38.0-alpha.1
+# PIL / Dine runtime 0.40.0-alpha.1
 
 For useful software downloads, run `python tools/download_software.py --list`.
 The [software guide](docs/SOFTWARE_DOWNLOADS.md) covers DOS, CP/M, KolibriOS,

@@ -1,3 +1,5 @@
+See the [current runtime release notes](../delivery/source/RELEASE_NOTES.md). The following document covers the historical 0.35 alpha.
+
 # PIL 0.35.0-alpha.1
 
 ## 0.35: Unsigned division (DIV) and foundational BIOS / DOS service shims
