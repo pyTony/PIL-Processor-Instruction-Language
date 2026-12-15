@@ -262,3 +262,15 @@ CF through the validated caller frame before the CPU executes IRET. It does
 not change host time or the PIT/BDA tick counter. The BIOS tick services and
 other INT 1Ah functions are not added to the VM86 callback here; existing
 BCD validation and daylight-saving flag limitations remain unchanged.
+
+### Legacy CGA mode-control writes during VGA mode transitions
+
+The booted VGA register profile accepts port 3D8h writes without changing
+VGA geometry, palette or the CGA shadow when its register-derived display
+is text, planar, VBE or temporarily unclassified. Standard VGA mode
+selection is performed by its indexed registers, not the legacy CGA latch.
+The explicit CGA graphics profile and direct-DOS CGA compatibility rules
+remain bounded as before. This removes a fatal mode-control rejection;
+it does not implement a new display driver or establish monochrome scanout
+accuracy. QEMU's standard VGA port registration is a useful independent
+reference for the distinction between VGA and legacy CGA ports.

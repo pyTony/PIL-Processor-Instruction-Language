@@ -303,13 +303,14 @@ impl Vga {
             },
             (0x3d8,true)=>return Ok(Some(0xff)),
             (0x3d8,false)=>{
-                // EGA/VGA planar/256-colour modes program their geometry and
-                // pixel packing through VGA sequencer, GC, CRTC and attribute
-                // registers. The old CGA mode latch is not a mode setter for
-                // these modes. Windows 95 setup writes FFh here while running
-                // VGA graphics: acknowledge it without altering the working
-                // display, palette, controller state, or CGA shadow.
-                if matches!(self.display.mode,0x0d..=0x13)||self.vbe.active.is_some(){
+                // In a booted VGA machine the sequencer, GC, CRTC and
+                // attribute registers own the layout, including during
+                // intermediate text or unclassified register states. The
+                // CGA compatibility latch is not another VGA mode setter.
+                // Keep its explicit CGA graphics profile and the bounded
+                // direct-DOS text/graphics compatibility behavior.
+                if (self.free&&!matches!(self.display.mode,4..=6))
+                    ||matches!(self.display.mode,0x0d..=0x13)||self.vbe.active.is_some(){
                     return Ok(Some(0));
                 }
                 // In CGA-compatible modes retain the strict layout check:
@@ -469,6 +470,32 @@ mod tests{
             assert_eq!(v,original,"the CGA write must not touch VGA state in mode {mode:02x}");
             assert_eq!(v.io(0x3d8,false,0x00),Ok(Some(0)));
             assert_eq!(v,original);
+        }
+    }
+
+    #[test]
+    fn booted_vga_ignores_legacy_mode_latch_during_register_mode_transitions(){
+        for mode in [0u8,1,2,3,7,0x11,0x12,0xff]{
+            let mut v=Vga::default();
+            v.free=true;
+            v.display.mode=mode;
+            for mono in [false,true]{
+                if mono{v.select_mono();}else{v.select_color();}
+                let before=v.clone();
+                for value in [0xff,0x00,0x21,0x09]{
+                    assert_eq!(v.io(0x3d8,false,value),Ok(Some(0)));
+                    assert_eq!(v,before,"mode {mode:02x}, mono {mono}, value {value:02x}");
+                }
+            }
+        }
+        // The separate explicit CGA graphics compatibility profile still
+        // rejects an unimplemented pixel-layout change before any mutation.
+        for mode in [4u8,5,6]{
+            let mut v=Vga::default();v.free=true;v.display.mode=mode;
+            v.bios_cga_mode(u32::from(mode));
+            let before=v.clone();
+            assert!(v.io(0x3d8,false,0xff).is_err());
+            assert_eq!(v,before);
         }
     }
 
