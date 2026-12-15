@@ -1329,3 +1329,24 @@ fn vm86_video_rom_8x8_reload_returns_to_guest_with_50_rows(){
     assert_eq!(p.vga.cursor_registers(),(6,7));
     assert!((0..8).any(|i|p.vga.font.as_ref().unwrap().peek(2,65*32+i)!=0));
 }
+
+#[test]
+fn vm86_vbe_service_trace_records_success_and_bios_failure(){
+    for (enabled,mode,expected) in [(true,0x101,0x004f),(true,0x1ff,0x014f),(false,0x101,0x004f)]{
+        let mut p=vm86_disk_frame();
+        p.cpu.eip=0xf030;p.cpu.regs[0]=0x12344f01;
+        p.cpu.regs[1]=mode;p.cpu.regs[7]=0x8000;
+        if enabled{p.services_trace.enable();}
+        let r=run(p,2).unwrap();
+        assert!(matches!(r.stop,Stop::Budget),"{:?}",r.stop);
+        assert!(r.exceptions.is_empty(),"{:?}",r.exceptions);
+        assert_eq!(r.instructions.get("V86 BIOS INT 10h ROM callback"),Some(&1));
+        assert_eq!(r.loaded.cpu.regs[0],0x12340000|expected);
+        let trace=r.loaded.services_trace.json();
+        if enabled{
+            assert!(trace.contains(r#""vbe_calls":[{"sequence":0,"vector":"10","location":"F000:F030","ax":20225"#),"{trace}");
+            assert!(trace.contains(&format!(r#""cx":{mode},"dx":"#)),"{trace}");
+            assert!(trace.contains(&format!(r#""result_ax":{expected}"#)),"{trace}");
+        }else{assert_eq!(trace,r#"{"enabled":false}"#);}
+    }
+}

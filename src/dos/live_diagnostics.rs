@@ -338,6 +338,24 @@ mod tests{
         assert!(json.contains(r#"{"sequence":2,"location":"1234:5678","ax":19"#),"{json}");
     }
     #[test]
+    fn vbe_discovery_and_mode_set_survive_unrelated_service_polling(){
+        let mut p=load(&[0x90],"VBE.COM").unwrap();
+        let mut trace=history::ServiceTrace::default();trace.enable();
+        p.cpu.regs[0]=0x004f;
+        trace.record(&p,0x10,(0x1234,0x5678),[0x4f00,0,0,0,0,0]);
+        p.cpu.regs[0]=0x014f;
+        trace.record(&p,0x10,(0x1234,0x567a),[0x4f02,0x4101,0,0,0,0]);
+        for _ in 0..300{trace.record(&p,0x16,(0x1234,0x567c),[0x0100,0,0,0,0,0]);}
+        let json=trace.json();
+        let vbe=json.split(r#""vbe_calls":["#).nth(1).unwrap().split(r#"],"memory_calls""#).next().unwrap();
+        assert!(vbe.contains(r#""ax":20224"#),"{json}");
+        assert!(vbe.contains(r#""ax":20226,"bx":16641"#),"{json}");
+        assert!(vbe.contains(r#""result_ax":335"#),"{json}");
+        assert!(json.contains(r#""video_mode_calls":[{"sequence":1,"location":"1234:567A","ax":20226"#),"{json}");
+        trace.enable();
+        assert!(trace.json().contains(r#""vbe_calls":[]"#));
+    }
+    #[test]
     fn whole_screen_text_write_watch_tracks_changed_bytes_and_runtime_site(){
         let p=load(&[0xeb,0xfe],"GENERIC.COM").unwrap();
         let mut session=session::Session::new(p);
