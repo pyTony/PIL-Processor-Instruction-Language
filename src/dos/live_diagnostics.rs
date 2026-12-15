@@ -163,6 +163,7 @@ pub(super) fn capture(p:&Loaded,steps:usize,host_pending:usize,status:&str,recen
     let text_write_watch=p.ram.text_watch_json();
     let service_trace=p.services_trace.json();
     let pit_trace=p.speaker.pit_trace_json();
+    let soundblaster_trace=p.sb.trace_json();
     let planar_trace=p.ram.planar_trace_json();
     let head=bda(p,0x41a,MemWidth::Word);
     let tail=bda(p,0x41c,MemWidth::Word);
@@ -192,7 +193,7 @@ pub(super) fn capture(p:&Loaded,steps:usize,host_pending:usize,status:&str,recen
     let program=stoplog::quote(&String::from_utf8_lossy(&p.dos.own_name));
     let active=current_program(p).map_or_else(||"null".into(),|s|stoplog::quote(&s));
     format!(
-        r#"{{"schema":1,"time_unix_ms":{timestamp},"status":{},"cpu_model":{},"steps":{steps},"initial_executable":{program},"active_executable":{active},"current_psp":"{:04X}","exec_depth":{},"current_instruction":{pc},"history_enabled":{},"history_capacity":{},"recent_dispatches":{recent},"recent_exceptions":{exceptions_json},"short_loops":{short_loops},"interrupts":{interrupts},"disk_io":{{{disk_io}}},"video":{video},"pointer":{pointer},"scanout_frame":{scanout_frame},"mode12_memory":{mode12_memory},"mode13_memory":{mode13_memory},"unchained_256_memory":{unchained_256_memory},"text_cells_first5_hex":{text_cells},"text_write_watch":{text_write_watch},"service_trace":{service_trace},"planar_trace":{planar_trace},"pit_trace":{pit_trace},"keyboard":{keyboard}}}"#,
+        r#"{{"schema":1,"time_unix_ms":{timestamp},"status":{},"cpu_model":{},"steps":{steps},"initial_executable":{program},"active_executable":{active},"current_psp":"{:04X}","exec_depth":{},"current_instruction":{pc},"history_enabled":{},"history_capacity":{},"recent_dispatches":{recent},"recent_exceptions":{exceptions_json},"short_loops":{short_loops},"interrupts":{interrupts},"disk_io":{{{disk_io}}},"video":{video},"pointer":{pointer},"scanout_frame":{scanout_frame},"mode12_memory":{mode12_memory},"mode13_memory":{mode13_memory},"unchained_256_memory":{unchained_256_memory},"text_cells_first5_hex":{text_cells},"text_write_watch":{text_write_watch},"service_trace":{service_trace},"planar_trace":{planar_trace},"pit_trace":{pit_trace},"soundblaster_trace":{soundblaster_trace},"keyboard":{keyboard}}}"#,
         stoplog::quote(status),stoplog::quote(p.image.cpu_model.name()),p.dos.psp,p.dos.exec.len(),p.history.enabled(),p.history.capacity()
     )
 }
@@ -407,6 +408,7 @@ mod tests{
         assert_eq!(session.machine().unwrap().cpu.eip,entry+2);
         let (snapshot,_)=session.live_snapshot(0).unwrap();
         assert!(snapshot.contains(r#""service_trace":{"enabled":true"#));
+        assert!(snapshot.contains(r#""soundblaster_trace":{"total":0"#));
         session.disable_service_trace().unwrap();
         assert!(session.machine().unwrap().services_trace.json().contains(r#""enabled":false"#));
         }
