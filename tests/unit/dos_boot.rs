@@ -1350,3 +1350,36 @@ fn vm86_vbe_service_trace_records_success_and_bios_failure(){
         }else{assert_eq!(trace,r#"{"enabled":false}"#);}
     }
 }
+
+#[test]
+fn vm86_system_configuration_probe_matches_real_mode_unsupported_status(){
+    // Both an unpaged and an identity-paged V86 caller chain to INT 15h.
+    // The configuration table is not advertised: return AH=86h, CF=1,
+    // leaving ES:BX and unrelated state alone.
+    for paged in [false,true]{
+        let mut p=vm86_disk_frame();
+        p.cpu.eip=0xf03f;
+        p.cpu.regs[0]=0x1234c0ef;p.cpu.regs[3]=0x56784954;
+        p.cpu.regs[1]=0x23456789;p.cpu.regs[2]=0x3456789a;
+        p.ram.store(0x9004,MemWidth::Word,0x3242).unwrap();
+        if paged{
+            p.ram.store(0x1000,MemWidth::Dword,0x2007).unwrap();
+            for i in 0..1024u32{p.ram.store(0x2000+4*i,MemWidth::Dword,(i<<12)|7).unwrap();}
+            p.image.paging=true;p.image.controls[1]=0x1000;
+        }
+        let selectors=p.selectors;
+        let r=run(p,2).unwrap();
+        assert!(matches!(r.stop,Stop::Budget),"{:?}",r.stop);
+        assert!(r.exceptions.is_empty(),"{:?}",r.exceptions);
+        assert_eq!(r.instructions.get("V86 BIOS INT 15h ROM callback"),Some(&1));
+        let p=r.loaded;
+        assert_eq!((p.selectors[1],p.cpu.eip,p.cpu.regs[4]),(0,0x7c00,0x9006));
+        assert_eq!(p.cpu.regs[0],0x123486ef);
+        assert_eq!(p.cpu.regs[3],0x56784954);
+        assert_eq!(p.cpu.regs[1],0x23456789);
+        assert_eq!(p.cpu.regs[2],0x3456789a);
+        assert_eq!(p.selectors[0],selectors[0]);
+        assert_eq!(p.selectors[3],selectors[3]);
+        assert_eq!(p.cpu.eflags,0x23243);
+    }
+}
