@@ -1010,3 +1010,38 @@ fn vm86_disk_callback_does_not_intercept_a_remapped_rom_address(){
     assert!(!crate::bios::disk::vm86_entry(&mut p).unwrap());
     assert_eq!(p.cpu,before);
 }
+
+#[test]
+fn vm86_disk_bios_accepts_exact_read_only_rom_shadow_not_modified_page(){
+    for altered in [false,true]{
+        let mut p=vm86_disk_frame();
+        let copy=p.ram.bytes()[0xff000..0x100000].to_vec();
+        p.ram.write_bytes(0x18000,&copy).unwrap();
+        if altered{p.ram.store(0x18040,MemWidth::Byte,0x90).unwrap();}
+        p.ram.store(0x1000,MemWidth::Dword,0x2007).unwrap();
+        for i in 0..1024u32{p.ram.store(0x2000+4*i,MemWidth::Dword,(i<<12)|7).unwrap();}
+        // User-readable, read-only shadow page. Stack/BDA stay writable.
+        p.ram.store(0x2000+4*0xff,MemWidth::Dword,0x18005).unwrap();
+        p.image.paging=true;p.image.controls[1]=0x1000;
+        p.cpu.regs[0]=0x0301;p.cpu.regs[1]=8;p.cpu.regs[2]=0x0a90;
+        if altered{
+            p.ram.set_paging(p.image.segment_state().ram_paging());
+            let before=p.cpu.clone();
+            assert!(!crate::bios::disk::vm86_entry(&mut p).unwrap());
+            assert_eq!(p.cpu,before);
+            // Capture the same physical address even if the callback is rejected.
+            let site=ExceptionSite::capture(&p,13,"shadow probe");
+            assert!(site.diagnostic.contains(r#""instruction_physical":98361"#),"{:?}",site);
+        }else{
+            let r=run(p,2).unwrap();
+            assert!(matches!(r.stop,Stop::Budget),"{:?}",r.stop);
+            assert!(r.exceptions.is_empty(),"{:?}",r.exceptions);
+            let p=r.loaded;
+            assert_eq!((p.selectors[1],p.cpu.eip,p.cpu.regs[4]),(0,0x7c00,0x9006));
+            assert_eq!(p.cpu.regs[0]&0xffff,0x0101);
+            assert_eq!(p.cpu.eflags,0x23203);
+            assert_eq!(p.ram.load(0x474,MemWidth::Byte).unwrap(),1);
+            assert_eq!(p.disks.get(0).unwrap().bytes_written,0);
+        }
+    }
+}

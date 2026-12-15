@@ -93,8 +93,9 @@ fn finish<F>(p:&mut Machine<F>,drive:u8,status:u8)->Result<(),String>{
 /// A virtual-8086 monitor can chain to the original ROM INT 13h entry
 /// with a 16-bit interrupt frame (INT, or PUSHF / CALL FAR). This is an
 /// explicit firmware callback, not an emulation of the HLT opcode.
-/// Only the actual ROM mapping is eligible; a guest replacement at the
-/// same linear address must execute normally. All buffer/BDA/stack accesses
+/// An actual ROM mapping or a byte-identical shadow of its entire page is
+/// eligible; a guest replacement at the same linear address must execute
+/// normally. All buffer/BDA/stack accesses
 /// use the current V86 address space and user-level paging permissions.
 /// Leave the actual IRET to the CPU, including any IOPL-related trap.
 pub fn vm86_entry<F>(p:&mut Machine<F>)->Result<bool,String>{
@@ -103,13 +104,23 @@ pub fn vm86_entry<F>(p:&mut Machine<F>)->Result<bool,String>{
         ||p.cpu.eflags&0x20000==0{return Ok(false);}
     let linear=p.image.segments[SegmentRegister::Cs.index()].base.wrapping_add(p.cpu.eip);
     if linear!=ENTRY{return Ok(false);}
-    // Check both the visible bytes and physical backing. A V86 monitor may
-    // map its own code at the BIOS address; even identical bytes in RAM
-    // must not invoke a host firmware service.
+    // A monitor can execute a shadow copy of the BIOS page instead of
+    // mapping the physical ROM. Require the exact full page, not merely
+    // the three-byte marker: unrelated code at this address is not a
+    // firmware callback. Read permission is still checked by the CPU fetch.
     let Ok(bytes)=p.image.fetch_signature(&p.ram,p.cpu.eip,3)else{return Ok(false);};
     if bytes[..3]!=[0xf4,0x13,0xcf]{return Ok(false);}
-    for i in 0..3{
-        if p.ram.translate(linear+i,false).ok().map(|at|p.ram.physical_address(at))!=Some(ENTRY+i){return Ok(false);}
+    let Ok(mapped)=p.ram.translate(linear,false)else{return Ok(false);};
+    let mapped=p.ram.physical_address(mapped);
+    if mapped!=ENTRY{
+        const PAGE:usize=4096;
+        let original=(ENTRY as usize)&!(PAGE-1);
+        let shadow=(mapped as usize)&!(PAGE-1);
+        let ram=p.ram.bytes();
+        let (Some(rom),Some(copy))=(ram.get(original..original+PAGE),
+            shadow.checked_add(PAGE).and_then(|end|ram.get(shadow..end)))
+            else{return Ok(false);};
+        if rom!=copy{return Ok(false);}
     }
     // A BIOS service returns CF in the saved FLAGS word. Preflight the
     // frame and BDA status byte before any sector transfer can take effect.

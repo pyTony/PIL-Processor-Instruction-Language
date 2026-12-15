@@ -18,6 +18,15 @@ pub(super) fn exception_diagnostic(p:&Loaded,vector:u8)->String{
     let _=write!(out,r#","pre_fault":{{"cs_cache":{},"stack_words":{:?},"stack_sample_available":{},"vm86":{},"history_enabled":{},"history_capacity":{}"#,
         cs_cache_json(p),sample_stack_words(p),!p.image.paging,p.image.segment_state().v86(),p.history.enabled(),p.history.capacity());
     if p.history.enabled(){
+        // The instruction fetch above already establishes the access.
+        // Record its backing bus address as well as the visible CS:EIP.
+        // Do not probe a page when the fault was outside the CS limit.
+        let physical=if p.cpu.eip<=p.image.segments[1].limit{
+            let linear=p.image.segments[1].base.wrapping_add(p.cpu.eip);
+            p.ram.translate(linear,false).ok().map(|at|p.ram.physical_address(at))
+        }else{None};
+        let address=physical.map_or_else(||"null".to_string(),|at|at.to_string());
+        let _=write!(out,r#","paging":{},"instruction_physical":{address}"#,p.image.paging);
         let _=write!(out,r#","dispatches":{},"transitions":{},"recent_cs":{}"#,
             p.history.recent_json(32),p.transitions.events_json(),p.transitions.cs_changes_json());
     }
