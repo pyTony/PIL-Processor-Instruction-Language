@@ -254,6 +254,15 @@ BIOS faults and the normal IRET checks are unchanged. This covers standard
 text mode sets only; additional restartable firmware operations need their
 own typed fault paths and tests.
 
+### VM86 RTC calendar/time BIOS chains
+
+INT 1Ah AH=02h–05h may chain to the original ROM in a booted VM86 guest.
+The existing RTC service reads or sets the session-local clock and publishes
+CF through the validated caller frame before the CPU executes IRET. It does
+not change host time or the PIT/BDA tick counter. The BIOS tick services and
+other INT 1Ah functions are not added to the VM86 callback here; existing
+BCD validation and daylight-saving flag limitations remain unchanged.
+
 ### Legacy CGA mode-control writes during VGA mode transitions
 
 The booted VGA register profile accepts port 3D8h writes without changing

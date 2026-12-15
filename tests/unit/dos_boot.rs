@@ -1240,3 +1240,65 @@ fn vm86_text_mode_set_fault_is_delivered_and_retries_after_guest_maps_video(){
     assert_eq!(p.ram.load(0xb8000,MemWidth::Word).unwrap(),0x0720);
     assert!(p.ram.planar().is_none());
 }
+
+#[test]
+fn vm86_rtc_time_and_date_calls_use_session_clock_and_return_through_iret(){
+    // Exercise both setters and readers, with the original ROM entry
+    // and saved interrupt frame. No host wall-clock dependency.
+    let mut p=vm86_disk_frame();
+    let tick=p.timer_ticks;
+    let bda=p.ram.load(0x46c,MemWidth::Dword).unwrap();
+    // At the guest caller, chain to the original BIOS RTC entry again.
+    p.ram.write_bytes(0x7c00,&[0x9c,0x9a,0x4e,0xf0,0x00,0xf0,0xeb,0xfe]).unwrap();
+    p.cpu.eip=0xf04e;p.cpu.regs[0]=0x12340300;
+    p.cpu.regs[1]=0x56781234;p.cpu.regs[2]=0x9abc5600;
+    p.ram.store(0x9004,MemWidth::Word,0x3243).unwrap();
+    let r=run(p,2).unwrap();
+    assert!(matches!(r.stop,Stop::Budget),"{:?}",r.stop);
+    assert!(r.exceptions.is_empty(),"{:?}",r.exceptions);
+    assert_eq!(r.instructions.get("V86 BIOS INT 1Ah ROM callback"),Some(&1));
+    let mut p=r.loaded;
+    assert_eq!((p.selectors[1],p.cpu.eip,p.cpu.regs[4]),(0,0x7c00,0x9006));
+    assert_eq!(p.cpu.eflags,0x23242);
+    assert_eq!(p.cpu.regs[0],0x12340300);
+    assert_eq!(p.rtc.bios(None)[4..],[0x12,0x34,0x56]);
+    // Set date via the guest's PUSHF / FAR CALL chain.
+    p.cpu.regs[0]=0x12340500;p.cpu.regs[1]=0x56781995;p.cpu.regs[2]=0x9abc1215;
+    let r=run(p,4).unwrap();
+    assert!(matches!(r.stop,Stop::Budget),"{:?}",r.stop);
+    assert!(r.exceptions.is_empty(),"{:?}",r.exceptions);
+    let mut p=r.loaded;
+    assert_eq!((p.cpu.eip,p.cpu.regs[4]),(0x7c06,0x9006));
+    assert_eq!(p.rtc.bios(None),[0x19,0x95,0x12,0x15,0x12,0x34,0x56]);
+    for (ah,cx,dx) in [(2,0x1234,0x5600),(4,0x1995,0x1215)]{
+        p.cpu.eip=0x7c00;p.cpu.regs[0]=0x12340000|(ah<<8);
+        p.cpu.regs[1]=0x5678ffff;p.cpu.regs[2]=0x9abcffff;p.cpu.eflags|=1;
+        let r=run(p,4).unwrap();
+        assert!(matches!(r.stop,Stop::Budget),"{:?}",r.stop);
+        assert!(r.exceptions.is_empty(),"{:?}",r.exceptions);
+        p=r.loaded;
+        assert_eq!((p.cpu.eip,p.cpu.regs[4]),(0x7c06,0x9006));
+        assert_eq!((p.cpu.regs[1],p.cpu.regs[2]),(0x56780000|cx,0x9abc0000|dx));
+        assert_eq!(p.cpu.eflags,0x23242);
+    }
+    assert_eq!(p.timer_ticks,tick);
+    assert_eq!(p.ram.load(0x46c,MemWidth::Dword).unwrap(),bda);
+}
+
+#[test]
+fn vm86_rtc_callback_does_not_claim_unmodelled_functions_or_replacement_rom(){
+    let mut p=vm86_disk_frame();
+    p.cpu.eip=0xf04e;p.cpu.regs[0]=0x0600;
+    let before=p.cpu.clone();
+    assert!(!crate::bios::services::vm86_rtc_entry(&mut p).unwrap());
+    assert_eq!(p.cpu,before);
+    p.cpu.regs[0]=0x0300;
+    p.ram.store(0x1000,MemWidth::Dword,0x2007).unwrap();
+    p.ram.store(0x2000+4*0xff,MemWidth::Dword,0x18007).unwrap();
+    p.ram.write_bytes(0x1804e,&[0xf4,0x1a,0xcf]).unwrap();
+    p.image.paging=true;p.image.controls[1]=0x1000;
+    p.ram.set_paging(p.image.segment_state().ram_paging());
+    let before=p.cpu.clone();let rtc=p.rtc.clone();
+    assert!(!crate::bios::services::vm86_rtc_entry(&mut p).unwrap());
+    assert_eq!(p.cpu,before);assert_eq!(p.rtc,rtc);
+}
