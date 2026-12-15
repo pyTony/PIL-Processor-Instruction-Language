@@ -21,8 +21,9 @@
 //!   and chain-4 selection. A state that matches BIOS mode 13h (320x200,
 //!   chain-4), 0Dh, 0Eh, 10h, 11h or 12h (planar) is shown as that
 //!   mode; text is mode 03h (07h with the B0000h map) with its columns and
-//!   rows; anything else (mode X, other sizes) is shown as nothing
-//!   (mode FFh), not as the last known mode.
+//!   rows. Non-BIOS modes retain mode FFh rather than a stale BIOS mode;
+//!   byte-addressed unchained 256-colour graphics additionally expose
+//!   their own scanout geometry (Mode X and related register layouts).
 //!
 //! Not modelled: odd/even graphics addressing at A0000h (CGA-compatible
 //! layouts; memory stays RAM there), the text characters in planes 0 and 1
@@ -95,6 +96,26 @@ pub fn sync<F>(p:&mut Machine<F>){
         (false,false)=>{},
     }
     p.vga.display=classify(&p.vga);
+}
+
+/// Register-programmed, byte-addressed 256-colour scanout. Four consecutive
+/// pixels come from the four planes at one CRTC address. CRTC Offset is
+/// measured in two address units per row (FreeVGA, CRTC register 13h).
+/// Return width, height and per-plane stride in bytes, independent of BDA.
+/// Other CRTC address-counting modes are not implemented by this helper.
+pub fn unchained_256_geometry(v:&Vga)->Option<(usize,usize,usize)>{
+    let (seq,gc,c)=(&v.idle.seq,&v.idle.gc,v.crtc());
+    if gc[6]&1==0||v.attr[16]&0x40==0||seq[4]&0x0c!=4
+        ||gc[5]&0x70!=0x40||!plane_window(v){return None;}
+    // Byte addressing, normal address count, no legacy CGA row substitution.
+    if c[0x14]&0x60!=0||c[0x17]&0x4b!=0x43{return None;}
+    let width=(usize::from(c[1])+1)*4;
+    let lines=(usize::from(c[0x12])|(usize::from(c[7])&2)<<7|(usize::from(c[7])&0x40)<<3)+1;
+    let repeat=(usize::from(c[9]&0x1f)+1)*if c[9]&0x80!=0{2}else{1};
+    let height=lines/repeat;
+    let stride=2*usize::from(c[0x13]);
+    if height==0{return None;}
+    Some((width,height,stride))
 }
 
 /// The display the registers describe (see the module comment).

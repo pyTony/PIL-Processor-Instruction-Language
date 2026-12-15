@@ -927,6 +927,26 @@ fn desktop_vbe_frame(p:&Loaded,vbe:pil_pc::vga::VbeMode)->Option<(usize,usize,Ve
 #[cfg(any(windows,unix,test))]
 pub(crate) fn desktop_vga_raw(p:&Loaded)->Option<(usize,usize,Vec<u32>)>{
     if let Some(vbe)=p.vga.vbe.active{return desktop_vbe_frame(p,vbe);}
+    if p.booted{
+        if let Some((width,height,stride))=crate::pc::vga_regs::unchained_256_geometry(&p.vga){
+            let planes=p.ram.planar()?;
+            let frame_vblank=p.speaker.pit_peek().map(|now|crate::pc::ports::retrace_frame(now,p.vga.crtc()));
+            let start=usize::from(p.vga.visible_start(frame_vblank));
+            let colors:[u32;256]=std::array::from_fn(|i|{
+                let [r,g,b]=p.vga.dac_rgb8(i);
+                u32::from(r)<<16|u32::from(g)<<8|u32::from(b)
+            });
+            let mut pixels=Vec::with_capacity(width*height);
+            for y in 0..height{
+                let row=start+y*stride;
+                for x in 0..width{
+                    let index=planes.peek(x&3,(row+(x>>2))&0xffff);
+                    pixels.push(colors[usize::from(index)]);
+                }
+            }
+            return Some((width,height,pixels));
+        }
+    }
     let mode=u32::from(console::shown_mode(p).ok()?.mode);
     if matches!(mode,0..=3|7){return desktop_text_frame(p);}
     if matches!(mode,4|5|6){return desktop_cga_frame(p,mode);}
@@ -1495,6 +1515,7 @@ fn run_with_backend_inner(mut p:Loaded,budget:usize,output:&mut impl crate::host
                 Some(0x33)=>Some((crate::bios::services::vm86_information_entry(&mut p,0x11),"V86 BIOS INT 11h ROM callback")),
                 Some(0x36)=>Some((crate::bios::services::vm86_information_entry(&mut p,0x12),"V86 BIOS INT 12h ROM callback")),
                 Some(0x39)=>Some((crate::bios::disk::vm86_entry(&mut p),"V86 BIOS INT 13h ROM callback")),
+                Some(0x3f)=>Some((crate::bios::services::vm86_system_probe_entry(&mut p),"V86 BIOS INT 15h ROM callback")),
                 Some(0x42)=>Some((crate::bios::services::vm86_keyboard_entry(&mut p),"V86 BIOS INT 16h ROM callback")),
                 _=>None,
             };
