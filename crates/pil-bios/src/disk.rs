@@ -90,6 +90,50 @@ fn finish<F>(p:&mut Machine<F>,drive:u8,status:u8)->Result<(),String>{
     Ok(())
 }
 
+/// A virtual-8086 monitor can chain to the original ROM INT 13h entry
+/// with a 16-bit interrupt frame (INT, or PUSHF / CALL FAR). This is an
+/// explicit firmware callback, not an emulation of the HLT opcode.
+/// Only the actual ROM mapping is eligible; a guest replacement at the
+/// same linear address must execute normally. All buffer/BDA/stack accesses
+/// use the current V86 address space and user-level paging permissions.
+/// Leave the actual IRET to the CPU, including any IOPL-related trap.
+pub fn vm86_entry<F>(p:&mut Machine<F>)->Result<bool,String>{
+    const ENTRY:u32=super::vectors::ENTRIES+3*0x13;
+    if !p.booted||p.rom_mode||!p.image.segment_state().v86()
+        ||p.cpu.eflags&0x20000==0{return Ok(false);}
+    let linear=p.image.segments[SegmentRegister::Cs.index()].base.wrapping_add(p.cpu.eip);
+    if linear!=ENTRY{return Ok(false);}
+    // Check both the visible bytes and physical backing. A V86 monitor may
+    // map its own code at the BIOS address; even identical bytes in RAM
+    // must not invoke a host firmware service.
+    let Ok(bytes)=p.image.fetch_signature(&p.ram,p.cpu.eip,3)else{return Ok(false);};
+    if bytes[..3]!=[0xf4,0x13,0xcf]{return Ok(false);}
+    for i in 0..3{
+        if p.ram.translate(linear+i,false).ok().map(|at|p.ram.physical_address(at))!=Some(ENTRY+i){return Ok(false);}
+    }
+    // A BIOS service returns CF in the saved FLAGS word. Preflight the
+    // frame and BDA status byte before any sector transfer can take effect.
+    let stack=MemoryContext{segment:SegmentRegister::Ss,cache:p.image.segments[SegmentRegister::Ss.index()]};
+    let sp=p.cpu.regs[4]&0xffff;
+    let err=|e|format!("V86 BIOS disk frame: {e:?}");
+    let mut flags_at=0;
+    for i in 0..3{
+        let at=stack.translate((sp+2*i)&0xffff,MemWidth::Word,i==2,p.cpu.eip).map_err(err)?;
+        p.ram.load(at,MemWidth::Word).map_err(|e|format!("V86 BIOS disk frame read: {e:?}"))?;
+        if i==2{flags_at=at;}
+    }
+    p.ram.check_write(flags_at,MemWidth::Word).map_err(|e|format!("V86 BIOS disk flags write: {e:?}"))?;
+    let flags=p.ram.load(flags_at,MemWidth::Word).map_err(|e|format!("V86 BIOS disk flags read: {e:?}"))?;
+    let status=if p.cpu.regs[2]&0x80==0{0x441}else{0x474};
+    p.ram.check_write(status,MemWidth::Byte).map_err(|e|format!("V86 BIOS disk status write: {e:?}"))?;
+    int13(p)?;
+    p.ram.store(flags_at,MemWidth::Word,(flags&!1)|(p.cpu.eflags&1))
+        .map_err(|e|format!("V86 BIOS disk flags write: {e:?}"))?;
+    p.cpu.eip+=2;
+    p.image.retired();
+    Ok(true)
+}
+
 /// INT 13h with BIOS drives attached.
 pub fn int13<F>(p:&mut Machine<F>)->Result<Option<u8>,String>{
     let ah=(p.cpu.regs[0]>>8)as u8;let al=p.cpu.regs[0]as u8;
