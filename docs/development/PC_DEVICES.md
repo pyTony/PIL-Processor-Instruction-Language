@@ -242,3 +242,14 @@ are unchanged. Live snapshots now include CRTC registers, classified display
 mode, both PICs' base/IMR/IRR/ISR, PIT clock/edge sample, BIOS ticks and recent
 control transitions. These diagnostics distinguish a hidden framebuffer
 from a guest wait with a masked or in-service interrupt.
+
+### VM86 text mode changes with paged video memory
+
+A standard INT 10h AH=00h text mode change preflights its complete BDA and
+video write plan before committing. A non-present or protected page raises
+an architectural #PF through the guest IDT, with the original ROM entry as
+the retry address, rather than a fatal host service error. The monitor can
+resolve the fault and return to the callback. Paging permissions, other
+BIOS faults and the normal IRET checks are unchanged. This covers standard
+text mode sets only; additional restartable firmware operations need their
+own typed fault paths and tests.

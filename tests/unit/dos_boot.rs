@@ -1120,7 +1120,7 @@ fn vm86_video_bios_rejects_replacement_page_and_unmodelled_service(){
     p.cpu.regs[0]=0x9900;
     let before=p.cpu.clone();
     let err=crate::bios::services::vm86_video_entry(&mut p).unwrap_err();
-    assert!(err.contains("AH=99h"),"{err}");
+    assert!(matches!(&err,crate::bios::services::Vm86CallbackError::Service(message) if message.contains("AH=99h")),"{err:?}");
     assert_eq!(p.cpu,before);
 }
 
@@ -1186,4 +1186,57 @@ fn vm86_system_f9_probe_reports_unsupported_with_carry_and_preserves_flags(){
     assert_eq!(p.cpu.regs[0],0x12348663);
     assert_eq!(p.cpu.regs[3],0x4954);
     assert_eq!(p.cpu.eflags,0x23243);
+}
+
+#[test]
+fn vm86_text_mode_set_fault_is_delivered_and_retries_after_guest_maps_video(){
+    let mut p=vm86_disk_frame();
+    // Guest monitor with flat ring-zero code/data, a #PF gate, and a
+    // ring-zero stack. Everything except the first text aperture page
+    // is mapped. All addresses below belong to this synthetic fixture.
+    p.image.tables=[(23,0x3000),(14*8+7,0x4000)];
+    for (n,d) in [0u64,0x00cf9a000000ffff,0x00cf92000000ffff].iter().enumerate(){
+        p.ram.write_bytes(0x3000+8*n as u32,&d.to_le_bytes()).unwrap();
+    }
+    p.ram.write_bytes(0x4000+14*8,&0x0000_8e00_0008_6000u64.to_le_bytes()).unwrap();
+    p.image.ldt_tr[1]=crate::address::SystemSegment{selector:0x18,base:0x5000,limit:0x67,kind:0x0b};
+    p.ram.store(0x5004,MemWidth::Dword,0x7000).unwrap();
+    p.ram.store(0x5008,MemWidth::Word,0x10).unwrap();
+    p.ram.store(0x1000,MemWidth::Dword,0x2007).unwrap();
+    for i in 0..1024u32{p.ram.store(0x2000+4*i,MemWidth::Dword,(i<<12)|7).unwrap();}
+    p.ram.store(0x2000+4*0xb8,MemWidth::Dword,0).unwrap();
+    // #PF handler: preserve EAX, load DS, install B8000h PTE, remove the
+    // error code and IRETD. The core invalidates its TLB on PTE writes.
+    p.ram.write_bytes(0x6000,&[
+        0x50,0x66,0xb8,0x10,0x00,0x8e,0xd8,
+        0xc7,0x05,0xe0,0x22,0x00,0x00,0x07,0x80,0x0b,0x00,
+        0x58,0x83,0xc4,0x04,0xcf,
+    ]).unwrap();
+    p.cpu.eip=0xf030;p.cpu.regs[0]=0x12340003;
+    // The failed mode change must not alter the previous graphics state.
+    crate::bios::console::display(&mut p,0x00).unwrap();
+    p.cpu.regs[0]=0x0012;crate::bios::console::display(&mut p,0x00).unwrap();
+    p.ram.planar_mut().unwrap().set_pixel(0,0,9);
+    p.cpu.regs[0]=0x12340003;
+    p.image.paging=true;p.image.controls[1]=0x1000;
+    let r=run(p,1).unwrap();
+    assert!(matches!(r.stop,Stop::Budget),"{:?}",r.stop);
+    assert_eq!(r.exceptions.len(),1);
+    assert_eq!((r.exceptions[0].vector,r.exceptions[0].cs,r.exceptions[0].eip),(14,0xf000,0xf030));
+    let p=r.loaded;
+    assert_eq!((p.image.controls[0],p.selectors[1],p.cpu.eip),(0xb8000,8,0x6000));
+    assert_eq!(p.ram.load(p.cpu.regs[4],MemWidth::Dword).unwrap(),6);
+    assert_eq!(p.ram.load(p.cpu.regs[4]+4,MemWidth::Dword).unwrap(),0xf030);
+    assert_eq!(p.ram.load(0x449,MemWidth::Byte).unwrap(),0x12);
+    assert_eq!(p.ram.planar().unwrap().pixel(0,0),9);
+    assert_eq!(p.ram.load(0x9004,MemWidth::Word).unwrap(),0x3202);
+    let r=run(p,9).unwrap();
+    assert!(matches!(r.stop,Stop::Budget),"{:?}",r.stop);
+    assert!(r.exceptions.is_empty(),"{:?}",r.exceptions);
+    let p=r.loaded;
+    assert_eq!((p.selectors[1],p.cpu.eip,p.cpu.regs[4]),(0,0x7c00,0x9006));
+    assert_eq!(p.cpu.regs[0],0x12340003);
+    assert_eq!(p.ram.load(0x449,MemWidth::Byte).unwrap(),3);
+    assert_eq!(p.ram.load(0xb8000,MemWidth::Word).unwrap(),0x0720);
+    assert!(p.ram.planar().is_none());
 }
