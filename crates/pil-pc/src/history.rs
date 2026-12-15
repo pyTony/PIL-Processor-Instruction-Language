@@ -112,6 +112,7 @@ pub struct ServiceTrace{
     next:u64,
     entries:VecDeque<ServiceCall>,
     video_modes:VecDeque<ServiceCall>,
+    vbe_calls:VecDeque<ServiceCall>,
     memory_calls:VecDeque<MemoryCall>,
     enabled:bool,
 }
@@ -127,8 +128,8 @@ struct ServiceCall{
 }
 impl ServiceTrace{
     const CAPACITY:usize=256;
-    pub fn enable(&mut self){self.enabled=true;self.entries.clear();self.video_modes.clear();self.memory_calls.clear();self.next=0;}
-    pub fn disable(&mut self){self.enabled=false;self.entries.clear();self.video_modes.clear();self.memory_calls.clear();}
+    pub fn enable(&mut self){self.enabled=true;self.entries.clear();self.video_modes.clear();self.vbe_calls.clear();self.memory_calls.clear();self.next=0;}
+    pub fn disable(&mut self){self.enabled=false;self.entries.clear();self.video_modes.clear();self.vbe_calls.clear();self.memory_calls.clear();}
     pub fn enabled(&self)->bool{self.enabled}
     pub fn record<F>(&mut self,p:&Machine<F>,vector:u8,site:(u16,u32),before:[u16;6]){
         if !self.enabled{return;}
@@ -144,7 +145,13 @@ impl ServiceTrace{
         self.entries.push_back(entry.clone());
         // High-frequency keyboard and DOS polling can otherwise evict the
         // mode switches that explain a graphics/text transition.
-        if vector==0x10 && entry.ax>>8==0 {
+        // Retain VBE discovery and mode-info calls independently of the
+        // ordinary ring, including BIOS-reported failure status in AX.
+        if vector==0x10 && entry.ax>>8==0x4f{
+            if self.vbe_calls.len()==Self::CAPACITY{self.vbe_calls.pop_front();}
+            self.vbe_calls.push_back(entry.clone());
+        }
+        if vector==0x10 && (entry.ax>>8==0||entry.ax==0x4f02) {
             if self.video_modes.len()==64{self.video_modes.pop_front();}
             self.video_modes.push_back(entry);
         }
@@ -157,11 +164,13 @@ impl ServiceTrace{
     }
     pub fn json(&self)->String{
         if !self.enabled{return r#"{"enabled":false}"#.to_string();}
-        let entries=self.entries.iter().map(|e|format!(
+        let call_json=|e:&ServiceCall|format!(
             r#"{{"sequence":{},"vector":"{:02X}","location":"{:04X}:{:04X}","ax":{},"bx":{},"cx":{},"dx":{},"ds":{},"es":{},"result_ax":{},"carry":{},"video_mode":{}}}"#,
             e.sequence,e.vector,e.cs,e.ip,e.ax,e.bx,e.cx,e.dx,e.ds,e.es,e.result_ax,
             e.carry,e.video_mode.map_or_else(||"null".to_string(),|v|v.to_string())
-        )).collect::<Vec<_>>().join(",");
+        );
+        let entries=self.entries.iter().map(&call_json).collect::<Vec<_>>().join(",");
+        let vbe=self.vbe_calls.iter().map(&call_json).collect::<Vec<_>>().join(",");
         let modes=self.video_modes.iter().map(|e|format!(r#"{{"sequence":{},"location":"{:04X}:{:04X}","ax":{},"video_mode":{}}}"#,e.sequence,e.cs,e.ip,e.ax,e.video_mode.map_or_else(||"null".to_string(),|v|v.to_string()))).collect::<Vec<_>>().join(",");
         let memory=self.memory_calls.iter().map(|m|{
             let e=&m.call;
@@ -169,7 +178,7 @@ impl ServiceTrace{
             format!(r#"{{"sequence":{},"vector":"{:02X}","location":"{:04X}:{:04X}","psp":"{:04X}","ax":{},"bx":{},"es":{},"completed":{},"result_ax":{},"result_bx":{},"carry":{},"largest_free_paragraphs":{largest}}}"#,
                 e.sequence,e.vector,e.cs,e.ip,m.psp,e.ax,e.bx,e.es,m.completed,e.result_ax,m.result_bx,e.carry)
         }).collect::<Vec<_>>().join(",");
-        format!(r#"{{"enabled":true,"capacity":{},"total":{},"calls":[{}],"video_mode_calls":[{}],"memory_calls":[{memory}]}}"#,Self::CAPACITY,self.next,entries,modes)
+        format!(r#"{{"enabled":true,"capacity":{},"total":{},"calls":[{}],"video_mode_calls":[{}],"vbe_calls":[{vbe}],"memory_calls":[{memory}]}}"#,Self::CAPACITY,self.next,entries,modes)
     }
 }
 

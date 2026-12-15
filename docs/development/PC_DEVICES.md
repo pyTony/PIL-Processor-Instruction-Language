@@ -297,3 +297,14 @@ The ordinary real-mode and validated VM86 video BIOS paths both use this
 implementation. Nonstandard text timings, full multi-page 50-row BIOS
 console operations and additional font-service page fault reflection remain
 outside this change. Reference: RBIL INT 10h AX=1112h and AX=1110h.
+
+### VBE service tracing through VM86
+
+Opt-in BIOS service tracing (`PIL_SERVICE_TRACE=1`) now records completed
+INT 10h calls through the validated VM86 ROM callback as well as real-mode
+services. The bounded `vbe_calls` snapshot ring retains the last 256 VBE
+requests (AX/BX/CX/DX, DS/ES and returned AX/status), independently of DOS
+and keyboard polls. VBE mode-set calls also appear in `video_mode_calls`.
+The VM86 location is the original ROM entry, not the guest caller. A rejected
+callback or a fault before completion is not a successful service record.
+This does not change VBE capabilities or driver behavior.

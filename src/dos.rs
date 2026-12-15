@@ -1511,7 +1511,20 @@ fn run_with_backend_inner(mut p:Loaded,budget:usize,output:&mut impl crate::host
         // INT n, IRET, HLT or port privilege checks.
         if p.booted&&!p.image.real_mode{
             let callback=match linear.checked_sub(vectors::ENTRIES){
-                Some(0x30)=>Some((crate::bios::services::vm86_video_entry(&mut p),"V86 BIOS INT 10h ROM callback")),
+                Some(0x30)=>{
+                    // A booted protected-mode guest reaches the BIOS through
+                    // this callback, not the real-mode service trace below.
+                    let site=(p.selectors[1],p.cpu.eip);
+                    let before=[p.cpu.regs[0] as u16,p.cpu.regs[3] as u16,
+                        p.cpu.regs[1] as u16,p.cpu.regs[2] as u16,p.selectors[3],p.selectors[0]];
+                    let result=crate::bios::services::vm86_video_entry(&mut p);
+                    if matches!(&result,Ok(true))&&p.services_trace.enabled(){
+                        let mut trace=std::mem::take(&mut p.services_trace);
+                        trace.record(&p,0x10,site,before);
+                        p.services_trace=trace;
+                    }
+                    Some((result,"V86 BIOS INT 10h ROM callback"))
+                },
                 Some(0x33)=>Some((crate::bios::services::vm86_information_entry(&mut p,0x11).map_err(crate::bios::services::Vm86CallbackError::from),"V86 BIOS INT 11h ROM callback")),
                 Some(0x36)=>Some((crate::bios::services::vm86_information_entry(&mut p,0x12).map_err(crate::bios::services::Vm86CallbackError::from),"V86 BIOS INT 12h ROM callback")),
                 Some(0x39)=>Some((crate::bios::disk::vm86_entry(&mut p).map_err(crate::bios::services::Vm86CallbackError::from),"V86 BIOS INT 13h ROM callback")),
