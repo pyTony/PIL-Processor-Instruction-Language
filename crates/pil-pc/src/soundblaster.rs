@@ -13,6 +13,32 @@ use super::ports::{pic::Pair,PIT_HZ};
 const BASE:u16=0x220;
 const MAX_QUEUED_BLOCKS:usize=8;
 const MAX_DSP_REPLY:usize=16;
+const TRACE_LIMIT:usize=256;
+
+#[derive(Clone,Debug)]
+struct TraceEvent{kind:&'static str,port:u16,value:u32,first_tick:u64,last_tick:u64,count:u64}
+#[derive(Clone,Debug,Default)]
+struct AudioTrace{total:u64,first:Vec<TraceEvent>,last:VecDeque<TraceEvent>,first_closed:bool}
+impl AudioTrace{
+    fn push(&mut self,kind:&'static str,port:u16,value:u32,now:u64){
+        self.total+=1;
+        let e=TraceEvent{kind,port,value,first_tick:now,last_tick:now,count:1};
+        // Compress polling loops without losing command/response ordering.
+        let extend=|last:&mut TraceEvent|{
+            if (last.kind,last.port,last.value)==(kind,port,value){
+                last.count+=1;last.last_tick=now;true
+            }else{false}
+        };
+        if !self.first_closed&&!self.first.last_mut().is_some_and(extend){
+            if self.first.len()<TRACE_LIMIT{self.first.push(e.clone());}
+            else{self.first_closed=true;}
+        }
+        if !self.last.back_mut().is_some_and(extend){
+            if self.last.len()==TRACE_LIMIT{self.last.pop_front();}
+            self.last.push_back(e);
+        }
+    }
+}
 
 #[derive(Clone,Debug)]
 struct Dma1{
@@ -94,6 +120,7 @@ pub struct SoundBlaster{
     mixer_index:u8,irq:u8,irq_pending:bool,test_byte:u8,
     playback:Option<Playback>,pcm:VecDeque<(u32,Vec<i16>)>,now:u64,
     opl:super::opl2::Opl2,
+    trace:Option<AudioTrace>,
 }
 impl Default for SoundBlaster{
     fn default()->Self{Self{
@@ -101,16 +128,38 @@ impl Default for SoundBlaster{
         speaker_on:false,rate:11_025,block_length:0,
         mixer_index:0,irq:5,irq_pending:false,test_byte:0,
         playback:None,pcm:VecDeque::new(),now:0,
-        opl:super::opl2::Opl2::default(),
+        opl:super::opl2::Opl2::default(),trace:None,
     }}
 }
 impl SoundBlaster{
+    pub fn enable_trace(&mut self){if self.trace.is_none(){self.trace=Some(AudioTrace::default());}}
+    pub fn disable_trace(&mut self){self.trace=None;}
+    fn record(&mut self,kind:&'static str,port:u16,value:u32){
+        if let Some(t)=self.trace.as_mut(){t.push(kind,port,value,self.now);}
+    }
+    /// Preserve opt-in diagnostic history across a guest hardware reboot,
+    /// while resetting every guest-visible device register and clock.
+    pub fn reset_hardware(&mut self){
+        self.record("reset",0,0);
+        let trace=self.trace.take();
+        *self=Self::default();self.trace=trace;
+    }
+    pub fn trace_json(&self)->String{
+        let Some(t)=self.trace.as_ref()else{return "null".into();};
+        let list=|v:&mut dyn Iterator<Item=&TraceEvent>|v.map(|e|
+            format!(r#"["{}",{},{},{},{},{}]"#,e.kind,e.port,e.value,e.first_tick,e.last_tick,e.count)
+        ).collect::<Vec<_>>().join(",");
+        format!(r#"{{"total":{},"irq":{},"irq_pending":{},"rate":{},"speaker_on":{},"dma":{{"address":{},"count":{},"left":{},"mode":{},"masked":{},"terminal":{}}},"first":[{}],"last":[{}]}}"#,
+            t.total,self.irq,self.irq_pending,self.rate,self.speaker_on,
+            (u32::from(self.dma.page)<<16)|u32::from(self.dma.addr),self.dma.count,self.dma.left,self.dma.mode,self.dma.masked,self.dma.terminal,
+            list(&mut t.first.iter()),list(&mut t.last.iter()))
+    }
     fn answer(&mut self,value:u8){
         if self.reply.len()==MAX_DSP_REPLY{self.reply.pop_front();}
         self.reply.push_back(value);
     }
     fn raise(&mut self,pic:&mut Pair){
-        if !self.irq_pending{self.irq_pending=true;pic.raise_soundblaster(self.irq);}
+        if !self.irq_pending{self.irq_pending=true;pic.raise_soundblaster(self.irq);self.record("irq",0,u32::from(self.irq));}
     }
     fn queue(&mut self,bytes:&[u8]){
         if !self.speaker_on||bytes.is_empty(){return;}
@@ -121,7 +170,9 @@ impl SoundBlaster{
     /// change DSP timing, DMA state, or the PIC.
     pub fn take_pcm(&mut self)->Vec<(u32,Vec<i16>)>{self.pcm.drain(..).collect()}
     fn start(&mut self,ram:&Ram,length:usize,auto:bool,at:u64)->Result<(),String>{
+        self.record("dma_request",0,length as u32);
         let bytes=self.dma.take(ram,length)?;
+        self.record("dma_bytes",0,bytes.len() as u32);
         if bytes.is_empty(){return Ok(());}
         self.queue(&bytes);
         let duration=((bytes.len() as u64)*u64::from(PIT_HZ)/u64::from(self.rate)).max(1);
@@ -214,6 +265,23 @@ impl SoundBlaster{
     /// port owns the access. Even unsupported DSP commands stop explicitly,
     /// instead of pretending the hardware accepted an operation.
     pub fn io(&mut self,port:u16,input:bool,value:u8,ram:&Ram,pic:&mut Pair)->Result<Option<u8>,String>{
+        // Record writes before their effects (including rejected commands),
+        // reads after the actual reply. Only calls routed to this device
+        // enter this wrapper; do not log unrelated/unhandled I/O.
+        if self.trace.is_none(){return self.io_inner(port,input,value,ram,pic);}
+        let owned=matches!((port,input),
+            (0x02|0x03|0x83,_)|(0x08,true)|(0x0a..=0x0f,false)|(0x0f,true)|
+            (0x220..=0x22f|0x388|0x389,_));
+        if owned&&!input{self.record("out",port,u32::from(value));}
+        let result=self.io_inner(port,input,value,ram,pic);
+        match &result{
+            Ok(Some(v)) if input=>self.record("in",port,u32::from(*v)),
+            Err(_)=>self.record("error",port,u32::from(value)),
+            _=>{},
+        }
+        result
+    }
+    fn io_inner(&mut self,port:u16,input:bool,value:u8,ram:&Ram,pic:&mut Pair)->Result<Option<u8>,String>{
         if let Some(result)=self.dma.io(port,input,value){return Ok(Some(result));}
         if matches!(port,0x388|0x389){
             let result=match(port,input){
@@ -322,6 +390,25 @@ mod tests{
         write(sb,pic,ram,0x83,page);
         write(sb,pic,ram,0x0b,mode);
         write(sb,pic,ram,0x0a,1);
+    }
+    #[test]fn diagnostic_trace_is_opt_in_bounded_and_survives_reboot(){
+        let(mut sb,mut pic,ram)=(SoundBlaster::default(),Pair::default(),Ram::new(1024));
+        write(&mut sb,&mut pic,&ram,0x226,1);
+        assert_eq!(sb.trace_json(),"null");
+        sb.enable_trace();
+        write(&mut sb,&mut pic,&ram,0x226,0);
+        for _ in 0..1000{assert_eq!(read(&mut sb,&mut pic,&ram,0x22e),0x80);}
+        assert_eq!(read(&mut sb,&mut pic,&ram,0x22a),0xaa);
+        write(&mut sb,&mut pic,&ram,0x22c,0xf2);
+        let j=sb.trace_json();
+        assert!(j.contains(r#"["in",558,128,0,0,1000]"#),"{j}");
+        assert!(j.contains(r#"["irq",0,5,0,0,1]"#),"{j}");
+        for n in 0..600{write(&mut sb,&mut pic,&ram,0x224,(n%2)as u8);}
+        let t=sb.trace.as_ref().unwrap();
+        assert_eq!(t.first.len(),TRACE_LIMIT);assert_eq!(t.last.len(),TRACE_LIMIT);
+        sb.reset_hardware();
+        assert!(!sb.pending_irq());assert!(sb.trace_json().contains(r#"["reset",0,0,0,0,1]"#));
+        sb.disable_trace();assert_eq!(sb.trace_json(),"null");
     }
     #[test]fn reset_version_and_dsp_reply_status(){
         let(mut sb,mut pic,ram)=(SoundBlaster::default(),Pair::default(),Ram::new(1<<20));
