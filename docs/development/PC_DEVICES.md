@@ -253,3 +253,15 @@ resolve the fault and return to the callback. Paging permissions, other
 BIOS faults and the normal IRET checks are unchanged. This covers standard
 text mode sets only; additional restartable firmware operations need their
 own typed fault paths and tests.
+
+### Legacy CGA mode-control writes during VGA mode transitions
+
+The booted VGA register profile accepts port 3D8h writes without changing
+VGA geometry, palette or the CGA shadow when its register-derived display
+is text, planar, VBE or temporarily unclassified. Standard VGA mode
+selection is performed by its indexed registers, not the legacy CGA latch.
+The explicit CGA graphics profile and direct-DOS CGA compatibility rules
+remain bounded as before. This removes a fatal mode-control rejection;
+it does not implement a new display driver or establish monochrome scanout
+accuracy. QEMU's standard VGA port registration is a useful independent
+reference for the distinction between VGA and legacy CGA ports.
