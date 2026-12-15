@@ -114,3 +114,9 @@ the short instruction ring will likely have overwritten the transition.
 - Tiny Core reached a shell. Check clipboard selection after releasing mouse capture and use text capture around `dmesg`. Investigate the observed TSC watchdog skew separately from boot failures.
 - Termux defaults to terminal rendering. Full VGA and the popup menu require a build with `--features x11`, Termux:X11 and `--window`. See [console controls](../DOS_CONSOLE.md) and [media handling](../DOS_INSTALL_MEDIA.md).
 - Defer accelerated PCI graphics until boot is repeatable. A separate 3dfx device alongside VGA/VBE with a host wgpu backend is a design proposal. Evaluate PCI discovery, BAR mapping and framebuffer coherence before selecting a renderer.
+
+## Follow-up after #444
+
+The new captured trace identifies the earlier failure: a VM86 far jump from a guest IRQ handler reaches the saved BIOS IRQ0 entry at `F000:F018`. Its private `HLT` faults correctly, but the monitor resumes one byte later, executing the vector tag as an opcode. This repeats across adjacent stubs; after `F000:F02C` a return reaches `0174:F000`, and sequential zero-byte instructions eventually exceed the segment limit. The limit fault itself is not evidence that EIP should wrap.
+
+The executable IRQ0 ROM path now increments the guest BDA tick counter, handles midnight rollover and uses the existing INT 1Ch, EOI and IRET wrapper. The default INT 1Ch entry is executable NOP/NOP/IRET. Real-mode host service dispatch retains the original addresses and behavior. Other synthetic BIOS services remain a separate compatibility concern. A live boot replay is required to see whether Windows progresses beyond this fault chain.
