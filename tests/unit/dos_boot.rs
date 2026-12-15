@@ -891,3 +891,53 @@ fn boot_program_can_select_special_mask_and_read_both_pic_isrs(){
     assert!(matches!(r.stop,Stop::Monitor(_)),"{:?}",r.stop);
     assert_eq!(r.loaded.cpu.regs[3]&0xffff,0x4004);
 }
+
+
+#[test]
+fn vm86_reflected_bios_timer_executes_rom_and_returns_through_monitor(){
+    // A monitor reflects IRQ0 to the saved BIOS vector, with a V86 interrupt
+    // frame. Its DPL3 INT 1Ch gate records the hook and IRETD returns to the
+    // ROM wrapper; the TSS bitmap permits the BIOS's PIC EOI.
+    for (initial,want,rollover) in [(7,8,0),(TICKS_PER_DAY-1,0,1)]{
+        let mut p=boot(&image(),0).unwrap();
+        p.history=history::History::new(32);
+        p.clock_offset=None;
+        p.image.real_mode=false;p.image.msw|=1;
+        p.image.tables=[(23,0x1000),(0x1c*8+7,0x2000)];
+        for (n,d) in [0u64,0x00cf9a000000ffff,0x00cf92000000ffff].iter().enumerate(){
+            p.ram.write_bytes(0x1000+8*n as u32,&d.to_le_bytes()).unwrap();
+        }
+        let gate=0x0000_ee00_0008_5000u64;
+        p.ram.write_bytes(0x2000+0x1c*8,&gate.to_le_bytes()).unwrap();
+        p.image.ldt_tr[1]=crate::address::SystemSegment{selector:0x18,base:0x3000,limit:0x8f,kind:0x0b};
+        p.ram.store(0x3004,MemWidth::Dword,0x7000).unwrap();
+        p.ram.store(0x3008,MemWidth::Word,0x10).unwrap();
+        p.ram.store(0x3066,MemWidth::Word,0x68).unwrap();
+        p.ram.write_bytes(0x3068,&[0;0x28]).unwrap();
+        // MOV AX,10h; MOV DS,AX; INC BYTE [6000h]; IRETD.
+        // V86 interrupt entry nulls DS; the monitor loads a writable segment.
+        p.ram.write_bytes(0x5000,&[0x66,0xb8,0x10,0x00,0x8e,0xd8,0xfe,0x05,0x00,0x60,0x00,0x00,0xcf]).unwrap();
+        p.ram.write_bytes(0x7c00,&[0xeb,0xfe]).unwrap();
+        p.selectors=[0,0xf000,0,0x123,0,0];p.image.selectors=p.selectors;
+        p.image.segments=p.selectors.map(SegmentCache::v86);
+        p.cpu.eip=0xf018;p.cpu.eflags=0x23002;
+        p.cpu.regs[0]=0x12345678;p.cpu.regs[4]=0x9000;
+        for (i,w) in [0x7c00,0,0x3002].into_iter().enumerate(){
+            p.ram.store(0x9000+2*i as u32,MemWidth::Word,w).unwrap();
+        }
+        p.ram.store(0x46c,MemWidth::Dword,initial).unwrap();
+        p.ram.store(0x470,MemWidth::Byte,0).unwrap();
+        p.speaker.pic.raise_timer();p.speaker.pic.acknowledge_timer();
+        let r=run(p,64).unwrap();
+        assert!(matches!(r.stop,Stop::Budget),"{:?}",r.stop);
+        assert!(r.exceptions.is_empty(),"{:?}",r.exceptions);
+        let mut p=r.loaded;
+        assert_eq!((p.selectors[1],p.cpu.eip,p.cpu.regs[4]),(0,0x7c00,0x9006));
+        assert_eq!((p.cpu.regs[0],p.selectors[3],p.cpu.eflags),(0x12345678,0x123,0x23002));
+        assert_eq!(p.ram.load(0x46c,MemWidth::Dword).unwrap(),want);
+        assert_eq!(p.ram.load(0x470,MemWidth::Byte).unwrap(),rollover);
+        assert_eq!(p.ram.load(0x6000,MemWidth::Byte).unwrap(),1);
+        p.speaker.pic.write(0x20,0x0b).unwrap();
+        assert_eq!(p.speaker.pic.read(0x20)&1,0);
+    }
+}

@@ -2,7 +2,9 @@
 //! starts at a three-byte entry in the BIOS area (F000:F000 + 3*n): a private
 //! HLT, the vector number, then IRET. The runner catches CS:IP at an entry by
 //! its address before decoding, as DOSBox catches its BIOS callback opcodes,
-//! and answers INT n there. The entry is not itself an INT n: a program that
+//! and answers INT n there. IRQ0 instead jumps to executable BIOS code for
+//! virtual-8086 monitors that chain to the ROM; INT 1Ch is a real no-op IRET.
+//! No entry begins with an INT n: a program that
 //! traces an interrupt by following its vector (as anti-virus tunnellers do)
 //! would otherwise find INT n at the target and follow it forever.
 //! While a vector still holds its entry (or 0, as vectors Dine has
@@ -62,7 +64,26 @@ pub const IRQ_MASTER_OFFSET:u16=DISK_IRQ_OFFSET+DISK_IRQ_CODE.len() as u16;
 const IRQ_MASTER_CODE:&[u8]=&[0x50,0xb0,0x20,0xe6,0x20,0x58,0xcf];
 pub const IRQ_SLAVE_OFFSET:u16=IRQ_MASTER_OFFSET+IRQ_MASTER_CODE.len() as u16;
 const IRQ_SLAVE_CODE:&[u8]=&[0x50,0xb0,0x20,0xe6,0xa0,0xe6,0x20,0x58,0xcf];
-pub const END:u32=MOUSE_RETURN+1+(VBE_WINFUNC_CODE.len()+DISK_IRQ_CODE.len()+IRQ_MASTER_CODE.len()+IRQ_SLAVE_CODE.len())as u32;
+// The host handles IRQ0 at its entry in real mode, but a V86 monitor may
+// chain to the saved BIOS vector with an ordinary interrupt frame. The ROM
+// must then execute real instructions, not a HLT followed by a vector byte.
+// Update the guest's BDA and use the same INT 1Ch/EOI/IRET wrapper as the
+// host-assisted path. No privilege checks are bypassed in virtual-8086 mode.
+pub const TIMER_GUEST_OFFSET:u16=IRQ_SLAVE_OFFSET+IRQ_SLAVE_CODE.len() as u16;
+const TIMER_GUEST_PREFIX:&[u8]=&[
+    0x66,0x50,                 // PUSH EAX
+    0x1e,                      // PUSH DS
+    0x31,0xc0,0x8e,0xd8,       // XOR AX,AX; MOV DS,AX
+    0x66,0xa1,0x6c,0x04,       // MOV EAX,[046Ch]
+    0x66,0x40,                 // INC EAX
+    0x66,0x3d,0xb0,0x00,0x18,0x00, // CMP EAX,1800B0h
+    0x72,0x08,                 // JB store
+    0x66,0x31,0xc0,            // XOR EAX,EAX
+    0xc6,0x06,0x70,0x04,0x01,  // MOV BYTE [0470h],1
+    0x66,0xa3,0x6c,0x04,       // store: MOV [046Ch],EAX
+    0x1f,0x66,0x58,            // POP DS; POP EAX
+];
+pub const END:u32=0xf0000+TIMER_GUEST_OFFSET as u32+TIMER_GUEST_PREFIX.len() as u32+3;
 /// Points a zero or default-EOI IRQ14 vector at the BIOS handler, so a program
 /// that starts the AT controller with interrupts enabled but has no INT 76h of
 /// its own is not stopped; the handler acknowledges the interrupt.
@@ -80,10 +101,21 @@ pub fn entry(n:u8)->u32{u32::from(SEGMENT)<<16|(u32::from(FIRST)+3*u32::from(n))
 pub fn install(ram:&mut Ram)->Result<(),String>{
     let mut code=vec![0u8;3*256];
     for n in 0..=255u8{code[3*usize::from(n)..][..3].copy_from_slice(&[0xf4,n,0xcf]);}
+    // Keep the original IVT pointers and real-mode dispatch addresses.
+    // E9 is a 16-bit relative jump; the third byte is displacement, not IRET.
+    let timer_disp=TIMER_GUEST_OFFSET.wrapping_sub(FIRST+3*8+3).to_le_bytes();
+    code[3*8..3*8+3].copy_from_slice(&[0xe9,timer_disp[0],timer_disp[1]]);
+    // The default user timer hook is genuinely empty in either mode.
+    code[3*0x1c..3*0x1c+3].copy_from_slice(&[0x90,0x90,0xcf]);
     code.extend_from_slice(TIMER_CODE);code.extend_from_slice(BREAK_CODE);
     code.push(0xf4); // callback continuation, never executed by the guest
     code.extend_from_slice(VBE_WINFUNC_CODE);code.extend_from_slice(DISK_IRQ_CODE);
     code.extend_from_slice(IRQ_MASTER_CODE);code.extend_from_slice(IRQ_SLAVE_CODE);
+    debug_assert_eq!(ENTRIES+code.len() as u32,0xf0000+u32::from(TIMER_GUEST_OFFSET));
+    code.extend_from_slice(TIMER_GUEST_PREFIX);
+    let wrapper_disp=TIMER_OFFSET.wrapping_sub(TIMER_GUEST_OFFSET+TIMER_GUEST_PREFIX.len() as u16+3).to_le_bytes();
+    code.extend_from_slice(&[0xe9,wrapper_disp[0],wrapper_disp[1]]);
+    debug_assert_eq!(ENTRIES+code.len() as u32,END);
     ram.write_bytes(ENTRIES,&code).map_err(|e|format!("interrupt entries: {e:?}"))?;
     for n in ANSWERED{ram.store(u32::from(n)*4,MemWidth::Dword,entry(n)).map_err(|e|format!("INT {n:02x}h vector: {e:?}"))?;}
     let master_eoi=u32::from(SEGMENT)<<16|u32::from(IRQ_MASTER_OFFSET);
@@ -250,7 +282,7 @@ fn deliver_to<F>(p:&mut Machine<F>,segment:u16,offset:u32,return_ip:u32)->Result
 /// the status flags the service left. `Ok(false)` anywhere else.
 pub fn leave<F>(p:&mut Machine<F>)->Result<bool,String>{
     let at=linear(p);
-    if !(ENTRIES..ENTRY_END).contains(&at)||(at-ENTRIES)%3!=2{return Ok(false);}
+    if !(ENTRIES..ENTRY_END).contains(&at)||(at-ENTRIES)%3!=2||at==ENTRIES+3*8+2{return Ok(false);}
     let sp=p.cpu.regs[4]&0xffff;let mut words=[0u32;3];
     for(k,word)in words.iter_mut().enumerate(){
         let address=stack(p,sp.wrapping_add(2*k as u32),false)?;
