@@ -5,7 +5,9 @@
 //! Timing uses PIT clocks supplied by the DOS executor, or a deterministic
 //! synthetic step when the host clock is disabled.
 use std::collections::VecDeque;
-use super::{MemWidth,Ram};
+use super::Ram;
+#[cfg(test)]
+use super::MemWidth;
 use super::ports::{pic::Pair,PIT_HZ};
 
 const BASE:u16=0x220;
@@ -66,8 +68,10 @@ impl Dma1{
             // The 8237 increments the 16-bit address *inside* the page; a
             // transfer wrapping at FFFFh cannot carry into the next page.
             let at=(u32::from(self.page)<<16)|u32::from(self.addr.wrapping_add(offset as u16));
-            bytes.push(ram.load(at,MemWidth::Byte)
-                .map_err(|e|format!("Sound Blaster DMA read {at:06X}h: {e:?}"))? as u8);
+            // ISA DMA addresses RAM on the physical bus, not through the
+            // active application's or VMM's CPU page directory.
+            bytes.push(ram.load_physical_byte(at)
+                .map_err(|e|format!("Sound Blaster DMA read {at:06X}h: {e:?}"))?);
         }
         self.addr=self.addr.wrapping_add(size as u16);
         if size==usize::from(self.left)+1{
@@ -389,6 +393,26 @@ mod tests{
         pic.acknowledge_soundblaster(5);
         assert_eq!(read(&mut sb,&mut pic,&ram,0x22e),0);
         assert!(!sb.pending_irq());
+    }
+    #[test]fn dma_reads_physical_samples_in_a_paged_guest(){
+        let(mut sb,mut pic,mut ram)=(SoundBlaster::default(),Pair::default(),Ram::new(1<<20));
+        ram.store(0x1000,MemWidth::Dword,0x2007).unwrap();
+        ram.store(0x200c,MemWidth::Dword,0x5007).unwrap();
+        ram.store(0x3fff,MemWidth::Byte,0x00).unwrap();
+        ram.store(0x4000,MemWidth::Byte,0xff).unwrap();
+        ram.store(0x5fff,MemWidth::Byte,0x80).unwrap();
+        setup(&mut sb,&mut pic,&ram,1,0x3fff,0,0x49);
+        ram.set_paging(Some(pil_cpu::memory::Paging{directory:0x1000,user:true,wp:true}));
+        assert_eq!(ram.load(0x3fff,MemWidth::Byte).unwrap(),0x80);
+        for value in [0xd1,0x14,1,0]{write(&mut sb,&mut pic,&ram,0x22c,value);}
+        assert_eq!(sb.take_pcm(),vec![(11_025,vec![-32768,32512])]);
+        assert!(ram.tlb_contains(0x3fff));
+        assert_eq!(ram.load(0x3fff,MemWidth::Byte).unwrap(),0x80);
+        assert!(ram.load(0x4000,MemWidth::Byte).unwrap_err().page.is_some());
+        assert!(!sb.pending_irq());
+        sb.tick(Some(1000),&ram,&mut pic).unwrap();
+        assert!(sb.pending_irq());
+        assert!(pic.soundblaster_ready(5));
     }
     #[test]fn automatic_dma_reloads_and_pause_defers_irq(){
         let(mut sb,mut pic,mut ram)=(SoundBlaster::default(),Pair::default(),Ram::new(1<<20));

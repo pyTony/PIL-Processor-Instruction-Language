@@ -765,6 +765,17 @@ impl Ram {
             self.table_write(index);
         }
     }
+    /// Read one byte for a bus master (DMA), bypassing CPU page translation.
+    /// Keep the existing physical bus/A20 policy, including device windows,
+    /// without changing the CPU paging context or invalidating its TLB.
+    /// Pending hardware page-table accessed/dirty marks remain visible.
+    pub fn load_physical_byte(&self,address:u32)->Result<u8,AccessFault>{
+        let bus=self.physical_address(address);
+        if self.svga_lfb(bus).is_none(){
+            self.range(bus,1,false).map_err(|_|AccessFault::bus(address,1,false))?;
+        }
+        Ok(self.load_bus_byte(bus,true))
+    }
     pub fn load(&self,address:u32,width:MemWidth)->Result<u32,AccessFault> {
         let bytes=width.bytes()as usize;
         if self.paging.get().is_some(){
@@ -1118,6 +1129,29 @@ mod micro_tlb_tests {
         ram.set_paging(None);
         ram.rom(0x0200_0000, 0x1000).unwrap();
         assert!(ram.resize(16 << 20).is_err());
+    }
+
+    #[test]
+    fn physical_byte_reads_bypass_paging_without_changing_cached_translation(){
+        let mut ram=Ram::new(0x10000);
+        ram.store(0x1000,MemWidth::Dword,0x2007).unwrap();
+        ram.store(0x200c,MemWidth::Dword,0x5007).unwrap();
+        ram.store(0x3000,MemWidth::Byte,0x12).unwrap();
+        ram.store(0x4000,MemWidth::Byte,0x34).unwrap();
+        ram.store(0x5000,MemWidth::Byte,0x56).unwrap();
+        let paging=Some(Paging{directory:0x1000,user:true,wp:true});
+        ram.set_paging(paging);
+        assert_eq!(ram.load(0x3000,MemWidth::Byte).unwrap(),0x56);
+        assert!(ram.tlb_contains(0x3000));
+        assert_eq!(ram.load_physical_byte(0x3000).unwrap(),0x12);
+        // No PTE for 4000h, but the bus master can still read its physical RAM.
+        assert_eq!(ram.load_physical_byte(0x4000).unwrap(),0x34);
+        assert_eq!(ram.load_physical_byte(0x200c).unwrap()&0x20,0x20);
+        assert_eq!(ram.paging.get(),paging);
+        assert!(ram.tlb_contains(0x3000));
+        assert_eq!(ram.load(0x3000,MemWidth::Byte).unwrap(),0x56);
+        assert!(ram.load(0x4000,MemWidth::Byte).unwrap_err().page.is_some());
+        assert_eq!(ram.load_physical_byte(0x10000).unwrap_err().page,None);
     }
 
     #[test]
