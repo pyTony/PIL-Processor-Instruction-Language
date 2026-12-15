@@ -208,11 +208,11 @@ impl Session{
     }
     pub(crate) fn enable_service_trace(&mut self)->Result<(),String>{
         let p=self.loaded.as_mut().ok_or("session state lost")?;
-        p.services_trace.enable();p.speaker.enable_pit_trace();Ok(())
+        p.services_trace.enable();p.speaker.enable_pit_trace();p.sb.enable_trace();Ok(())
     }
     pub(crate) fn disable_service_trace(&mut self)->Result<(),String>{
         let p=self.loaded.as_mut().ok_or("session state lost")?;
-        p.services_trace.disable();Ok(())
+        p.services_trace.disable();p.sb.disable_trace();Ok(())
     }
     /// Restore the normal execution pipeline when tracing is no longer needed.
     pub(crate) fn disable_live_trace(&mut self)->Result<(),String>{
