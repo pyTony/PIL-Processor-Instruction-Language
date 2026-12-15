@@ -201,3 +201,12 @@ it without executing the private HLT marker. A replacement page with only
 the callback signature is not recognized. This host-assisted implementation
 does not generate every intermediate VGA port transaction or reflect memory
 access errors as guest page faults.
+
+### Virtual-8086 keyboard BIOS chains
+
+INT 16h uses the shared firmware identity and interrupt-frame checks.
+AH=01h/11h return keyboard availability in the saved ZF and do not consume
+a queued key. Other supported nonblocking services retain caller flags.
+Reads with a queued key use the existing BIOS ring; an empty blocking
+read stops explicitly pending guest IRQ/wait integration. No privilege
+checks for IRET or ordinary guest instructions are bypassed.
