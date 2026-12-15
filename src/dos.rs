@@ -1695,6 +1695,22 @@ fn run_with_backend_inner(mut p:Loaded,budget:usize,output:&mut impl crate::host
         // device, retaining EIP across REP elements for interruptibility.
         match ports::string_io(&mut p){
             Ok(Some((length,partial)))=>{
+                if let Some(source)=p.speaker.reset_request.take(){
+                    lazy=super::LazyFlags::None;
+                    let shutdown=p.cmos_shutdown;
+                    // Nonzero CMOS shutdown codes may request a protected-mode
+                    // return rather than POST. Do not silently destroy that state.
+                    if shutdown!=0{break Stop::Service(format!("hardware reset ({source}) with CMOS shutdown code {shutdown:02x}h is not modelled"));}
+                    match crate::bios::boot::reset(&mut p){
+                        Ok(())=>{
+                            p.ram.set_paging(p.image.segment_state().ram_paging());
+                            execution_steps+=1;completed+=1;dos_calls+=1;
+                            *instructions.entry(format!("Hardware reset ({source})")).or_insert(0)+=1;
+                            continue;
+                        },
+                        Err(message)=>break Stop::Service(message),
+                    }
+                }
                 let wrap=if p.image.segments[1].default_32(){u32::MAX}else{0xffff};
                 p.cpu.eip=p.cpu.eip.wrapping_add(length)&wrap;
                 if !partial{p.image.retired();completed+=1;}
@@ -1721,6 +1737,22 @@ fn run_with_backend_inner(mut p:Loaded,budget:usize,output:&mut impl crate::host
         }
         match ports::io(&mut p){
             Ok(Some(length))=>{
+                if let Some(source)=p.speaker.reset_request.take(){
+                    lazy=super::LazyFlags::None;
+                    let shutdown=p.cmos_shutdown;
+                    // Nonzero CMOS shutdown codes may request a protected-mode
+                    // return rather than POST. Do not silently destroy that state.
+                    if shutdown!=0{break Stop::Service(format!("hardware reset ({source}) with CMOS shutdown code {shutdown:02x}h is not modelled"));}
+                    match crate::bios::boot::reset(&mut p){
+                        Ok(())=>{
+                            p.ram.set_paging(p.image.segment_state().ram_paging());
+                            execution_steps+=1;completed+=1;dos_calls+=1;
+                            *instructions.entry(format!("Hardware reset ({source})")).or_insert(0)+=1;
+                            continue;
+                        },
+                        Err(message)=>break Stop::Service(message),
+                    }
+                }
                 let wrap=if p.image.segments[1].default_32(){u32::MAX}else{0xffff};
                 p.cpu.eip=p.cpu.eip.wrapping_add(length)&wrap;p.image.retired();completed+=1;execution_steps+=1;
                 *instructions.entry(if length==1{"IN/OUT DX".into()}else{"IN/OUT imm8".into()}).or_insert(0)+=1;continue;

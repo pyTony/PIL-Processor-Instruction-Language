@@ -48,6 +48,8 @@ const PIT_TRACE_FIRST:usize=96;
 const PIT_TRACE_LAST:usize=96;
 #[derive(Clone,Debug,Default)]
 pub struct Speaker{
+    /// Pending hardware reset, consumed by the firmware execution layer.
+    pub reset_request:Option<&'static str>,
     /// Port 61h bits 0..3 as last written; bit 4 toggles on each read as
     /// the refresh bit does.
     control:u8,refresh:bool,
@@ -525,7 +527,7 @@ pub fn transfer<F:Firmware>(p:&mut Machine<F>,first:u8,port:u16,width:u8)->Resul
         return Ok(());
     }
     // Bounded AT keyboard-controller output-port interface and fast A20 gate.
-    // CPU reset requests remain explicit stops rather than being ignored.
+    // Booted machines defer reset requests to the firmware execution layer.
     if matches!(port,0x60|0x64|0x92){
         let irq_possible=p.cpu.eflags&0x200!=0&&p.speaker.pic.keyboard_ready();
         let announce=port==0x60&&!input&&keyboard::hooked(p)?;
@@ -551,7 +553,7 @@ pub fn transfer<F:Firmware>(p:&mut Machine<F>,first:u8,port:u16,width:u8)->Resul
         }else{
             let value=p.cpu.regs[0]as u8;
             match port{
-                0x92=>{if value&1!=0{return Err("system reset through port 92h is not modelled".into());}s.fast_a20=value;s.update_a20(&mut p.ram);},
+                0x92=>{if value&1!=0{if !p.booted||p.rom_mode{return Err("system reset through port 92h is not modelled".into());}s.reset_request=Some("port 92h");return Ok(()); }s.fast_a20=value;s.update_a20(&mut p.ram);},
                 0x64=>match value{
                     0x20=>{s.kbc_reply.push_back((s.kbc_cmd_byte.unwrap_or(0x45),false));},
                     0x60=>{s.kbc_write_cmd=true;s.kbc_write_output=false;s.kbc_write_aux=false;s.kbc_write_kbd_out=false;s.kbc_write_aux_out=false;},
@@ -572,12 +574,12 @@ pub fn transfer<F:Firmware>(p:&mut Machine<F>,first:u8,port:u16,width:u8)->Resul
                     0xae=>s.kbd.disabled=false,
                     // F0h-FFh pulse the output-port lines whose bits 3-0 are
                     // clear low for about 6 us. Bit 0 is the CPU reset line,
-                    // which stays an explicit stop. A pulse of the A20 line
+                    // which requests a firmware reboot. A pulse of the A20 line
                     // (bit 1) ends before the next guest access, and bits 2-3
                     // are not wired on an AT, so the other values leave the
                     // output port as it was. FFh pulses nothing: software
                     // sends it to wait until the 8042 has taken a command.
-                    0xf0..=0xff if value&1==0=>return Err("keyboard-controller CPU reset (pulse command) is not modelled".into()),
+                    0xf0..=0xff if value&1==0=>{if !p.booted||p.rom_mode{return Err("keyboard-controller CPU reset (pulse command) is not modelled".into());}s.reset_request=Some("8042 pulse");},
                     0xf0..=0xff=>{},
                     _=>return Err(format!("keyboard-controller command {value:02x}h is not modelled")),
                 },
@@ -598,7 +600,7 @@ pub fn transfer<F:Firmware>(p:&mut Machine<F>,first:u8,port:u16,width:u8)->Resul
                     }};
                     for &b in replies{s.kbc_reply.push_back((b,true));}
                 },
-                0x60 if s.kbc_write_output=>{if value&1==0{return Err("keyboard-controller CPU reset is not modelled".into());}s.kbc_write_output=false;s.kbc_a20=value&2!=0;s.update_a20(&mut p.ram);},
+                0x60 if s.kbc_write_output=>{if value&1==0{if !p.booted||p.rom_mode{return Err("keyboard-controller CPU reset is not modelled".into());}s.kbc_write_output=false;s.reset_request=Some("8042 output port");return Ok(()); }s.kbc_write_output=false;s.kbc_a20=value&2!=0;s.update_a20(&mut p.ram);},
                 // Any other byte goes to the keyboard itself.
                 0x60=>s.kbd.command(value,announce),
                 _=>unreachable!("port 60h, 64h or 92h"),
