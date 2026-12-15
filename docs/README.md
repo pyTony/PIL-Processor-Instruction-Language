@@ -26,9 +26,9 @@ what was kept for a later in-engine block compiler is described in
 [Dine executables](DINE_EXECUTABLES.md) are small launchers that carry one
 guest program and load the shared dine library.
 
-## Current development version: 0.40.0-alpha.1
+## Current development version: 0.50.0-alpha.1
 
-The `dev` branch reports version **0.40.0-alpha.1** in
+The `dev` branch reports version **0.50.0-alpha.1** in
 [`Cargo.toml`](../Cargo.toml). PIL and Dine run DOS COM/MZ executables
 through a shared Rust DOS/BIOS runtime with console and graphics, mounted
 drives, and selected PC-compatible devices. The emulator remains a
@@ -155,3 +155,17 @@ questions; proposed syntax and plans are not implementation claims.
 Use the current language reference and executable sources for exact behavior.
 Consult release-specific evidence for what was tested: a passing backend
 comparison does not by itself establish full 386 or operating-system compatibility.
+
+## Windows 95 OSR2 milestone (15 December 2026)
+
+User-verified on the local Windows host: Windows 95 OSR2 installation completed,
+Normal Mode reached the desktop with instruction history disabled, Calculator
+returned 2 for 1+1, Notepad accepted typing, and shutdown reached the
+safe-to-turn-off screen. These are manual observations, not automated CI
+coverage or a general Windows compatibility guarantee.
+
+Known limitations: VGA cursor trails and bitmap corruption, defective boot-logo
+display, and warm restart and file persistence not yet verified. The full
+486DX platform milestone remains open. This is an alpha development milestone,
+not a published runtime release. Proprietary installation media, disk images
+and private diagnostic logs are not included.

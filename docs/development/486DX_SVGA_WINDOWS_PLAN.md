@@ -6,6 +6,20 @@ an optional **486DX** CPU profile, **PS/2 mouse** hardware, **SVGA graphics**
 protected-mode Windows (Windows 3.1 Standard Mode, Windows for Workgroups 3.11
 386 Enhanced Mode, and Windows 95).
 
+## Windows 95 OSR2 milestone (15 December 2026)
+
+User-verified on the local Windows host: Windows 95 OSR2 installation completed,
+Normal Mode reached the desktop with instruction history disabled, Calculator
+returned 2 for 1+1, Notepad accepted typing, and shutdown reached the
+safe-to-turn-off screen. These are manual observations, not automated CI
+coverage or a general Windows compatibility guarantee.
+
+Known limitations: VGA cursor trails and bitmap corruption, defective boot-logo
+display, and warm restart and file persistence not yet verified. The full
+486DX platform milestone remains open. This is an alpha development milestone,
+not a published runtime release. Proprietary installation media, disk images
+and private diagnostic logs are not included.
+
 ## Current baseline
 
 - **CPU:** Full 386 protected mode, two-level paging with TLB/MicroTlb, rings
