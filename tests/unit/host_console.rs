@@ -1089,3 +1089,22 @@ fn shift_drag_survives_native_modifiers_until_clipboard_copy(){
     s.native_key(0x1e,true);
     assert!(s.selection.is_none());
 }
+
+#[test]
+fn native_alt_f4_delivers_balanced_guest_edges_even_if_alt_is_released_first(){
+    for alt_first in [false,true]{
+        let mut keys=host_keys::WindowKeys::default();
+        let alt=Mods{alt:true,..NONE};
+        assert_eq!(keys.input(physical(0x12,0x38,false,true,alt)),[native(0x38,false,true,None)]);
+        assert_eq!(keys.input(physical(0x73,0x3e,false,true,alt)),[native(0x3e,false,true,Some((Key::F(4),alt)))]);
+        assert_eq!(native_bios_word(0x3e,Some((Key::F(4),alt))),Some(0x6b00));
+        if alt_first{
+            assert_eq!(keys.input(physical(0x12,0x38,false,false,NONE)),[native(0x38,false,false,None)]);
+            assert_eq!(keys.input(physical(0x73,0x3e,false,false,NONE)),[native(0x3e,false,false,None)]);
+        }else{
+            assert_eq!(keys.input(physical(0x73,0x3e,false,false,alt)),[native(0x3e,false,false,None)]);
+            assert_eq!(keys.input(physical(0x12,0x38,false,false,NONE)),[native(0x38,false,false,None)]);
+        }
+        assert!(keys.input(Input::FocusLost).is_empty());
+    }
+}
