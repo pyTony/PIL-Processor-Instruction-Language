@@ -278,6 +278,21 @@ pub fn vm86_keyboard_entry<F>(p:&mut Machine<F>)->Result<bool,String>{
     Ok(true)
 }
 
+/// A virtual-8086 monitor can chain RTC calendar/time calls to the BIOS.
+/// These four operations access the session-local RTC, not the host clock
+/// or the BDA/PIT tick counter. Leave other INT 1Ah functions to their
+/// existing paths until their VM86 semantics are implemented.
+pub fn vm86_rtc_entry<F>(p:&mut Machine<F>)->Result<bool,String>{
+    if !matches!((p.cpu.regs[0]>>8)&255,0x02..=0x05){return Ok(false);}
+    let Some(frame)=vectors::vm86_callback_frame(p,0x1a)? else{return Ok(false);};
+    match dispatch(p,0x1a)?{
+        Some(None)=>{},
+        _=>return Err("unimplemented V86 BIOS RTC service".into()),
+    }
+    vectors::finish_vm86_callback(p,frame,1)?;
+    Ok(true)
+}
+
 /// The optional INT 15h AH=F9h firmware interface is not advertised.
 /// A V86 caller must receive the same unsupported result as in real mode.
 /// Other system-service callbacks require their own semantics and tests.
