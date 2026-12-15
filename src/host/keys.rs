@@ -63,9 +63,10 @@ impl WindowKeys{
                         self.held.retain(|k|*k!=id);
                         out.push(event);
                     }else{
-                        // Alt+F4 belongs to the host. Windows keys and Pause's E1
-                        // sequence have no set-1 edge representation in this path.
-                        if !((alt&&vk==0x73)||matches!(vk,0x5b|0x5c|0x13)){
+                        // Alt+F4 is a guest chord, like other Alt+function keys.
+                        // Windows keys and Pause's E1 sequence have no set-1
+                        // edge representation in this path.
+                        if !matches!(vk,0x5b|0x5c|0x13){
                             let already_held=self.held.contains(&id);
                             if !already_held{self.held.push(id);}
                             if alt&&!ctrl&&(0x41..=0x5a).contains(&vk){

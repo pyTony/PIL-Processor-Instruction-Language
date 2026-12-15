@@ -202,7 +202,6 @@ mod windows {
     const VK_CONTROL:i32=0x11;
     const VK_MENU:i32=0x12;
     const VK_NUMLOCK:i32=0x90;
-    const VK_F4:usize=0x73;
 
     fn send(input:Input)->bool{
         let Some(state)=INPUT.get() else {return false;};
@@ -505,7 +504,10 @@ mod windows {
                 // identity comes from lParam, never from a translated character.
                 let sent=send(Input::Physical{vk:w as u16,scan:((l>>16)&0x7f)as u8,extended:l&(1<<24)!=0,
                     down,repeat:(l as u16).max(1),shift:held(VK_SHIFT),ctrl:held(VK_CONTROL),alt:held(VK_MENU)});
-                if !sent||(matches!(msg,WM_SYSKEYDOWN|WM_SYSKEYUP)&&w==VK_F4){DefWindowProcW(hwnd,msg,w,l)}else{0}
+                // Interactive keyboard messages belong to the guest, including
+                // Alt+F4. Default processing would close the host window.
+                // A passive display without an input consumer stays native.
+                if !sent{DefWindowProcW(hwnd,msg,w,l)}else{0}
             },
             WM_SETFOCUS=>{
                 send(Input::NumLock(GetKeyState(VK_NUMLOCK)&1!=0));

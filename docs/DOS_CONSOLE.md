@@ -48,7 +48,7 @@ needed. The following overlaps matter when running Windows 95 on Windows.
 | Alt+Space | May open the host window menu | Open the guest window menu |
 | Shift+F10 | Open Dine controls | Open the guest context menu |
 | Shift+Insert | Paste the host clipboard | Paste from the guest clipboard |
-| Alt+F4 | Close the emulator window | Close the active guest window |
+| Alt+F4 | Sent to the guest in the interactive window | Close the active guest window |
 | Ctrl+Alt+Del | Open the host security screen | Show Close Program or restart the guest |
 
 Use **Ctrl+Alt+Del** with care. Its effect depends on the boot stage and a
@@ -164,7 +164,7 @@ terminal session.
 | Front end | Ctrl+Break | Ending the console |
 |---|---|---|
 | Terminal | On Windows, Ctrl+Break. In a Unix terminal, Ctrl+C reaches DOS as 2E03h; there is no separate Break key. | Ctrl+] |
-| Window | Ctrl+Break | Close the window. Alt+F4 also closes it. |
+| Window | Ctrl+Break | Use the host title-bar Close button. Alt+F4 is sent to the interactive guest. |
 
 ## Screen
 
