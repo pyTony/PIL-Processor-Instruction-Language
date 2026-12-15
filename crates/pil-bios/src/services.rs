@@ -51,12 +51,16 @@ pub fn dispatch<F>(p:&mut Machine<F>,vector:u8)->Result<Option<Option<u8>>,Strin
         (0x10,0x1a)=>{planar::combination(p)?;None},
         (0x10,0x4f)=>{vbe::service(p)?;None},
         (0x10,0x1b|0x1c|0xfe|0xff)=>None,
-        (0x11,_)=>{
-            p.cpu.regs[0]=(p.cpu.regs[0]&0xffff0000)|u32::from(p.fpu.equipment(0x0025));
-            None
-        },
-        (0x12,_)=>{
-            p.cpu.regs[0]=(p.cpu.regs[0]&0xffff0000)|0x0280;
+        (0x11|0x12,_)=>{
+            // On a booted PC, POST and the guest own the BIOS data area.
+            // Report its current values, including changes to conventional
+            // memory size and the installed equipment, not fixed defaults.
+            let value=if p.booted{
+                let at=if vector==0x11{0x410}else{0x413};
+                p.ram.load(at,MemWidth::Word).map_err(|e|format!("BIOS system information read: {e:?}"))?
+            }else if vector==0x11{u32::from(p.fpu.equipment(0x0025))}
+            else{0x0280};
+            p.cpu.regs[0]=(p.cpu.regs[0]&0xffff0000)|value;
             None
         },
         (0x16,ah)=>{console::keyboard(p,ah)?;None},
@@ -215,6 +219,19 @@ pub fn dispatch<F>(p:&mut Machine<F>,vector:u8)->Result<Option<Option<u8>>,Strin
     Ok(Some(handled))
 }
 
+/// Reflected INT 11h/12h are read-only system-information queries.
+pub fn vm86_information_entry<F>(p:&mut Machine<F>,vector:u8)->Result<bool,String>{
+    if !matches!(vector,0x11|0x12){return Ok(false);}
+    let Some(frame)=vectors::vm86_callback_frame(p,vector)? else{return Ok(false);};
+    match dispatch(p,vector)?{
+        Some(None)=>{},
+        _=>return Err(format!("unimplemented V86 BIOS information service {vector:02x}h")),
+    }
+    // Neither function defines arithmetic flags.
+    vectors::finish_vm86_callback(p,frame,0)?;
+    Ok(true)
+}
+
 /// A V86 monitor may chain to the original INT 10h ROM service. Use the
 /// existing video BIOS dispatch with guest memory mappings, then return
 /// through the CPU's ordinary IRET. No Dine DOS services are eligible.
@@ -242,6 +259,20 @@ pub fn vm86_keyboard_entry<F>(p:&mut Machine<F>)->Result<bool,String>{
     }
     console::keyboard(p,ah)?;
     vectors::finish_vm86_callback(p,frame,if matches!(ah,1|0x11){0x40}else{0})?;
+    Ok(true)
+}
+
+/// The optional INT 15h AH=F9h firmware interface is not advertised.
+/// A V86 caller must receive the same unsupported result as in real mode.
+/// Other system-service callbacks require their own semantics and tests.
+pub fn vm86_system_probe_entry<F>(p:&mut Machine<F>)->Result<bool,String>{
+    if (p.cpu.regs[0]>>8)&255!=0xf9{return Ok(false);}
+    let Some(frame)=vectors::vm86_callback_frame(p,0x15)? else{return Ok(false);};
+    match dispatch(p,0x15)?{
+        Some(None)=>{},
+        _=>return Err("unimplemented V86 BIOS system probe".into()),
+    }
+    vectors::finish_vm86_callback(p,frame,1)?;
     Ok(true)
 }
 

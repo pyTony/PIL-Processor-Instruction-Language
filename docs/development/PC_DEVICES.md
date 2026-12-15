@@ -210,3 +210,35 @@ a queued key. Other supported nonblocking services retain caller flags.
 Reads with a queued key use the existing BIOS ring; an empty blocking
 read stops explicitly pending guest IRQ/wait integration. No privilege
 checks for IRET or ordinary guest instructions are bypassed.
+
+### Virtual-8086 equipment and conventional-memory queries
+
+The validated INT 11h/12h firmware callbacks return the current guest BIOS
+data area words at 0040:0010 and 0040:0013, preserving caller FLAGS.
+Booted real-mode queries use the same BDA values; the standalone DOS
+profile retains its previous defaults. Guest paging is respected.
+
+With dispatch history enabled, live snapshots also include `short_loops`:
+up to eight distinct observed one- or two-dispatch loops with up to 64
+recent dispatches captured on initial detection (eight repeated states).
+This retains the approach before ordinary history is overwritten by a
+busy wait. It is a diagnostic hint only: it neither stops the guest nor
+proves a deadlock, and does not change CPU or interrupt behavior.
+
+### Byte-addressed unchained VGA scanout and system probe
+
+Register-programmed 256-colour unchained modes now render from the four
+planes using the live CRTC horizontal/vertical geometry, byte-addressed
+start, and twice the Offset register for per-plane row stride. The BIOS
+mode identifier remains FFh for register layouts without a BIOS mode.
+The renderer reads planes directly, including zero-valued pixels and 64 KiB
+address wrap, without modifying latches. Other CRTC addressing modes,
+split-screen line compare and panning are not implemented here.
+Reference: FreeVGA CRTC register descriptions (13h, 14h and 17h).
+
+The validated INT 15h AH=F9h VM86 callback reports the already implemented
+unsupported BIOS service result (AH=86h, CF=1). Other INT 15h subfunctions
+are unchanged. Live snapshots now include CRTC registers, classified display
+mode, both PICs' base/IMR/IRR/ISR, PIT clock/edge sample, BIOS ticks and recent
+control transitions. These diagnostics distinguish a hidden framebuffer
+from a guest wait with a masked or in-service interrupt.

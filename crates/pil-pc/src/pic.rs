@@ -83,6 +83,11 @@ pub struct Pair{master:Controller,slave:Controller}
 /// The BIOS's power-on programming: IRQ0-7 at INT 08h-0Fh, IRQ8-15 at 70h-77h.
 impl Default for Pair{fn default()->Self{Pair{master:Controller::new(false,0x08),slave:Controller::new(true,0x70)}}}
 impl Pair{
+    /// Read-only diagnostic tuples (base, IMR, IRR, ISR) for master/slave.
+    /// No OCW3 selection or interrupt acknowledgement takes place.
+    pub fn diagnostic(&self)->[(u8,u8,u8,u8);2]{
+        [&self.master,&self.slave].map(|c|(c.base,c.mask,c.request,c.in_service))
+    }
     pub fn read(&self,port:u16)->u8{let c=if port&0x80!=0{&self.slave}else{&self.master};if port&1!=0{c.mask}else{c.read_command()}}
     pub fn write(&mut self,port:u16,value:u8)->Result<(),String>{let c=if port&0x80!=0{&mut self.slave}else{&mut self.master};if port&1!=0{c.data(value)}else{c.command(value)}}
     /// The vector IRQ0 is delivered through (INT 08h after the BIOS).

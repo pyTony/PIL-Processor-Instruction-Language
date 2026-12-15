@@ -87,12 +87,22 @@ pub(super) fn capture(p:&Loaded,steps:usize,host_pending:usize,status:&str,recen
     let timestamp=SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_millis();
     let mode=bda(p,0x449,MemWidth::Byte).map(|n|n&0x7f);
     let graphics=p.vga.vbe.active.is_some()||mode.is_some_and(|n|!matches!(n,0..=3|7));
+    let (master,slave)={let [m,s]=p.speaker.pic.diagnostic();(m,s)};
+    let pic=|(base,mask,request,in_service):(u8,u8,u8,u8)|format!(
+        r#"{{"base":{base},"imr":{mask},"irr":{request},"isr":{in_service}}}"#);
+    let optional_u64=|n:Option<u64>|n.map_or_else(||"null".to_string(),|n|n.to_string());
+    let interrupts=format!(
+        r#"{{"real_mode":{},"paging":{},"halted":{},"master":{},"slave":{},"timer_ready":{},"bda_ticks":{},"timer_ticks":{},"pit_irq_edges":{},"pit_clock":{},"transitions":{},"recent_cs":{}}}"#,
+        p.image.real_mode,p.image.paging,p.halted,pic(master),pic(slave),p.speaker.pic.timer_ready(),
+        number(bda(p,0x46c,MemWidth::Dword)),p.timer_ticks,number(p.speaker.irq_edges),
+        optional_u64(p.speaker.pit_peek()),p.transitions.events_json(),p.transitions.cs_changes_json()
+    );
     let video=format!(
-        r#"{{"bios_mode":{},"graphics_mode":{graphics},"bios_columns":{},"bios_page_start":{},"crtc_start":{},"crtc_start_override":{},"cga_mode_control":{},"attribute_mode_control":{},"sequencer":{:?},"graphics_controller":{:?}}}"#,
+        r#"{{"bios_mode":{},"graphics_mode":{graphics},"bios_columns":{},"bios_page_start":{},"crtc_start":{},"crtc_start_override":{},"cga_mode_control":{},"attribute_mode_control":{},"sequencer":{:?},"graphics_controller":{:?},"display_mode":{},"crtc":{:?}}}"#,
         number(mode),number(bda(p,0x44a,MemWidth::Word)),
         number(bda(p,0x44e,MemWidth::Word)),p.vga.start(),
         p.vga.start_override,p.vga.cga_mode(),p.vga.attr[16],
-        p.vga.idle.seq,p.vga.idle.gc
+        p.vga.idle.seq,p.vga.idle.gc,p.vga.display.mode,p.vga.crtc()
     );
     // Distinguish the three possible pointer sources in setup screens.
     // The host cursor's Auto/Show/Hide policy lives in Front, not Machine.
@@ -149,6 +159,7 @@ pub(super) fn capture(p:&Loaded,steps:usize,host_pending:usize,status:&str,recen
     }).collect::<Vec<_>>().join(",");
     let pc=history::Dispatch::capture(p).json();
     let recent=p.history.recent_json(16);
+    let short_loops=p.history.short_loops_json();
     let exceptions_json=format!("[{}]",recent_exceptions.iter().map(|e|format!(
         r#"{{"vector":{},"name":{},"location":"{:04X}:{:08X}","detail":{},"diagnostic":{}}}"#,
         e.vector,stoplog::quote(crate::interrupt::name(e.vector)),e.cs,e.eip,
@@ -157,7 +168,7 @@ pub(super) fn capture(p:&Loaded,steps:usize,host_pending:usize,status:&str,recen
     let program=stoplog::quote(&String::from_utf8_lossy(&p.dos.own_name));
     let active=current_program(p).map_or_else(||"null".into(),|s|stoplog::quote(&s));
     format!(
-        r#"{{"schema":1,"time_unix_ms":{timestamp},"status":{},"cpu_model":{},"steps":{steps},"initial_executable":{program},"active_executable":{active},"current_psp":"{:04X}","exec_depth":{},"current_instruction":{pc},"history_enabled":{},"history_capacity":{},"recent_dispatches":{recent},"recent_exceptions":{exceptions_json},"disk_io":{{{disk_io}}},"video":{video},"pointer":{pointer},"scanout_frame":{scanout_frame},"mode12_memory":{mode12_memory},"mode13_memory":{mode13_memory},"text_cells_first5_hex":{text_cells},"text_write_watch":{text_write_watch},"service_trace":{service_trace},"planar_trace":{planar_trace},"pit_trace":{pit_trace},"keyboard":{keyboard}}}"#,
+        r#"{{"schema":1,"time_unix_ms":{timestamp},"status":{},"cpu_model":{},"steps":{steps},"initial_executable":{program},"active_executable":{active},"current_psp":"{:04X}","exec_depth":{},"current_instruction":{pc},"history_enabled":{},"history_capacity":{},"recent_dispatches":{recent},"recent_exceptions":{exceptions_json},"short_loops":{short_loops},"interrupts":{interrupts},"disk_io":{{{disk_io}}},"video":{video},"pointer":{pointer},"scanout_frame":{scanout_frame},"mode12_memory":{mode12_memory},"mode13_memory":{mode13_memory},"text_cells_first5_hex":{text_cells},"text_write_watch":{text_write_watch},"service_trace":{service_trace},"planar_trace":{planar_trace},"pit_trace":{pit_trace},"keyboard":{keyboard}}}"#,
         stoplog::quote(status),stoplog::quote(p.image.cpu_model.name()),p.dos.psp,p.dos.exec.len(),p.history.enabled(),p.history.capacity()
     )
 }
@@ -199,6 +210,40 @@ mod tests{
         session.disable_live_trace().unwrap();
         assert!(!session.machine().unwrap().history.enabled());
     }
+    #[test]
+    fn live_snapshot_retains_the_approach_to_a_stable_two_instruction_loop(){
+        // MOV AX,1234h; NOP; JMP back to NOP.
+        let mut p=load(&[0xb8,0x34,0x12,0x90,0xeb,0xfd],"SPIN.COM").unwrap();
+        let initial=history::Dispatch::capture(&p).json();
+        p.history=history::History::new(64);
+        let mut session=session::Session::new(p);
+        session.run(128).unwrap();
+        let p=session.machine().unwrap();
+        assert!(!p.history.json().contains(&initial));
+        let loops=p.history.short_loops_json();
+        assert!(loops.contains(&initial),"{loops}");
+        assert_eq!(loops.matches(r#""dispatches":"#).count(),1);
+        let (snapshot,_)=session.live_snapshot(0).unwrap();
+        assert!(snapshot.contains(&format!(r#""short_loops":{loops}"#)));
+        session.run(128).unwrap();
+        assert_eq!(session.machine().unwrap().history.short_loops_json(),loops);
+    }
+
+    #[test]
+    fn live_snapshot_reports_pic_requests_without_changing_pic_selection(){
+        let mut p=load(&[0x90],"IRQ.COM").unwrap();
+        p.speaker.pic.raise_timer();
+        p.speaker.pic.acknowledge_timer();
+        p.speaker.pic.raise_timer();
+        p.speaker.pic.write(0x21,1).unwrap();
+        p.speaker.pic.write(0x20,0x0b).unwrap();
+        let before=p.speaker.pic.clone();
+        let json=capture(&p,0,0,"running",&[]);
+        assert!(json.contains(r#""master":{"base":8,"imr":1,"irr":1,"isr":1}"#),"{json}");
+        assert!(json.contains(r#""timer_ready":false"#));
+        assert_eq!(p.speaker.pic,before);
+    }
+
     #[test]
     fn explicit_dos_history_can_be_enabled_without_running_guest(){
         let p=load(&[0xeb,0xfe],"SPIN.COM").unwrap();

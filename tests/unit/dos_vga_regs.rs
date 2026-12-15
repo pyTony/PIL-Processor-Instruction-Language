@@ -265,8 +265,9 @@ fn win95_mode12_captured_write_mode_zero_respects_all_four_planes(){
 
 #[test]
 fn register_states_without_a_bios_mode_show_nothing(){
-    // Unchained 256 colours at 320x240 (mode X): not one of the modes the
-    // front ends draw, so the display is FFh, not the last mode.
+    // A non-BIOS register state retains FFh rather than reporting a stale
+    // mode. This fixture still has word-addressed CRTC settings, outside
+    // the byte-addressed unchained scanout helper.
     let mut v=vga::Vga::default();
     v.idle.gc=[0,0,0,0,0,0x40,0x05,0x0f,0xff];v.idle.seq=[3,1,0x0f,0,0x06];v.attr[16]=0x41;
     v.free=true;
@@ -274,6 +275,7 @@ fn register_states_without_a_bios_mode_show_nothing(){
         v.io(0x3d4,false,i).unwrap();v.io(0x3d5,false,x).unwrap();
     }
     assert_eq!(classify(&v).mode,0xff);
+    assert_eq!(unchained_256_geometry(&v),None);
     assert!(plane_window(&v));
 }
 
@@ -308,5 +310,39 @@ fn bios_graphics_modes_survive_direct_controller_access(){
         assert_eq!((width,height),(w,h));
         if mode==0x12{assert_eq!(p.vga.crtc(),&MODE12.0);}
         if mode==0x13{assert_eq!(p.vga.crtc(),&MODE13.0);}
+    }
+}
+
+#[test]
+fn byte_addressed_unchained_vga_scanout_uses_live_geometry_stride_and_start(){
+    for (max_scan,expected_height) in [(0x41,200),(0x40,400)]{
+        let mut mode=MODE13;
+        mode.3[4]=6; // no chain-4, no odd/even addressing
+        mode.0[9]=max_scan;
+        mode.0[0x14]=0;
+        mode.0[0x17]=0xe3; // byte address mode
+        mode.0[0x13]=0x29; // 82 bytes/plane, not the visible 80
+        mode.0[0x0c]=0xff;mode.0[0x0d]=0xfe;
+        let disk=image(&mode_set(&mode),&[],&[]);
+        let r=run(boot(&disk,0).unwrap(),4000).unwrap();
+        assert!(!matches!(r.stop,Stop::Fault(_)|Stop::Service(_)|Stop::MissingEncoding{..}),"{:?}",r.stop);
+        let mut p=r.loaded;
+        assert_eq!(p.vga.display.mode,0xff); // not a BIOS mode number
+        assert_eq!(unchained_256_geometry(&p.vga),Some((320,expected_height,82)));
+        assert_eq!(p.vga.start(),0xfffe);
+        p.vga.set_dac(0,[0,0,0]);p.vga.set_dac(1,[63,0,0]);
+        p.vga.set_dac(2,[0,63,0]);p.vga.set_dac(3,[0,0,63]);
+        p.vga.set_dac(4,[63,63,63]);
+        let planes=p.ram.planar_mut().unwrap();
+        for (n,index) in [1,2,3,4].into_iter().enumerate(){planes.poke(n,0xfffe,index);}
+        planes.poke(0,0,2); // x=8 wraps the CRTC address
+        planes.poke(0,0x50,3); // second row, 0xfffe + 82
+        let latches=planes.latch_bytes();
+        let (w,h,frame)=desktop_vga_raw(&p).unwrap();
+        assert_eq!((w,h),(320,expected_height));
+        assert_eq!(&frame[..5],&[0xff0000,0x00ff00,0x0000ff,0xffffff,0]);
+        assert_eq!(frame[8],0x00ff00);
+        assert_eq!(frame[320],0x0000ff);
+        assert_eq!(p.ram.planar().unwrap().latch_bytes(),latches);
     }
 }

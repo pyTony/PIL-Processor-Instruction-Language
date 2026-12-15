@@ -1143,3 +1143,47 @@ fn vm86_keyboard_status_returns_zf_without_consuming_key(){
         assert_eq!(crate::bios::console::ring(&p).unwrap(),before);
     }
 }
+
+#[test]
+fn boot_and_vm86_information_queries_return_current_bda_and_preserve_flags(){
+    for (vector,at,value) in [(0x11,0x410,0x1266),(0x12,0x413,0x027f)]{
+        let mut p=boot(&image(),0).unwrap();
+        p.ram.store(at,MemWidth::Word,value).unwrap();
+        p.cpu.regs[0]=0x1234ffff;p.cpu.eflags=0x203;
+        assert_eq!(crate::bios::services::dispatch(&mut p,vector).unwrap(),Some(None));
+        assert_eq!(p.cpu.regs[0],0x12340000|value);
+        assert_eq!(p.cpu.eflags,0x203);
+
+        let mut p=vm86_disk_frame();
+        p.ram.store(0x1000,MemWidth::Dword,0x2007).unwrap();
+        for i in 0..1024u32{p.ram.store(0x2000+4*i,MemWidth::Dword,(i<<12)|7).unwrap();}
+        // V86 page zero (including the BIOS data area) is a private mapping.
+        p.ram.store(0x2000,MemWidth::Dword,0x18007).unwrap();
+        p.ram.store(0x18000+at,MemWidth::Word,value).unwrap();
+        p.image.paging=true;p.image.controls[1]=0x1000;
+        p.cpu.eip=0xf000+3*u32::from(vector);p.cpu.regs[0]=0x1234ffff;
+        p.ram.store(0x9004,MemWidth::Word,0x3243).unwrap();
+        let r=run(p,2).unwrap();
+        assert!(matches!(r.stop,Stop::Budget),"{:?}",r.stop);
+        assert!(r.exceptions.is_empty(),"{:?}",r.exceptions);
+        let p=r.loaded;
+        assert_eq!((p.selectors[1],p.cpu.eip,p.cpu.regs[4]),(0,0x7c00,0x9006));
+        assert_eq!(p.cpu.regs[0],0x12340000|value);
+        assert_eq!(p.cpu.eflags,0x23243);
+    }
+}
+
+#[test]
+fn vm86_system_f9_probe_reports_unsupported_with_carry_and_preserves_flags(){
+    let mut p=vm86_disk_frame();
+    p.cpu.eip=0xf03f;p.cpu.regs[0]=0x1234f963;p.cpu.regs[3]=0x4954;
+    p.ram.store(0x9004,MemWidth::Word,0x3242).unwrap();
+    let r=run(p,2).unwrap();
+    assert!(matches!(r.stop,Stop::Budget),"{:?}",r.stop);
+    assert!(r.exceptions.is_empty(),"{:?}",r.exceptions);
+    let p=r.loaded;
+    assert_eq!((p.selectors[1],p.cpu.eip,p.cpu.regs[4]),(0,0x7c00,0x9006));
+    assert_eq!(p.cpu.regs[0],0x12348663);
+    assert_eq!(p.cpu.regs[3],0x4954);
+    assert_eq!(p.cpu.eflags,0x23243);
+}
