@@ -196,11 +196,12 @@ fn load_rom_font<F>(p:&mut Machine<F>,al:u32)->Result<(),String>{
     if !matches!(mode,0..=3|7)||block>7{
         return Err(format!("INT 10h AX=11{al:02X}h requires text mode and font block 0..7"));
     }
-    let height:usize=match al{1=>14,2=>8,_=>16};
+    // The 11xx reload variants use the same ROM glyph data as 110xh.
+    let height:usize=match al&15{1=>14,2=>8,_=>16};
     let base=((block&3)<<14)|((block&4)<<11);
     let mut font=p.ram.planar().cloned().or_else(||p.vga.font.clone()).unwrap_or_else(Planar::new);
     for glyph in 0..256usize{
-        let src=match al{
+        let src=match al&15{
             1=>super::rom_font::linear(super::rom_font::ROM_FONT14)+(glyph*14)as u32,
             2 if glyph<128=>super::console::graphics_text::FONT+(glyph*8)as u32,
             2=>super::rom_font::linear(super::console::graphics_text::UPPER_FONT)+((glyph-128)*8)as u32,
@@ -211,14 +212,17 @@ fn load_rom_font<F>(p:&mut Machine<F>,al:u32)->Result<(),String>{
             font.poke(2,base+glyph*32+row,b);
         }
     }
-    if al==0x14{
-        // VGA 400-line text modes. Recalculate page stride and cursor as
-        // well as loading the 8x16 glyphs (AX=1104h only loads the glyphs).
+    if matches!(al,0x12|0x14){
+        // The modeled BIOS text modes have 400 visible scanlines. The
+        // reload variants change geometry as well as loading ROM glyphs:
+        // 8x8 gives 50 rows, 8x16 restores 25. Preserve text cell contents.
         let columns=super::console::read(p,0x44a)?.clamp(1,80);
-        let page=(columns*25*2).next_multiple_of(256);
-        super::console::store(p,&[(0x485,MemWidth::Word,16),(0x484,MemWidth::Byte,24),
-            (0x44c,MemWidth::Word,page),(0x460,MemWidth::Word,0x0d0e)])?;
-        p.vga.bios_text_16();
+        let rows=400/height as u32;
+        let page=(columns*rows*2).next_multiple_of(256);
+        let cursor=if height==8{0x0607}else{0x0d0e};
+        super::console::store(p,&[(0x485,MemWidth::Word,height as u32),(0x484,MemWidth::Byte,rows-1),
+            (0x44c,MemWidth::Word,page),(0x460,MemWidth::Word,cursor)])?;
+        p.vga.bios_text_height(height as u8,rows);
     }
     if p.ram.planar().is_some(){p.ram.set_planar(Some(font));}else{p.vga.font=Some(font);}
     Ok(())
@@ -226,7 +230,7 @@ fn load_rom_font<F>(p:&mut Machine<F>,al:u32)->Result<(),String>{
 pub fn font<F>(p:&mut Machine<F>)->Result<(),String>{
     let al=p.cpu.regs[0]&255;
     if al==0{return pil_pc::vga_font::load_user_patterns(p);}
-    if matches!(al,1|2|4|0x14){return load_rom_font(p,al);}
+    if matches!(al,1|2|4|0x12|0x14){return load_rom_font(p,al);}
     if al==3{return pil_pc::vga_font::select_blocks(p);}
     if al!=0x30{return Err(format!("INT 10h AX=11{al:02X}h (font load) is not modelled"));}
     let bh=(p.cpu.regs[3]>>8)&255;

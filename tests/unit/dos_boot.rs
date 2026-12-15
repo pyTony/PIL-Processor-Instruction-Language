@@ -1302,3 +1302,30 @@ fn vm86_rtc_callback_does_not_claim_unmodelled_functions_or_replacement_rom(){
     assert!(!crate::bios::services::vm86_rtc_entry(&mut p).unwrap());
     assert_eq!(p.cpu,before);assert_eq!(p.rtc,rtc);
 }
+
+#[test]
+fn vm86_video_rom_8x8_reload_returns_to_guest_with_50_rows(){
+    let mut p=vm86_disk_frame();
+    // Original BIOS INT 10h callback with an identity-paged V86 caller.
+    p.cpu.eip=0xf030;p.cpu.regs[0]=0x12341112;p.cpu.regs[3]=0x56780000;
+    p.ram.store(0xb8000,MemWidth::Word,0x0758).unwrap();
+    p.ram.store(0x1000,MemWidth::Dword,0x2007).unwrap();
+    for i in 0..1024u32{p.ram.store(0x2000+4*i,MemWidth::Dword,(i<<12)|7).unwrap();}
+    p.image.paging=true;p.image.controls[1]=0x1000;
+    let r=run(p,2).unwrap();
+    assert!(matches!(r.stop,Stop::Budget),"{:?}",r.stop);
+    assert!(r.exceptions.is_empty(),"{:?}",r.exceptions);
+    assert_eq!(r.instructions.get("V86 BIOS INT 10h ROM callback"),Some(&1));
+    let p=r.loaded;
+    assert_eq!((p.selectors[1],p.cpu.eip,p.cpu.regs[4]),(0,0x7c00,0x9006));
+    assert_eq!(p.cpu.regs[0],0x12341112);
+    assert_eq!(p.cpu.regs[3],0x56780000);
+    assert_eq!(p.ram.load(0x485,MemWidth::Word).unwrap(),8);
+    assert_eq!(p.ram.load(0x484,MemWidth::Byte).unwrap(),49);
+    assert_eq!(p.ram.load(0x44c,MemWidth::Word).unwrap(),8192);
+    assert_eq!(p.ram.load(0xb8000,MemWidth::Word).unwrap(),0x0758);
+    assert_eq!(p.vga.display.rows,50);
+    assert_eq!(p.vga.crtc()[9]&31,7);
+    assert_eq!(p.vga.cursor_registers(),(6,7));
+    assert!((0..8).any(|i|p.vga.font.as_ref().unwrap().peek(2,65*32+i)!=0));
+}

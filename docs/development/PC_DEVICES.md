@@ -285,3 +285,15 @@ summaries are included even if the BIOS mode byte does not say 13h.
 Attribute registers are captured alongside CRTC, sequencer and GC. These
 read-only diagnostics distinguish a changing framebuffer from palette or
 address changes, but do not implement new VGA scanout behavior.
+
+### BIOS 8x8 ROM font reload
+
+INT 10h AX=1112h loads the same ROM font into the requested plane-2 font
+block as AX=1102h, but also reprograms the modeled 400-line text profile
+to 50 rows (8 scanlines per character), updates BIOS character height,
+row count, page length and cursor, and preserves text cells. AX=1114h
+restores the existing 25-row 8x16 profile through the shared height helper.
+The ordinary real-mode and validated VM86 video BIOS paths both use this
+implementation. Nonstandard text timings, full multi-page 50-row BIOS
+console operations and additional font-service page fault reflection remain
+outside this change. Reference: RBIL INT 10h AX=1112h and AX=1110h.
