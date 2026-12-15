@@ -230,6 +230,21 @@ pub fn vm86_video_entry<F>(p:&mut Machine<F>)->Result<bool,String>{
     Ok(true)
 }
 
+/// Nonblocking keyboard BIOS chains from a virtual-8086 monitor.
+/// Status calls publish ZF in the saved interrupt frame and leave the
+/// keyboard queue intact. Other supported nonblocking calls preserve FLAGS.
+/// Blocking reads require a separate guest IRQ/wait integration.
+pub fn vm86_keyboard_entry<F>(p:&mut Machine<F>)->Result<bool,String>{
+    let Some(frame)=vectors::vm86_callback_frame(p,0x16)? else{return Ok(false);};
+    let ah=(p.cpu.regs[0]>>8)as u8;
+    if matches!(ah,0|0x10)&&console::waiting(p,0x16)?{
+        return Err("V86 BIOS keyboard blocking read requires guest IRQ/wait integration".into());
+    }
+    console::keyboard(p,ah)?;
+    vectors::finish_vm86_callback(p,frame,if matches!(ah,1|0x11){0x40}else{0})?;
+    Ok(true)
+}
+
 /// The timer interrupt's effect while time runs on the host clock.
 pub fn timer_interrupt<F>(p:&mut Machine<F>)->Result<(),String>{
     if p.clock_offset.is_none(){return Ok(());}

@@ -1123,3 +1123,23 @@ fn vm86_video_bios_rejects_replacement_page_and_unmodelled_service(){
     assert!(err.contains("AH=99h"),"{err}");
     assert_eq!(p.cpu,before);
 }
+
+#[test]
+fn vm86_keyboard_status_returns_zf_without_consuming_key(){
+    for (ah,key) in [(1,None),(1,Some(0x1e61)),(0x11,None),(0x11,Some(0x1e61))]{
+        let mut p=vm86_disk_frame();
+        p.cpu.eip=0xf042;
+        p.cpu.regs[0]=0x12340000|(ah<<8);
+        p.ram.store(0x9004,MemWidth::Word,0x3243).unwrap();
+        if let Some(key)=key{assert!(crate::bios::console::enqueue(&mut p,key).unwrap());}
+        let before=crate::bios::console::ring(&p).unwrap();
+        let r=run(p,2).unwrap();
+        assert!(matches!(r.stop,Stop::Budget),"{:?}",r.stop);
+        assert!(r.exceptions.is_empty(),"{:?}",r.exceptions);
+        let p=r.loaded;
+        assert_eq!((p.selectors[1],p.cpu.eip,p.cpu.regs[4]),(0,0x7c00,0x9006));
+        assert_eq!(p.cpu.eflags,if key.is_some(){0x23203}else{0x23243});
+        assert_eq!(p.cpu.regs[0],0x12340000|key.map(u32::from).unwrap_or(ah<<8));
+        assert_eq!(crate::bios::console::ring(&p).unwrap(),before);
+    }
+}

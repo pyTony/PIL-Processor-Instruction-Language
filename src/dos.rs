@@ -1493,6 +1493,7 @@ fn run_with_backend_inner(mut p:Loaded,budget:usize,output:&mut impl crate::host
             let callback=match linear.checked_sub(vectors::ENTRIES){
                 Some(0x30)=>Some((crate::bios::services::vm86_video_entry(&mut p),"V86 BIOS INT 10h ROM callback")),
                 Some(0x39)=>Some((crate::bios::disk::vm86_entry(&mut p),"V86 BIOS INT 13h ROM callback")),
+                Some(0x42)=>Some((crate::bios::services::vm86_keyboard_entry(&mut p),"V86 BIOS INT 16h ROM callback")),
                 _=>None,
             };
             if let Some((result,label))=callback{
