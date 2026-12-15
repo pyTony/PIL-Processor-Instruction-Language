@@ -80,6 +80,28 @@ fn mode12_profile(p:&Loaded)->String{
     )
 }
 
+/// Compare the visible indexed data to RGB scanout in fixed 16-row bands.
+/// Use the same geometry, latched start and wrap as the unchained renderer;
+/// reading backing planes directly must not touch the CPU's VGA latches.
+fn unchained_profile(p:&Loaded)->Option<String>{
+    if !p.booted||p.vga.vbe.active.is_some(){return None;}
+    let (width,height,stride)=crate::pc::vga_regs::unchained_256_geometry(&p.vga)?;
+    let planes=p.ram.planar()?;
+    let frame_vblank=p.speaker.pit_peek().map(|now|crate::pc::ports::retrace_frame(now,p.vga.crtc()));
+    let start=usize::from(p.vga.visible_start(frame_vblank));
+    let mut counts=vec![0usize;(height+15)/16];
+    let mut hashes=vec![0xcbf29ce484222325u64;counts.len()];
+    for y in 0..height{
+        for x in 0..width{
+            let index=planes.peek(x&3,(start+y*stride+(x>>2))&0xffff);
+            counts[y/16]+=usize::from(index!=0);
+            hashes[y/16]=(hashes[y/16]^u64::from(index)).wrapping_mul(0x100000001b3);
+        }
+    }
+    let hashes=hashes.iter().map(|h|format!(r#""{h:016x}""#)).collect::<Vec<_>>().join(",");
+    Some(format!(r#"{{"width":{width},"height":{height},"stride":{stride},"visible_start":{start},"band_rows":16,"nonzero_indices_by_band":{counts:?},"index_hashes_by_band":[{hashes}]}}"#))
+}
+
 /// One JSON object, with no embedded newlines, for the append-only log.
 /// The initial executable name belongs to the session; PSP and EXEC depth
 /// distinguish a running child from the original COMMAND.COM loader.
@@ -98,11 +120,11 @@ pub(super) fn capture(p:&Loaded,steps:usize,host_pending:usize,status:&str,recen
         optional_u64(p.speaker.pit_peek()),p.transitions.events_json(),p.transitions.cs_changes_json()
     );
     let video=format!(
-        r#"{{"bios_mode":{},"graphics_mode":{graphics},"bios_columns":{},"bios_page_start":{},"crtc_start":{},"crtc_start_override":{},"cga_mode_control":{},"attribute_mode_control":{},"sequencer":{:?},"graphics_controller":{:?},"display_mode":{},"crtc":{:?}}}"#,
+        r#"{{"bios_mode":{},"graphics_mode":{graphics},"bios_columns":{},"bios_page_start":{},"crtc_start":{},"crtc_start_override":{},"cga_mode_control":{},"attribute_mode_control":{},"sequencer":{:?},"graphics_controller":{:?},"display_mode":{},"crtc":{:?},"attribute_registers":{:?}}}"#,
         number(mode),number(bda(p,0x44a,MemWidth::Word)),
         number(bda(p,0x44e,MemWidth::Word)),p.vga.start(),
         p.vga.start_override,p.vga.cga_mode(),p.vga.attr[16],
-        p.vga.idle.seq,p.vga.idle.gc,p.vga.display.mode,p.vga.crtc()
+        p.vga.idle.seq,p.vga.idle.gc,p.vga.display.mode,p.vga.crtc(),p.vga.attr
     );
     // Distinguish the three possible pointer sources in setup screens.
     // The host cursor's Auto/Show/Hide policy lives in Front, not Machine.
@@ -121,9 +143,11 @@ pub(super) fn capture(p:&Loaded,steps:usize,host_pending:usize,status:&str,recen
     let scanout_frame=super::desktop_vga_raw(p).map(|(width,height,pixels)|{
         let non_black=pixels.iter().filter(|&&pixel|pixel!=0).count();
         let hash=pixels.iter().fold(0xcbf29ce484222325u64,|hash,pixel|(hash^u64::from(*pixel)).wrapping_mul(0x100000001b3));
-        format!(r#"{{"width":{width},"height":{height},"non_black_pixels":{non_black},"rgb_hash":"{hash:016x}"}}"#)
+        let bands=pixels.chunks(width*16).map(|band|band.iter().filter(|&&pixel|pixel!=0).count()).collect::<Vec<_>>();
+        format!(r#"{{"width":{width},"height":{height},"non_black_pixels":{non_black},"rgb_hash":"{hash:016x}","band_rows":16,"non_black_by_band":{bands:?}}}"#)
     }).unwrap_or_else(||"null".into());
-    let mode13_memory=if mode==Some(0x13){
+    let unchained_256_memory=unchained_profile(p).unwrap_or_else(||"null".into());
+    let mode13_memory=if mode==Some(0x13)||unchained_256_memory!="null"{
         let linear=p.ram.bytes().get(0xa0000..0xb0000).unwrap_or(&[]);
         let byte_hash=|bytes:&[u8]|bytes.iter().fold(0xcbf29ce484222325u64,|hash,byte|(hash^u64::from(*byte)).wrapping_mul(0x100000001b3));
         let planar=p.ram.planar().map(|planes|format!("[{}]",(0..4).map(|n|{
@@ -168,7 +192,7 @@ pub(super) fn capture(p:&Loaded,steps:usize,host_pending:usize,status:&str,recen
     let program=stoplog::quote(&String::from_utf8_lossy(&p.dos.own_name));
     let active=current_program(p).map_or_else(||"null".into(),|s|stoplog::quote(&s));
     format!(
-        r#"{{"schema":1,"time_unix_ms":{timestamp},"status":{},"cpu_model":{},"steps":{steps},"initial_executable":{program},"active_executable":{active},"current_psp":"{:04X}","exec_depth":{},"current_instruction":{pc},"history_enabled":{},"history_capacity":{},"recent_dispatches":{recent},"recent_exceptions":{exceptions_json},"short_loops":{short_loops},"interrupts":{interrupts},"disk_io":{{{disk_io}}},"video":{video},"pointer":{pointer},"scanout_frame":{scanout_frame},"mode12_memory":{mode12_memory},"mode13_memory":{mode13_memory},"text_cells_first5_hex":{text_cells},"text_write_watch":{text_write_watch},"service_trace":{service_trace},"planar_trace":{planar_trace},"pit_trace":{pit_trace},"keyboard":{keyboard}}}"#,
+        r#"{{"schema":1,"time_unix_ms":{timestamp},"status":{},"cpu_model":{},"steps":{steps},"initial_executable":{program},"active_executable":{active},"current_psp":"{:04X}","exec_depth":{},"current_instruction":{pc},"history_enabled":{},"history_capacity":{},"recent_dispatches":{recent},"recent_exceptions":{exceptions_json},"short_loops":{short_loops},"interrupts":{interrupts},"disk_io":{{{disk_io}}},"video":{video},"pointer":{pointer},"scanout_frame":{scanout_frame},"mode12_memory":{mode12_memory},"mode13_memory":{mode13_memory},"unchained_256_memory":{unchained_256_memory},"text_cells_first5_hex":{text_cells},"text_write_watch":{text_write_watch},"service_trace":{service_trace},"planar_trace":{planar_trace},"pit_trace":{pit_trace},"keyboard":{keyboard}}}"#,
         stoplog::quote(status),stoplog::quote(p.image.cpu_model.name()),p.dos.psp,p.dos.exec.len(),p.history.enabled(),p.history.capacity()
     )
 }

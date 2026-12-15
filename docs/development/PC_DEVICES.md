@@ -274,3 +274,14 @@ remain bounded as before. This removes a fatal mode-control rejection;
 it does not implement a new display driver or establish monochrome scanout
 accuracy. QEMU's standard VGA port registration is a useful independent
 reference for the distinction between VGA and legacy CGA ports.
+
+### Scanout band diagnostics
+
+Live snapshots include nonblack RGB pixel counts in consecutive 16-row
+bands. Register-derived unchained 256-colour modes additionally include
+indexed-data counts and hashes over the same visible address sequence,
+latched CRTC start, geometry and stride. Their full backing-plane and DAC
+summaries are included even if the BIOS mode byte does not say 13h.
+Attribute registers are captured alongside CRTC, sequencer and GC. These
+read-only diagnostics distinguish a changing framebuffer from palette or
+address changes, but do not implement new VGA scanout behavior.

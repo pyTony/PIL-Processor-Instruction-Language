@@ -343,6 +343,10 @@ fn byte_addressed_unchained_vga_scanout_uses_live_geometry_stride_and_start(){
         assert_eq!(&frame[..5],&[0xff0000,0x00ff00,0x0000ff,0xffffff,0]);
         assert_eq!(frame[8],0x00ff00);
         assert_eq!(frame[320],0x0000ff);
+        let snapshot=super::live_diagnostics::capture(&p,0,0,"running",&[]);
+        assert!(snapshot.contains(&format!(r#""unchained_256_memory":{{"width":320,"height":{expected_height},"stride":82,"visible_start":65534,"band_rows":16,"nonzero_indices_by_band":[6, 0"#)),"{snapshot}");
+        assert!(snapshot.contains(r#""non_black_by_band":[6, 0"#),"{snapshot}");
+        assert!(snapshot.contains(r#""index_hashes_by_band":["#),"{snapshot}");
         assert_eq!(p.ram.planar().unwrap().latch_bytes(),latches);
     }
 }
