@@ -1475,3 +1475,45 @@ fn vm86_ps2_bios_probe_does_not_claim_replaced_rom_or_other_system_calls(){
     assert!(!crate::bios::services::vm86_system_probe_entry(&mut p).unwrap());
     assert_eq!(p.cpu,before);
 }
+
+#[test]
+fn sound_blaster_pic_edge_survives_dsp_ack_before_cpu_interrupt(){
+    for irq in [5u8,7]{
+        let mut disk=image();
+        let code=[
+            0xfa,                         // cli
+            0x31,0xc0,0x8e,0xd8,          // xor ax,ax; mov ds,ax
+            0xba,0x2c,0x02,0xb0,0xf2,0xee,// request DSP interrupt
+            0xba,0x2e,0x02,0xec,          // acknowledge DSP before PIC accepts
+            0xb0,0x00,0xe6,0x21,          // unmask master PIC
+            0xfb,0x90,0x90,               // sti; allow interrupt after shadow
+            0xfa,0xf4,
+        ];
+        disk[..code.len()].copy_from_slice(&code);
+        let mut p=boot(&disk,0).unwrap();
+        p.clock_offset=None;
+        p.sb.enable_trace();
+        if irq==7{
+            port_io(&mut p,0xee,0x224,0x80);
+            port_io(&mut p,0xee,0x225,8);
+        }
+        let vector=8+irq;
+        p.ram.store(u32::from(vector)*4,MemWidth::Dword,0x600).unwrap();
+        p.ram.write_bytes(0x600,&[
+            0xfe,0x06,0x00,0x07,          // inc byte [0700h]
+            0xb0,0x20,0xe6,0x20,0xcf,     // nonspecific EOI; iret
+        ]).unwrap();
+        p.ram.store(0x700,MemWidth::Byte,0).unwrap();
+        p.speaker.pic.write(0x21,1<<irq).unwrap();
+        let r=run(p,100).unwrap();
+        assert!(matches!(r.stop,Stop::Monitor(_)),"{:?}",r.stop);
+        assert_eq!(r.instructions.get(&format!("Sound Blaster IRQ{irq} to INT {vector:02X}h")),Some(&1));
+        assert_eq!(r.loaded.ram.load(0x700,MemWidth::Byte).unwrap(),1);
+        assert!(!r.loaded.sb.pending_irq());
+        let (_,_,irr,isr)=r.loaded.speaker.pic.diagnostic()[0];
+        assert_eq!((irr|isr)&(1<<irq),0);
+        let trace=r.loaded.sb.trace_json();
+        assert!(trace.contains(&format!(r#"["irq_delivered",{irq},{vector},"#)),"{trace}");
+        assert!(trace.contains(r#""pic_dsp_ack""#),"{trace}");
+    }
+}
