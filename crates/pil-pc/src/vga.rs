@@ -370,10 +370,12 @@ impl Vga {
         if matches!(i,14|15){self.cursor_override=true;}
         Ok(Some(0))
     }
-    pub fn bios_text_16(&mut self){
-        self.regs[9]=(self.regs[9]&0xe0)|15;
-        self.regs[0x14]=(self.regs[0x14]&0xe0)|15;
-        self.display.rows=25;
+    /// Set the character height in the standard 400-line BIOS text profile.
+    pub fn bios_text_height(&mut self,height:u8,rows:u32){
+        let max_scan=height-1;
+        self.regs[9]=(self.regs[9]&0xe0)|max_scan;
+        self.regs[0x14]=(self.regs[0x14]&0xe0)|max_scan;
+        self.display.rows=rows;
     }
     pub fn bios_sync(&mut self,start:Option<u16>,cursor:Option<u16>,shape:Option<u16>){
         if let Some(v)=start{let [hi,lo]=v.to_be_bytes();self.regs[12]=hi;self.regs[13]=lo;self.start_override=false;self.display_start=v;self.start_written_frame=None;}

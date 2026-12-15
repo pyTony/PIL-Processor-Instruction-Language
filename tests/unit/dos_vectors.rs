@@ -817,6 +817,43 @@ fn keyboard_extension_probe_preserves_registers_and_pending_input(){
 }
 
 #[test]
+fn bios_rom_8x8_reload_changes_row_geometry_without_clearing_text(){
+    for (mode,cols) in [(0,40),(3,80),(7,80)]{
+        let mut p=load(&[0xf4],"font.com").unwrap();
+        p.cpu.regs[0]=mode;
+        service(&mut p,0x10,&mut vec![]).unwrap();
+        let base=if mode==7{0xb0000}else{0xb8000};
+        p.ram.store(base,MemWidth::Word,0x0758).unwrap();
+        p.cpu.regs[3]=0;
+        p.cpu.regs[0]=0x1102;
+        service(&mut p,0x10,&mut vec![]).unwrap();
+        assert_eq!(p.ram.load(0x485,MemWidth::Word).unwrap(),16);
+        assert_eq!(p.ram.load(0x484,MemWidth::Byte).unwrap(),24);
+        let glyphs=p.vga.font.clone().unwrap();
+        p.cpu.regs[0]=0x1112;
+        service(&mut p,0x10,&mut vec![]).unwrap();
+        assert_eq!(p.ram.load(0x485,MemWidth::Word).unwrap(),8);
+        assert_eq!(p.ram.load(0x484,MemWidth::Byte).unwrap(),49);
+        assert_eq!(p.ram.load(0x44c,MemWidth::Word).unwrap(),(cols*100u32).next_multiple_of(256));
+        assert_eq!(p.ram.load(base,MemWidth::Word).unwrap(),0x0758);
+        assert_eq!(p.vga.crtc()[9]&31,7);
+        assert_eq!(p.vga.crtc()[0x14]&31,7);
+        assert_eq!(p.vga.display.rows,50);
+        assert_eq!(p.vga.cursor_registers(),(6,7));
+        let font=p.vga.font.as_ref().unwrap();
+        assert_eq!(font.plane(2),glyphs.plane(2));
+        assert!((0..8).any(|i|font.peek(2,65*32+i)!=0));
+        assert!((8..32).all(|i|font.peek(2,65*32+i)==0));
+        p.cpu.regs[0]=0x1114;
+        service(&mut p,0x10,&mut vec![]).unwrap();
+        assert_eq!(p.ram.load(0x485,MemWidth::Word).unwrap(),16);
+        assert_eq!(p.ram.load(0x484,MemWidth::Byte).unwrap(),24);
+        assert_eq!(p.ram.load(base,MemWidth::Word).unwrap(),0x0758);
+        assert_eq!(p.vga.display.rows,25);
+    }
+}
+
+#[test]
 fn bios_rom_8x16_reload_reprograms_text_geometry(){
     let mut p=load(&[0xf4],"font.com").unwrap();
     p.cpu.regs[3]=0;
