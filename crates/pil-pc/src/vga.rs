@@ -71,7 +71,7 @@ impl VbeState {
 }
 
 #[derive(Clone,Debug,PartialEq,Eq)]
-pub struct Vga { pub attr:[u8;21], attr_index:u8, attr_data:bool, cga_color:u8, cga_mode:u8, dac:[[u8;3];256], dac_mask:u8, dac_read:u8, dac_write:u8, read_component:u8, write_component:u8, dac_read_mode:bool, index:u8, misc_output:u8, regs:[u8;25], pub start_override:bool, pub cursor_override:bool, display_start:u16, start_written_frame:Option<u64>, pub idle:Controllers,
+pub struct Vga { pub attr:[u8;21], attr_index:u8, attr_data:bool, cga_color:u8, cga_mode:u8, dac:[[u8;3];256], dac_mask:u8, dac_read:u8, dac_write:u8, read_component:u8, write_component:u8, dac_read_mode:bool, index:u8, misc_output:u8, feature_control:u8, regs:[u8;25], pub start_override:bool, pub cursor_override:bool, display_start:u16, start_written_frame:Option<u64>, pub idle:Controllers,
     /// Text-mode font memory (plane 2, see dos_vga_font) while A0000h does not show it.
     pub font:Option<crate::vga_planar::Planar>,
     /// Graphics planes temporarily unmapped while a BIOS text screen is shown.
@@ -95,7 +95,7 @@ pub struct Display{pub mode:u8,pub columns:u32,pub rows:u32}
 impl Default for Display{fn default()->Self{Self{mode:3,columns:80,rows:25}}}
 const TEXT_CRTC_80:[u8;25]=[0x5f,0x4f,0x50,0x82,0x55,0x81,0xbf,0x1f,0,0x4f,6,7,0,0,0,0,0x9c,0x8e,0x8f,0x28,0x1f,0x96,0xb9,0xa3,0xff];
 fn default_text_dac()->[[u8;3];256]{let mut d=default_palette();for i in 0..64{d[i]=ega_dac(i);}d}
-impl Default for Vga {fn default()->Self{Self{attr:{let mut a=EGA_ATTR;a[16]=0x0c;a},attr_index:0x20,attr_data:false,cga_color:0x30,cga_mode:0x29,dac:default_text_dac(),dac_mask:255,dac_read:0,dac_write:0,read_component:0,write_component:0,dac_read_mode:false,index:0,misc_output:0x67,regs:TEXT_CRTC_80,start_override:false,cursor_override:false,display_start:0,start_written_frame:None,idle:Controllers::standard(3),font:None,graphics_vram:None,display:Display::default(),mode_sets:0,free:false,vbe:VbeState::default()}}}
+impl Default for Vga {fn default()->Self{Self{attr:{let mut a=EGA_ATTR;a[16]=0x0c;a},attr_index:0x20,attr_data:false,cga_color:0x30,cga_mode:0x29,dac:default_text_dac(),dac_mask:255,dac_read:0,dac_write:0,read_component:0,write_component:0,dac_read_mode:false,index:0,misc_output:0x67,feature_control:0,regs:TEXT_CRTC_80,start_override:false,cursor_override:false,display_start:0,start_written_frame:None,idle:Controllers::standard(3),font:None,graphics_vram:None,display:Display::default(),mode_sets:0,free:false,vbe:VbeState::default()}}}
 /// Sequencer and graphics controller registers outside the planar modes,
 /// where the planes are not mapped. The BIOS mode set loads the mode's
 /// standard values. Programs may write the registers that only steer planar
@@ -293,6 +293,14 @@ impl Vga {
     pub fn cursor_registers(&self)->(u8,u8){(self.regs[10],self.regs[11])}
     pub fn io(&mut self,port:u16,input:bool,value:u8)->Result<Option<u8>,String>{
         match (port,input) {
+            // VGA feature control readback is separate from Input Status 1.
+            // Retain vertical-sync-select (bit 3); reserved bits read zero.
+            // No external feature connector or monitor sync pin is modelled.
+            (0x3ca,true)=>return Ok(Some(self.feature_control)),
+            (0x3ba|0x3da,false)=>{
+                if self.status_active(port){self.feature_control=value&8;}
+                return Ok(Some(0));
+            },
             (0x3d8,true)=>return Ok(Some(0xff)),
             (0x3d8,false)=>{
                 // EGA/VGA planar/256-colour modes program their geometry and
@@ -415,6 +423,24 @@ mod tests{
         assert_eq!(v.visible_start(Some((11,true))),0x0011);
         v.latch_display_start(11,true);
         assert_eq!(v.visible_start(Some((12,false))),0x0011);
+    }
+    #[test]
+    fn feature_control_readback_uses_selected_write_bank_without_touching_attribute_phase(){
+        let mut v=Vga::default();
+        assert_eq!(v.io(0x3ca,true,0).unwrap(),Some(0));
+        v.attr_data=true;
+        v.io(0x3ba,false,8).unwrap();
+        assert_eq!(v.io(0x3ca,true,0).unwrap(),Some(0));
+        v.io(0x3da,false,0xff).unwrap();
+        assert_eq!(v.io(0x3ca,true,0).unwrap(),Some(8));
+        assert!(v.attr_data);
+        v.select_mono();
+        v.io(0x3da,false,0).unwrap();
+        assert_eq!(v.io(0x3ca,true,0).unwrap(),Some(8));
+        v.io(0x3ba,false,0xf7).unwrap();
+        assert_eq!(v.io(0x3ca,true,0).unwrap(),Some(0));
+        assert!(v.attr_data);
+        assert_eq!(Vga::default().io(0x3ca,true,0).unwrap(),Some(0));
     }
     #[test]fn inactive_mono_probe_does_not_change_color_controller(){
         let mut v=Vga::default();write(&mut v,14,0x12);let before=v.clone();

@@ -1045,3 +1045,31 @@ fn vm86_disk_bios_accepts_exact_read_only_rom_shadow_not_modified_page(){
         }
     }
 }
+
+#[test]
+fn boot_vga_feature_control_reads_and_writes_selected_bank(){
+    let mut disk=image();
+    let code=[
+        0xfa,                           // CLI
+        0xba,0xca,0x03,                 // MOV DX,03CAh
+        0x66,0xb8,0xff,0x56,0x34,0x12, // MOV EAX,123456FFh
+        0xec,                           // IN AL,DX
+        0x66,0xa3,0x00,0x90,           // MOV [9000h],EAX
+        0xba,0xda,0x03,0xb0,0xff,0xee, // OUT 03DAh,FFh
+        0xba,0xca,0x03,0xec,0xa2,0x04,0x90,
+        0xba,0xba,0x03,0x30,0xc0,0xee, // inactive mono bank
+        0xba,0xca,0x03,0xec,0xa2,0x05,0x90,
+        0xba,0xc2,0x03,0xb0,0x66,0xee, // select mono
+        0xba,0xba,0x03,0x30,0xc0,0xee,
+        0xba,0xca,0x03,0xec,0xa2,0x06,0x90,
+        0xf4,
+    ];
+    disk[..code.len()].copy_from_slice(&code);
+    let r=run(boot(&disk,0).unwrap(),64).unwrap();
+    assert!(matches!(r.stop,Stop::Monitor(_)),"{:?}",r.stop);
+    let p=r.loaded;
+    assert_eq!(p.ram.load(0x9000,MemWidth::Dword).unwrap(),0x12345600);
+    assert_eq!(p.ram.load(0x9004,MemWidth::Byte).unwrap(),8);
+    assert_eq!(p.ram.load(0x9005,MemWidth::Byte).unwrap(),8);
+    assert_eq!(p.ram.load(0x9006,MemWidth::Byte).unwrap(),0);
+}
