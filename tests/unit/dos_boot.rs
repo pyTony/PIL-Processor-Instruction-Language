@@ -1421,3 +1421,57 @@ fn hardware_reset_ports_reboot_and_preserve_boot_disk(){
         assert_eq!(screen_lines(&result.loaded)[0],"R");
     }
 }
+
+#[test]
+fn vm86_ps2_bios_probe_matches_real_mode_unsupported_status(){
+    // The guest chained AX=C205h (initialize pointing device) to F000:F03F.
+    // The firmware does not offer INT 15h/C2h, even when the 8042 is present.
+    // Check both the observed initialization call and other C2h functions.
+    for paged in [false,true]{
+        for al in [0x00,0x01,0x05,0x07,0xff]{
+            let mut p=vm86_disk_frame();
+            p.cpu.eip=0xf03f;
+            p.cpu.regs[0]=0x1234c200|al;
+            p.cpu.regs[3]=0x56780354;
+            p.cpu.regs[1]=0x23456789;p.cpu.regs[2]=0x3456789a;
+            p.ram.store(0x9004,MemWidth::Word,0x3242).unwrap();
+            if paged{
+                p.ram.store(0x1000,MemWidth::Dword,0x2007).unwrap();
+                for i in 0..1024u32{p.ram.store(0x2000+4*i,MemWidth::Dword,(i<<12)|7).unwrap();}
+                p.image.paging=true;p.image.controls[1]=0x1000;
+            }
+            let mut regs=p.cpu.regs;
+            regs[0]=0x12348600|al;regs[4]=0x9006;
+            let selectors=p.selectors;
+            let r=run(p,2).unwrap();
+            assert!(matches!(r.stop,Stop::Budget),"{:?}",r.stop);
+            assert!(r.exceptions.is_empty(),"{:?}",r.exceptions);
+            assert_eq!(r.instructions.get("V86 BIOS INT 15h ROM callback"),Some(&1));
+            let p=r.loaded;
+            assert_eq!((p.selectors[1],p.cpu.eip),(0,0x7c00));
+            assert_eq!(p.cpu.regs,regs);
+            assert_eq!(p.selectors[0],selectors[0]);
+            assert_eq!(p.selectors[3],selectors[3]);
+            assert_eq!(p.cpu.eflags,0x23243);
+        }
+    }
+}
+
+#[test]
+fn vm86_ps2_bios_probe_does_not_claim_replaced_rom_or_other_system_calls(){
+    let mut p=vm86_disk_frame();
+    p.cpu.eip=0xf03f;p.cpu.regs[0]=0x8700;
+    let before=p.cpu.clone();
+    assert!(!crate::bios::services::vm86_system_probe_entry(&mut p).unwrap());
+    assert_eq!(p.cpu,before);
+    p.cpu.regs[0]=0xc205;
+    // A replacement page with only the marker is not a trusted BIOS shadow.
+    p.ram.store(0x1000,MemWidth::Dword,0x2007).unwrap();
+    p.ram.store(0x2000+4*0xff,MemWidth::Dword,0x18007).unwrap();
+    p.ram.write_bytes(0x1803f,&[0xf4,0x15,0xcf]).unwrap();
+    p.image.paging=true;p.image.controls[1]=0x1000;
+    p.ram.set_paging(p.image.segment_state().ram_paging());
+    let before=p.cpu.clone();
+    assert!(!crate::bios::services::vm86_system_probe_entry(&mut p).unwrap());
+    assert_eq!(p.cpu,before);
+}
