@@ -293,11 +293,12 @@ pub fn vm86_rtc_entry<F>(p:&mut Machine<F>)->Result<bool,String>{
     Ok(true)
 }
 
-/// The optional INT 15h AH=F9h firmware interface is not advertised.
-/// A V86 caller must receive the same unsupported result as in real mode.
+/// Optional INT 15h system configuration (C0h) and OEM (F9h) interfaces
+/// are not provided by this BIOS profile. A V86 caller must receive the
+/// same unsupported result as in real mode, not execute the ROM marker.
 /// Other system-service callbacks require their own semantics and tests.
 pub fn vm86_system_probe_entry<F>(p:&mut Machine<F>)->Result<bool,String>{
-    if (p.cpu.regs[0]>>8)&255!=0xf9{return Ok(false);}
+    if !matches!((p.cpu.regs[0]>>8)&255,0xc0|0xf9){return Ok(false);}
     let Some(frame)=vectors::vm86_callback_frame(p,0x15)? else{return Ok(false);};
     match dispatch(p,0x15)?{
         Some(None)=>{},

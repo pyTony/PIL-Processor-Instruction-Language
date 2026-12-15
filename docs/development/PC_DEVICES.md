@@ -308,3 +308,12 @@ and keyboard polls. VBE mode-set calls also appear in `video_mode_calls`.
 The VM86 location is the original ROM entry, not the guest caller. A rejected
 callback or a fault before completion is not a successful service record.
 This does not change VBE capabilities or driver behavior.
+
+### VM86 optional system configuration query
+
+INT 15h AH=C0h now follows the existing real-mode unsupported-result
+contract (AH=86h, CF=1) when a virtual-8086 monitor chains to the validated
+original BIOS entry. The callback preserves the other registers and saved
+flags, then returns through IRET. It does not advertise a new BIOS system
+configuration table or change the machine's hardware profile. Other INT
+15h VM86 functions remain outside this change.
