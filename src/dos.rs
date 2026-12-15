@@ -1517,6 +1517,7 @@ fn run_with_backend_inner(mut p:Loaded,budget:usize,output:&mut impl crate::host
                 Some(0x39)=>Some((crate::bios::disk::vm86_entry(&mut p).map_err(crate::bios::services::Vm86CallbackError::from),"V86 BIOS INT 13h ROM callback")),
                 Some(0x3f)=>Some((crate::bios::services::vm86_system_probe_entry(&mut p).map_err(crate::bios::services::Vm86CallbackError::from),"V86 BIOS INT 15h ROM callback")),
                 Some(0x42)=>Some((crate::bios::services::vm86_keyboard_entry(&mut p).map_err(crate::bios::services::Vm86CallbackError::from),"V86 BIOS INT 16h ROM callback")),
+                Some(0x4e)=>Some((crate::bios::services::vm86_rtc_entry(&mut p).map_err(crate::bios::services::Vm86CallbackError::from),"V86 BIOS INT 1Ah ROM callback")),
                 _=>None,
             };
             if let Some((result,label))=callback{
