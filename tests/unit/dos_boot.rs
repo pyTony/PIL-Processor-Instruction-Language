@@ -941,3 +941,72 @@ fn vm86_reflected_bios_timer_executes_rom_and_returns_through_monitor(){
         assert_eq!(p.speaker.pic.read(0x20)&1,0);
     }
 }
+
+fn vm86_disk_frame()->Loaded{
+    let mut p=boot(&image(),0).unwrap();
+    p.history=history::History::new(32);
+    p.clock_offset=None;
+    p.image.real_mode=false;p.image.msw|=1;
+    p.selectors=[0,0xf000,0,0x123,0,0];p.image.selectors=p.selectors;
+    p.image.segments=p.selectors.map(SegmentCache::v86);
+    p.cpu.eip=0xf039;p.cpu.eflags=0x23002;
+    p.cpu.regs[4]=0x9000;
+    p.ram.write_bytes(0x7c00,&[0xeb,0xfe]).unwrap();
+    for (i,w) in [0x7c00,0,0x3202].into_iter().enumerate(){
+        p.ram.store(0x9000+2*i as u32,MemWidth::Word,w).unwrap();
+    }
+    p
+}
+
+#[test]
+fn vm86_disk_bios_missing_drive_returns_error_through_saved_flags(){
+    let mut p=vm86_disk_frame();
+    // Try a CHS write to a non-existent fixed disk; no media is modified.
+    p.cpu.regs[0]=0x0301;p.cpu.regs[1]=1;p.cpu.regs[2]=0x81;
+    let r=run(p,2).unwrap();
+    assert!(matches!(r.stop,Stop::Budget),"{:?}",r.stop);
+    assert!(r.exceptions.is_empty(),"{:?}",r.exceptions);
+    let p=r.loaded;
+    assert_eq!((p.selectors[1],p.cpu.eip,p.cpu.regs[4]),(0,0x7c00,0x9006));
+    assert_eq!(p.cpu.regs[0]&0xffff,0x0101);
+    assert_eq!(p.cpu.eflags,0x23203);
+    assert_eq!(p.ram.load(0x474,MemWidth::Byte).unwrap(),1);
+    assert_eq!(p.disks.get(0).unwrap().bytes_written,0);
+}
+
+#[test]
+fn vm86_disk_bios_uses_guest_pages_and_preserves_caller_flags(){
+    let mut p=vm86_disk_frame();
+    // First 4 MiB: user-readable/writable identity mapping, except the
+    // guest's sector buffer at linear 8000h maps to physical 18000h.
+    p.ram.store(0x1000,MemWidth::Dword,0x2007).unwrap();
+    for i in 0..1024u32{p.ram.store(0x2000+4*i,MemWidth::Dword,(i<<12)|7).unwrap();}
+    p.ram.store(0x2000+4*8,MemWidth::Dword,0x18007).unwrap();
+    p.image.paging=true;p.image.controls[1]=0x1000;
+    p.cpu.regs[0]=0x0201;p.cpu.regs[1]=2;p.cpu.regs[2]=0;
+    p.cpu.regs[3]=0x8000;
+    p.ram.store(0x9004,MemWidth::Word,0x3203).unwrap();
+    let r=run(p,2).unwrap();
+    assert!(matches!(r.stop,Stop::Budget),"{:?}",r.stop);
+    assert!(r.exceptions.is_empty(),"{:?}",r.exceptions);
+    let p=r.loaded;
+    assert_eq!((p.selectors[1],p.cpu.eip,p.cpu.regs[4]),(0,0x7c00,0x9006));
+    assert_eq!(p.cpu.regs[0]&0xffff,1);
+    assert_eq!(p.cpu.eflags,0x23202);
+    assert_eq!(p.ram.load(0x18000,MemWidth::Byte).unwrap(),u32::from(b'X'));
+    assert_eq!(p.ram.load(0x8000,MemWidth::Byte).unwrap(),0);
+}
+
+#[test]
+fn vm86_disk_callback_does_not_intercept_a_remapped_rom_address(){
+    let mut p=vm86_disk_frame();
+    p.ram.store(0x1000,MemWidth::Dword,0x2007).unwrap();
+    // The guest supplies its own page, even with identical callback bytes.
+    p.ram.store(0x2000+4*0xff,MemWidth::Dword,0x18007).unwrap();
+    p.ram.write_bytes(0x18039,&[0xf4,0x13,0xcf]).unwrap();
+    p.image.paging=true;p.image.controls[1]=0x1000;
+    p.ram.set_paging(p.image.segment_state().ram_paging());
+    let before=p.cpu.clone();
+    assert!(!crate::bios::disk::vm86_entry(&mut p).unwrap());
+    assert_eq!(p.cpu,before);
+}

@@ -162,3 +162,16 @@ COM4 is absent, so the modem status and scratch registers both read as
 - **Host output:** Queues up to 8 PCM blocks to Rust host audio (`--dos-console`
   / `--pildos`; muted with `speaker_volume=0`). Note: `tools/dos_terminal.py`
   exercises guest DMA/IRQ logic without forwarding PCM audio to the host.
+
+### Virtual-8086 disk BIOS chains
+
+The virtual-machine monitor may explicitly chain to the original INT 13h
+ROM address after intercepting the software interrupt. The disk firmware
+callback now recognizes that entry in V86 only when the instruction bytes
+and physical ROM backing match. It uses the active guest address space for
+BDA, sector buffer and saved FLAGS access, and returns CF in the interrupt
+frame before the ordinary CPU IRET. It does not intercept the guest's INT
+13h, alter the IDT, or grant port access. The disk service retains the
+existing host-backed firmware abstraction: it does not emulate intermediate
+ATA/FDC I/O traps, and memory-access errors during the host service are
+reported as service stops. A guest replacement ROM page is not intercepted.

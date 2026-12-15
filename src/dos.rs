@@ -1486,7 +1486,18 @@ fn run_with_backend_inner(mut p:Loaded,budget:usize,output:&mut impl crate::host
         if p.halted{break Stop::WaitingForInput;}
         let linear=p.image.segments[SegmentRegister::Cs.index()].base.wrapping_add(p.cpu.eip);
         if (vectors::ENTRIES..vectors::END).contains(&linear){lazy.flush(&mut p.cpu.eflags,&mut p.cpu.undefined_flags);}
-        // Dine's BIOS and DOS entries and its INT n services are real-mode
+        // A V86 monitor may explicitly chain to the disk BIOS ROM entry.
+        // Firmware owns that callback, but not the guest's INT n, IRET, HLT
+        // or port privilege checks. No Dine DOS services run in V86.
+        if p.booted&&!p.image.real_mode&&linear==vectors::ENTRIES+3*0x13{
+            match crate::bios::disk::vm86_entry(&mut p){
+                Ok(true)=>{execution_steps+=1;completed+=1;dos_calls+=1;
+                    *instructions.entry("V86 BIOS INT 13h ROM callback".into()).or_insert(0)+=1;continue;},
+                Ok(false)=>{},
+                Err(message)=>break Stop::Service(message),
+            }
+        }
+        // Dine's DOS services and the other host BIOS entries are real-mode
         // only; in protected mode INT n goes through the IDT below.
         let dine=p.image.real_mode;
         if dine&&p.booted&&linear==crate::bios::rom_font::RESET_ENTRY{
