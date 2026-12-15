@@ -90,58 +90,15 @@ fn finish<F>(p:&mut Machine<F>,drive:u8,status:u8)->Result<(),String>{
     Ok(())
 }
 
-/// A virtual-8086 monitor can chain to the original ROM INT 13h entry
-/// with a 16-bit interrupt frame (INT, or PUSHF / CALL FAR). This is an
-/// explicit firmware callback, not an emulation of the HLT opcode.
-/// An actual ROM mapping or a byte-identical shadow of its entire page is
-/// eligible; a guest replacement at the same linear address must execute
-/// normally. All buffer/BDA/stack accesses
-/// use the current V86 address space and user-level paging permissions.
-/// Leave the actual IRET to the CPU, including any IOPL-related trap.
+/// A virtual-8086 monitor can chain to the original ROM INT 13h entry.
+/// Keep the existing disk service and its carry result, sharing firmware
+/// identity and frame handling with the video BIOS.
 pub fn vm86_entry<F>(p:&mut Machine<F>)->Result<bool,String>{
-    const ENTRY:u32=super::vectors::ENTRIES+3*0x13;
-    if !p.booted||p.rom_mode||!p.image.segment_state().v86()
-        ||p.cpu.eflags&0x20000==0{return Ok(false);}
-    let linear=p.image.segments[SegmentRegister::Cs.index()].base.wrapping_add(p.cpu.eip);
-    if linear!=ENTRY{return Ok(false);}
-    // A monitor can execute a shadow copy of the BIOS page instead of
-    // mapping the physical ROM. Require the exact full page, not merely
-    // the three-byte marker: unrelated code at this address is not a
-    // firmware callback. Read permission is still checked by the CPU fetch.
-    let Ok(bytes)=p.image.fetch_signature(&p.ram,p.cpu.eip,3)else{return Ok(false);};
-    if bytes[..3]!=[0xf4,0x13,0xcf]{return Ok(false);}
-    let Ok(mapped)=p.ram.translate(linear,false)else{return Ok(false);};
-    let mapped=p.ram.physical_address(mapped);
-    if mapped!=ENTRY{
-        const PAGE:usize=4096;
-        let original=(ENTRY as usize)&!(PAGE-1);
-        let shadow=(mapped as usize)&!(PAGE-1);
-        let ram=p.ram.bytes();
-        let (Some(rom),Some(copy))=(ram.get(original..original+PAGE),
-            shadow.checked_add(PAGE).and_then(|end|ram.get(shadow..end)))
-            else{return Ok(false);};
-        if rom!=copy{return Ok(false);}
-    }
-    // A BIOS service returns CF in the saved FLAGS word. Preflight the
-    // frame and BDA status byte before any sector transfer can take effect.
-    let stack=MemoryContext{segment:SegmentRegister::Ss,cache:p.image.segments[SegmentRegister::Ss.index()]};
-    let sp=p.cpu.regs[4]&0xffff;
-    let err=|e|format!("V86 BIOS disk frame: {e:?}");
-    let mut flags_at=0;
-    for i in 0..3{
-        let at=stack.translate((sp+2*i)&0xffff,MemWidth::Word,i==2,p.cpu.eip).map_err(err)?;
-        p.ram.load(at,MemWidth::Word).map_err(|e|format!("V86 BIOS disk frame read: {e:?}"))?;
-        if i==2{flags_at=at;}
-    }
-    p.ram.check_write(flags_at,MemWidth::Word).map_err(|e|format!("V86 BIOS disk flags write: {e:?}"))?;
-    let flags=p.ram.load(flags_at,MemWidth::Word).map_err(|e|format!("V86 BIOS disk flags read: {e:?}"))?;
+    let Some(frame)=super::vectors::vm86_callback_frame(p,0x13)? else{return Ok(false);};
     let status=if p.cpu.regs[2]&0x80==0{0x441}else{0x474};
     p.ram.check_write(status,MemWidth::Byte).map_err(|e|format!("V86 BIOS disk status write: {e:?}"))?;
     int13(p)?;
-    p.ram.store(flags_at,MemWidth::Word,(flags&!1)|(p.cpu.eflags&1))
-        .map_err(|e|format!("V86 BIOS disk flags write: {e:?}"))?;
-    p.cpu.eip+=2;
-    p.image.retired();
+    super::vectors::finish_vm86_callback(p,frame,1)?;
     Ok(true)
 }
 
