@@ -1383,3 +1383,41 @@ fn vm86_system_configuration_probe_matches_real_mode_unsupported_status(){
         assert_eq!(p.cpu.eflags,0x23243);
     }
 }
+
+#[test]
+fn hardware_reset_ports_reboot_and_preserve_boot_disk(){
+    for (command,source) in [
+        (&[0xb0,0xfe,0xe6,0x64][..],"8042 pulse"),
+        (&[0xb0,0x01,0xe6,0x92][..],"port 92h"),
+        (&[0xb0,0xd1,0xe6,0x64,0xb0,0x00,0xe6,0x60][..],"8042 output port"),
+    ]{
+        let mut disk=vec![0u8;1440*1024];
+        let mut code=vec![
+            0x31,0xc0,0x8e,0xd8,0x8e,0xc0,
+            0xbb,0x00,0x80,
+            0xb8,0x01,0x02,0xb9,0x02,0x00,0xba,0x00,0x00,0xcd,0x13,
+            0x80,0x3e,0x00,0x80,0x52,0x74,0x00,
+            0xc6,0x06,0x00,0x80,0x52,0xb8,0x01,0x03,0xcd,0x13,
+            0xb0,0x02,0xe6,0x92,
+            0xc7,0x06,0x00,0x90,0xef,0xbe,
+            0xfa,
+        ];
+        let branch=26;
+        code.extend_from_slice(command);
+        // If reset did not happen, halt before reaching the success path.
+        code.extend_from_slice(&[0xfa,0xf4]);
+        code[branch]=(code.len()-branch-1) as u8;
+        code.extend_from_slice(&[
+            0xa1,0x00,0x90,0x09,0xc0,0x75,0x07,
+            0xb8,0x52,0x0e,0xcd,0x10,0xeb,0x05,
+            0xb8,0x46,0x0e,0xcd,0x10,0xfa,0xf4,
+        ]);
+        disk[..code.len()].copy_from_slice(&code);
+        disk[510..512].copy_from_slice(&[0x55,0xaa]);
+        let result=run(boot(&disk,0).unwrap(),5_000).unwrap();
+        assert!(matches!(&result.stop,Stop::Monitor(s) if s.contains("HLT with IF=0")),"{source}: {:?}",result.stop);
+        assert_eq!(result.instructions.get(&format!("Hardware reset ({source})")),Some(&1));
+        assert!(!result.loaded.ram.a20_enabled());
+        assert_eq!(screen_lines(&result.loaded)[0],"R");
+    }
+}
