@@ -178,3 +178,14 @@ ATA/FDC I/O traps, and memory-access errors during the host service are
 reported as service stops. A modified guest replacement page is not
 intercepted. Opt-in exception history also records the physical instruction
 address and paging state to distinguish a ROM shadow from the original.
+
+### VGA feature control readback
+
+Windows 95 reached 32-bit protected-mode display initialization and stopped
+on IN AL,DX (DX=03CAh) at 0028:C0273219. The VGA feature control register
+reads at 03CAh and writes at 03DAh (color) or 03BAh (mono), selected by the
+miscellaneous output register. Retain bit 3 (vertical sync select), with
+reserved bits zero, and reset to zero on device reset. This is register
+readback only: there is no external monitor sync pin or feature connector.
+Input Status 1 reads keep their existing retrace and attribute flip-flop
+behavior. See VGADOC3, VGA.TXT, ports 3CAh and 3DAh.
