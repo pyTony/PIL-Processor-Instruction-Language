@@ -1492,6 +1492,8 @@ fn run_with_backend_inner(mut p:Loaded,budget:usize,output:&mut impl crate::host
         if p.booted&&!p.image.real_mode{
             let callback=match linear.checked_sub(vectors::ENTRIES){
                 Some(0x30)=>Some((crate::bios::services::vm86_video_entry(&mut p),"V86 BIOS INT 10h ROM callback")),
+                Some(0x33)=>Some((crate::bios::services::vm86_information_entry(&mut p,0x11),"V86 BIOS INT 11h ROM callback")),
+                Some(0x36)=>Some((crate::bios::services::vm86_information_entry(&mut p,0x12),"V86 BIOS INT 12h ROM callback")),
                 Some(0x39)=>Some((crate::bios::disk::vm86_entry(&mut p),"V86 BIOS INT 13h ROM callback")),
                 Some(0x42)=>Some((crate::bios::services::vm86_keyboard_entry(&mut p),"V86 BIOS INT 16h ROM callback")),
                 _=>None,

@@ -149,6 +149,7 @@ pub(super) fn capture(p:&Loaded,steps:usize,host_pending:usize,status:&str,recen
     }).collect::<Vec<_>>().join(",");
     let pc=history::Dispatch::capture(p).json();
     let recent=p.history.recent_json(16);
+    let short_loops=p.history.short_loops_json();
     let exceptions_json=format!("[{}]",recent_exceptions.iter().map(|e|format!(
         r#"{{"vector":{},"name":{},"location":"{:04X}:{:08X}","detail":{},"diagnostic":{}}}"#,
         e.vector,stoplog::quote(crate::interrupt::name(e.vector)),e.cs,e.eip,
@@ -157,7 +158,7 @@ pub(super) fn capture(p:&Loaded,steps:usize,host_pending:usize,status:&str,recen
     let program=stoplog::quote(&String::from_utf8_lossy(&p.dos.own_name));
     let active=current_program(p).map_or_else(||"null".into(),|s|stoplog::quote(&s));
     format!(
-        r#"{{"schema":1,"time_unix_ms":{timestamp},"status":{},"cpu_model":{},"steps":{steps},"initial_executable":{program},"active_executable":{active},"current_psp":"{:04X}","exec_depth":{},"current_instruction":{pc},"history_enabled":{},"history_capacity":{},"recent_dispatches":{recent},"recent_exceptions":{exceptions_json},"disk_io":{{{disk_io}}},"video":{video},"pointer":{pointer},"scanout_frame":{scanout_frame},"mode12_memory":{mode12_memory},"mode13_memory":{mode13_memory},"text_cells_first5_hex":{text_cells},"text_write_watch":{text_write_watch},"service_trace":{service_trace},"planar_trace":{planar_trace},"pit_trace":{pit_trace},"keyboard":{keyboard}}}"#,
+        r#"{{"schema":1,"time_unix_ms":{timestamp},"status":{},"cpu_model":{},"steps":{steps},"initial_executable":{program},"active_executable":{active},"current_psp":"{:04X}","exec_depth":{},"current_instruction":{pc},"history_enabled":{},"history_capacity":{},"recent_dispatches":{recent},"recent_exceptions":{exceptions_json},"short_loops":{short_loops},"disk_io":{{{disk_io}}},"video":{video},"pointer":{pointer},"scanout_frame":{scanout_frame},"mode12_memory":{mode12_memory},"mode13_memory":{mode13_memory},"text_cells_first5_hex":{text_cells},"text_write_watch":{text_write_watch},"service_trace":{service_trace},"planar_trace":{planar_trace},"pit_trace":{pit_trace},"keyboard":{keyboard}}}"#,
         stoplog::quote(status),stoplog::quote(p.image.cpu_model.name()),p.dos.psp,p.dos.exec.len(),p.history.enabled(),p.history.capacity()
     )
 }
@@ -199,6 +200,25 @@ mod tests{
         session.disable_live_trace().unwrap();
         assert!(!session.machine().unwrap().history.enabled());
     }
+    #[test]
+    fn live_snapshot_retains_the_approach_to_a_stable_two_instruction_loop(){
+        // MOV AX,1234h; NOP; JMP back to NOP.
+        let mut p=load(&[0xb8,0x34,0x12,0x90,0xeb,0xfd],"SPIN.COM").unwrap();
+        let initial=history::Dispatch::capture(&p).json();
+        p.history=history::History::new(64);
+        let mut session=session::Session::new(p);
+        session.run(128).unwrap();
+        let p=session.machine().unwrap();
+        assert!(!p.history.json().contains(&initial));
+        let loops=p.history.short_loops_json();
+        assert!(loops.contains(&initial),"{loops}");
+        assert_eq!(loops.matches(r#""dispatches":"#).count(),1);
+        let (snapshot,_)=session.live_snapshot(0).unwrap();
+        assert!(snapshot.contains(&format!(r#""short_loops":{loops}"#)));
+        session.run(128).unwrap();
+        assert_eq!(session.machine().unwrap().history.short_loops_json(),loops);
+    }
+
     #[test]
     fn explicit_dos_history_can_be_enabled_without_running_guest(){
         let p=load(&[0xeb,0xfe],"SPIN.COM").unwrap();

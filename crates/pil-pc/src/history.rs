@@ -4,11 +4,21 @@ use super::*;
 use std::collections::VecDeque;
 pub const MAX_HISTORY:usize=256;
 #[derive(Clone,Debug,Default)]
-pub struct History{capacity:usize,next:u64,entries:VecDeque<Dispatch>}
+pub struct History{
+    capacity:usize,next:u64,entries:VecDeque<Dispatch>,
+    // Opt-in diagnostic only. Retain the approach to a stable one- or
+    // two-dispatch loop before the rolling ring fills with repetitions.
+    short_run:usize,short_loops:VecDeque<ShortLoop>,
+}
+#[derive(Clone,Debug)]
+struct ShortLoop{
+    sites:[(u16,u32,u16);2],
+    dispatches:Vec<Dispatch>,
+}
 impl History{
     pub fn new(capacity:usize)->Self{
         let capacity=capacity.min(MAX_HISTORY);
-        Self{capacity,next:0,entries:VecDeque::with_capacity(capacity)}
+        Self{capacity,next:0,entries:VecDeque::with_capacity(capacity),..Self::default()}
     }
     pub fn from_env()->Self{
         let n=std::env::var("PIL_DOS_HISTORY").ok()
@@ -19,8 +29,33 @@ impl History{
     pub fn record(&mut self,mut entry:Dispatch){
         if !self.enabled(){return;}
         entry.sequence=self.next;self.next=self.next.saturating_add(1);
-        if self.entries.len()==self.capacity{self.entries.pop_front();}
+        let n=self.entries.len();
+        self.short_run=if n>=2&&entry.same_state(&self.entries[n-2]){
+            self.short_run.saturating_add(1)
+        }else{0};
+        if self.short_run==8{
+            let mut sites=[entry.site(),self.entries[n-1].site()];
+            sites.sort_unstable();
+            // The same loop may resume after an interrupt. Keep the first
+            // approach, and bound storage even for many distinct loops.
+            if !self.short_loops.iter().any(|capture|capture.sites==sites){
+                let dispatches=self.entries.iter().skip(n.saturating_sub(63))
+                    .cloned().chain(std::iter::once(entry.clone())).collect();
+                if self.short_loops.len()==8{self.short_loops.pop_front();}
+                self.short_loops.push_back(ShortLoop{sites,dispatches});
+            }
+        }
+        if n==self.capacity{self.entries.pop_front();}
         self.entries.push_back(entry);
+    }
+    /// Bounded pre-dispatch history of observed stable short loops; not a
+    /// claim that the guest is stuck (interrupts can still end a busy wait).
+    pub fn short_loops_json(&self)->String{
+        let captures=self.short_loops.iter().map(|capture|{
+            let dispatches=capture.dispatches.iter().map(Dispatch::json).collect::<Vec<_>>().join(",");
+            format!(r#"{{"dispatches":[{dispatches}]}}"#)
+        }).collect::<Vec<_>>().join(",");
+        format!("[{captures}]")
     }
     pub fn json(&self)->String{
         format!("[{}]",self.entries.iter().map(Dispatch::json).collect::<Vec<_>>().join(","))
@@ -42,6 +77,12 @@ pub struct Dispatch{
     registers:[u32;8],selectors:[u16;6],eflags:u32,msw:u16,
 }
 impl Dispatch{
+    fn site(&self)->(u16,u32,u16){(self.cs,self.eip,self.msw)}
+    fn same_state(&self,other:&Self)->bool{
+        self.site()==other.site()&&self.bytes==other.bytes&&self.length==other.length
+            &&self.registers==other.registers&&self.selectors==other.selectors
+            &&self.eflags==other.eflags
+    }
     pub fn capture<F>(p:&Machine<F>)->Self{
         let mut bytes=[0u8;8];let mut length=0;
         for n in (1..=8).rev(){

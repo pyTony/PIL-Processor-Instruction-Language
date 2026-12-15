@@ -210,3 +210,17 @@ a queued key. Other supported nonblocking services retain caller flags.
 Reads with a queued key use the existing BIOS ring; an empty blocking
 read stops explicitly pending guest IRQ/wait integration. No privilege
 checks for IRET or ordinary guest instructions are bypassed.
+
+### Virtual-8086 equipment and conventional-memory queries
+
+The validated INT 11h/12h firmware callbacks return the current guest BIOS
+data area words at 0040:0010 and 0040:0013, preserving caller FLAGS.
+Booted real-mode queries use the same BDA values; the standalone DOS
+profile retains its previous defaults. Guest paging is respected.
+
+With dispatch history enabled, live snapshots also include `short_loops`:
+up to eight distinct observed one- or two-dispatch loops with up to 64
+recent dispatches captured on initial detection (eight repeated states).
+This retains the approach before ordinary history is overwritten by a
+busy wait. It is a diagnostic hint only: it neither stops the guest nor
+proves a deadlock, and does not change CPU or interrupt behavior.
