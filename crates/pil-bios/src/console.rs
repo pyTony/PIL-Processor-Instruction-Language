@@ -344,6 +344,16 @@ fn set_other_mode<F>(p:&mut Machine<F>,al:u32)->Result<(),String>{
     // (EGA mono graphics) still stops the run.
     if !matches!(mode,0..=7|0x0d..=0x13){return Ok(());}
     if !matches!(mode,0..=3|7){return Err(format!("BIOS video mode {mode:02x} is outside the VGA BIOS profile (00h-07h, 0Dh, 0Eh, 10h-13h)"));}
+    let writes=text_mode_writes(mode,al&0x80!=0);
+    commit(p,&writes)?;
+    p.vga.reset_text_mode(mode<2);
+    if mode==7{p.vga.select_mono();}
+    Ok(())
+}
+
+/// The complete write set of a standard text mode change. Keep preflight
+/// and commit on the same address plan, including all eight text pages.
+fn text_mode_writes(mode:u32,keep:bool)->Writes{
     let mono=mode==7;
     let cols=if mode<2{40}else{COLS};
     let page_size=if mode<2{0x800}else{PAGE};
@@ -355,12 +365,24 @@ fn set_other_mode<F>(p:&mut Machine<F>,al:u32)->Result<(),String>{
     let mut writes=vec![(0x449,MemWidth::Byte,mode),(0x44a,MemWidth::Word,cols),(0x44c,MemWidth::Word,page_size),
         (0x463,MemWidth::Word,crtc),(0x44e,MemWidth::Word,0),(0x460,MemWidth::Word,cursor_shape),(0x462,MemWidth::Byte,0),(0x484,MemWidth::Byte,ROWS-1),(0x465,MemWidth::Byte,cga_mode),(0x485,MemWidth::Word,16)];
     writes.extend((0..8).map(|page|(0x450+page*2,MemWidth::Word,0)));
-    if al&0x80==0{
+    if !keep{
         writes.extend((0..8).flat_map(|page|(0..cells).map(move|cell|(video_base+page*page_size+cell*2,MemWidth::Word,0x0720))));
     }
-    commit(p,&writes)?;
-    p.vga.reset_text_mode(mode<2);
-    if mono{p.vga.select_mono();}
+    writes
+}
+
+/// A VM86 monitor may have paged out the text aperture while graphics is
+/// active. Preserve the actual access fault before changing any mode state.
+/// This preflight is limited to standard text mode sets, whose complete
+/// memory write set is known and can be retried atomically.
+pub(crate) fn preflight_text_mode<F>(p:&Machine<F>)->Result<(),pil_cpu::memory::AccessFault>{
+    let al=p.cpu.regs[0]&255;
+    let mode=al&0x7f;
+    if matches!(mode,0..=3|7){
+        for (at,width,_) in text_mode_writes(mode,al&0x80!=0){
+            p.ram.check_write(at,width)?;
+        }
+    }
     Ok(())
 }
 

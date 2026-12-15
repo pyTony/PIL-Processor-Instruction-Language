@@ -232,15 +232,31 @@ pub fn vm86_information_entry<F>(p:&mut Machine<F>,vector:u8)->Result<bool,Strin
     Ok(true)
 }
 
+/// Distinguish an architectural page fault in a restartable BIOS operation
+/// from an unsupported service or a host-side model error.
+#[derive(Debug)]
+pub enum Vm86CallbackError{
+    Service(String),
+    PageFault(pil_cpu::memory::AccessFault),
+}
+impl From<String> for Vm86CallbackError{
+    fn from(message:String)->Self{Self::Service(message)}
+}
+
 /// A V86 monitor may chain to the original INT 10h ROM service. Use the
 /// existing video BIOS dispatch with guest memory mappings, then return
 /// through the CPU's ordinary IRET. No Dine DOS services are eligible.
-pub fn vm86_video_entry<F>(p:&mut Machine<F>)->Result<bool,String>{
+pub fn vm86_video_entry<F>(p:&mut Machine<F>)->Result<bool,Vm86CallbackError>{
     let Some(frame)=vectors::vm86_callback_frame(p,0x10)? else{return Ok(false);};
     let ah=(p.cpu.regs[0]>>8)as u8;
+    if ah==0{
+        console::preflight_text_mode(p).map_err(|fault|if fault.page.is_some(){
+            Vm86CallbackError::PageFault(fault)
+        }else{Vm86CallbackError::Service(format!("BIOS console write: {fault:?}"))})?;
+    }
     match dispatch(p,0x10)?{
         Some(None)=>{},
-        _=>return Err(format!("unimplemented V86 BIOS video service AH={ah:02x}h")),
+        _=>return Err(format!("unimplemented V86 BIOS video service AH={ah:02x}h").into()),
     }
     // Same status-flag convention as the real-mode BIOS callback return.
     vectors::finish_vm86_callback(p,frame,0x08d5)?;

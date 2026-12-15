@@ -1512,11 +1512,11 @@ fn run_with_backend_inner(mut p:Loaded,budget:usize,output:&mut impl crate::host
         if p.booted&&!p.image.real_mode{
             let callback=match linear.checked_sub(vectors::ENTRIES){
                 Some(0x30)=>Some((crate::bios::services::vm86_video_entry(&mut p),"V86 BIOS INT 10h ROM callback")),
-                Some(0x33)=>Some((crate::bios::services::vm86_information_entry(&mut p,0x11),"V86 BIOS INT 11h ROM callback")),
-                Some(0x36)=>Some((crate::bios::services::vm86_information_entry(&mut p,0x12),"V86 BIOS INT 12h ROM callback")),
-                Some(0x39)=>Some((crate::bios::disk::vm86_entry(&mut p),"V86 BIOS INT 13h ROM callback")),
-                Some(0x3f)=>Some((crate::bios::services::vm86_system_probe_entry(&mut p),"V86 BIOS INT 15h ROM callback")),
-                Some(0x42)=>Some((crate::bios::services::vm86_keyboard_entry(&mut p),"V86 BIOS INT 16h ROM callback")),
+                Some(0x33)=>Some((crate::bios::services::vm86_information_entry(&mut p,0x11).map_err(crate::bios::services::Vm86CallbackError::from),"V86 BIOS INT 11h ROM callback")),
+                Some(0x36)=>Some((crate::bios::services::vm86_information_entry(&mut p,0x12).map_err(crate::bios::services::Vm86CallbackError::from),"V86 BIOS INT 12h ROM callback")),
+                Some(0x39)=>Some((crate::bios::disk::vm86_entry(&mut p).map_err(crate::bios::services::Vm86CallbackError::from),"V86 BIOS INT 13h ROM callback")),
+                Some(0x3f)=>Some((crate::bios::services::vm86_system_probe_entry(&mut p).map_err(crate::bios::services::Vm86CallbackError::from),"V86 BIOS INT 15h ROM callback")),
+                Some(0x42)=>Some((crate::bios::services::vm86_keyboard_entry(&mut p).map_err(crate::bios::services::Vm86CallbackError::from),"V86 BIOS INT 16h ROM callback")),
                 _=>None,
             };
             if let Some((result,label))=callback{
@@ -1524,7 +1524,21 @@ fn run_with_backend_inner(mut p:Loaded,budget:usize,output:&mut impl crate::host
                     Ok(true)=>{execution_steps+=1;completed+=1;dos_calls+=1;
                         *instructions.entry(label.into()).or_insert(0)+=1;continue;},
                     Ok(false)=>{},
-                    Err(message)=>break Stop::Service(message),
+                    Err(crate::bios::services::Vm86CallbackError::Service(message))=>break Stop::Service(message),
+                    Err(crate::bios::services::Vm86CallbackError::PageFault(fault))=>{
+                        let e=fault.error(p.cpu.eip);
+                        match exception(&mut p,&e,&mut lazy){
+                            Some(Ok(site))=>{
+                                exception_count+=1;
+                                *instructions.entry(format!("{} (vector {:02x}h)",crate::interrupt::name(site.vector),site.vector)).or_insert(0)+=1;
+                                if exceptions.len()<64{exceptions.push(site);}
+                                execution_steps+=1;
+                                continue;
+                            },
+                            Some(Err(message))=>break Stop::Fault(message),
+                            None=>break Stop::Fault(format!("{e:?}")),
+                        }
+                    },
                 }
             }
         }
