@@ -1073,3 +1073,53 @@ fn boot_vga_feature_control_reads_and_writes_selected_bank(){
     assert_eq!(p.ram.load(0x9005,MemWidth::Byte).unwrap(),8);
     assert_eq!(p.ram.load(0x9006,MemWidth::Byte).unwrap(),0);
 }
+
+#[test]
+fn vm86_video_bios_far_chain_sets_and_queries_planar_mode(){
+    let mut p=vm86_disk_frame();
+    // V86 monitor's PUSHF / CALL FAR to the original video BIOS, followed
+    // by a second call querying the resulting mode. No privileged HLT.
+    p.ram.write_bytes(0x7c00,&[
+        0x9c,0x9a,0x30,0xf0,0x00,0xf0,
+        0xb8,0x00,0x0f,
+        0x9c,0x9a,0x30,0xf0,0x00,0xf0,
+        0xeb,0xfe,
+    ]).unwrap();
+    p.selectors[1]=0;p.image.selectors[1]=0;p.image.segments[1]=SegmentCache::v86(0);
+    p.cpu.eip=0x7c00;p.cpu.regs[0]=0x12340010;p.cpu.eflags=0x23046;
+    p.ram.store(0x1000,MemWidth::Dword,0x2007).unwrap();
+    for i in 0..1024u32{p.ram.store(0x2000+4*i,MemWidth::Dword,(i<<12)|7).unwrap();}
+    p.image.paging=true;p.image.controls[1]=0x1000;
+    let r=run(p,9).unwrap();
+    assert!(matches!(r.stop,Stop::Budget),"{:?}",r.stop);
+    assert!(r.exceptions.is_empty(),"{:?}",r.exceptions);
+    assert_eq!(r.instructions.get("V86 BIOS INT 10h ROM callback"),Some(&2));
+    let p=r.loaded;
+    assert_eq!((p.selectors[1],p.cpu.eip,p.cpu.regs[4]),(0,0x7c0f,0x9000));
+    assert_eq!(p.cpu.regs[0],0x12345010);
+    assert_eq!(p.cpu.eflags,0x23046);
+    assert_eq!(p.ram.load(0x449,MemWidth::Byte).unwrap(),0x10);
+    assert_eq!(p.ram.load(0x44a,MemWidth::Word).unwrap(),80);
+    assert_eq!(p.ram.load(0x485,MemWidth::Word).unwrap(),14);
+    assert!(p.ram.planar().is_some());
+}
+
+#[test]
+fn vm86_video_bios_rejects_replacement_page_and_unmodelled_service(){
+    let mut p=vm86_disk_frame();
+    p.cpu.eip=0xf030;p.cpu.regs[0]=0x0010;
+    p.ram.store(0x1000,MemWidth::Dword,0x2007).unwrap();
+    p.ram.store(0x2000+4*0xff,MemWidth::Dword,0x18007).unwrap();
+    p.ram.write_bytes(0x18030,&[0xf4,0x10,0xcf]).unwrap();
+    p.image.paging=true;p.image.controls[1]=0x1000;
+    p.ram.set_paging(p.image.segment_state().ram_paging());
+    let before=p.cpu.clone();
+    assert!(!crate::bios::services::vm86_video_entry(&mut p).unwrap());
+    assert_eq!(p.cpu,before);
+    p.ram.set_paging(None);p.image.paging=false;
+    p.cpu.regs[0]=0x9900;
+    let before=p.cpu.clone();
+    let err=crate::bios::services::vm86_video_entry(&mut p).unwrap_err();
+    assert!(err.contains("AH=99h"),"{err}");
+    assert_eq!(p.cpu,before);
+}

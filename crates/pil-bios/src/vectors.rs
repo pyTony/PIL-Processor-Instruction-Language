@@ -135,6 +135,64 @@ pub fn answered<F>(p:&Machine<F>,n:u8)->Result<bool,String>{
 fn linear<F>(p:&Machine<F>)->u32{p.image.segments[SegmentRegister::Cs.index()].base.wrapping_add(p.cpu.eip)}
 /// Whether CS:IP is at an entry, so firmware answers whatever the vector holds.
 pub fn at_entry<F>(p:&Machine<F>)->bool{let at=linear(p);(ENTRIES..ENTRY_END).contains(&at)&&(at-ENTRIES)%3==0}
+
+/// Recognize a host-assisted firmware entry reached through a V86 monitor.
+/// The caller chooses which BIOS services are supported; arbitrary HLTs and
+/// software INT instructions are never intercepted here. Preserve the CPU's
+/// normal IRET, including its privilege checks. Accept the actual ROM or an
+/// exact shadow page, not a guest replacement with just the marker bytes.
+/// Preflight the 16-bit return frame before a service can change the machine.
+pub(crate) fn vm86_callback_frame<F>(p:&Machine<F>,vector:u8)->Result<Option<(u32,u32)>,String>{
+    let entry=ENTRIES+3*u32::from(vector);
+    if !p.booted||p.rom_mode||!p.image.segment_state().v86()
+        ||p.cpu.eflags&0x20000==0{return Ok(None);}
+    let linear=p.image.segments[SegmentRegister::Cs.index()].base.wrapping_add(p.cpu.eip);
+    if linear!=entry{return Ok(None);}
+    // A monitor can execute a shadow copy of the BIOS page instead of
+    // mapping the physical ROM. Require the exact full page, not merely
+    // the three-byte marker: unrelated code at this address is not a
+    // firmware callback. Read permission is still checked by the CPU fetch.
+    let Ok(bytes)=p.image.fetch_signature(&p.ram,p.cpu.eip,3)else{return Ok(None);};
+    if bytes[..3]!=[0xf4,vector,0xcf]{return Ok(None);}
+    let Ok(mapped)=p.ram.translate(linear,false)else{return Ok(None);};
+    let mapped=p.ram.physical_address(mapped);
+    if mapped!=entry{
+        const PAGE:usize=4096;
+        let original=(entry as usize)&!(PAGE-1);
+        let shadow=(mapped as usize)&!(PAGE-1);
+        let ram=p.ram.bytes();
+        let (Some(rom),Some(copy))=(ram.get(original..original+PAGE),
+            shadow.checked_add(PAGE).and_then(|end|ram.get(shadow..end)))
+            else{return Ok(None);};
+        if rom!=copy{return Ok(None);}
+    }
+    // A BIOS service returns CF in the saved FLAGS word. Preflight the
+    // frame and BDA status byte before any sector transfer can take effect.
+    let stack=MemoryContext{segment:SegmentRegister::Ss,cache:p.image.segments[SegmentRegister::Ss.index()]};
+    let sp=p.cpu.regs[4]&0xffff;
+    let err=|e|format!("V86 BIOS frame: {e:?}");
+    let mut flags_at=0;
+    for i in 0..3{
+        let at=stack.translate((sp+2*i)&0xffff,MemWidth::Word,i==2,p.cpu.eip).map_err(err)?;
+        p.ram.load(at,MemWidth::Word).map_err(|e|format!("V86 BIOS frame read: {e:?}"))?;
+        if i==2{flags_at=at;}
+    }
+    p.ram.check_write(flags_at,MemWidth::Word).map_err(|e|format!("V86 BIOS flags write: {e:?}"))?;
+    let flags=p.ram.load(flags_at,MemWidth::Word).map_err(|e|format!("V86 BIOS flags read: {e:?}"))?;
+    Ok(Some((flags_at,flags)))
+}
+
+/// Publish only the service's defined result flags to the caller's frame,
+/// then advance to the executable IRET at the original firmware entry.
+pub(crate) fn finish_vm86_callback<F>(p:&mut Machine<F>,frame:(u32,u32),mask:u32)->Result<(),String>{
+    let (at,flags)=frame;
+    p.ram.store(at,MemWidth::Word,(flags&!mask)|(p.cpu.eflags&mask))
+        .map_err(|e|format!("V86 BIOS flags write: {e:?}"))?;
+    p.cpu.eip+=2;
+    p.image.retired();
+    Ok(())
+}
+
 /// The vector of the entry at CS:IP, when CS:IP is at one.
 pub fn entry_vector<F>(p:&Machine<F>)->Option<u8>{at_entry(p).then(||((linear(p)-ENTRIES)/3)as u8)}
 fn set_cs<F>(p:&mut Machine<F>,selector:u16){

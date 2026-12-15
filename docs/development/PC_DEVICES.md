@@ -189,3 +189,15 @@ reserved bits zero, and reset to zero on device reset. This is register
 readback only: there is no external monitor sync pin or feature connector.
 Input Status 1 reads keep their existing retrace and attribute flip-flop
 behavior. See VGADOC3, VGA.TXT, ports 3CAh and 3DAh.
+
+### Virtual-8086 video BIOS chains
+
+The INT 10h ROM callback uses the same firmware identity and 16-bit frame
+validation as INT 13h. Existing video BIOS services run in the current
+guest address space, with the original IRET and status flag convention.
+Unsupported video services still stop explicitly. In particular, a monitor
+can use PUSHF / CALL FAR to set a standard planar graphics mode and query
+it without executing the private HLT marker. A replacement page with only
+the callback signature is not recognized. This host-assisted implementation
+does not generate every intermediate VGA port transaction or reflect memory
+access errors as guest page faults.
