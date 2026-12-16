@@ -1500,6 +1500,8 @@ fn sound_blaster_pending_irq_is_delivered_and_traced(){
         p.ram.store(u32::from(vector)*4,MemWidth::Dword,0x600).unwrap();
         p.ram.write_bytes(0x600,&[
             0xfe,0x06,0x00,0x07,          // inc byte [0700h]
+            0xe4,0x20,                    // in al,20h: inspect master PIC
+            0xe4,0xa0,                    // in al,A0h: inspect slave PIC
             0xba,0x2e,0x02,0xec,          // acknowledge DSP inside handler
             0xb0,0x20,0xe6,0x20,0xcf,     // nonspecific EOI; iret
         ]).unwrap();
@@ -1517,5 +1519,8 @@ fn sound_blaster_pending_irq_is_delivered_and_traced(){
         assert!(trace.contains(r#""pic_dsp_ack""#),"{trace}");
         assert!(trace.contains(&format!(r#""first_irq_pic_before":[["out",33,{},"#,1u8<<irq)),"{trace}");
         assert!(trace.contains(r#""first_irq_pic_during":[["out",33,0,"#),"{trace}");
+        assert!(trace.contains(r#""first_irq_probe_reads":[{"port":32,"cs":0,"eip":1540"#),"{trace}");
+        assert!(trace.contains(r#"{"port":160,"cs":0,"eip":1542"#),"{trace}");
+        assert!(trace.contains("FE 06 00 07 E4 20 E4 A0 BA 2E 02 EC"),"{trace}");
     }
 }
