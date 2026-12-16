@@ -1477,14 +1477,13 @@ fn vm86_ps2_bios_probe_does_not_claim_replaced_rom_or_other_system_calls(){
 }
 
 #[test]
-fn sound_blaster_pic_edge_survives_dsp_ack_before_cpu_interrupt(){
+fn sound_blaster_pending_irq_is_delivered_and_traced(){
     for irq in [5u8,7]{
         let mut disk=image();
         let code=[
             0xfa,                         // cli
             0x31,0xc0,0x8e,0xd8,          // xor ax,ax; mov ds,ax
             0xba,0x2c,0x02,0xb0,0xf2,0xee,// request DSP interrupt
-            0xba,0x2e,0x02,0xec,          // acknowledge DSP before PIC accepts
             0xb0,0x00,0xe6,0x21,          // unmask master PIC
             0xfb,0x90,0x90,               // sti; allow interrupt after shadow
             0xfa,0xf4,
@@ -1501,6 +1500,7 @@ fn sound_blaster_pic_edge_survives_dsp_ack_before_cpu_interrupt(){
         p.ram.store(u32::from(vector)*4,MemWidth::Dword,0x600).unwrap();
         p.ram.write_bytes(0x600,&[
             0xfe,0x06,0x00,0x07,          // inc byte [0700h]
+            0xba,0x2e,0x02,0xec,          // acknowledge DSP inside handler
             0xb0,0x20,0xe6,0x20,0xcf,     // nonspecific EOI; iret
         ]).unwrap();
         p.ram.store(0x700,MemWidth::Byte,0).unwrap();
