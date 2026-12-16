@@ -385,6 +385,20 @@ fn nul_takes_writes_reads_empty_and_is_a_character_device(){
     name(&mut p,b"hidden$");assert_eq!(dos(&mut p,0x0900,0,0,0x200).unwrap().0&0xff,0x24);
 }
 #[test]
+fn ioctl_removable_drive_query_handles_default_empty_fixed_and_invalid_drives(){
+    let mut p=load(&[0xcd,0x20],"media.com").unwrap();
+    // BL, not BX, selects the drive; preserve upper EAX and other outputs.
+    assert_eq!(dos(&mut p,0x1234_4408,0x0101,0,0x5678).unwrap(),(0x1234_0000,0x0101,0x5678,0));
+    assert_eq!(dos(&mut p,0x4408,0,0,0).unwrap().0,0);
+    p.dos.drive.mount(b'B',Source::Empty).unwrap();
+    assert_eq!(dos(&mut p,0x4408,2,0,0).unwrap(),(0,2,0,0));
+    p.dos.drive.mount(b'C',Source::Host(std::env::temp_dir())).unwrap();
+    assert_eq!(dos(&mut p,0x4408,3,0,0).unwrap(),(1,3,0,0));
+    p.dos.drive.select_default(b'C').unwrap();
+    assert_eq!(dos(&mut p,0x4408,0,0,0).unwrap(),(1,0,0,0));
+    assert_eq!(dos(&mut p,0x4408,4,0,0x5678).unwrap(),(15,4,0x5678,1));
+}
+#[test]
 fn code_page_remote_drive_dr_dos_and_date_checks_answer_as_dos_6_22(){
     let mut p=load(&[0xcd,0x20],"q.com").unwrap();
     assert_eq!(dos(&mut p,0x6601,0xffff_ffff,0,0x1234_0000).unwrap(),(0x6601,0xffff_01b5,0x1234_01b5,0));
