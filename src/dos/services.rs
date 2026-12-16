@@ -260,7 +260,7 @@ fn dispatch_inner(p:&mut Loaded,vector:u8,out:&mut impl Output)->Result<Option<u
             let code=if files::system_file(p,(p.cpu.regs[3]&0xffff)as u16)?.is_some(){1}else{6};
             p.cpu.regs[0]=(p.cpu.regs[0]&0xffff0000)|code;p.cpu.eflags|=1;p.cpu.undefined_flags&=!1;Ok(None)
         },
-        (0x21,0x44) if matches!(p.cpu.regs[0]as u8,0|1|6|7|9|0x0d|0x0e)=>{files::service(p,0x44)?;Ok(None)},
+        (0x21,0x44) if matches!(p.cpu.regs[0]as u8,0|1|6|7|8|9|0x0d|0x0e)=>{files::service(p,0x44)?;Ok(None)},
         (0x21,0x44) if p.cpu.regs[0]as u8>0x11=>{
             // IOCTL subfunctions end at 11h in DOS 6.22 and FreeDOS
             // (ioctl.c default case): others fail with CF=1, AX=0001h
