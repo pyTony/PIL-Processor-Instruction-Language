@@ -170,6 +170,16 @@ Without a file or a program the setup screen opens directly.
 | F10 | Save and start the program; a key after it ends returns to the start page (or this screen, when there is none) |
 | Esc | Back to the start page, or quit when there is none (twice when there are unsaved changes; the second Esc drops them) |
 
+In the windowed setup editor, Ctrl+C (or Ctrl+Shift+C) copies the complete
+selected text field and Ctrl+V (or Ctrl+Shift+V / Shift+Insert) pastes host
+clipboard text. Paste on a selected field replaces its value; paste while
+editing inserts at the caret. Quoted paths copied from Explorer are unquoted.
+Enter accepts the edit, Esc cancels it, and F2 saves the configuration.
+On Windows, F3 opens a native file picker for program, drive and engine paths;
+F4 opens a folder picker for drive A-E. Selecting a path prepares an edit
+without mounting media or saving the configuration. Paths can also be typed
+on every platform. The host clipboard shortcuts require a window backend.
+
 Saving keeps the file as written: comments, blank lines, the order of the
 settings, how each key is spelled (`D:`, `#@program=`, `utc-offset`), the
 spacing around `=`, the line ends and a leading BOM. A changed value

@@ -222,3 +222,31 @@ fn start_page_starts_with_enter_and_setup_comes_back_to_it(){
     assert_eq!(s.key(Key::Escape,NONE),Action::Quit);
     std::fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn setup_clipboard_preserves_unicode_paths_and_edit_transaction(){
+    let mut s=setup(Some(EXAMPLE));
+    select(&mut s,"a");
+    s.paste_value(r#""C:\My images\pöytä.img""#);
+    assert_eq!(s.copy_value().as_deref(),Some(r"C:\My images\pöytä.img"));
+    assert_eq!(s.doc.get("a"),None);
+    s.key(Key::Enter,NONE);
+    assert_eq!(s.doc.get("a").as_deref(),Some(r"C:\My images\pöytä.img"));
+    s.paste_value("other.img");
+    s.key(Key::Escape,NONE);
+    assert_eq!(s.doc.get("a").as_deref(),Some(r"C:\My images\pöytä.img"));
+    s.paste_value("one.img\ntwo.img");
+    assert!(s.editing.is_none());
+    assert!(s.status().contains("one non-empty line"));
+    select(&mut s,"d");
+    s.key(Key::Enter,NONE);
+    s.key(Key::End,NONE);
+    s.paste_value(" files");
+    assert_eq!(s.copy_value().as_deref(),Some("driveD files"));
+    s.key(Key::Enter,NONE);
+    assert_eq!(s.doc.get("d").as_deref(),Some("driveD files"));
+    select(&mut s,"mouse");
+    s.paste_value("true");
+    assert!(s.editing.is_none());
+    assert_eq!(s.doc.get("mouse"),None);
+}

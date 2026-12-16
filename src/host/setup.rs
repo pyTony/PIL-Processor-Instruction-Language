@@ -219,10 +219,14 @@ impl Setup{
         put(&mut cells,ROWS-3,0,COLUMNS,&tail(&help,COLUMNS),SCREEN);
         let (status,error)=&self.status;
         put(&mut cells,ROWS-2,0,COLUMNS,&format!(" {}",tail(status,COLUMNS-1)),if *error{STATUS_ERROR}else{STATUS_OK});
-        let keys=if self.editing.is_some(){" Enter Accept   Esc Cancel   Left/Right Home/End Move   Backspace/Del Erase"}
+        let keys=if self.editing.is_some(){" Enter Accept  Esc Cancel  Home/End Move  Ctrl+C Copy  Ctrl+V Paste"}
             else if self.edit_only{" \u{18}\u{19} Select  Enter Edit  Del Clear  F2 Save  F10 Save and close  Esc Quit"}
             else if self.front.is_some(){" \u{18}\u{19} Select  Enter Edit  Del Clear  F2 Save  F10 Save and start  Esc Back"}
             else{" \u{18}\u{19} Select  Enter Edit  Del Clear  F2 Save  F10 Save and start  Esc Quit"};
+        let keys=if self.path_field()&&self.editing.is_none(){
+            if self.edit_only{" Enter Edit  F3 File  F4 Folder  Ctrl+C/V  F2 Save  F10 Save and close  Esc"}
+            else{" Enter Edit  F3 File  F4 Folder  Ctrl+C/V  F2 Save  F10 Save+run  Esc Back"}
+        }else{keys};
         put(&mut cells,ROWS-1,0,COLUMNS,keys,KEYS);
         (cells,cursor)
     }
@@ -246,6 +250,68 @@ impl Setup{
         };
         self.doc.set(f.key,Some(value));
         self.mark();
+    }
+    fn path_field(&self)->bool{
+        !self.on_front&&matches!(FIELDS[self.selected].key,"program"|"a"|"b"|"c"|"d"|"e"|"engine"|"boot_hd"|"cdrom")
+    }
+    /// Copy the complete field, including uncommitted text, not its clipped
+    /// CP437 screen representation.
+    fn copy_value(&self)->Option<String>{
+        if self.on_front||FIELDS[self.selected].kind!=Kind::Text{return None;}
+        Some(self.editing.as_ref().map(|e|e.text.iter().collect())
+            .unwrap_or_else(||self.doc.get(FIELDS[self.selected].key).unwrap_or_default()))
+    }
+    /// Paste Unicode into the host configuration editor. On a selected
+    /// field replace its value; in an active edit insert at the caret.
+    fn paste_value(&mut self,text:&str){
+        if self.on_front||FIELDS[self.selected].kind!=Kind::Text{return;}
+        let text=if self.path_field(){
+            let value=text.trim();
+            value.strip_prefix('"').and_then(|v|v.strip_suffix('"'))
+                .unwrap_or(if self.editing.is_some(){text}else{value})
+        }else{text};
+        if text.is_empty()||text.chars().any(char::is_control){
+            self.report("Clipboard must contain one non-empty line.".into(),true);
+            return;
+        }
+        if let Some(e)=self.editing.as_mut(){
+            let chars:Vec<char>=text.chars().collect();
+            let count=chars.len();
+            e.text.splice(e.cursor..e.cursor,chars);
+            e.cursor+=count;
+        }else{
+            self.replace_edit(text);
+        }
+        self.report("Clipboard pasted; Enter accepts, Esc cancels.".into(),false);
+    }
+    fn replace_edit(&mut self,text:&str){
+        let text:Vec<char>=text.chars().collect();
+        self.editing=Some(Editing{cursor:text.len(),text});
+    }
+    /// Browse only host path fields. Do not mount anything or save until
+    /// the user accepts the value with the ordinary editor controls.
+    fn browse(&mut self,folder:bool){
+        if !self.path_field()||(folder&&!matches!(FIELDS[self.selected].key,"a"|"b"|"c"|"d"|"e")){
+            self.report("Select a host path field (folder: drive A-E).".into(),true);
+            return;
+        }
+        #[cfg(windows)]
+        {
+            use super::host_console::media_dialog;
+            let chosen=if folder{media_dialog::folder()}else{media_dialog::config_file(FIELDS[self.selected].key)};
+            match chosen{
+                Ok(Some(path))=>{
+                    if let Some(text)=path.to_str(){
+                        self.replace_edit(text);
+                        self.report("Path selected; Enter accepts, Esc cancels.".into(),false);
+                    }else{self.report("Selected path is not Unicode.".into(),true);}
+                },
+                Ok(None)=>{},
+                Err(e)=>self.report(e,true),
+            }
+        }
+        #[cfg(not(windows))]
+        self.report("Native path browsing is currently Windows-only; enter or paste a path.".into(),true);
     }
     fn begin_edit(&mut self){
         let text:Vec<char>=self.doc.get(FIELDS[self.selected].key).unwrap_or_default().chars().collect();
@@ -466,6 +532,31 @@ fn run_mode(explicit:Option<&str>,window:bool,stop_log:&str,edit_only:bool)->Res
             front.poll(&mut events)?;
         }
         for event in events{
+            let key_event=match &event{
+                Event::Key(key,m)|Event::KeyRepeat(key,m)=>Some((*key,*m)),
+                Event::NativeKey{down:true,key:Some((key,m)),..}=>Some((*key,*m)),
+                _=>None,
+            };
+            let copy=matches!(&event,Event::Copy)||key_event.is_some_and(|(key,m)|m.ctrl&&!m.alt&&matches!(key,Key::Char('c'|'C'|'\u{3}')));
+            let paste=matches!(&event,Event::Paste)||key_event.is_some_and(|(key,m)|m.ctrl&&!m.alt&&matches!(key,Key::Char('v'|'V'|'\u{16}')));
+            if copy{
+                if let Some(value)=setup.copy_value(){
+                    let ok=front.copy_host_text(&value);
+                    setup.report(if ok{"Field copied.".into()}else{"Host clipboard unavailable.".into()},!ok);
+                }
+                continue;
+            }
+            if paste{
+                if let Some(value)=front.paste(){setup.paste_value(&value);}
+                else{setup.report("Host clipboard unavailable or empty.".into(),true);}
+                continue;
+            }
+            if let Some((Key::F(n @ (3|4)),m))=key_event{
+                if !m.ctrl&&!m.alt&&!m.shift&&!setup.on_front{
+                    setup.browse(n==4);
+                    continue;
+                }
+            }
             let action=match event{
                 Event::Key(key,m)|Event::KeyRepeat(key,m)=>setup.key(key,m),
                 Event::NativeKey{down:true,key:Some((key,m)),..}=>setup.key(key,m),

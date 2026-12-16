@@ -1346,8 +1346,15 @@ impl Front{
         self.selecting.clear();
         Ok(())
     }
+    /// Copy host UI text without sending it through a DOS session.
+    pub(crate) fn copy_host_text(&self,text:&str)->bool{
+        #[cfg(any(windows,all(unix,feature="x11")))]
+        if self.window.is_some(){return crate::dine_window::set_clipboard(text);}
+        let _=text;
+        false
+    }
     /// The host clipboard's text, to type.
-    fn paste(&mut self)->Option<String>{
+    pub(crate) fn paste(&mut self)->Option<String>{
         #[cfg(any(windows,all(unix,feature="x11")))]
         if self.window.is_some(){return crate::dine_window::clipboard();}
         None
@@ -1631,7 +1638,7 @@ mod text_capture;
 pub(crate) mod select;
 #[cfg(windows)]
 #[path="media_dialog.rs"]
-mod media_dialog;
+pub(super) mod media_dialog;
 #[path="media_launch.rs"]
 pub(crate) mod media_launch;
 #[path="catalog.rs"]
