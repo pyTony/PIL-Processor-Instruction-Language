@@ -1128,3 +1128,24 @@ fn native_ctrl_letters_retain_translated_bios_control_bytes(){
     }
     assert_eq!(keys.input(physical(0x11,0x1d,false,false,NONE)),[native(0x1d,false,false,None)]);
 }
+
+#[test]
+fn native_windows_keys_and_ctrl_tab_forward_balanced_physical_edges(){
+    let mut keys=host_keys::WindowKeys::default();
+    for vk in [0x5bu16,0x5c]{
+        let scan=vk as u8;
+        assert_eq!(keys.input(physical(vk,scan,true,true,NONE)),[native(scan,true,true,None)]);
+        assert_eq!(keys.input(physical(vk,scan,true,false,NONE)),[native(scan,true,false,None)]);
+        assert_eq!(keys.input(physical(vk,scan,true,true,NONE)),[native(scan,true,true,None)]);
+        assert_eq!(keys.input(Input::FocusLost),[native(scan,true,false,None)]);
+        assert!(keys.input(physical(vk,scan,true,false,NONE)).is_empty());
+    }
+    assert_eq!(keys.input(physical(0x11,0x1d,false,true,CTRL)),[native(0x1d,false,true,None)]);
+    let press=keys.input(physical(9,0x0f,false,true,CTRL));
+    assert_eq!(press,[native(0x0f,false,true,Some((Key::Tab,CTRL)))]);
+    assert_eq!(native_bios_word(0x0f,Some((Key::Tab,CTRL))),Some(0x9400));
+    // No duplicate if Windows emits WM_CHAR after the physical chord.
+    assert!(keys.input(text(0x0f,'\t',CTRL)).is_empty());
+    assert_eq!(keys.input(physical(9,0x0f,false,false,CTRL)),[native(0x0f,false,false,None)]);
+    assert_eq!(keys.input(physical(0x11,0x1d,false,false,NONE)),[native(0x1d,false,false,None)]);
+}
