@@ -1108,3 +1108,23 @@ fn native_alt_f4_delivers_balanced_guest_edges_even_if_alt_is_released_first(){
         assert!(keys.input(Input::FocusLost).is_empty());
     }
 }
+
+#[test]
+fn native_ctrl_letters_retain_translated_bios_control_bytes(){
+    let mut keys=host_keys::WindowKeys::default();
+    assert_eq!(keys.input(physical(0x11,0x1d,false,true,CTRL)),[native(0x1d,false,true,None)]);
+    for (vk,scan,ch,word) in [
+        (0x43,0x2e,'\u{3}',0x2e03u16),
+        (0x56,0x2f,'\u{16}',0x2f16),
+        (0x58,0x2d,'\u{18}',0x2d18),
+        (0x41,0x1e,'\u{1}',0x1e01),
+    ]{
+        assert!(keys.input(physical(vk,scan,false,true,CTRL)).is_empty());
+        let events=keys.input(text(scan,ch,CTRL));
+        assert_eq!(events,[native(scan,false,true,Some((Key::Char(ch),CTRL)))]);
+        let Event::NativeKey{key,..}=events[0]else{panic!("expected native key")};
+        assert_eq!(native_bios_word(scan,key),Some(word));
+        assert_eq!(keys.input(physical(vk,scan,false,false,CTRL)),[native(scan,false,false,None)]);
+    }
+    assert_eq!(keys.input(physical(0x11,0x1d,false,false,NONE)),[native(0x1d,false,false,None)]);
+}
