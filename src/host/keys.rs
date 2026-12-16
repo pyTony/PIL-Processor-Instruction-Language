@@ -17,7 +17,7 @@ pub(super) struct WindowKeys{
     // repeat characters are tagged as repeats without misclassifying distinct
     // multi-character fallbacks (such as an uncomposed dead key).
     last_text:Option<((u8,bool),char)>,
-    // Alt+letters and Ctrl+Tab must not depend on translated text arriving.
+    // Alt+letters, modified Tab and Alt+Esc must not depend on translated text.
     // Suppress any subsequent WM_CHAR/WM_SYSCHAR for those physical presses.
     physical_text_keys:Vec<(u8,bool)>,
 }
@@ -71,9 +71,10 @@ impl WindowKeys{
                             if !already_held{self.held.push(id);}
                             if matches!(vk,0x5b|0x5c){
                                 out.push(edge(scan,extended,true,already_held,None));
-                            }else if vk==0x09&&ctrl&&!alt{
+                            }else if vk==0x09&&(ctrl||alt)||vk==0x1b&&alt&&!ctrl{
                                 if !self.physical_text_keys.contains(&id){self.physical_text_keys.push(id);}
-                                for i in 0..repeat.max(1){out.push(edge(scan,extended,true,already_held||i>0,Some((Key::Tab,m))));}
+                                let key=if vk==0x09{Key::Tab}else{Key::Escape};
+                                for i in 0..repeat.max(1){out.push(edge(scan,extended,true,already_held||i>0,Some((key,m))));}
                             }else if alt&&!ctrl&&(0x41..=0x5a).contains(&vk){
                                 // BIOS Alt+letter is scan:00h; in particular Alt+F
                                 // must reach the guest even when WM_SYSCHAR is consumed
