@@ -453,7 +453,7 @@ mod windows {
                 if (down&&active)||owns{
                     if down{CAPTURED_WIN_KEYS.fetch_or(bit,Ordering::AcqRel);}
                     else{CAPTURED_WIN_KEYS.fetch_and(!bit,Ordering::AcqRel);}
-                    if active{
+                    if active&&(!down||!owns){
                         // Canonical PC/AT enhanced keyboard make/break codes.
                         // Focus loss already releases the guest's held keys.
                         send(Input::Physical{vk:k.vk as u16,scan:k.vk as u8,extended:true,
