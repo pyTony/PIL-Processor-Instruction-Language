@@ -27,6 +27,16 @@ pub(super) fn file(manifest:bool)->Result<Option<PathBuf>,String>{
     let title=if manifest{"Select ordered disk-set manifest"}else{"Mount read-only disk image"};
     choose_file(filter,title,false).map(|selection|selection.map(|(path,_)|path))
 }
+/// Choose an existing host path for the configuration editor.
+pub(super) fn config_file(key:&str)->Result<Option<PathBuf>,String>{
+    let filter=match key{
+        "program"=>"DOS programs and images\0*.com;*.exe;*.img;*.ima\0All files\0*.*\0\0",
+        "engine"=>"Executables\0*.exe\0All files\0*.*\0\0",
+        "cdrom"=>"CD-ROM images\0*.iso\0All files\0*.*\0\0",
+        _=>"Disk images\0*.img;*.ima\0All files\0*.*\0\0",
+    };
+    choose_file(filter,"Select configuration file path",false).map(|selection|selection.map(|(path,_)|path))
+}
 pub(super) fn new_floppy(drive:u8)->Result<Option<(PathBuf,u16)>,String>{
     use crate::dos::session::blank_floppy::FORMATS;
     let mut filter=String::new();
