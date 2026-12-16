@@ -530,6 +530,41 @@ impl Ram {
         }
         Ok((pte&!0xfff)|(linear&0xfff))
     }
+    /// Observe a linear RAM byte for diagnostics, without changing guest
+    /// A/D bits, filling the TLB, or touching device read latches.
+    /// Cached mappings take precedence, as in an architectural read.
+    pub fn diagnostic_ram_byte(&self,linear:u32)->Option<u8>{
+        let physical=if let Some(paging)=self.paging.get(){
+            let page=linear>>12;
+            let cached=if let Some(m)=self.micro_tlb.get(page).filter(|m|m.directory==paging.directory&&m.page==page){
+                Some((m.frame,m.bits))
+            }else{
+                let tlb=self.tlb.borrow();
+                let slot=(page&255)as usize;
+                if tlb.directory==Some(paging.directory)&&tlb.tags[slot]==(page<<1|1){
+                    Some((tlb.frames[slot],tlb.bits[slot]))
+                }else{None}
+            };
+            let (frame,bits)=if let Some(cached)=cached{cached}else{
+                let pde_at=(paging.directory&!0xfff).wrapping_add((linear>>22)*4);
+                let pde=self.entry(pde_at,linear,false).ok()?;
+                if pde&1==0{return None;}
+                let pte_at=(pde&!0xfff).wrapping_add(((linear>>12)&0x3ff)*4);
+                let pte=self.entry(pte_at,linear,false).ok()?;
+                if pte&1==0{return None;}
+                (pte&!0xfff,(pde&pte&6) as u8)
+            };
+            if paging.user&&bits&4==0{return None;}
+            frame|(linear&0xfff)
+        }else{linear};
+        let bus=self.physical_address(physical);
+        let index=bus as usize;
+        if self.svga_lfb(bus).is_some()||self.window(index).is_some()||self.svga_window(index).is_some(){
+            return None;
+        }
+        self.data.get(index)?;
+        Some(self.byte(index))
+    }
     /// The physical byte (A20 applied) behind a linear byte.
     pub fn bus_address(&self,linear:u32,write:bool)->Result<u32,AccessFault>{self.locate(linear,write)}
     fn locate(&self,linear:u32,write:bool)->Result<u32,AccessFault>{Ok(self.physical_address(self.translate(linear,write)?))}
@@ -1129,6 +1164,28 @@ mod micro_tlb_tests {
         ram.set_paging(None);
         ram.rom(0x0200_0000, 0x1000).unwrap();
         assert!(ram.resize(16 << 20).is_err());
+    }
+
+    #[test]
+    fn diagnostic_ram_read_does_not_mark_pages_or_populate_tlb(){
+        let mut ram=Ram::new(0x10000);
+        ram.store(0x1000,MemWidth::Dword,0x2007).unwrap();
+        ram.store(0x200c,MemWidth::Dword,0x5007).unwrap();
+        ram.store(0x2010,MemWidth::Dword,0x6003).unwrap();
+        ram.store(0x5000,MemWidth::Byte,0x5a).unwrap();
+        ram.set_paging(Some(Paging{directory:0x1000,user:true,wp:true}));
+        assert_eq!(ram.diagnostic_ram_byte(0x3000),Some(0x5a));
+        assert_eq!(ram.diagnostic_ram_byte(0x4000),None);
+        assert_eq!(ram.diagnostic_ram_byte(0x7000),None);
+        assert!(!ram.tlb_contains(0x3000));
+        assert!(!ram.has_marks.get());
+        assert_eq!(ram.entry(0x1000,0,false).unwrap(),0x2007);
+        assert_eq!(ram.entry(0x200c,0,false).unwrap(),0x5007);
+        assert_eq!(ram.load(0x3000,MemWidth::Byte).unwrap(),0x5a);
+        assert!(ram.tlb_contains(0x3000));
+        let marks=ram.marks.borrow().clone();
+        assert_eq!(ram.diagnostic_ram_byte(0x3000),Some(0x5a));
+        assert_eq!(*ram.marks.borrow(),marks);
     }
 
     #[test]
