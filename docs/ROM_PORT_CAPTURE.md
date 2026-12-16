@@ -68,7 +68,7 @@ result, not a reference comparison:
 | Item | Status |
 | --- | --- |
 | 80386 extended 128 KiB ROM reaches POST FFh | Verified in manual run |
-| 80386 EE ASCII arithmetic/flags reference equality | User reported no differences on 16 Dec 2026 with `diff --strip-trailing-cr -u`; process exit code not recorded |
+| 80386 EE ASCII arithmetic/flags reference equality | **PASS**, 16 Dec 2026: `diff --strip-trailing-cr -u` exit code `0`, corrected ROM SHA-256 recorded below |
 | 486-specific instructions/privilege semantics | Not covered by this run |
 | x87 floating-point instruction accuracy and exceptions | Not covered by this run |
 
@@ -98,13 +98,21 @@ wsl diff --strip-trailing-cr -u `
     test386-EE-output.txt
 ```
 
-The command returned **no diff output** in the supplied PowerShell transcript.
-This supports **matching EE arithmetic and status-flag results after CRLF
-normalization**, for the configured 80386 test vectors. The transcript
-did not include `$LASTEXITCODE`, so a zero exit status is not independently
-recorded. For a fully reproducible archive, capture the exit code with
-`$LASTEXITCODE` immediately after `wsl diff` and record the rebuilt ROM's
-SHA-256, which was not supplied for the corrected build.
+The operator repeated the comparison and recorded **`$LASTEXITCODE = 0`**
+with no diff output. This establishes that the captured ASCII arithmetic
+and status-flag results **match the upstream EE reference after CRLF
+normalization** for the configured 80386 test vectors.
+
+Corrected ROM `test386.bin` SHA-256 (16 December 2026):
+
+```
+28035E594CA78009CD4C12F34ECE1C7C81B7857E0EBD539EC5A071163FB0EA21
+```
+
+This hash identifies the binary with `POST_PORT=0x190` and
+`OUT_PORT=0xE9` used for the successful EE comparison, as reported by the
+operator. The capture file's own hash and the corrected run's POST trace
+were not recorded in the supplied terminal output.
 
 The earlier recorded **76,119,674 instruction** POST-`FFh` completion
 used the different `OUT_PORT=0` ROM image. Do not combine its instruction
