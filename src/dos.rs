@@ -928,23 +928,27 @@ fn desktop_vbe_frame(p:&Loaded,vbe:pil_pc::vga::VbeMode)->Option<(usize,usize,Ve
 pub(crate) fn desktop_vga_raw(p:&Loaded)->Option<(usize,usize,Vec<u32>)>{
     if let Some(vbe)=p.vga.vbe.active{return desktop_vbe_frame(p,vbe);}
     if p.booted{
+        let double_x=crate::pc::vga_regs::unchained_256_double_x(&p.vga);
         if let Some((width,height,stride))=crate::pc::vga_regs::unchained_256_geometry(&p.vga){
-            let planes=p.ram.planar()?;
+            let planes=p.ram.planar().or(p.vga.font.as_ref()).or(p.vga.graphics_vram.as_ref())?;
             let frame_vblank=p.speaker.pit_peek().map(|now|crate::pc::ports::retrace_frame(now,p.vga.crtc()));
             let start=usize::from(p.vga.visible_start(frame_vblank));
             let colors:[u32;256]=std::array::from_fn(|i|{
                 let [r,g,b]=p.vga.dac_rgb8(i);
                 u32::from(r)<<16|u32::from(g)<<8|u32::from(b)
             });
-            let mut pixels=Vec::with_capacity(width*height);
+            let out_width=if double_x{width*2}else{width};
+            let mut pixels=Vec::with_capacity(out_width*height);
             for y in 0..height{
                 let row=start+y*stride;
                 for x in 0..width{
                     let index=planes.peek(x&3,(row+(x>>2))&0xffff);
-                    pixels.push(colors[usize::from(index)]);
+                    let px=colors[usize::from(index)];
+                    pixels.push(px);
+                    if double_x{pixels.push(px);}
                 }
             }
-            return Some((width,height,pixels));
+            return Some((out_width,height,pixels));
         }
     }
     let mode=u32::from(console::shown_mode(p).ok()?.mode);

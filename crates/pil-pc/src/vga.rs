@@ -175,6 +175,7 @@ impl Vga {
         if forty_col{self.regs[1]=0x27;self.regs[19]=0x14;}
         self.start_override=false;self.cursor_override=false;
         self.display_start=0;self.start_written_frame=None;
+        self.attr_index=0x20;self.reset_attribute_flip_flop();
     }
     /// A BIOS graphics mode set must leave the same register state that
     /// subsequent port accesses use to map A0000h and determine scanout.

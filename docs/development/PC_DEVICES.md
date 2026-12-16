@@ -234,6 +234,12 @@ Register-programmed 256-colour unchained modes now render from the four
 planes using the live CRTC horizontal/vertical geometry, byte-addressed
 start, and twice the Offset register for per-plane row stride. The BIOS
 mode identifier remains FFh for register layouts without a BIOS mode.
+Scanout follows the CRTC and attribute registers even when the CPU host
+aperture is remapped away from A0000h (for example to B8000h while BIOS
+text writes continue in the background), and BIOS cursor/teletype calls
+preserve CRTC Start Address unless the display page or mode changes. When
+vertical scan doubling is off (`repeat == 1`, such as 320x400), pixels
+are doubled horizontally (`640x400`) to preserve the VGA aspect ratio.
 The renderer reads planes directly, including zero-valued pixels and 64 KiB
 address wrap, without modifying latches. Other CRTC addressing modes,
 split-screen line compare and panning are not implemented here.

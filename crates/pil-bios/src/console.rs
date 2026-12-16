@@ -23,8 +23,16 @@ fn commit<F>(p:&mut Machine<F>,writes:&[(u32,MemWidth,u32)])->Result<(),String>{
         let start=read(p,0x44e)?/2;let page=byte(p,0x462)?&7;let cursor=read(p,0x450+page*2)?;
         let cols=read(p,0x44a)?.clamp(1,80);
         let planar=super::planar::geometry(byte(p,0x449)?).is_some();
-        let video_start=if planar{if writes.iter().any(|(at,_,_)|*at==0x44e){Some(read(p,0x44e)? as u16)}else{None}}else{Some(start as u16)};
-        p.vga.bios_sync(video_start,Some((start+(cursor>>8)*cols+(cursor&255))as u16),Some(read(p,0x460)? as u16));
+        let video_start=if writes.iter().any(|(at,_,_)|*at==0x44e){
+            Some(if planar{read(p,0x44e)? as u16}else{start as u16})
+        }else{None};
+        let video_cursor=if writes.iter().any(|(at,_,_)|matches!(*at,0x44e|0x450..=0x45f|0x462)){
+            Some((start+(cursor>>8)*cols+(cursor&255))as u16)
+        }else{None};
+        let video_shape=if writes.iter().any(|(at,_,_)|*at==0x460){
+            Some(read(p,0x460)? as u16)
+        }else{None};
+        p.vga.bios_sync(video_start,video_cursor,video_shape);
     }
     Ok(())
 }
@@ -301,7 +309,7 @@ pub(crate) fn set_mode_num<F>(p:&mut Machine<F>,mode:u32,keep:bool)->Result<(),S
         p.vga.mode_sets=p.vga.mode_sets.wrapping_add(1);program_display(p);
         p.vga.bios_cga_mode(mode);
         if matches!(mode,0..=3|7){
-            if let Some(planes)=p.ram.planar().cloned(){p.vga.graphics_vram=Some(planes);}
+            if let Some(planes)=p.ram.planar().cloned().or_else(||keep.then(||p.vga.font.clone()).flatten()){p.vga.graphics_vram=Some(planes);}
             p.ram.set_planar(None);
             p.vga.font=None;
         }else if mode==0x13&&keep{
