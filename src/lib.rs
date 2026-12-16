@@ -108,7 +108,9 @@ DOS and ROM:
   --check-hd IMAGE    Inspect MBR and partition boot sectors read-only
   --boot-probe IMAGE [--hd] [--cdrom ISO] [--steps N]  Headless boot (docs/BOOT.md)
   --dos-probe [--steps N] PROGRAM...   Bounded DOS compatibility probe
-  --run-rom PATH [--steps N]          Run a 64 or 128 KiB ROM
+  --run-rom PATH [--steps N] [--capture-port PORT --capture-file FILE]
+      Run a 64 or 128 KiB ROM; optionally save raw byte OUTs to PORT
+      in a new file, without altering device I/O (for example test386 EE).
   --dos-list [--all] IMAGE|ZIP        List container entries
   --dos-read IMAGE|ZIP INNER [DEST]   Read/extract one entry
   --dos-extract IMAGE|ZIP NEW_DIR     Extract a container
@@ -364,15 +366,36 @@ pub fn run_cli() -> Result<(), String> {
         println!("{}",dos::report(&dos_args[at..],budget)?);return Ok(());
     }
     if dos_args.get(1).map(String::as_str)==Some("--run-rom"){
-        if dos_args.len()<3||dos_args.len()>5{return Err("usage: pil --run-rom PATH [--steps N]".into());}
+        const USAGE:&str="usage: pil --run-rom PATH [--steps N] [--capture-port PORT --capture-file FILE]";
+        if dos_args.len()<3{return Err(USAGE.into());}
         let rom_path=std::path::Path::new(&dos_args[2]);
         let mut budget=dos::MAX_STEPS;
-        if dos_args.len()==5&&dos_args[3]=="--steps"{
-            budget=usize::try_from(number(&dos_args[4])?).map_err(|_|"budget out of range")?;
-        }else if dos_args.len()!=3{
-            return Err("usage: pil --run-rom PATH [--steps N]".into());
+        let mut steps_given=false;
+        let (mut capture_port,mut capture_file)=(None,None);
+        let mut at=3;
+        while at<dos_args.len(){
+            let value=dos_args.get(at+1).ok_or(USAGE)?;
+            match dos_args[at].as_str(){
+                "--steps" if !steps_given=>{
+                    budget=usize::try_from(number(value)?).map_err(|_|"budget out of range")?;
+                    steps_given=true;
+                },
+                "--capture-port" if capture_port.is_none()=>{
+                    capture_port=Some(u16::try_from(number(value)?).map_err(|_|"capture port must fit in 16 bits")?);
+                },
+                "--capture-file" if capture_file.is_none()=>{
+                    if value.is_empty(){return Err("capture file path must not be empty".into());}
+                    capture_file=Some(std::path::PathBuf::from(value));
+                },
+                _=>return Err(USAGE.into()),
+            }
+            at+=2;
         }
-        let probe=dos::run_rom(rom_path,budget)?;
+        let probe=match (capture_port,capture_file){
+            (Some(port),Some(path))=>pc::ports::with_rom_port_capture(port,&path,||dos::run_rom(rom_path,budget))?,
+            (None,None)=>dos::run_rom(rom_path,budget)?,
+            _=>return Err("--capture-port and --capture-file must be specified together".into()),
+        };
         dos::stoplog::Logger::new(&stop_log,&dos_args[2]).record(&probe.loaded,match probe.stop{dos::Stop::Budget=>"running",dos::Stop::WaitingForInput=>"waiting_input",dos::Stop::Exit(_)=>"exit",_=>"stopped"},&format!("{:?}",probe.stop),probe.completed,&probe.exceptions,probe.exception_count);
         print!("{}",dos::format_rom_report(&probe));
         return Ok(());
