@@ -111,7 +111,7 @@ impl Dma1{
 
 #[derive(Clone,Debug)]
 struct Playback{deadline:u64,remaining:Option<u64>,auto:bool}
-/// State of an optional SB2 digital audio card (no OPL/FM synthesizer).
+/// State of an optional SB2 digital audio card with OPL2 FM synthesis.
 #[derive(Clone,Debug)]
 pub struct SoundBlaster{
     dma:Dma1,reset_high:bool,reply:VecDeque<u8>,
@@ -190,7 +190,6 @@ impl SoundBlaster{
     /// completed DMA block. Automatic initialization reuses the DMA base
     /// and count, but never queues unbounded audio when a frontend stalls.
     pub fn tick(&mut self,clock:Option<u64>,ram:&Ram,pic:&mut Pair)->Result<(),String>{
-        self.now=match clock{Some(t)=>self.now.max(t),None=>self.now.saturating_add(1024)};
         self.now=match clock{Some(t)=>self.now.max(t),None=>self.now.saturating_add(1024)};
         self.opl.tick(self.now);
         for _ in 0..8{
@@ -296,8 +295,8 @@ impl SoundBlaster{
         }
         if !(BASE..=BASE+15).contains(&port){return Ok(None);}
         let result=match(port-BASE,input){
-            // SB 2.0 FM aliases follow the absent-OPL profile of 388h/389h.
-            // They neither consume DSP replies nor claim an FM synthesizer.
+            // SB 2.0 FM aliases share the OPL2 state of 388h/389h.
+            // They do not consume DSP replies.
             (0x08,true)=>self.opl.read_status(self.now),
             (0x08,false)=>{self.opl.write_index(value);0},
             (0x09,true)=>0xff,
@@ -532,6 +531,32 @@ mod tests{
         assert!(!sb.take_pcm().is_empty());
         sb.tick(Some(8000),&ram,&mut pic).unwrap();
         assert!(sb.playback.is_none());
+    }
+    #[test]fn clockless_dma_completion_advances_once_per_poll(){
+        let(mut sb,mut pic,ram)=(SoundBlaster::default(),Pair::default(),Ram::new(1<<20));
+        setup(&mut sb,&mut pic,&ram,15,0x2000,0,0x49);
+        // 16 samples at 4000 Hz take about 4772 PIT ticks.
+        for value in [0x40,6,0xd1,0x14,15,0]{write(&mut sb,&mut pic,&ram,0x22c,value);}
+        assert_eq!(sb.rate,4000);
+        let deadline=16*u64::from(PIT_HZ)/4000;
+        assert_eq!(sb.playback.as_ref().unwrap().deadline,deadline);
+        for n in 1..=4{
+            sb.tick(None,&ram,&mut pic).unwrap();
+            assert_eq!(sb.now,n*1024);
+            assert!(!sb.pending_irq());
+        }
+        sb.tick(None,&ram,&mut pic).unwrap();
+        assert_eq!(sb.now,5120);
+        assert!(sb.pending_irq());
+        assert!(pic.soundblaster_ready(5));
+        assert!(sb.playback.is_none());
+    }
+    #[test]fn absolute_audio_clock_does_not_double_advance_or_run_backwards(){
+        let(mut sb,mut pic,ram)=(SoundBlaster::default(),Pair::default(),Ram::new(1024));
+        for (clock,expected) in [(Some(100),100),(Some(100),100),(Some(50),100),(None,1124),(Some(2000),2000)]{
+            sb.tick(clock,&ram,&mut pic).unwrap();
+            assert_eq!(sb.now,expected);
+        }
     }
     #[test]fn invalid_dma_mode_and_unknown_dsp_command_are_explicit(){
         let(mut sb,mut pic,ram)=(SoundBlaster::default(),Pair::default(),Ram::new(1<<20));

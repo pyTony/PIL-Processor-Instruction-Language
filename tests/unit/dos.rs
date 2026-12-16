@@ -2394,7 +2394,7 @@ fn sound_blaster_mixer_word_failure_is_atomic_and_other_ports_remain_byte_only()
     let after_clock=after_tail.split(',').next().unwrap();
     assert_eq!(before_state,after_state,"rejected mixer write changed SB state");
     assert_eq!(before_clock,"0");
-    assert_eq!(after_clock, "2048", "unexpected synthetic clock progression");
+    assert_eq!(after_clock, "1024", "unexpected synthetic clock progression");
     assert_eq!(r.loaded.speaker.pic,pic);
 
     // A word read of the DSP write/status port is not a mixer pair.
