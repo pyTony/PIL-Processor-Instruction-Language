@@ -19,6 +19,10 @@ Focus-loss releases clear those bits through the same shared BIOS logic.
 Focus loss, window closure and opening the host menu release held guest keys.
 Copy/paste, Shift+Insert, Shift+F10, the context-menu key, Ctrl+Shift+Enter and
 Ctrl+Shift+F1..F4 keep their host functions. Paste remains a sequence of taps.
+In standalone PILdos, the Win32 frontend recognizes the paired synthetic
+left-Ctrl/right-Alt sequence of AltGr and filters those modifier edges, while
+retaining the translated character. Booted PC guests keep physical modifiers
+for their own layout drivers. Genuine unpaired Ctrl/Alt remain unchanged.
 Windows translation still supplies AltGr and dead-key text; physical identity
 does not change when a modifier is released first. Pause's E1 sequence and
 Print Screen's multi-code hardware sequence are outside this input increment.
