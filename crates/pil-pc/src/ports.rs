@@ -22,6 +22,67 @@ pub mod pic;
 pub mod wave;
 /// PIT input clock in Hz.
 pub static IGNORE_UNASSIGNED_OUT:std::sync::atomic::AtomicBool=std::sync::atomic::AtomicBool::new(false);
+
+struct RomPortCapture {
+    port: u16,
+    output: std::io::BufWriter<std::fs::File>,
+}
+
+thread_local! {
+    // Capture belongs to a single, synchronous ROM run, not to the CPU or
+    // persistent PC hardware state. Concurrent runs on other threads are isolated.
+    static ROM_PORT_CAPTURE: std::cell::RefCell<Option<RomPortCapture>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Record raw byte OUT instructions during one ROM run without altering the
+/// emulated device's normal behaviour. The file must not already exist.
+/// A buffer avoids a host write syscall for each guest byte.
+pub fn with_rom_port_capture<T>(
+    port: u16,
+    path: &std::path::Path,
+    run: impl FnOnce() -> Result<T, String>,
+) -> Result<T, String> {
+    use std::io::Write;
+    if ROM_PORT_CAPTURE.with(|slot| slot.borrow().is_some()) {
+        return Err("ROM port capture is already active on this thread".into());
+    }
+    let file = std::fs::OpenOptions::new()
+        .write(true).create_new(true).open(path)
+        .map_err(|e| format!("Cannot create ROM capture {}: {e}", path.display()))?;
+    // Cleanup also runs when the ROM runner panics in a test.
+    struct ClearCapture;
+    impl Drop for ClearCapture {
+        fn drop(&mut self) {
+            ROM_PORT_CAPTURE.with(|slot| { slot.borrow_mut().take(); });
+        }
+    }
+    ROM_PORT_CAPTURE.with(|slot| {
+        *slot.borrow_mut() = Some(RomPortCapture {
+            port,
+            output: std::io::BufWriter::new(file),
+        });
+    });
+    let _guard = ClearCapture;
+    let result = run();
+    let flush = ROM_PORT_CAPTURE.with(|slot| {
+        slot.borrow_mut().take().expect("ROM capture installed").output.flush()
+    }).map_err(|e| format!("Cannot flush ROM capture {}: {e}", path.display()));
+    result.and_then(|value| flush.map(|()| value))
+}
+
+fn record_rom_port(port: u16, value: u8) -> Result<(), String> {
+    use std::io::Write;
+    ROM_PORT_CAPTURE.with(|slot| {
+        let mut current = slot.borrow_mut();
+        match current.as_mut() {
+            Some(capture) if capture.port == port => capture.output.write_all(&[value])
+                .map_err(|e| format!("ROM capture write at port {port:04X}h failed: {e}")),
+            _ => Ok(()),
+        }
+    })
+}
+
 /// Conventional PC assignments, not an exhaustive list of expansion hardware.
 fn device(port:u16)->Option<&'static str>{Some(match port{
     0x00..=0x0f|0x80..=0x8f|0xc0..=0xdf=>"DMA controller/page registers",
@@ -267,6 +328,11 @@ pub fn io<F:Firmware>(p:&mut Machine<F>)->Result<Option<u32>,String>{
 /// size in bytes.  The caller handles its own guest instruction retirement.
 pub fn transfer<F:Firmware>(p:&mut Machine<F>,first:u8,port:u16,width:u8)->Result<(),String>{
     let input=first&2==0;
+    if p.rom_mode && !input && width==1 {
+        // Observe byte OUTs before their normal device dispatch. The capture
+        // is passive: POST messages, Bochs E9 stdout and hardware still work.
+        record_rom_port(port, p.cpu.regs[0] as u8)?;
+    }
     // PCI configuration ports (0CF8h..0CFFh, mechanism #1): answered by the
     // PCI bus when a PCI device (such as RTL8139 via --net) is attached;
     // otherwise reads float high and writes are ignored.
@@ -930,5 +996,57 @@ mod retrace_tests{
         assert!(j.contains(r#""total":200"#)&&j.contains(r#"["out",40"#.replace("40","64").as_str()));
         assert!(j.contains(r#"["out",64,0,0]"#)&&j.contains(r#"["in",64,199,199]"#));
         assert!(!j.contains(r#"["out",64,100,100]"#.replace("out","in").as_str()));
+    }
+}
+
+
+#[cfg(test)]
+mod rom_port_capture_tests {
+    use super::*;
+
+    fn path(name: &str) -> std::path::PathBuf {
+        std::env::temp_dir().join(format!(
+            "pil-rom-capture-{name}-{}-{:?}.bin",
+            std::process::id(), std::thread::current().id()
+        ))
+    }
+
+    #[test]
+    fn records_only_selected_port_and_preserves_byte_order() {
+        let target = path("selected");
+        let returned = with_rom_port_capture(0xe9, &target, || {
+            record_rom_port(0xe9, b'A')?;
+            record_rom_port(0x190, 0xee)?;
+            record_rom_port(0xe9, b'B')?;
+            Ok(42)
+        }).unwrap();
+        assert_eq!(returned, 42);
+        assert_eq!(std::fs::read(&target).unwrap(), b"AB");
+        std::fs::remove_file(target).unwrap();
+    }
+
+    #[test]
+    fn flushes_bytes_and_clears_state_on_runner_error() {
+        let target = path("runner-error");
+        let err = with_rom_port_capture(0xe9, &target, || {
+            record_rom_port(0xe9, b'Z')?;
+            Err::<(), String>("ROM stopped".into())
+        }).unwrap_err();
+        assert_eq!(err, "ROM stopped");
+        assert_eq!(std::fs::read(&target).unwrap(), b"Z");
+        // Writes without an active capture must not append to the old file.
+        record_rom_port(0xe9, b'!').unwrap();
+        assert_eq!(std::fs::read(&target).unwrap(), b"Z");
+        std::fs::remove_file(target).unwrap();
+    }
+
+    #[test]
+    fn refuses_to_overwrite_an_existing_file() {
+        let target = path("existing");
+        std::fs::write(&target, b"reference").unwrap();
+        let err = with_rom_port_capture(0xe9, &target, || Ok(())).unwrap_err();
+        assert!(err.contains("Cannot create ROM capture"));
+        assert_eq!(std::fs::read(&target).unwrap(), b"reference");
+        std::fs::remove_file(target).unwrap();
     }
 }
