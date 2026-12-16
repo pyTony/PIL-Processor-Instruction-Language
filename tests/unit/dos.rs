@@ -2341,6 +2341,34 @@ fn rom_code_at_dos_stub_addresses_is_executed_as_rom(){
 }
 
 #[test]
+fn rom_capture_records_guest_outs_without_changing_post_dispatch(){
+    // F000:FFF0 -> F000:0100. CLI; OUT E9h,'A'; OUT 190h,'X';
+    // OUT E9h,'B'; HLT. Capture E9h only, not the POST diagnostic port.
+    let rom_path=std::env::temp_dir().join(format!(
+        "pil-rom-capture-guest-{}.bin",std::process::id()));
+    let output_path=std::env::temp_dir().join(format!(
+        "pil-rom-capture-guest-{}.txt",std::process::id()));
+    let mut rom=vec![0;65536];
+    rom[0xfff0..0xfff5].copy_from_slice(&[0xea,0x00,0x01,0x00,0xf0]);
+    rom[0x0100..0x0110].copy_from_slice(&[
+        0xfa,0xb0,b'A',0xe6,0xe9,
+        0xb0,b'X',0xba,0x90,0x01,0xee,
+        0xb0,b'B',0xe6,0xe9,0xf4,
+    ]);
+    std::fs::write(&rom_path,rom).unwrap();
+    let result=crate::pc::ports::with_rom_port_capture(0xe9,&output_path,||{
+        run_rom(&rom_path,100)
+    });
+    let bytes=std::fs::read(&output_path).unwrap();
+    std::fs::remove_file(rom_path).unwrap();
+    std::fs::remove_file(output_path).unwrap();
+    let probe=result.unwrap();
+    assert!(matches!(probe.stop,Stop::Monitor(_)),"{:?}",probe.stop);
+    assert_eq!(bytes,b"AB");
+    assert_eq!(probe.loaded.cpu.regs[0]&0xff,u32::from(b'B'));
+}
+
+#[test]
 fn a_128k_rom_maps_its_lower_half_at_e0000(){
  // Reset at F000:FFF0 (offset 1FFF0h) jumps to E000:0000 in the lower
  // half: MOV AX,5678h; HLT. Sizes other than 64 and 128 KB are refused.
