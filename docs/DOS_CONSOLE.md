@@ -49,6 +49,8 @@ needed. The following overlaps matter when running Windows 95 on Windows.
 |---|---|---|
 | Alt+Tab, Alt+Shift+Tab, Alt+Esc | Switch host windows | Switch guest applications |
 | Ctrl+Esc | Open host Start | Open guest Start |
+| Windows key | Open guest Start while the booted PC window is focused (Windows host) | Use Ctrl+Esc as fallback |
+| Ctrl+Tab | Forward to the guest | Not needed |
 | Alt+Space | May open the host window menu | Open the guest window menu |
 | Shift+F10 | Open Dine controls | Open the guest context menu |
 | Shift+Insert | Paste the host clipboard | Paste from the guest clipboard |
@@ -56,8 +58,10 @@ needed. The following overlaps matter when running Windows 95 on Windows.
 | Ctrl+Alt+Del | Open the host security screen | Show Close Program or restart the guest |
 
 Use **Ctrl+Alt+Del** with care. Its effect depends on the boot stage and a
-second press can restart the guest. The physical Windows keys stay with the
-host. Use **Send to guest > Ctrl+Esc** for Start.
+second press can restart the guest. On Windows, the focused booted PC
+console captures left/right Windows keys as enhanced PC keyboard edges.
+The host retains Ctrl+Esc, and Windows keys outside the active guest.
+If the host denies keyboard-hook installation, use **Send to guest > Ctrl+Esc** for Start.
 
 ## Startup, shortcuts and redirected input
 

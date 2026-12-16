@@ -1308,6 +1308,8 @@ impl Front{
         self.cpu_khz=None;
         #[cfg(any(windows,all(unix,feature="x11")))]
         if let Some(w)=self.window.as_mut(){w.last=None;w.window.hide_pointer(false);w.window.confine_pointer(false);}
+        #[cfg(windows)]
+        if let Some(w)=self.window.as_ref(){w.window.guest_system_keys(false);}
         if let Some(t)=self.tty.as_ref(){let _=t.write("\x1b[0m\x1b[2J");}
     }
     /// Show a text page that is not a DOS session's (the setup screen):
@@ -1375,6 +1377,8 @@ impl Front{
             if grid!=self.grid{self.selecting.clear();self.grid=grid;}
             let selection=self.selecting.selection.map(|s|(s,grid.0,grid.1));
             if let Some(w)=self.window.as_mut(){
+                #[cfg(windows)]
+                w.window.guest_system_keys(p.booted);
                 w.window.hide_pointer(self.host_pointer.hides(guest_mouse_visible(p)));
                 w.window.confine_pointer(relative_mouse_active(p));
                 w.present(session,selection)?;
