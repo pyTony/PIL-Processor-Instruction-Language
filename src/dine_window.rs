@@ -179,6 +179,9 @@ mod windows {
     static POINTER_CAPTURED:AtomicBool=AtomicBool::new(false);
     static RAW_RELATIVE:AtomicBool=AtomicBool::new(false);
     static SUPPRESS_RAW_INPUT:AtomicBool=AtomicBool::new(false);
+    // Only the focused booted-PC console claims the Windows keys.
+    static GUEST_SYSTEM_KEYS:AtomicBool=AtomicBool::new(false);
+    static CAPTURED_WIN_KEYS:AtomicU16=AtomicU16::new(0);
     static WINDOW:AtomicIsize=AtomicIsize::new(0);
     static CLOSED:AtomicBool=AtomicBool::new(false);
     static PAINT_REPORTED:AtomicBool=AtomicBool::new(false);
@@ -275,6 +278,10 @@ mod windows {
         fn DestroyWindow(window:Handle)->i32;
         fn PostQuitMessage(code:i32);
         fn GetMessageW(message:*mut Msg,window:Handle,min:u32,max:u32)->i32;
+        fn SetWindowsHookExW(kind:i32,callback:Option<unsafe extern "system" fn(i32,usize,isize)->isize>,module:Handle,thread:u32)->Handle;
+        fn UnhookWindowsHookEx(hook:Handle)->i32;
+        fn CallNextHookEx(hook:Handle,code:i32,w:usize,l:isize)->isize;
+        fn GetForegroundWindow()->Handle;
         fn TranslateMessage(message:*const Msg)->i32;
         fn DispatchMessageW(message:*const Msg)->isize;
         fn ShowWindow(window:Handle,how:i32)->i32;
@@ -424,6 +431,39 @@ mod windows {
             SetCursor(LoadCursorW(ptr::null_mut(),32512));
             apply_title(hwnd);
         }
+    }
+
+    #[repr(C)]
+    struct LowLevelKey{vk:u32,scan:u32,flags:u32,time:u32,extra:usize}
+
+    // WH_KEYBOARD_LL is needed because the shell can consume the Windows key
+    // before WM_KEYDOWN reaches our window. Never capture other system chords.
+    // Keep ownership through key-up, even if focus changed in the meantime.
+    unsafe extern "system" fn system_key_hook(code:i32,w:usize,l:isize)->isize{
+        if code==0&&l!=0{
+            let k=&*(l as *const LowLevelKey);
+            if matches!(k.vk,0x5b|0x5c)&&k.flags&0x10==0{
+                let bit=1u16<<(k.vk-0x5b);
+                let down=k.flags&0x80==0;
+                let hwnd=WINDOW.load(Ordering::Acquire) as Handle;
+                let focused=!hwnd.is_null()&&GetForegroundWindow()==hwnd&&GetFocus()==hwnd
+                    &&!SUPPRESS_RAW_INPUT.load(Ordering::Acquire);
+                let owns=CAPTURED_WIN_KEYS.load(Ordering::Acquire)&bit!=0;
+                let active=focused&&GUEST_SYSTEM_KEYS.load(Ordering::Acquire);
+                if (down&&active)||owns{
+                    if down{CAPTURED_WIN_KEYS.fetch_or(bit,Ordering::AcqRel);}
+                    else{CAPTURED_WIN_KEYS.fetch_and(!bit,Ordering::AcqRel);}
+                    if active{
+                        // Canonical PC/AT enhanced keyboard make/break codes.
+                        // Focus loss already releases the guest's held keys.
+                        send(Input::Physical{vk:k.vk as u16,scan:k.vk as u8,extended:true,
+                            down,repeat:1,shift:false,ctrl:false,alt:false});
+                    }
+                    return 1;
+                }
+            }
+        }
+        CallNextHookEx(ptr::null_mut(),code,w,l)
     }
 
     unsafe extern "system" fn wndproc(hwnd:Handle,msg:u32,w:usize,l:isize)->isize{
@@ -768,6 +808,12 @@ mod windows {
             debug_log(&format!("ShowWindow SW_SHOWNOACTIVATE: previous_visible={previous_visible} now_visible={now_visible} rect_ok={rect_ok} bounds=({},{},{},{})",
                 bounds.left,bounds.top,bounds.right,bounds.bottom));
             InvalidateRect(hwnd,ptr::null(),0);
+            CAPTURED_WIN_KEYS.store(0,Ordering::Release);
+            let hook=if interactive{
+                let hook=SetWindowsHookExW(13,Some(system_key_hook),instance,0);
+                if hook.is_null(){debug_log("Windows-key capture unavailable");}
+                hook
+            }else{ptr::null_mut()};
             let mut msg=std::mem::MaybeUninit::<Msg>::uninit();
             loop{
                 let received=GetMessageW(msg.as_mut_ptr(),ptr::null_mut(),0,0);
@@ -779,6 +825,9 @@ mod windows {
                 TranslateMessage(message);
                 DispatchMessageW(message);
             }
+            if !hook.is_null(){UnhookWindowsHookEx(hook);}
+            GUEST_SYSTEM_KEYS.store(false,Ordering::Release);
+            CAPTURED_WIN_KEYS.store(0,Ordering::Release);
             WINDOW.store(0,Ordering::Release);
         }
     }
@@ -843,6 +892,10 @@ mod windows {
         /// Confine the host pointer to the client area when a booted guest uses
         /// a relative mouse (PS/2 or serial), so moves and clicks stay inside
         /// the window until the host menu opens or the window loses focus.
+        /// Enable shell-key capture only during a booted PC session.
+        pub(crate) fn guest_system_keys(&self,enabled:bool){
+            GUEST_SYSTEM_KEYS.store(enabled,Ordering::Release);
+        }
         pub(crate) fn confine_pointer(&self,confined:bool){
             let previous=CONFINE_WANTED.swap(confined,Ordering::AcqRel);
             if previous==confined{return;}
