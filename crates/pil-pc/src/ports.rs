@@ -524,6 +524,26 @@ pub fn transfer<F:Firmware>(p:&mut Machine<F>,first:u8,port:u16,width:u8)->Resul
             }
             let value=p.speaker.pic.read(port);p.cpu.regs[0]=(p.cpu.regs[0]&!255)|u32::from(value);
             p.sb.trace_pic_access(port,true,value,(p.selectors[1],p.cpu.eip,p.cpu.eflags));
+            if p.sb.wants_probe_read(port){
+                // The executing IN instruction has already fetched this
+                // code page. Do not fetch an adjacent page or cross CS's
+                // limit just to inspect surrounding driver code.
+                let ip=p.cpu.eip;
+                let cs=p.image.segments[1];
+                let page_offset=cs.base.wrapping_add(ip)&0xfff;
+                let start=ip-ip.min(page_offset).min(64);
+                let before=ip-start;
+                let after=128u32.min(4096-page_offset).min(cs.limit.saturating_sub(ip).saturating_add(1));
+                let mut code=Vec::new();
+                for n in 0..before+after{
+                    let Some(at)=start.checked_add(n)else{break;};
+                    match p.image.fetch_signature(&p.ram,at,1){
+                        Ok(bytes)=>code.push(bytes[0]),
+                        Err(_)=>{code.clear();break;},
+                    }
+                }
+                p.sb.trace_probe_read(port,(p.selectors[1],ip,p.cpu.eflags),p.cpu.regs,start,code);
+            }
         }else{
             let value=p.cpu.regs[0]as u8;
             p.speaker.pic.write(port,value)?;
