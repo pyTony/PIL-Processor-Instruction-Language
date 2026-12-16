@@ -69,19 +69,37 @@ impl History{
     #[cfg(any(test,feature="test-support"))]
     pub fn len(&self)->usize{self.entries.len()}
 }
+/// Bounded raw stack sample in little-endian words, using the active
+/// mappings without architectural memory accesses. Eighteen words cover
+/// the nine dwords of a protected-mode IRETD frame returning to V86.
+pub fn sample_return_stack<F>(p:&Machine<F>)->Vec<u16>{
+    use crate::address::SegmentAccess;
+    let stack=MemoryContext{segment:SegmentRegister::Ss,cache:p.image.segments[2]};
+    let mask=if matches!(stack.cache.access,SegmentAccess::Data{big:true,..}){u32::MAX}else{0xffff};
+    let mut words=Vec::with_capacity(18);
+    for i in 0..18u32{
+        let offset=p.cpu.regs[4].wrapping_add(i*2)&mask;
+        let Ok(at)=stack.translate(offset,MemWidth::Word,false,p.cpu.eip)else{break;};
+        let (Some(lo),Some(hi))=(p.ram.diagnostic_ram_byte(at),p.ram.diagnostic_ram_byte(at.wrapping_add(1)))else{break;};
+        words.push(u16::from_le_bytes([lo,hi]));
+    }
+    words
+}
+
 /// Pre-dispatch snapshot. It may be repeated by interrupt/retry, and
 /// presence here does not prove the instruction retired.
 #[derive(Clone,Debug)]
 pub struct Dispatch{
     sequence:u64,cs:u16,eip:u32,bytes:[u8;8],length:usize,
     registers:[u32;8],selectors:[u16;6],eflags:u32,msw:u16,
+    return_stack:Option<Vec<u16>>,
 }
 impl Dispatch{
     fn site(&self)->(u16,u32,u16){(self.cs,self.eip,self.msw)}
     fn same_state(&self,other:&Self)->bool{
         self.site()==other.site()&&self.bytes==other.bytes&&self.length==other.length
             &&self.registers==other.registers&&self.selectors==other.selectors
-            &&self.eflags==other.eflags
+            &&self.eflags==other.eflags&&self.return_stack==other.return_stack
     }
     pub fn capture<F>(p:&Machine<F>)->Self{
         let mut bytes=[0u8;8];let mut length=0;
@@ -91,14 +109,22 @@ impl Dispatch{
                 length=n as usize;break;
             }
         }
+        // Only sample IRET/IRETD in protected mode, and only while
+        // history is enabled. Skip legacy prefixes, not arbitrary bytes.
+        let opcode=bytes[..length].iter().copied().find(|&b|
+            !matches!(b,0x26|0x2e|0x36|0x3e|0x64|0x65|0x66|0x67|0xf0|0xf2|0xf3));
+        let return_stack=(!p.image.real_mode&&p.history.enabled()&&opcode==Some(0xcf))
+            .then(||sample_return_stack(p));
         Self{sequence:0,cs:p.selectors[1],eip:p.cpu.eip,
              bytes,length,registers:p.cpu.regs,selectors:p.selectors,
-             eflags:p.cpu.eflags,msw:p.image.msw}
+             eflags:p.cpu.eflags,msw:p.image.msw,return_stack}
     }
     pub fn json(&self)->String{
         let bytes=self.bytes[..self.length].iter()
             .map(|v|format!("{v:02X}")).collect::<Vec<_>>().join(" ");
-        format!(r#"{{"sequence":{},"location":"{:04X}:{:04X}","instruction_bytes":{},"registers":{:?},"selectors":{:?},"eflags":{},"msw":{}}}"#,
+        let stack=self.return_stack.as_ref().map_or_else(String::new,|words|
+            format!(r#","return_stack_words":{words:?}"#));
+        format!(r#"{{"sequence":{},"location":"{:04X}:{:04X}","instruction_bytes":{},"registers":{:?},"selectors":{:?},"eflags":{},"msw":{}{stack}}}"#,
             self.sequence,self.cs,self.eip,super::json_quote(&bytes),
             self.registers,self.selectors,self.eflags,self.msw)
     }

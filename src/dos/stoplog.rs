@@ -15,8 +15,9 @@ pub(super) fn exception_diagnostic(p:&Loaded,vector:u8)->String{
     let mut out=diagnostic(p);
     if vector==14{return out;}
     use std::fmt::Write as _;
+    let stack_words=if p.image.paging&&p.history.enabled(){history::sample_return_stack(p)}else{sample_stack_words(p)};
     let _=write!(out,r#","pre_fault":{{"cs_cache":{},"stack_words":{:?},"stack_sample_available":{},"vm86":{},"history_enabled":{},"history_capacity":{}"#,
-        cs_cache_json(p),sample_stack_words(p),!p.image.paging,p.image.segment_state().v86(),p.history.enabled(),p.history.capacity());
+        cs_cache_json(p),stack_words,!p.image.paging||!stack_words.is_empty(),p.image.segment_state().v86(),p.history.enabled(),p.history.capacity());
     if p.history.enabled(){
         // The instruction fetch above already establishes the access.
         // Record its backing bus address as well as the visible CS:EIP.
@@ -190,6 +191,48 @@ mod tests{
         assert!(d.contains(r#""dispatches":[{"sequence":0"#),"{d}");
         assert!(!ExceptionSite::capture(&p,14,"page fault").diagnostic.contains("pre_fault"));
         assert!(!ExceptionSite::capture(&p,13,"no history").diagnostic.contains(r#""dispatches""#));
+    }
+
+    #[test]
+    fn paged_vm86_iret_history_records_cross_page_stack_without_marking_it(){
+        let mut p=load(&[0x90],"FRAME.COM").unwrap();
+        p.image.real_mode=false;
+        p.image.msw|=1;
+        p.image.paging=true;
+        p.cpu.eflags|=0x20000;
+        p.selectors[1]=0x500;
+        p.selectors[2]=0x300;
+        p.image.selectors[1]=0x500;
+        p.image.selectors[2]=0x300;
+        p.image.segments[1]=SegmentCache::v86(0x500);
+        p.image.segments[2]=SegmentCache::v86(0x300);
+        p.cpu.eip=0;
+        p.cpu.regs[4]=0xffc;
+        p.ram.store(0x1000,MemWidth::Dword,0x2007).unwrap();
+        for (index,entry) in [(3,0x8007),(4,0x9007),(5,0xa007)]{
+            p.ram.store(0x2000+index*4,MemWidth::Dword,entry).unwrap();
+        }
+        p.ram.store(0x8ffc,MemWidth::Word,0x1234).unwrap();
+        p.ram.store(0x8ffe,MemWidth::Word,0x5678).unwrap();
+        p.ram.store(0x9000,MemWidth::Word,0x3202).unwrap();
+        p.ram.store(0xa000,MemWidth::Byte,0xcf).unwrap();
+        // The instruction fetch guard uses the translated physical address.
+        p.image.system[0]=(0xa000,0xb000);
+        p.ram.set_paging(Some(crate::memory::Paging{directory:0x1000,user:true,wp:true}));
+        p.history=history::History::new(32);
+        let dispatch=history::Dispatch::capture(&p);
+        assert!(dispatch.json().contains(r#""return_stack_words":[4660, 22136, 12802,"#),"{}",dispatch.json());
+        assert!(!p.ram.tlb_contains(0x3ffc));
+        assert!(!p.ram.tlb_contains(0x4000));
+        p.history.record(dispatch);
+        let d=exception_diagnostic(&p,13);
+        assert!(d.contains(r#""stack_words":[4660, 22136, 12802,"#),"{d}");
+        assert!(d.contains(r#""stack_sample_available":true"#),"{d}");
+        assert!(!p.ram.tlb_contains(0x3ffc));
+        assert!(!p.ram.tlb_contains(0x4000));
+        p.history=history::History::default();
+        assert!(!history::Dispatch::capture(&p).json().contains("return_stack_words"));
+        assert!(exception_diagnostic(&p,13).contains(r#""stack_sample_available":false"#));
     }
 
     #[test]
