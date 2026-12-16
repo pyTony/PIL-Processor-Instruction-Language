@@ -363,7 +363,7 @@ fn dsp_fa_probe_gets_no_reply_and_the_next_command_reads_the_version(){
     disk[..code.len()].copy_from_slice(&code);
     let r=run(boot(&disk,0).unwrap(),100).unwrap();
     assert!(matches!(r.stop,Stop::Monitor(_)),"{:?}",r.stop);
-    assert_eq!(r.loaded.cpu.regs[3]&0xff,0);
+    assert_eq!(r.loaded.cpu.regs[3]&0xff,0x2a); // Empty DSP reply buffer, bit 7 clear.
     assert_eq!(r.loaded.cpu.regs[0]&0xffff,0x0201);
 }
 
