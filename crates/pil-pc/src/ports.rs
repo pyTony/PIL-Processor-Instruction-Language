@@ -523,7 +523,12 @@ pub fn transfer<F:Firmware>(p:&mut Machine<F>,first:u8,port:u16,width:u8)->Resul
                 super::timer_edge(p,now);
             }
             let value=p.speaker.pic.read(port);p.cpu.regs[0]=(p.cpu.regs[0]&!255)|u32::from(value);
-        }else{p.speaker.pic.write(port,p.cpu.regs[0]as u8)?;}
+            p.sb.trace_pic_access(port,true,value,(p.selectors[1],p.cpu.eip,p.cpu.eflags));
+        }else{
+            let value=p.cpu.regs[0]as u8;
+            p.speaker.pic.write(port,value)?;
+            p.sb.trace_pic_access(port,false,value,(p.selectors[1],p.cpu.eip,p.cpu.eflags));
+        }
         return Ok(());
     }
     // Bounded AT keyboard-controller output-port interface and fast A20 gate.

@@ -1504,7 +1504,7 @@ fn sound_blaster_pending_irq_is_delivered_and_traced(){
             0xb0,0x20,0xe6,0x20,0xcf,     // nonspecific EOI; iret
         ]).unwrap();
         p.ram.store(0x700,MemWidth::Byte,0).unwrap();
-        p.speaker.pic.write(0x21,1<<irq).unwrap();
+        port_io(&mut p,0xee,0x21,u32::from(1u8<<irq));
         let r=run(p,100).unwrap();
         assert!(matches!(r.stop,Stop::Monitor(_)),"{:?}",r.stop);
         assert_eq!(r.instructions.get(&format!("Sound Blaster IRQ{irq} to INT {vector:02X}h")),Some(&1));
@@ -1515,5 +1515,7 @@ fn sound_blaster_pending_irq_is_delivered_and_traced(){
         let trace=r.loaded.sb.trace_json();
         assert!(trace.contains(&format!(r#"["irq_delivered",{irq},{vector},"#)),"{trace}");
         assert!(trace.contains(r#""pic_dsp_ack""#),"{trace}");
+        assert!(trace.contains(&format!(r#""first_irq_pic_before":[["out",33,{},"#,1u8<<irq)),"{trace}");
+        assert!(trace.contains(r#""first_irq_pic_during":[["out",33,0,"#),"{trace}");
     }
 }

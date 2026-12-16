@@ -17,8 +17,26 @@ const TRACE_LIMIT:usize=256;
 
 #[derive(Clone,Debug)]
 struct TraceEvent{kind:&'static str,port:u16,value:u32,first_tick:u64,last_tick:u64,count:u64}
+// Diagnostic history of actual master PIC port accesses, independent of
+// the DSP event ring. Keep the last setup writes before the first sound
+// interrupt and the first accesses while that interrupt is pending.
+const PIC_SETUP_LIMIT:usize=32;
+const PIC_PROBE_LIMIT:usize=64;
+#[derive(Clone,Debug)]
+struct PicAccess{port:u16,input:bool,value:u8,cs:u16,eip:u32,eflags:u32}
+impl PicAccess{
+    fn json(&self)->String{
+        format!(r#"["{}",{},{},"{:04X}:{:08X}",{}]"#,
+            if self.input{"in"}else{"out"},self.port,self.value,
+            self.cs,self.eip,self.eflags)
+    }
+}
 #[derive(Clone,Debug,Default)]
-struct AudioTrace{total:u64,first:Vec<TraceEvent>,last:VecDeque<TraceEvent>,first_closed:bool}
+struct AudioTrace{
+    total:u64,first:Vec<TraceEvent>,last:VecDeque<TraceEvent>,first_closed:bool,
+    pic_setup:VecDeque<PicAccess>,pic_at_first_irq:Option<VecDeque<PicAccess>>,
+    pic_during_first_irq:Vec<PicAccess>,pic_during_total:u64,pic_probe_done:bool,
+}
 impl AudioTrace{
     fn push(&mut self,kind:&'static str,port:u16,value:u32,now:u64){
         self.total+=1;
@@ -137,10 +155,34 @@ impl SoundBlaster{
     fn record(&mut self,kind:&'static str,port:u16,value:u32){
         if let Some(t)=self.trace.as_mut(){t.push(kind,port,value,self.now);}
     }
+    /// Observe actual PIC byte I/O without changing the PIC or CPU.
+    /// Before the first audio IRQ keep recent mask/initialization writes;
+    /// after assertion keep the first accesses until DSP acknowledgement.
+    pub fn trace_pic_access(&mut self,port:u16,input:bool,value:u8,context:(u16,u32,u32)){
+        let Some(t)=self.trace.as_mut()else{return;};
+        if !matches!(port,0x20|0x21){return;}
+        let (cs,eip,eflags)=context;
+        let e=PicAccess{port,input,value,cs,eip,eflags};
+        if t.pic_at_first_irq.is_none(){
+            if !input&&(port==0x21||value&0x18!=0){
+                if t.pic_setup.len()==PIC_SETUP_LIMIT{t.pic_setup.pop_front();}
+                t.pic_setup.push_back(e);
+            }
+        }else if !t.pic_probe_done&&self.irq_pending{
+            t.pic_during_total+=1;
+            if t.pic_during_first_irq.len()<PIC_PROBE_LIMIT{t.pic_during_first_irq.push(e);}
+        }
+    }
+    fn finish_pic_probe(&mut self){
+        if let Some(t)=self.trace.as_mut(){
+            if t.pic_at_first_irq.is_some(){t.pic_probe_done=true;}
+        }
+    }
     /// Preserve opt-in diagnostic history across a guest hardware reboot,
     /// while resetting every guest-visible device register and clock.
     pub fn reset_hardware(&mut self){
         self.record("reset",0,0);
+        self.finish_pic_probe();
         let trace=self.trace.take();
         *self=Self::default();self.trace=trace;
     }
@@ -149,9 +191,13 @@ impl SoundBlaster{
         let list=|v:&mut dyn Iterator<Item=&TraceEvent>|v.map(|e|
             format!(r#"["{}",{},{},{},{},{}]"#,e.kind,e.port,e.value,e.first_tick,e.last_tick,e.count)
         ).collect::<Vec<_>>().join(",");
-        format!(r#"{{"total":{},"irq":{},"irq_pending":{},"rate":{},"speaker_on":{},"dma":{{"address":{},"count":{},"left":{},"mode":{},"masked":{},"terminal":{}}},"first":[{}],"last":[{}]}}"#,
+        let pic_before=t.pic_at_first_irq.as_ref().map(|q|
+            q.iter().map(PicAccess::json).collect::<Vec<_>>().join(",")).unwrap_or_default();
+        let pic_during=t.pic_during_first_irq.iter().map(PicAccess::json).collect::<Vec<_>>().join(",");
+        format!(r#"{{"total":{},"irq":{},"irq_pending":{},"rate":{},"speaker_on":{},"dma":{{"address":{},"count":{},"left":{},"mode":{},"masked":{},"terminal":{}}},"first_irq_pic_before":[{}],"first_irq_pic_during":[{}],"first_irq_pic_during_total":{},"first":[{}],"last":[{}]}}"#,
             t.total,self.irq,self.irq_pending,self.rate,self.speaker_on,
             (u32::from(self.dma.page)<<16)|u32::from(self.dma.addr),self.dma.count,self.dma.left,self.dma.mode,self.dma.masked,self.dma.terminal,
+            pic_before,pic_during,t.pic_during_total,
             list(&mut t.first.iter()),list(&mut t.last.iter()))
     }
     fn answer(&mut self,value:u8){
@@ -172,6 +218,9 @@ impl SoundBlaster{
     fn raise(&mut self,pic:&mut Pair){
         if !self.irq_pending{
             self.irq_pending=true;pic.raise_soundblaster(self.irq);
+            if let Some(t)=self.trace.as_mut(){
+                if t.pic_at_first_irq.is_none(){t.pic_at_first_irq=Some(std::mem::take(&mut t.pic_setup));}
+            }
             self.record("irq",0,u32::from(self.irq));
             self.trace_pic("pic_raised",pic);
         }
@@ -347,11 +396,11 @@ impl SoundBlaster{
             (0x0c,false)=>{self.command(value,ram,pic)?;0},
             (0x0e,true)=>{
                 // Reading the 8-bit IRQ status acknowledges the DSP latch.
-                if self.irq_pending{self.trace_pic("pic_dsp_ack",pic);}
+                if self.irq_pending{self.trace_pic("pic_dsp_ack",pic);self.finish_pic_probe();}
                 self.irq_pending=false;
                 if self.reply.is_empty(){0}else{0x80}
             },
-            (0x0f,true)=>{if self.irq_pending{self.trace_pic("pic_dsp_ack",pic);}self.irq_pending=false;0}, // 16-bit acknowledge (no 16-bit DMA)
+            (0x0f,true)=>{if self.irq_pending{self.trace_pic("pic_dsp_ack",pic);self.finish_pic_probe();}self.irq_pending=false;0}, // 16-bit acknowledge (no 16-bit DMA)
             (0x0e|0x0f,false)=>0,
             // Nothing on this card decodes 220h-223h (the C/MS chips are
             // not fitted), 227h, 22Bh or 22Dh: an ISA probe of another card
