@@ -109,9 +109,21 @@ fn free_pointer(press:bool,shift:bool,drag:bool)->FreePointer{
     else{FreePointer::Ignore}
 }
 
+// Shell-reserved keys claimed by an active hardware guest. Ownership lasts
+// until release, even if Alt is released first or the window loses focus.
+#[cfg(any(windows,test))]
+fn system_key_bit(vk:u32)->u16{
+    match vk{0x5b=>1,0x5c=>2,0x09=>4,0x1b=>8,_=>0}
+}
+#[cfg(any(windows,test))]
+fn capture_system_key(vk:u32,down:bool,alt:bool,ctrl:bool,active:bool,owned:u16)->bool{
+    let bit=system_key_bit(vk);
+    bit!=0&&(owned&bit!=0||down&&active&&(matches!(vk,0x5b|0x5c)||alt&&!ctrl))
+}
+
 #[cfg(windows)]
 mod windows {
-    use super::{Frame,Input,MenuGroups,view,AutoSize};
+    use super::{Frame,Input,MenuGroups,view,AutoSize,system_key_bit,capture_system_key};
     // This module is also copied into generated standalone DOS executables.
     // Keep diagnostics self-contained: standalone code has no dine_display.
     fn debug_log(message:&str) {
@@ -179,9 +191,9 @@ mod windows {
     static POINTER_CAPTURED:AtomicBool=AtomicBool::new(false);
     static RAW_RELATIVE:AtomicBool=AtomicBool::new(false);
     static SUPPRESS_RAW_INPUT:AtomicBool=AtomicBool::new(false);
-    // Only the focused booted-PC console claims the Windows keys.
+    // Only the focused booted-PC console claims shell switching shortcuts.
     static GUEST_SYSTEM_KEYS:AtomicBool=AtomicBool::new(false);
-    static CAPTURED_WIN_KEYS:AtomicU16=AtomicU16::new(0);
+    static CAPTURED_SYSTEM_KEYS:AtomicU16=AtomicU16::new(0);
     static WINDOW:AtomicIsize=AtomicIsize::new(0);
     static CLOSED:AtomicBool=AtomicBool::new(false);
     static PAINT_REPORTED:AtomicBool=AtomicBool::new(false);
@@ -298,6 +310,7 @@ mod windows {
         fn GetWindowRect(window:Handle,area:*mut Rect)->i32;
         fn IsWindowVisible(window:Handle)->i32;
         fn GetKeyState(key:i32)->i16;
+        fn GetAsyncKeyState(key:i32)->i16;
         fn GetFocus()->Handle;
         fn SetFocus(window:Handle)->Handle;
         fn SetForegroundWindow(window:Handle)->i32;
@@ -436,28 +449,34 @@ mod windows {
     #[repr(C)]
     struct LowLevelKey{vk:u32,scan:u32,flags:u32,time:u32,extra:usize}
 
-    // WH_KEYBOARD_LL is needed because the shell can consume the Windows key
-    // before WM_KEYDOWN reaches our window. Never capture other system chords.
-    // Keep ownership through key-up, even if focus changed in the meantime.
+    // WH_KEYBOARD_LL sees shell-reserved keys before ordinary window input.
+    // Keep Ctrl+Esc and the secure attention sequence on the host. A captured
+    // Tab/Esc release belongs to the guest even after Alt has gone up.
     unsafe extern "system" fn system_key_hook(code:i32,w:usize,l:isize)->isize{
         if code==0&&l!=0{
             let k=&*(l as *const LowLevelKey);
-            if matches!(k.vk,0x5b|0x5c)&&k.flags&0x10==0{
-                let bit=1u16<<(k.vk-0x5b);
+            let bit=system_key_bit(k.vk);
+            if bit!=0&&k.flags&0x10==0{
                 let down=k.flags&0x80==0;
                 let hwnd=WINDOW.load(Ordering::Acquire) as Handle;
                 let focused=!hwnd.is_null()&&GetForegroundWindow()==hwnd&&GetFocus()==hwnd
                     &&!SUPPRESS_RAW_INPUT.load(Ordering::Acquire);
-                let owns=CAPTURED_WIN_KEYS.load(Ordering::Acquire)&bit!=0;
+                let owned=CAPTURED_SYSTEM_KEYS.load(Ordering::Acquire);
+                let owns=owned&bit!=0;
                 let active=focused&&GUEST_SYSTEM_KEYS.load(Ordering::Acquire);
-                if (down&&active)||owns{
-                    if down{CAPTURED_WIN_KEYS.fetch_or(bit,Ordering::AcqRel);}
-                    else{CAPTURED_WIN_KEYS.fetch_and(!bit,Ordering::AcqRel);}
-                    if active&&(!down||!owns){
-                        // Canonical PC/AT enhanced keyboard make/break codes.
-                        // Focus loss already releases the guest's held keys.
-                        send(Input::Physical{vk:k.vk as u16,scan:k.vk as u8,extended:true,
-                            down,repeat:1,shift:false,ctrl:false,alt:false});
+                let alt=k.flags&0x20!=0;
+                let ctrl=GetAsyncKeyState(VK_CONTROL)<0;
+                if capture_system_key(k.vk,down,alt,ctrl,active,owned){
+                    if down{CAPTURED_SYSTEM_KEYS.fetch_or(bit,Ordering::AcqRel);}
+                    else{CAPTURED_SYSTEM_KEYS.fetch_and(!bit,Ordering::AcqRel);}
+                    let win=matches!(k.vk,0x5b|0x5c);
+                    if active&&(!down||!owns||!win&&alt&&!ctrl){
+                        // Windows keys are enhanced set-1; Tab and Esc are
+                        // ordinary 0F/01 make/break. Alt and Shift themselves
+                        // still arrive through the normal window key path.
+                        let scan=match k.vk{0x09=>0x0f,0x1b=>0x01,_=>k.vk as u8};
+                        send(Input::Physical{vk:k.vk as u16,scan,extended:win,
+                            down,repeat:1,shift:GetAsyncKeyState(VK_SHIFT)<0,ctrl,alt});
                     }
                     return 1;
                 }
@@ -808,10 +827,10 @@ mod windows {
             debug_log(&format!("ShowWindow SW_SHOWNOACTIVATE: previous_visible={previous_visible} now_visible={now_visible} rect_ok={rect_ok} bounds=({},{},{},{})",
                 bounds.left,bounds.top,bounds.right,bounds.bottom));
             InvalidateRect(hwnd,ptr::null(),0);
-            CAPTURED_WIN_KEYS.store(0,Ordering::Release);
+            CAPTURED_SYSTEM_KEYS.store(0,Ordering::Release);
             let hook=if interactive{
                 let hook=SetWindowsHookExW(13,Some(system_key_hook),instance,0);
-                if hook.is_null(){debug_log("Windows-key capture unavailable");}
+                if hook.is_null(){debug_log("Guest system-key capture unavailable");}
                 hook
             }else{ptr::null_mut()};
             let mut msg=std::mem::MaybeUninit::<Msg>::uninit();
@@ -827,7 +846,7 @@ mod windows {
             }
             if !hook.is_null(){UnhookWindowsHookEx(hook);}
             GUEST_SYSTEM_KEYS.store(false,Ordering::Release);
-            CAPTURED_WIN_KEYS.store(0,Ordering::Release);
+            CAPTURED_SYSTEM_KEYS.store(0,Ordering::Release);
             WINDOW.store(0,Ordering::Release);
         }
     }
@@ -954,6 +973,26 @@ mod windows {
 #[cfg(test)]
 mod tests {
     use super::{border_rects,view};
+
+    #[test]
+    fn guest_system_key_capture_preserves_host_escape_and_key_ownership(){
+        use super::{capture_system_key as capture,system_key_bit as bit};
+        for vk in [0x09,0x1b]{
+            assert!(capture(vk,true,true,false,true,0));
+            assert!(!capture(vk,true,false,true,true,0)); // Ctrl+Esc/Tab
+            assert!(!capture(vk,true,true,true,true,0)); // Ctrl+Alt
+            assert!(!capture(vk,true,true,false,false,0)); // host focus
+            assert!(capture(vk,false,false,false,false,bit(vk))); // release after focus/Alt loss
+            assert!(!capture(vk,false,true,false,true,0)); // host-owned release
+        }
+        for vk in [0x5b,0x5c]{
+            assert!(capture(vk,true,false,false,true,0));
+            assert!(capture(vk,false,false,false,false,bit(vk)));
+            assert!(!capture(vk,true,false,false,false,0));
+        }
+        assert!(!capture(0x2e,true,true,true,true,0)); // Ctrl+Alt+Del
+        assert!(!capture(0x73,true,true,false,true,0)); // Alt+F4 normal path
+    }
 
     #[test]
     fn released_pointer_keeps_shift_drag_until_button_up(){
