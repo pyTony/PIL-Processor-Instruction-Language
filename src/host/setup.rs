@@ -223,7 +223,10 @@ impl Setup{
             else if self.edit_only{" \u{18}\u{19} Select  Enter Edit  Del Clear  F2 Save  F10 Save and close  Esc Quit"}
             else if self.front.is_some(){" \u{18}\u{19} Select  Enter Edit  Del Clear  F2 Save  F10 Save and start  Esc Back"}
             else{" \u{18}\u{19} Select  Enter Edit  Del Clear  F2 Save  F10 Save and start  Esc Quit"};
-        let keys=if self.path_field()&&self.editing.is_none(){" Enter Edit  F3 File  F4 Folder  Ctrl+C/V  F2 Save  F10 Save+run  Esc Back"}else{keys};
+        let keys=if self.path_field()&&self.editing.is_none(){
+            if self.edit_only{" Enter Edit  F3 File  F4 Folder  Ctrl+C/V  F2 Save  F10 Save and close  Esc"}
+            else{" Enter Edit  F3 File  F4 Folder  Ctrl+C/V  F2 Save  F10 Save+run  Esc Back"}
+        }else{keys};
         put(&mut cells,ROWS-1,0,COLUMNS,keys,KEYS);
         (cells,cursor)
     }
@@ -264,7 +267,8 @@ impl Setup{
         if self.on_front||FIELDS[self.selected].kind!=Kind::Text{return;}
         let text=if self.path_field(){
             let value=text.trim();
-            value.strip_prefix('"').and_then(|v|v.strip_suffix('"')).unwrap_or(value)
+            value.strip_prefix('"').and_then(|v|v.strip_suffix('"'))
+                .unwrap_or(if self.editing.is_some(){text}else{value})
         }else{text};
         if text.is_empty()||text.chars().any(char::is_control){
             self.report("Clipboard must contain one non-empty line.".into(),true);
