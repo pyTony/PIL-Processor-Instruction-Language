@@ -968,15 +968,17 @@ fn mul_pil(w: u8, memory: bool) -> String {
     format!("read_gpr acc 0 {w}\n{read_source}\nzext acc_wide acc {d}\nzext source_wide source {d}\nmul product acc_wide source_wide\nconst upper_shift {d} {w}\nlshr upper product upper_shift\nzero fits upper\nnot overflow fits\n{write}\nflag CF overflow\nflag OF overflow\nundef_flag SF\nundef_flag ZF\nundef_flag AF\nundef_flag PF\nretire")
 }
 /// One-operand IMUL: AL/AX/EAX times r/m into AX, DX:AX or EDX:EAX. CF=OF=1
-/// when the signed product does not fit the sign-extended low half.
+/// when the signed product does not fit the sign-extended low half; SF follows
+/// the low half's sign bit.
 fn imul1_pil(w: u8, memory: bool) -> String {
     let read_source = if memory { format!("read_address addr\nload source addr {w}") } else { format!("read source src {w}") };
     let d = w * 2;
+    let sign = w - 1;
     let write = match w {
         8 => "write_gpr 0 product".to_string(),
         _ => format!("const shift {d} {w}\nlshr high_wide product shift\ntrunc high high_wide {w}\nwrite_gpr 0 low\nwrite_gpr 2 high"),
     };
-    format!("read_gpr acc 0 {w}\n{read_source}\nsext acc_wide acc {d}\nsext source_wide source {d}\nmul product acc_wide source_wide\ntrunc low product {w}\nsext restored low {d}\nxor lost product restored\nzero fits lost\nnot overflow fits\n{write}\nflag CF overflow\nflag OF overflow\nundef_flag SF\nundef_flag ZF\nundef_flag AF\nundef_flag PF\nretire")
+    format!("read_gpr acc 0 {w}\n{read_source}\nsext acc_wide acc {d}\nsext source_wide source {d}\nmul product acc_wide source_wide\ntrunc low product {w}\nsext restored low {d}\nxor lost product restored\nzero fits lost\nnot overflow fits\nbit sf low {sign}\n{write}\nflag CF overflow\nflag OF overflow\nflag SF sf\nundef_flag ZF\nundef_flag AF\nundef_flag PF\nretire")
 }
 fn div_pil(w: u8, memory: bool) -> String {
     let read_divisor = if memory { format!("read_address addr\nload divisor addr {w}") } else { format!("read divisor src {w}") };

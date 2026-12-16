@@ -9,7 +9,7 @@ fn flag_policy(op:usize)->FlagPolicy{
     let(defined,preserved,undefined)=match op{
         5|6=>(ARITH&!1,!ARITH|1,0),8=>(0,u32::MAX,0),
         9..=12=>(ARITH&!0x10,!ARITH,0x10),
-        16=>(0x801,!ARITH,0xd4),
+        16=>(0x881,!ARITH,0x54),
         19|20|22=>(1,!1,0),
         21|23=>(0,u32::MAX,0),24=>(0xd5,!0xd5,0),
         0..=4|7=>(ARITH,!ARITH,0),_=>unreachable!(),
@@ -30,10 +30,14 @@ fn case_policy(op:usize,w:u8,count:u32)->FlagPolicy{
 /// The policy the host CPU can confirm. For ROL/ROR counts above 1, Intel
 /// leaves OF undefined and host CPUs differ (some keep the old OF), so only
 /// CF is compared with hardware there; PIL still defines OF by the 386EX
-/// rule, which the SingleStepTests/80386 runs check.
+/// rule, which the SingleStepTests/80386 runs check. For IMUL, Intel 386+
+/// sets SF from the truncated result's sign bit while AMD hosts preserve SF,
+/// so only CF/OF are compared against hardware here.
 fn hardware_policy(op:usize,w:u8,count:u32)->FlagPolicy{
     let p=case_policy(op,w,count);
-    if matches!(op,17|18)&&count&31>1{FlagPolicy{defined:p.defined&!0x800,..p}}else{p}
+    if matches!(op,17|18)&&count&31>1{FlagPolicy{defined:p.defined&!0x800,..p}}
+    else if op==16{FlagPolicy{defined:p.defined&!0x80,..p}}
+    else{p}
 }
 fn divergence(actual:&Cpu,expected:&Cpu,policy:FlagPolicy)->Option<String>{
     for (i,name) in ["EAX","ECX","EDX","EBX","ESP","EBP","ESI","EDI"].iter().enumerate(){
@@ -87,7 +91,8 @@ fn host_cpu_shift_count_policies_and_imul_masks_are_independent(){
             assert_eq!(p.undefined&1,u32::from(op!=15&&n>u32::from(w)));}
         let same=case_policy(op,w,n);assert_eq!((p.defined,p.preserved,p.undefined),(same.defined,same.preserved,same.undefined));
     }}}
-    let p=case_policy(16,32,0);assert_eq!((p.defined,p.preserved,p.undefined),(0x801,!ARITH,0xd4));
+    let p=case_policy(16,32,0);assert_eq!((p.defined,p.preserved,p.undefined),(0x881,!ARITH,0x54));
+    assert_eq!(hardware_policy(16,32,0).defined,0x801);
 }
 #[test]
 #[cfg_attr(not(target_arch="x86_64"),ignore="requires an actual x86-64 host; no hardware verification on this target")]

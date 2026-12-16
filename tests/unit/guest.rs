@@ -137,7 +137,50 @@ fn imul_binary_operands_aliases_and_signed_immediates(){
         (vec![0x66,0x69,0xc1,0xff,0xff,0xff,0xff],123,0x80000000,0x80000000,true),
     ]{
         let mut c=Cpu::default();c.eip=ENTRY;c.eflags=0xad7;c.regs[0]=a;c.regs[1]=b;
-        execute_one(&bytes,&mut c,0,false).unwrap();assert_eq!(c.regs[0],result,"{bytes:02x?}");assert_eq!(c.eflags,0x202|if overflow{0x801}else{0});assert_eq!(c.undefined_flags,0xd4);
+        let sign=if bytes[0]==0x66{0x8000_0000}else{0x8000};
+        let sf=if result&sign!=0{0x80}else{0};
+        execute_one(&bytes,&mut c,0,false).unwrap();assert_eq!(c.regs[0],result,"{bytes:02x?}");assert_eq!(c.eflags,0x202|if overflow{0x801}else{0}|sf);assert_eq!(c.undefined_flags,0x54);
+    }
+}
+#[test]
+fn imul_sign_flag_drives_signed_branch_and_one_operand_forms(){
+    use super::super::Cpu;
+    // Signed delta -> multiply stride -> JL branch relying on SF=sign(result), OF=0:
+    //   sub ax, cx; mov dl, al; imul ax, ax, 5; jl negative; add di, ax; neg dl; jmp done
+    // negative: sub si, ax
+    // done: add dl, 20h; nop
+    let code=[
+        0x29,0xc8, 0x88,0xc2, 0x6b,0xc0,0x05, 0x7c,0x06, 0x01,0xc7, 0xf6,0xda, 0xeb,0x02,
+        0x29,0xc6, 0x80,0xc2,0x20, 0x90,
+    ];
+    for (new_y,old_y,want_dl,want_di,want_si) in [
+        (10u32,15u32,27u32,0x100u32,0x219u32),
+        (0u32,31u32,1,0x100,0x29b),
+        (10,10,32,0x100,0x200),
+        (15,10,27,0x119,0x200),
+        (31,0,1,0x19b,0x200),
+    ]{
+        for init_eflags in [0x202u32,0x282]{
+            let (image,ram)=Image::load(&code).unwrap();
+            let mut c=Cpu{regs:[new_y,old_y,0x5500,0,0,0,0x200,0x100],eflags:init_eflags,undefined_flags:0,eip:ENTRY};
+            while c.eip<ENTRY+code.len() as u32-1{
+                let d=image.decode(&ram,c.eip).unwrap();
+                let Operation::Pil{program,dst,src,flow,address:None}=d.operation else{panic!("expected register PIL op");};
+                super::super::execute_flow(&program,&mut c,dst,src,flow).unwrap();
+            }
+            assert_eq!((c.regs[2]&0xff,c.regs[7],c.regs[6]),(want_dl,want_di,want_si),"({new_y},{old_y}) init={init_eflags:x}");
+        }
+    }
+    for (bytes,a,b,want_ax,want_dx,want_eflags) in [
+        (vec![0xf6,0xe9],0xfe,3,0xfffa,0,0x282),
+        (vec![0xf6,0xe9],0x40,2,0x0080,0,0xa83),
+        (vec![0xf7,0xe9],0xfffe,3,0xfffa,0xffff,0x282),
+        (vec![0xf7,0xe9],3,5,15,0,0x202),
+        (vec![0x66,0xf7,0xe9],0xffff_fffe,3,0xffff_fffa,0xffff_ffff,0x282),
+    ]{
+        let mut c=Cpu{regs:[a,b,0,0,0,0,0,0],eflags:0xad7,undefined_flags:0,eip:ENTRY};
+        execute_one(&bytes,&mut c,0,false).unwrap();
+        assert_eq!((c.regs[0],c.regs[2],c.eflags,c.undefined_flags),(want_ax,want_dx,want_eflags,0x54),"{bytes:02x?}");
     }
 }
 #[test]

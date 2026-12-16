@@ -657,10 +657,10 @@ fn imul_signed_edges_and_deterministic_products(){
         let mut pairs=Vec::new();for a in values{for b in values{pairs.push((a,b));}}
         let mut seed=0x12345678u32;for _ in 0..500 {seed=seed.wrapping_mul(1664525).wrapping_add(1013904223);let a=seed;seed=seed.wrapping_mul(1664525).wrapping_add(1013904223);pairs.push((a as i64,seed as i64));}
         for (a,b) in pairs {
-            let (a,b)=(a as u32&m,b as u32&m);let signed=|x:u32|if x as i64&sign!=0{x as i64-2*sign}else{x as i64};let product=signed(a)*signed(b);let overflow=product < -sign || product>=sign;
+            let (a,b)=(a as u32&m,b as u32&m);let signed=|x:u32|if x as i64&sign!=0{x as i64-2*sign}else{x as i64};let product=signed(a)*signed(b);let overflow=product < -sign || product>=sign;let sf=u32::from(product&sign!=0)<<7;
             let c=run(&p,0xabcd0000&!m|a,b,0xffffffff);
             assert_eq!(c.regs[0],(0xabcd0000&!m)|((product as u32)&m));assert_eq!(c.regs[1],b);
-            assert_eq!(c.eflags,(0xffffffff&!0x8d5)|if overflow{0x801}else{0});assert_eq!(c.undefined_flags,0xd4);
+            assert_eq!(c.eflags,(0xffffffff&!0x8d5)|if overflow{0x801}else{0}|sf);assert_eq!(c.undefined_flags,0x54);
         }
     }
 }

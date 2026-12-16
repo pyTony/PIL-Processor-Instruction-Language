@@ -179,7 +179,7 @@ pub enum PackedOp {
     LogicLazy { r: usize, w: u8 },
     ShiftSetup { b: usize, count: usize, width_slot: usize, yes: usize, no: usize, active: usize, single: usize, last: usize, w: u8 },
     ShiftFlags { cf: usize, cf_defined: usize, of: usize, single: usize, sf: usize, zf: usize, pf: usize, active: usize },
-    ImulCore { a: usize, b: usize, r: usize, overflow: usize, w: u8, dbl: u8 },
+    ImulCore { a: usize, b: usize, r: usize, overflow: usize, sf: usize, w: u8, dbl: u8 },
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum LazyFlags {
@@ -483,23 +483,25 @@ pub fn pack_tokens(tokens: &[Token]) -> Vec<PackedOp> {
             Token::Binary(lost, Binary::Xor, wide3, restored2),
             Token::Zero(fits, lost2),
             Token::Not(overflow, fits2),
-            Token::Write(r3),
+            Token::Bit(sf, r3, sign_bit),
+            Token::Write(r4),
             Token::Flag(Flag::CF, overflow2),
             Token::Flag(Flag::OF, overflow3),
+            Token::Flag(Flag::SF, sf2),
             Token::UndefFlag(Flag::PF),
             Token::UndefFlag(Flag::AF),
             Token::UndefFlag(Flag::ZF),
-            Token::UndefFlag(Flag::SF),
             ..
         ] = rest
         {
             if dbl2 == dbl && aw2 == aw && bw2 == bw && wide2 == wide && r2 == r && dbl3 == dbl
                 && wide3 == wide && restored2 == restored && lost2 == lost && fits2 == fits
-                && r3 == r && overflow2 == overflow && overflow3 == overflow
-                && intermediates_are_dead(&rest[15..],&[*aw,*bw,*wide,*restored,*lost,*fits])
+                && *sign_bit == *w - 1 && r3 == r && r4 == r
+                && overflow2 == overflow && overflow3 == overflow && sf2 == sf
+                && intermediates_are_dead(&rest[16..],&[*aw,*bw,*wide,*restored,*lost,*fits])
             {
-                out.push(PackedOp::ImulCore { a: *a, b: *b, r: *r, overflow: *overflow, w: *w, dbl: *dbl });
-                i += 15;
+                out.push(PackedOp::ImulCore { a: *a, b: *b, r: *r, overflow: *overflow, sf: *sf, w: *w, dbl: *dbl });
+                i += 16;
                 continue;
             }
         }
@@ -1910,7 +1912,7 @@ pub fn execute_state(p:&Program,cpu:&mut Cpu,dst:View,src:View,context:FlowConte
                     }
                 }
             }
-            PackedOp::ImulCore { a, b, r, overflow, w, dbl } => {
+            PackedOp::ImulCore { a, b, r, overflow, sf, w, dbl } => {
                 pending_lazy = LazyFlags::None;
                 let xa = values[a];
                 let xb = values[b];
@@ -1922,13 +1924,18 @@ pub fn execute_state(p:&Program,cpu:&mut Cpu,dst:View,src:View,context:FlowConte
                 let vr = value(wide, w);
                 let restored = (if vr.bits & (1u64 << (w - 1)) != 0 { vr.bits | !mask(w) } else { vr.bits }) & mask(dbl);
                 let ovf = u64::from(wide != restored);
+                let sign = (vr.bits >> (w - 1)) & 1;
                 values[r] = vr;
                 values[overflow] = Value { bits: ovf, width: 1 };
+                values[sf] = Value { bits: sign, width: 1 };
                 pending_dst = Some(vr);
-                const CF_OF: u32 = (1 << 0) | (1 << 11);
-                const UNDEF_REST: u32 = (1 << 2) | (1 << 4) | (1 << 6) | (1 << 7);
-                pending_undefined = (pending_undefined & !CF_OF) | UNDEF_REST;
-                pending_flags = (pending_flags & !(CF_OF | UNDEF_REST)) | (ovf as u32) | ((ovf as u32) << 11);
+                const DEFINED: u32 = (1 << 0) | (1 << 7) | (1 << 11);
+                const UNDEF_REST: u32 = (1 << 2) | (1 << 4) | (1 << 6);
+                pending_undefined = (pending_undefined & !DEFINED) | UNDEF_REST;
+                pending_flags = (pending_flags & !(DEFINED | UNDEF_REST))
+                    | (ovf as u32)
+                    | ((sign as u32) << 7)
+                    | ((ovf as u32) << 11);
             }
             PackedOp::Token(ref t) => match *t {
             Token::CheckpointFlags=>{machine.as_deref().ok_or(ExecError::InvalidContext)?;},
