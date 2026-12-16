@@ -109,9 +109,43 @@ fn free_pointer(press:bool,shift:bool,drag:bool)->FreePointer{
     else{FreePointer::Ignore}
 }
 
+// Win32 emits a synthetic left-Ctrl event alongside right Alt on AltGr
+// layouts. Translated-input clients want the character, not those two
+// modifiers. Only suppress a recognized pair; ordinary right Alt and
+// genuine Ctrl+Alt remain physical keys.
+#[cfg(any(windows,test))]
+#[derive(Clone,Copy,Default)]
+struct AltGrFilter{fake_ctrl:bool,right_alt:bool}
+#[cfg(any(windows,test))]
+impl AltGrFilter{
+    fn skip(&mut self,vk:u16,extended:bool,down:bool,paired:bool)->bool{
+        if matches!(vk,0x11|0xa2)&&!extended{
+            if down&&paired{self.fake_ctrl=true;self.right_alt=true;return true;}
+            if !down&&self.fake_ctrl{self.fake_ctrl=false;return true;}
+        }
+        if matches!(vk,0x12|0xa5)&&extended&&self.right_alt{
+            if !down{self.right_alt=false;}
+            return true;
+        }
+        false
+    }
+}
+
+// Shell-reserved keys claimed by an active hardware guest. Ownership lasts
+// until release, even if Alt is released first or the window loses focus.
+#[cfg(any(windows,test))]
+fn system_key_bit(vk:u32)->u16{
+    match vk{0x5b=>1,0x5c=>2,0x09=>4,0x1b=>8,_=>0}
+}
+#[cfg(any(windows,test))]
+fn capture_system_key(vk:u32,down:bool,alt:bool,ctrl:bool,active:bool,owned:u16)->bool{
+    let bit=system_key_bit(vk);
+    bit!=0&&(owned&bit!=0||down&&active&&(matches!(vk,0x5b|0x5c)||alt&&!ctrl))
+}
+
 #[cfg(windows)]
 mod windows {
-    use super::{Frame,Input,MenuGroups,view,AutoSize};
+    use super::{Frame,Input,MenuGroups,view,AutoSize,AltGrFilter,system_key_bit,capture_system_key};
     // This module is also copied into generated standalone DOS executables.
     // Keep diagnostics self-contained: standalone code has no dine_display.
     fn debug_log(message:&str) {
@@ -179,12 +213,18 @@ mod windows {
     static POINTER_CAPTURED:AtomicBool=AtomicBool::new(false);
     static RAW_RELATIVE:AtomicBool=AtomicBool::new(false);
     static SUPPRESS_RAW_INPUT:AtomicBool=AtomicBool::new(false);
-    // Only the focused booted-PC console claims the Windows keys.
+    // Only the focused booted-PC console claims shell switching shortcuts.
     static GUEST_SYSTEM_KEYS:AtomicBool=AtomicBool::new(false);
-    static CAPTURED_WIN_KEYS:AtomicU16=AtomicU16::new(0);
+    static CAPTURED_SYSTEM_KEYS:AtomicU16=AtomicU16::new(0);
     static WINDOW:AtomicIsize=AtomicIsize::new(0);
     static CLOSED:AtomicBool=AtomicBool::new(false);
     static PAINT_REPORTED:AtomicBool=AtomicBool::new(false);
+    // Raw hardware guests interpret their own keyboard layout. Only the
+    // translated host UI/DOS path filters Windows' AltGr modifier pair.
+    static BOOTED_KEYBOARD:AtomicBool=AtomicBool::new(false);
+    std::thread_local!{
+        static ALTGR:std::cell::Cell<AltGrFilter>=std::cell::Cell::new(AltGrFilter::default());
+    }
     /// Set for a window that takes keyboard and mouse input (the DOS console).
     static INPUT:OnceLock<Mutex<Option<mpsc::Sender<Input>>>>=OnceLock::new();
     static TITLE:OnceLock<Mutex<String>>=OnceLock::new();
@@ -212,6 +252,24 @@ mod windows {
         match guard.as_ref(){Some(tx)=>{let _=tx.send(input);true},None=>false}
     }
     fn held(vk:i32)->bool{unsafe{GetKeyState(vk)<0}}
+
+    fn translated_modifiers()->(bool,bool){
+        let filter=ALTGR.with(|s|s.get());
+        if BOOTED_KEYBOARD.load(Ordering::Acquire){return (held(VK_CONTROL),held(VK_MENU));}
+        (if filter.fake_ctrl{held(0xa3)}else{held(VK_CONTROL)},
+         if filter.right_alt{held(0xa4)}else{held(VK_MENU)})
+    }
+    unsafe fn altgr_pair(hwnd:Handle,vk:u16,extended:bool,down:bool)->bool{
+        if !matches!(vk,0x11|0xa2)||extended||!down{return false;}
+        // Inspect, but never remove, the next keyboard message. Windows
+        // puts synthetic left Ctrl and extended right Alt at the same time.
+        let time=GetMessageTime() as u32;
+        let mut next=std::mem::MaybeUninit::<Msg>::uninit();
+        if PeekMessageW(next.as_mut_ptr(),hwnd,WM_KEYDOWN,WM_SYSKEYUP,0)==0{return false;}
+        let next=next.assume_init_ref();
+        next.time==time&&matches!(next.message,WM_KEYDOWN|WM_SYSKEYDOWN)
+            &&matches!(next.wparam,0x12|0xa5)&&next.lparam&(1<<24)!=0
+    }
 
     #[repr(C)]
     #[derive(Default,Clone,Copy)]
@@ -298,6 +356,9 @@ mod windows {
         fn GetWindowRect(window:Handle,area:*mut Rect)->i32;
         fn IsWindowVisible(window:Handle)->i32;
         fn GetKeyState(key:i32)->i16;
+        fn GetMessageTime()->i32;
+        fn PeekMessageW(message:*mut Msg,window:Handle,min:u32,max:u32,remove:u32)->i32;
+        fn GetAsyncKeyState(key:i32)->i16;
         fn GetFocus()->Handle;
         fn SetFocus(window:Handle)->Handle;
         fn SetForegroundWindow(window:Handle)->i32;
@@ -436,28 +497,34 @@ mod windows {
     #[repr(C)]
     struct LowLevelKey{vk:u32,scan:u32,flags:u32,time:u32,extra:usize}
 
-    // WH_KEYBOARD_LL is needed because the shell can consume the Windows key
-    // before WM_KEYDOWN reaches our window. Never capture other system chords.
-    // Keep ownership through key-up, even if focus changed in the meantime.
+    // WH_KEYBOARD_LL sees shell-reserved keys before ordinary window input.
+    // Keep Ctrl+Esc and the secure attention sequence on the host. A captured
+    // Tab/Esc release belongs to the guest even after Alt has gone up.
     unsafe extern "system" fn system_key_hook(code:i32,w:usize,l:isize)->isize{
         if code==0&&l!=0{
             let k=&*(l as *const LowLevelKey);
-            if matches!(k.vk,0x5b|0x5c)&&k.flags&0x10==0{
-                let bit=1u16<<(k.vk-0x5b);
+            let bit=system_key_bit(k.vk);
+            if bit!=0&&k.flags&0x10==0{
                 let down=k.flags&0x80==0;
                 let hwnd=WINDOW.load(Ordering::Acquire) as Handle;
                 let focused=!hwnd.is_null()&&GetForegroundWindow()==hwnd&&GetFocus()==hwnd
                     &&!SUPPRESS_RAW_INPUT.load(Ordering::Acquire);
-                let owns=CAPTURED_WIN_KEYS.load(Ordering::Acquire)&bit!=0;
+                let owned=CAPTURED_SYSTEM_KEYS.load(Ordering::Acquire);
+                let owns=owned&bit!=0;
                 let active=focused&&GUEST_SYSTEM_KEYS.load(Ordering::Acquire);
-                if (down&&active)||owns{
-                    if down{CAPTURED_WIN_KEYS.fetch_or(bit,Ordering::AcqRel);}
-                    else{CAPTURED_WIN_KEYS.fetch_and(!bit,Ordering::AcqRel);}
-                    if active&&(!down||!owns){
-                        // Canonical PC/AT enhanced keyboard make/break codes.
-                        // Focus loss already releases the guest's held keys.
-                        send(Input::Physical{vk:k.vk as u16,scan:k.vk as u8,extended:true,
-                            down,repeat:1,shift:false,ctrl:false,alt:false});
+                let alt=k.flags&0x20!=0;
+                let ctrl=GetAsyncKeyState(VK_CONTROL)<0;
+                if capture_system_key(k.vk,down,alt,ctrl,active,owned){
+                    if down{CAPTURED_SYSTEM_KEYS.fetch_or(bit,Ordering::AcqRel);}
+                    else{CAPTURED_SYSTEM_KEYS.fetch_and(!bit,Ordering::AcqRel);}
+                    let win=matches!(k.vk,0x5b|0x5c);
+                    if active&&(!down||!owns||!win&&alt&&!ctrl){
+                        // Windows keys are enhanced set-1; Tab and Esc are
+                        // ordinary 0F/01 make/break. Alt and Shift themselves
+                        // still arrive through the normal window key path.
+                        let scan=match k.vk{0x09=>0x0f,0x1b=>0x01,_=>k.vk as u8};
+                        send(Input::Physical{vk:k.vk as u16,scan,extended:win,
+                            down,repeat:1,shift:GetAsyncKeyState(VK_SHIFT)<0,ctrl,alt});
                     }
                     return 1;
                 }
@@ -537,13 +604,24 @@ mod windows {
             },
             WM_KEYDOWN|WM_SYSKEYDOWN|WM_KEYUP|WM_SYSKEYUP=>{
                 let down=matches!(msg,WM_KEYDOWN|WM_SYSKEYDOWN);
+                let extended=l&(1<<24)!=0;
+                if !BOOTED_KEYBOARD.load(Ordering::Acquire){
+                    let paired=altgr_pair(hwnd,w as u16,extended,down);
+                    if ALTGR.with(|slot|{
+                        let mut filter=slot.get();
+                        let skip=filter.skip(w as u16,extended,down,paired);
+                        slot.set(filter);
+                        skip
+                    }){return 0;}
+                }
+                let (ctrl,alt)=translated_modifiers();
                 if w!=VK_NUMLOCK as usize||!down{
                     send(Input::NumLock(GetKeyState(VK_NUMLOCK)&1!=0));
                 }
                 // TranslateMessage retains layout/AltGr/dead-key text. Physical
                 // identity comes from lParam, never from a translated character.
                 let sent=send(Input::Physical{vk:w as u16,scan:((l>>16)&0x7f)as u8,extended:l&(1<<24)!=0,
-                    down,repeat:(l as u16).max(1),shift:held(VK_SHIFT),ctrl:held(VK_CONTROL),alt:held(VK_MENU)});
+                    down,repeat:(l as u16).max(1),shift:held(VK_SHIFT),ctrl,alt});
                 // Interactive keyboard messages belong to the guest, including
                 // Alt+F4. Default processing would close the host window.
                 // A passive display without an input consumer stays native.
@@ -554,6 +632,7 @@ mod windows {
                 DefWindowProcW(hwnd,msg,w,l)
             },
             WM_KILLFOCUS=>{
+                ALTGR.with(|slot|slot.set(AltGrFilter::default()));
                 apply_clip(hwnd,false);
                 SUPPRESS_RAW_INPUT.store(false,Ordering::Release);
                 send(Input::FocusLost);
@@ -575,7 +654,8 @@ mod windows {
             WM_DEADCHAR|WM_SYSDEADCHAR=>{send(Input::DeadKey);0},
             WM_CHAR|WM_SYSCHAR=>{
                 let Some(ch)=char::from_u32(w as u32) else {return 0;};
-                let (ctrl,alt)=(held(VK_CONTROL),msg==WM_SYSCHAR||held(VK_MENU));
+                let (ctrl,mut alt)=translated_modifiers();
+                if msg==WM_SYSCHAR&&!ALTGR.with(|slot|slot.get().right_alt){alt=true;}
                 // AltGr arrives as Ctrl+Alt with the character it typed.
                 let altgr=ctrl&&alt&&!ch.is_control();
                 let input=Input::Text{scan:((l>>16)&0x7f)as u8,extended:l&(1<<24)!=0,ch,shift:held(VK_SHIFT),ctrl:ctrl&&!altgr,alt:alt&&!altgr};
@@ -808,10 +888,10 @@ mod windows {
             debug_log(&format!("ShowWindow SW_SHOWNOACTIVATE: previous_visible={previous_visible} now_visible={now_visible} rect_ok={rect_ok} bounds=({},{},{},{})",
                 bounds.left,bounds.top,bounds.right,bounds.bottom));
             InvalidateRect(hwnd,ptr::null(),0);
-            CAPTURED_WIN_KEYS.store(0,Ordering::Release);
+            CAPTURED_SYSTEM_KEYS.store(0,Ordering::Release);
             let hook=if interactive{
                 let hook=SetWindowsHookExW(13,Some(system_key_hook),instance,0);
-                if hook.is_null(){debug_log("Windows-key capture unavailable");}
+                if hook.is_null(){debug_log("Guest system-key capture unavailable");}
                 hook
             }else{ptr::null_mut()};
             let mut msg=std::mem::MaybeUninit::<Msg>::uninit();
@@ -827,7 +907,7 @@ mod windows {
             }
             if !hook.is_null(){UnhookWindowsHookEx(hook);}
             GUEST_SYSTEM_KEYS.store(false,Ordering::Release);
-            CAPTURED_WIN_KEYS.store(0,Ordering::Release);
+            CAPTURED_SYSTEM_KEYS.store(0,Ordering::Release);
             WINDOW.store(0,Ordering::Release);
         }
     }
@@ -843,6 +923,10 @@ mod windows {
     }
     impl Window{
         pub(crate) fn new()->Self{Self{worker:None,ready:None,last_had_frame:None,interactive:false}}
+        /// Use raw physical modifiers when a booted guest owns the layout.
+        pub(crate) fn booted_keyboard(booted:bool){
+            BOOTED_KEYBOARD.store(booted,Ordering::Release);
+        }
         /// A window that takes keyboard and mouse input and sends it to
         /// `input`. One per process, as the frame is.
         pub(crate) fn interactive(title:&str,input:mpsc::Sender<Input>)->Self{
@@ -954,6 +1038,52 @@ mod windows {
 #[cfg(test)]
 mod tests {
     use super::{border_rects,view};
+
+    #[test]
+    fn altgr_filter_suppresses_only_paired_modifiers_and_balances_releases(){
+        use super::AltGrFilter;
+        for ctrl_first in [true,false]{
+            let mut f=AltGrFilter::default();
+            assert!(f.skip(0x11,false,true,true));
+            assert!(f.skip(0x12,true,true,false));
+            assert!(f.fake_ctrl&&f.right_alt);
+            // The translated symbol's physical key must still be delivered.
+            assert!(!f.skip(0xbb,false,true,false));
+            if ctrl_first{
+                assert!(f.skip(0x11,false,false,false));
+                assert!(f.skip(0x12,true,false,false));
+            }else{
+                assert!(f.skip(0x12,true,false,false));
+                assert!(f.skip(0x11,false,false,false));
+            }
+            assert!(!f.fake_ctrl&&!f.right_alt);
+            // Genuine Ctrl+Alt and unpaired right Alt stay visible.
+            for (vk,extended) in [(0x11,false),(0x12,false),(0x12,true),(0x11,true)]{
+                assert!(!f.skip(vk,extended,true,false));
+                assert!(!f.skip(vk,extended,false,false));
+            }
+        }
+    }
+
+    #[test]
+    fn guest_system_key_capture_preserves_host_escape_and_key_ownership(){
+        use super::{capture_system_key as capture,system_key_bit as bit};
+        for vk in [0x09,0x1b]{
+            assert!(capture(vk,true,true,false,true,0));
+            assert!(!capture(vk,true,false,true,true,0)); // Ctrl+Esc/Tab
+            assert!(!capture(vk,true,true,true,true,0)); // Ctrl+Alt
+            assert!(!capture(vk,true,true,false,false,0)); // host focus
+            assert!(capture(vk,false,false,false,false,bit(vk))); // release after focus/Alt loss
+            assert!(!capture(vk,false,true,false,true,0)); // host-owned release
+        }
+        for vk in [0x5b,0x5c]{
+            assert!(capture(vk,true,false,false,true,0));
+            assert!(capture(vk,false,false,false,false,bit(vk)));
+            assert!(!capture(vk,true,false,false,false,0));
+        }
+        assert!(!capture(0x2e,true,true,true,true,0)); // Ctrl+Alt+Del
+        assert!(!capture(0x73,true,true,false,true,0)); // Alt+F4 normal path
+    }
 
     #[test]
     fn released_pointer_keeps_shift_drag_until_button_up(){

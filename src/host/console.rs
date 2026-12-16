@@ -406,6 +406,8 @@ pub(crate) fn run_on(session:&mut Session,options:&Options,front:&mut Front,rx:&
     configure(session,options)?;
     if std::env::var_os("PIL_SERVICE_TRACE").is_some(){let _=session.enable_service_trace();}
     front.reset();
+    #[cfg(windows)]
+    crate::dine_window::Window::booted_keyboard(session.machine().is_some_and(|p|p.booted));
     let initial_disks=sample_disks(session);
     front.title(&console_title(session.machine().is_some_and(|p|p.booted),&disk_activity(initial_disks,initial_disks),None));
     front.host_pointer=options.host_pointer;
@@ -415,6 +417,8 @@ pub(crate) fn run_on(session:&mut Session,options:&Options,front:&mut Front,rx:&
     let mut sound=speaker::Sound::host(options.speaker_volume);
     let mut sb_sound=sb_audio::Sound::host(options.speaker_volume);
     let result=drive(session,front,rx,&mut sound,&mut sb_sound);
+    #[cfg(windows)]
+    crate::dine_window::Window::booted_keyboard(false);
     front.reset();
     result
 }
@@ -1346,8 +1350,15 @@ impl Front{
         self.selecting.clear();
         Ok(())
     }
+    /// Copy host UI text without sending it through a DOS session.
+    pub(crate) fn copy_host_text(&self,text:&str)->bool{
+        #[cfg(any(windows,all(unix,feature="x11")))]
+        if self.window.is_some(){return crate::dine_window::set_clipboard(text);}
+        let _=text;
+        false
+    }
     /// The host clipboard's text, to type.
-    fn paste(&mut self)->Option<String>{
+    pub(crate) fn paste(&mut self)->Option<String>{
         #[cfg(any(windows,all(unix,feature="x11")))]
         if self.window.is_some(){return crate::dine_window::clipboard();}
         None
@@ -1631,7 +1642,7 @@ mod text_capture;
 pub(crate) mod select;
 #[cfg(windows)]
 #[path="media_dialog.rs"]
-mod media_dialog;
+pub(super) mod media_dialog;
 #[path="media_launch.rs"]
 pub(crate) mod media_launch;
 #[path="catalog.rs"]

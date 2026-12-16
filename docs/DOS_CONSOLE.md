@@ -19,6 +19,10 @@ Focus-loss releases clear those bits through the same shared BIOS logic.
 Focus loss, window closure and opening the host menu release held guest keys.
 Copy/paste, Shift+Insert, Shift+F10, the context-menu key, Ctrl+Shift+Enter and
 Ctrl+Shift+F1..F4 keep their host functions. Paste remains a sequence of taps.
+In standalone PILdos, the Win32 frontend recognizes the paired synthetic
+left-Ctrl/right-Alt sequence of AltGr and filters those modifier edges, while
+retaining the translated character. Booted PC guests keep physical modifiers
+for their own layout drivers. Genuine unpaired Ctrl/Alt remain unchanged.
 Windows translation still supplies AltGr and dead-key text; physical identity
 does not change when a modifier is released first. Pause's E1 sequence and
 Print Screen's multi-code hardware sequence are outside this input increment.
@@ -43,7 +47,7 @@ needed. The following overlaps matter when running Windows 95 on Windows.
 
 | Keys | Physical shortcut on the host | Send to guest action in Windows 95 |
 |---|---|---|
-| Alt+Tab, Alt+Shift+Tab, Alt+Esc | Switch host windows | Switch guest applications |
+| Alt+Tab, Alt+Shift+Tab, Alt+Esc | Switch guest applications while the booted PC window is focused (Windows host) | Switch guest applications |
 | Ctrl+Esc | Open host Start | Open guest Start |
 | Windows key | Open guest Start while the booted PC window is focused (Windows host) | Use Ctrl+Esc as fallback |
 | Ctrl+Tab | Forward to the guest | Not needed |
@@ -55,9 +59,11 @@ needed. The following overlaps matter when running Windows 95 on Windows.
 
 Use **Ctrl+Alt+Del** with care. Its effect depends on the boot stage and a
 second press can restart the guest. On Windows, the focused booted PC
-console captures left/right Windows keys as enhanced PC keyboard edges.
-The host retains Ctrl+Esc, and Windows keys outside the active guest.
-If the host denies keyboard-hook installation, use **Send to guest > Ctrl+Esc** for Start.
+console captures left/right Windows keys as enhanced PC keyboard edges,
+and Alt+Tab, Alt+Shift+Tab and Alt+Esc as ordinary physical key chords.
+The host retains Ctrl+Esc and Ctrl+Alt+Del, as well as normal shell shortcuts
+outside the active guest. If the host denies keyboard-hook installation,
+use **Send to guest** for switching and Start.
 
 ## Startup, shortcuts and redirected input
 
