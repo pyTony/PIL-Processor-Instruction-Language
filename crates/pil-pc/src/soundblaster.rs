@@ -158,8 +158,23 @@ impl SoundBlaster{
         if self.reply.len()==MAX_DSP_REPLY{self.reply.pop_front();}
         self.reply.push_back(value);
     }
+    // Pack the master PIC's diagnostic tuple as four little-endian bytes:
+    // vector base, interrupt mask, request register, in-service register.
+    fn trace_pic(&mut self,kind:&'static str,pic:&Pair){
+        if self.trace.is_none(){return;}
+        let (base,mask,irr,isr)=pic.diagnostic()[0];
+        self.record(kind,0x20,u32::from_le_bytes([base,mask,irr,isr]));
+    }
+    pub fn trace_irq_delivery(&mut self,irq:u8,vector:u8,pic:&Pair){
+        self.record("irq_delivered",u16::from(irq),u32::from(vector));
+        self.trace_pic("pic_delivered",pic);
+    }
     fn raise(&mut self,pic:&mut Pair){
-        if !self.irq_pending{self.irq_pending=true;pic.raise_soundblaster(self.irq);self.record("irq",0,u32::from(self.irq));}
+        if !self.irq_pending{
+            self.irq_pending=true;pic.raise_soundblaster(self.irq);
+            self.record("irq",0,u32::from(self.irq));
+            self.trace_pic("pic_raised",pic);
+        }
     }
     fn queue(&mut self,bytes:&[u8]){
         if !self.speaker_on||bytes.is_empty(){return;}
@@ -332,10 +347,11 @@ impl SoundBlaster{
             (0x0c,false)=>{self.command(value,ram,pic)?;0},
             (0x0e,true)=>{
                 // Reading the 8-bit IRQ status acknowledges the DSP latch.
+                if self.irq_pending{self.trace_pic("pic_dsp_ack",pic);}
                 self.irq_pending=false;
                 if self.reply.is_empty(){0}else{0x80}
             },
-            (0x0f,true)=>{self.irq_pending=false;0}, // 16-bit acknowledge (no 16-bit DMA)
+            (0x0f,true)=>{if self.irq_pending{self.trace_pic("pic_dsp_ack",pic);}self.irq_pending=false;0}, // 16-bit acknowledge (no 16-bit DMA)
             (0x0e|0x0f,false)=>0,
             // Nothing on this card decodes 220h-223h (the C/MS chips are
             // not fitted), 227h, 22Bh or 22Dh: an ISA probe of another card

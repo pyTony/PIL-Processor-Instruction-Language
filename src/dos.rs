@@ -1410,18 +1410,19 @@ fn run_with_backend_inner(mut p:Loaded,budget:usize,output:&mut impl crate::host
         }
         // IRQ5/IRQ7 from the Sound Blaster DSP. A DOS game installs its own
         // handler and sends EOI to the PIC; reading DSP port 22Eh clears
-        // the DSP's interrupt latch, independently of PIC EOI.
-        if p.sb.pending_irq()&&p.cpu.eflags&0x200!=0
-            &&p.image.sti_shadow==0&&p.image.ss_shadow==0{
-            let irq=p.sb.irq();
-            let vector=p.speaker.pic.soundblaster_vector(irq);
-            if p.speaker.pic.soundblaster_ready(irq){
+        // the DSP's interrupt latch, independently of PIC EOI. The edge-
+        // triggered PIC retains an already latched request even when the
+        // DSP deasserts its line. Dispatch from IRR, not the DSP latch.
+        if p.cpu.eflags&0x200!=0&&p.image.sti_shadow==0&&p.image.ss_shadow==0{
+            if let Some(irq)=[5,7].into_iter().find(|&irq|p.speaker.pic.soundblaster_ready(irq)){
+                let vector=p.speaker.pic.soundblaster_vector(irq);
                 let installed=if p.image.real_mode{vectors::reachable(&p,vector)}else{Ok(true)};
                 match installed{
                     Ok(true)=>{
                         lazy.flush(&mut p.cpu.eflags,&mut p.cpu.undefined_flags);
                         match vectors::deliver_irq(&mut p,vector){
-                            Ok(())=>{p.speaker.pic.acknowledge_soundblaster(irq);execution_steps+=1;
+                            Ok(())=>{p.speaker.pic.acknowledge_soundblaster(irq);
+                                p.sb.trace_irq_delivery(irq,vector,&p.speaker.pic);execution_steps+=1;
                                 *instructions.entry(format!("Sound Blaster IRQ{irq} to INT {vector:02X}h")).or_insert(0)+=1;continue;},
                             Err(message)=>break Stop::Service(message),
                         }
