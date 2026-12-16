@@ -27,6 +27,16 @@ pub(super) fn file(manifest:bool)->Result<Option<PathBuf>,String>{
     let title=if manifest{"Select ordered disk-set manifest"}else{"Mount read-only disk image"};
     choose_file(filter,title,false).map(|selection|selection.map(|(path,_)|path))
 }
+/// Choose an existing host path for the configuration editor.
+pub(crate) fn config_file(key:&str)->Result<Option<PathBuf>,String>{
+    let filter=match key{
+        "program"=>"DOS programs and images\0*.com;*.exe;*.img;*.ima\0All files\0*.*\0\0",
+        "engine"=>"Executables\0*.exe\0All files\0*.*\0\0",
+        "cdrom"=>"CD-ROM images\0*.iso\0All files\0*.*\0\0",
+        _=>"Disk images\0*.img;*.ima\0All files\0*.*\0\0",
+    };
+    choose_file(filter,"Select configuration file path",false).map(|selection|selection.map(|(path,_)|path))
+}
 pub(super) fn new_floppy(drive:u8)->Result<Option<(PathBuf,u16)>,String>{
     use crate::dos::session::blank_floppy::FORMATS;
     let mut filter=String::new();
@@ -70,7 +80,7 @@ fn choose_file(filter:&str,title:&str,save:bool)->Result<Option<(PathBuf,u32)>,S
     let error=unsafe{CommDlgExtendedError()};
     if error==0{Ok(None)}else{Err(format!("file dialog failed: {error:08X}"))}
 }
-pub(super) fn folder()->Result<Option<PathBuf>,String>{
+pub(crate) fn folder()->Result<Option<PathBuf>,String>{
     let result=unsafe{CoInitializeEx(ptr::null_mut(),2)};
     if result<0{return Err(format!("folder dialog initialization failed: {result:08X}"));}
     let mut display=vec![0u16;260];let mut buffer=vec![0u16;260];
