@@ -216,10 +216,12 @@ mod tests{
         p.ram.store(0x8ffe,MemWidth::Word,0x5678).unwrap();
         p.ram.store(0x9000,MemWidth::Word,0x3202).unwrap();
         p.ram.store(0xa000,MemWidth::Byte,0xcf).unwrap();
+        // The instruction fetch guard uses the translated physical address.
+        p.image.system[0]=(0xa000,0xb000);
         p.ram.set_paging(Some(crate::memory::Paging{directory:0x1000,user:true,wp:true}));
         p.history=history::History::new(32);
         let dispatch=history::Dispatch::capture(&p);
-        assert!(dispatch.json().contains(r#""return_stack_words":[4660, 22136, 12802,"#));
+        assert!(dispatch.json().contains(r#""return_stack_words":[4660, 22136, 12802,"#),"{}",dispatch.json());
         assert!(!p.ram.tlb_contains(0x3ffc));
         assert!(!p.ram.tlb_contains(0x4000));
         p.history.record(dispatch);
