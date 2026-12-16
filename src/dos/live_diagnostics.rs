@@ -86,7 +86,7 @@ fn mode12_profile(p:&Loaded)->String{
 fn unchained_profile(p:&Loaded)->Option<String>{
     if !p.booted||p.vga.vbe.active.is_some(){return None;}
     let (width,height,stride)=crate::pc::vga_regs::unchained_256_geometry(&p.vga)?;
-    let planes=p.ram.planar()?;
+    let planes=p.ram.planar().or(p.vga.font.as_ref()).or(p.vga.graphics_vram.as_ref())?;
     let frame_vblank=p.speaker.pit_peek().map(|now|crate::pc::ports::retrace_frame(now,p.vga.crtc()));
     let start=usize::from(p.vga.visible_start(frame_vblank));
     let mut counts=vec![0usize;(height+15)/16];
@@ -150,7 +150,7 @@ pub(super) fn capture(p:&Loaded,steps:usize,host_pending:usize,status:&str,recen
     let mode13_memory=if mode==Some(0x13)||unchained_256_memory!="null"{
         let linear=p.ram.bytes().get(0xa0000..0xb0000).unwrap_or(&[]);
         let byte_hash=|bytes:&[u8]|bytes.iter().fold(0xcbf29ce484222325u64,|hash,byte|(hash^u64::from(*byte)).wrapping_mul(0x100000001b3));
-        let planar=p.ram.planar().map(|planes|format!("[{}]",(0..4).map(|n|{
+        let planar=p.ram.planar().or(p.vga.font.as_ref()).or(p.vga.graphics_vram.as_ref()).map(|planes|format!("[{}]",(0..4).map(|n|{
             let plane=planes.plane(n);let nonzero=plane.iter().filter(|&&byte|byte!=0).count();
             format!(r#"{{"nonzero_bytes":{nonzero},"hash":"{:016x}"}}"#,byte_hash(plane))
         }).collect::<Vec<_>>().join(","))).unwrap_or_else(||"null".into());

@@ -315,7 +315,7 @@ fn bios_graphics_modes_survive_direct_controller_access(){
 
 #[test]
 fn byte_addressed_unchained_vga_scanout_uses_live_geometry_stride_and_start(){
-    for (max_scan,expected_height) in [(0x41,200),(0x40,400)]{
+    for (max_scan,expected_height,double_x) in [(0x41,200,false),(0x40,400,true)]{
         let mut mode=MODE13;
         mode.3[4]=6; // no chain-4, no odd/even addressing
         mode.0[9]=max_scan;
@@ -329,6 +329,7 @@ fn byte_addressed_unchained_vga_scanout_uses_live_geometry_stride_and_start(){
         let mut p=r.loaded;
         assert_eq!(p.vga.display.mode,0xff); // not a BIOS mode number
         assert_eq!(unchained_256_geometry(&p.vga),Some((320,expected_height,82)));
+        assert_eq!(unchained_256_double_x(&p.vga),double_x);
         assert_eq!(p.vga.start(),0xfffe);
         p.vga.set_dac(0,[0,0,0]);p.vga.set_dac(1,[63,0,0]);
         p.vga.set_dac(2,[0,63,0]);p.vga.set_dac(3,[0,0,63]);
@@ -339,14 +340,123 @@ fn byte_addressed_unchained_vga_scanout_uses_live_geometry_stride_and_start(){
         planes.poke(0,0x50,3); // second row, 0xfffe + 82
         let latches=planes.latch_bytes();
         let (w,h,frame)=desktop_vga_raw(&p).unwrap();
-        assert_eq!((w,h),(320,expected_height));
-        assert_eq!(&frame[..5],&[0xff0000,0x00ff00,0x0000ff,0xffffff,0]);
-        assert_eq!(frame[8],0x00ff00);
-        assert_eq!(frame[320],0x0000ff);
+        let expected_w=if double_x{640}else{320};
+        assert_eq!((w,h),(expected_w,expected_height));
+        if double_x{
+            assert_eq!(&frame[..10],&[0xff0000,0xff0000,0x00ff00,0x00ff00,0x0000ff,0x0000ff,0xffffff,0xffffff,0,0]);
+            assert_eq!(&frame[16..18],&[0x00ff00,0x00ff00]);
+            assert_eq!(&frame[640..642],&[0x0000ff,0x0000ff]);
+        }else{
+            assert_eq!(&frame[..5],&[0xff0000,0x00ff00,0x0000ff,0xffffff,0]);
+            assert_eq!(frame[8],0x00ff00);
+            assert_eq!(frame[320],0x0000ff);
+        }
         let snapshot=super::live_diagnostics::capture(&p,0,0,"running",&[]);
         assert!(snapshot.contains(&format!(r#""unchained_256_memory":{{"width":320,"height":{expected_height},"stride":82,"visible_start":65534,"band_rows":16,"nonzero_indices_by_band":[6, 0"#)),"{snapshot}");
-        assert!(snapshot.contains(r#""non_black_by_band":[6, 0"#),"{snapshot}");
+        let expected_rgb_band=if double_x{12}else{6};
+        assert!(snapshot.contains(&format!(r#""non_black_by_band":[{expected_rgb_band}, 0"#)),"{snapshot}");
         assert!(snapshot.contains(r#""index_hashes_by_band":["#),"{snapshot}");
         assert_eq!(p.ram.planar().unwrap().latch_bytes(),latches);
     }
+}
+
+#[test]
+fn unchained_256_scanout_survives_host_aperture_remap_to_b8000(){
+    let mut p=load(&[0xf4],"UNCHAINED-SPLIT.COM").unwrap();
+    p.booted=true;
+    p.vga.free=true;
+    let out=|p:&mut Loaded,port:u16,val:u8|{
+        p.cpu.regs[0]=u32::from(val);
+        crate::pc::ports::transfer(p,0xee,port,1).unwrap();
+    };
+    // Enter mode 13h via BIOS, then unchain for 320x400 at CRTC start 8000h.
+    p.cpu.regs[0]=0x13;
+    console::display(&mut p,0).unwrap();
+    out(&mut p,0x3c4,4);out(&mut p,0x3c5,6); // unchained, odd/even off
+    out(&mut p,0x3d4,0x09);out(&mut p,0x3d5,0x40); // max scan line = 0 (400 lines)
+    out(&mut p,0x3d4,0x14);out(&mut p,0x3d5,0x00); // byte mode
+    out(&mut p,0x3d4,0x17);out(&mut p,0x3d5,0xe3); // byte addressing
+    out(&mut p,0x3d4,0x0c);out(&mut p,0x3d5,0x80); // start = 8000h
+    out(&mut p,0x3d4,0x0d);out(&mut p,0x3d5,0x00);
+    // Write four pixels at (0,0) across planes 0..3 at offset 8000h.
+    for (plane,color) in [(0,1u8),(1,2),(2,3),(3,4)]{
+        out(&mut p,0x3c4,2);out(&mut p,0x3c5,1u8<<plane);
+        p.ram.store(0xa8000,MemWidth::Byte,u32::from(color)).unwrap();
+    }
+    p.vga.set_dac(1,[63,0,0]);
+    p.vga.set_dac(2,[0,63,0]);
+    p.vga.set_dac(3,[0,0,63]);
+    p.vga.set_dac(4,[63,63,63]);
+    // Remap the CPU host aperture back to B8000h odd/even for background
+    // text writes while keeping CRTC/Attribute scanout in 256-colour graphics.
+    out(&mut p,0x3c4,2);out(&mut p,0x3c5,0x03);
+    out(&mut p,0x3c4,4);out(&mut p,0x3c5,0x02);
+    out(&mut p,0x3ce,4);out(&mut p,0x3cf,0x00);
+    out(&mut p,0x3ce,5);out(&mut p,0x3cf,0x50); // shift256=1, host odd/even=1
+    out(&mut p,0x3ce,6);out(&mut p,0x3cf,0x0f); // graphics=1, map=B8000h
+
+    assert!(p.ram.planar().is_none(),"host aperture must be unmapped for B8000h text");
+    assert_eq!(unchained_256_geometry(&p.vga),Some((320,400,80)));
+    assert!(unchained_256_double_x(&p.vga));
+
+    // Background writes to B8000h text RAM must not corrupt the parked planes.
+    p.ram.store(0xb8000,MemWidth::Word,0x0741).unwrap();
+    let (w,h,frame)=desktop_vga_raw(&p).unwrap();
+    assert_eq!((w,h),(640,400));
+    assert_eq!(&frame[..8],&[0xff0000,0xff0000,0x00ff00,0x00ff00,0x0000ff,0x0000ff,0xffffff,0xffffff]);
+
+    // Live DAC updates (palette cycling) must reflect immediately in scanout.
+    out(&mut p,0x3c8,1);out(&mut p,0x3c9,0);out(&mut p,0x3c9,63);out(&mut p,0x3c9,63);
+    let (_,_,cycled)=desktop_vga_raw(&p).unwrap();
+    assert_eq!(&cycled[..2],&[0x00ffff,0x00ffff]);
+
+    let snap=super::live_diagnostics::capture(&p,0,0,"running",&[]);
+    assert!(snap.contains(r#""unchained_256_memory":{"width":320,"height":400"#),"{snap}");
+    assert!(snap.contains(r#""non_black_by_band":[8, 0"#),"{snap}");
+}
+
+#[test]
+fn bios_cursor_and_teletype_preserve_crtc_start_address(){
+    let mut p=load(&[0xf4],"BIOS-START.COM").unwrap();
+    p.booted=true;
+    p.vga.free=true;
+    p.cpu.regs[0]=0x03;
+    console::display(&mut p,0).unwrap();
+    p.vga.io(0x3d4,false,0x0c).unwrap();p.vga.io(0x3d5,false,0x80).unwrap();
+    p.vga.io(0x3d4,false,0x0d).unwrap();p.vga.io(0x3d5,false,0x00).unwrap();
+    assert_eq!(p.vga.start(),0x8000);
+
+    // INT 10h AH=02h (set cursor position) and AH=0Eh (teletype) keep CRTC start.
+    p.cpu.regs[0]=0x0200;p.cpu.regs[2]=0x0105;p.cpu.regs[3]=0x0000;
+    crate::bios::services::dispatch(&mut p,0x10).unwrap();
+    assert_eq!(p.vga.start(),0x8000);
+    p.cpu.regs[0]=0x0e41;p.cpu.regs[3]=0x0007;
+    crate::bios::services::dispatch(&mut p,0x10).unwrap();
+    assert_eq!(p.vga.start(),0x8000);
+
+    // INT 10h AH=05h (select page) explicitly updates 0040:004Eh and CRTC start.
+    p.cpu.regs[0]=0x0501;
+    crate::bios::services::dispatch(&mut p,0x10).unwrap();
+    assert_eq!(p.vga.start(),0x0800);
+}
+
+#[test]
+fn keep_memory_text_roundtrip_preserves_upper_unchained_planes(){
+    let mut p=load(&[0xf4],"KEEP-TEXT.COM").unwrap();
+    p.booted=true;
+    p.vga.free=true;
+    p.cpu.regs[0]=0x13;
+    console::display(&mut p,0).unwrap();
+    controller_io(&mut p,0x3c4,false,0x0604,true).unwrap();
+    p.ram.planar_mut().unwrap().poke(2,0x9000,0x5a);
+
+    // Switch to text with bit 7 set (keep memory), then back to mode 93h.
+    p.cpu.regs[0]=0x83;
+    console::display(&mut p,0).unwrap();
+    assert!(p.ram.planar().is_none());
+    p.cpu.regs[0]=0x93;
+    console::display(&mut p,0).unwrap();
+    // Re-enable unchained planar window via VGA registers (mode 13h sets chain-4).
+    controller_io(&mut p,0x3c4,false,0x0604,true).unwrap();
+    assert_eq!(p.ram.planar().unwrap().peek(2,0x9000),0x5a);
 }

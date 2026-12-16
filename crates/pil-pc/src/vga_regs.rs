@@ -78,17 +78,17 @@ pub fn sync<F>(p:&mut Machine<F>){
         (false,true)=>{
             let mode13_chain4=p.ram.load(0x449,crate::memory::MemWidth::Byte).ok()==Some(0x13)
                 &&p.vga.idle.seq[4]&0x08!=0;
-            let mut planes=if mode13_chain4{
-                let mut planes=Planar::new();
+            let mut planes=p.vga.graphics_vram.take().or_else(||p.vga.font.take()).unwrap_or_else(Planar::new);
+            if mode13_chain4{
                 // BIOS mode 13h can leave its chain-4 framebuffer in ordinary
                 // A0000h RAM until the first direct VGA register write maps
-                // the planar aperture. That linear buffer takes precedence
-                // over a parked planar buffer from a preceding 16-colour mode.
+                // the planar aperture. Overlay those 64 KiB bytes into the
+                // lower 16 KiB of each plane while preserving upper VRAM
+                // (4000h..FFFFh) from any parked planar buffer.
                 if let Some(linear)=p.ram.bytes().get(0xa0000..0xb0000){
                     for(i,b)in linear.iter().enumerate(){planes.poke(i&3,i>>2,*b);}
                 }
-                planes
-            }else{p.vga.graphics_vram.take().or_else(||p.vga.font.take()).unwrap_or_else(Planar::new)};
+            }
             planes.seq=p.vga.idle.seq;planes.gc=p.vga.idle.gc;p.ram.set_planar(Some(planes));
         },
         (true,true)=>{let(seq,gc)=(p.vga.idle.seq,p.vga.idle.gc);let planes=p.ram.planar_mut().unwrap();planes.seq=seq;planes.gc=gc;},
@@ -101,12 +101,13 @@ pub fn sync<F>(p:&mut Machine<F>){
 /// Register-programmed, byte-addressed 256-colour scanout. Four consecutive
 /// pixels come from the four planes at one CRTC address. CRTC Offset is
 /// measured in two address units per row (FreeVGA, CRTC register 13h).
-/// Return width, height and per-plane stride in bytes, independent of BDA.
+/// Return width, height and per-plane stride in bytes, independent of BDA
+/// and independent of the CPU host-aperture mapping (Sequencer 04h / GC 05h
+/// bit 4 / GC 06h bits 2-3).
 /// Other CRTC address-counting modes are not implemented by this helper.
 pub fn unchained_256_geometry(v:&Vga)->Option<(usize,usize,usize)>{
-    let (seq,gc,c)=(&v.idle.seq,&v.idle.gc,v.crtc());
-    if gc[6]&1==0||v.attr[16]&0x40==0||seq[4]&0x0c!=4
-        ||gc[5]&0x70!=0x40||!plane_window(v){return None;}
+    let (gc,c)=(&v.idle.gc,v.crtc());
+    if gc[6]&1==0||v.attr[16]&0x40==0||gc[5]&0x60!=0x40{return None;}
     // Byte addressing, normal address count, no legacy CGA row substitution.
     if c[0x14]&0x60!=0||c[0x17]&0x4b!=0x43{return None;}
     let width=(usize::from(c[1])+1)*4;
@@ -116,6 +117,15 @@ pub fn unchained_256_geometry(v:&Vga)->Option<(usize,usize,usize)>{
     let stride=2*usize::from(c[0x13]);
     if height==0{return None;}
     Some((width,height,stride))
+}
+
+/// Whether byte-addressed 256-colour scanout doubles pixels horizontally to
+/// preserve the standard VGA aspect ratio when vertical scan doubling is off.
+pub fn unchained_256_double_x(v:&Vga)->bool{
+    if unchained_256_geometry(v).is_none(){return false;}
+    let c=v.crtc();
+    let repeat=(usize::from(c[9]&0x1f)+1)*if c[9]&0x80!=0{2}else{1};
+    repeat==1
 }
 
 /// The display the registers describe (see the module comment).
