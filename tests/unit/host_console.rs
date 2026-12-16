@@ -1149,3 +1149,34 @@ fn native_windows_keys_and_ctrl_tab_forward_balanced_physical_edges(){
     assert_eq!(keys.input(physical(9,0x0f,false,false,CTRL)),[native(0x0f,false,false,None)]);
     assert_eq!(keys.input(physical(0x11,0x1d,false,false,NONE)),[native(0x1d,false,false,None)]);
 }
+
+#[test]
+fn native_alt_switching_chords_keep_physical_make_and_break_edges(){
+    for shift in [false,true]{
+        let mut keys=host_keys::WindowKeys::default();
+        let mods=Mods{shift,alt:true,..NONE};
+        assert_eq!(keys.input(physical(0x12,0x38,false,true,ALT)),[native(0x38,false,true,None)]);
+        if shift{
+            assert_eq!(keys.input(physical(0x10,0x2a,false,true,mods)),[native(0x2a,false,true,None)]);
+        }
+        let tab=physical(0x09,0x0f,false,true,mods);
+        assert_eq!(keys.input(tab),[native(0x0f,false,true,Some((Key::Tab,mods)))]);
+        assert_eq!(native_bios_word(0x0f,Some((Key::Tab,mods))),Some(0xa500));
+        assert!(keys.input(text(0x0f,'\t',mods)).is_empty());
+        assert_eq!(keys.input(tab),[native_repeat(0x0f,false,Some((Key::Tab,mods)))]);
+        // Alt can be released before Tab. Do not lose Tab's break.
+        let remaining=Mods{shift,..NONE};
+        assert_eq!(keys.input(physical(0x12,0x38,false,false,remaining)),[native(0x38,false,false,None)]);
+        assert_eq!(keys.input(physical(0x09,0x0f,false,false,remaining)),[native(0x0f,false,false,None)]);
+        if shift{
+            assert_eq!(keys.input(physical(0x10,0x2a,false,false,NONE)),[native(0x2a,false,false,None)]);
+        }
+        assert!(keys.input(Input::FocusLost).is_empty());
+    }
+    let mut keys=host_keys::WindowKeys::default();
+    keys.input(physical(0x12,0x38,false,true,ALT));
+    assert_eq!(keys.input(physical(0x1b,0x01,false,true,ALT)),[native(0x01,false,true,Some((Key::Escape,ALT)))]);
+    assert!(keys.input(text(0x01,'\u{1b}',ALT)).is_empty());
+    assert_eq!(keys.input(Input::FocusLost),[native(0x38,false,false,None),native(0x01,false,false,None)]);
+    assert!(keys.input(physical(0x1b,0x01,false,false,NONE)).is_empty());
+}
