@@ -1410,12 +1410,15 @@ fn run_with_backend_inner(mut p:Loaded,budget:usize,output:&mut impl crate::host
         }
         // IRQ5/IRQ7 from the Sound Blaster DSP. A DOS game installs its own
         // handler and sends EOI to the PIC; reading DSP port 22Eh clears
-        // the DSP's interrupt latch, independently of PIC EOI. The edge-
-        // triggered PIC retains an already latched request even when the
-        // DSP deasserts its line. Dispatch from IRR, not the DSP latch.
-        if p.cpu.eflags&0x200!=0&&p.image.sti_shadow==0&&p.image.ss_shadow==0{
-            if let Some(irq)=[5,7].into_iter().find(|&irq|p.speaker.pic.soundblaster_ready(irq)){
-                let vector=p.speaker.pic.soundblaster_vector(irq);
+        // the DSP's interrupt latch, independently of PIC EOI.
+        // Restore the pre-#467 delivery gate while investigating the boot
+        // regression. The PIC retains its edge; dispatching an acknowledged
+        // DSP request independently requires further protected-mode testing.
+        if p.sb.pending_irq()&&p.cpu.eflags&0x200!=0
+            &&p.image.sti_shadow==0&&p.image.ss_shadow==0{
+            let irq=p.sb.irq();
+            let vector=p.speaker.pic.soundblaster_vector(irq);
+            if p.speaker.pic.soundblaster_ready(irq){
                 let installed=if p.image.real_mode{vectors::reachable(&p,vector)}else{Ok(true)};
                 match installed{
                     Ok(true)=>{
