@@ -31,11 +31,23 @@ impl PicAccess{
             self.cs,self.eip,self.eflags)
     }
 }
+#[derive(Clone,Debug)]
+struct ProbeRead{
+    port:u16,cs:u16,eip:u32,eflags:u32,regs:[u32;8],start:u32,code:Vec<u8>,
+}
+impl ProbeRead{
+    fn json(&self)->String{
+        let code=self.code.iter().map(|b|format!("{b:02X}")).collect::<Vec<_>>().join(" ");
+        format!(r#"{{"port":{},"cs":{},"eip":{},"eflags":{},"registers":{:?},"code_start":{},"code":"{}"}}"#,
+            self.port,self.cs,self.eip,self.eflags,self.regs,self.start,code)
+    }
+}
 #[derive(Clone,Debug,Default)]
 struct AudioTrace{
     total:u64,first:Vec<TraceEvent>,last:VecDeque<TraceEvent>,first_closed:bool,
     pic_setup:VecDeque<PicAccess>,pic_at_first_irq:Option<VecDeque<PicAccess>>,
     pic_during_first_irq:Vec<PicAccess>,pic_during_total:u64,pic_probe_done:bool,
+    probe_reads:Vec<ProbeRead>,
 }
 impl AudioTrace{
     fn push(&mut self,kind:&'static str,port:u16,value:u32,now:u64){
@@ -160,17 +172,29 @@ impl SoundBlaster{
     /// after assertion keep the first accesses until DSP acknowledgement.
     pub fn trace_pic_access(&mut self,port:u16,input:bool,value:u8,context:(u16,u32,u32)){
         let Some(t)=self.trace.as_mut()else{return;};
-        if !matches!(port,0x20|0x21){return;}
+        if !matches!(port,0x20|0x21|0xa0|0xa1){return;}
         let (cs,eip,eflags)=context;
         let e=PicAccess{port,input,value,cs,eip,eflags};
         if t.pic_at_first_irq.is_none(){
-            if !input&&(port==0x21||value&0x18!=0){
+            if !input&&(port==0x21||port==0xa1||value&0x18!=0){
                 if t.pic_setup.len()==PIC_SETUP_LIMIT{t.pic_setup.pop_front();}
                 t.pic_setup.push_back(e);
             }
         }else if !t.pic_probe_done&&self.irq_pending{
             t.pic_during_total+=1;
             if t.pic_during_first_irq.len()<PIC_PROBE_LIMIT{t.pic_during_first_irq.push(e);}
+        }
+    }
+    /// Capture at most four command-port read sites during the first probe.
+    pub fn wants_probe_read(&self,port:u16)->bool{
+        matches!(port,0x20|0xa0)&&self.irq_pending&&self.trace.as_ref().is_some_and(|t|
+            t.pic_at_first_irq.is_some()&&!t.pic_probe_done&&t.probe_reads.len()<4)
+    }
+    pub fn trace_probe_read(&mut self,port:u16,context:(u16,u32,u32),regs:[u32;8],start:u32,code:Vec<u8>){
+        if !self.wants_probe_read(port){return;}
+        let (cs,eip,eflags)=context;
+        if let Some(t)=self.trace.as_mut(){
+            t.probe_reads.push(ProbeRead{port,cs,eip,eflags,regs,start,code});
         }
     }
     fn finish_pic_probe(&mut self){
@@ -194,10 +218,11 @@ impl SoundBlaster{
         let pic_before=t.pic_at_first_irq.as_ref().map(|q|
             q.iter().map(PicAccess::json).collect::<Vec<_>>().join(",")).unwrap_or_default();
         let pic_during=t.pic_during_first_irq.iter().map(PicAccess::json).collect::<Vec<_>>().join(",");
-        format!(r#"{{"total":{},"irq":{},"irq_pending":{},"rate":{},"speaker_on":{},"dma":{{"address":{},"count":{},"left":{},"mode":{},"masked":{},"terminal":{}}},"first_irq_pic_before":[{}],"first_irq_pic_during":[{}],"first_irq_pic_during_total":{},"first":[{}],"last":[{}]}}"#,
+        let probe_reads=t.probe_reads.iter().map(ProbeRead::json).collect::<Vec<_>>().join(",");
+        format!(r#"{{"total":{},"irq":{},"irq_pending":{},"rate":{},"speaker_on":{},"dma":{{"address":{},"count":{},"left":{},"mode":{},"masked":{},"terminal":{}}},"first_irq_pic_before":[{}],"first_irq_pic_during":[{}],"first_irq_pic_during_total":{},"first_irq_probe_reads":[{}],"first":[{}],"last":[{}]}}"#,
             t.total,self.irq,self.irq_pending,self.rate,self.speaker_on,
             (u32::from(self.dma.page)<<16)|u32::from(self.dma.addr),self.dma.count,self.dma.left,self.dma.mode,self.dma.masked,self.dma.terminal,
-            pic_before,pic_during,t.pic_during_total,
+            pic_before,pic_during,t.pic_during_total,probe_reads,
             list(&mut t.first.iter()),list(&mut t.last.iter()))
     }
     fn answer(&mut self,value:u8){
