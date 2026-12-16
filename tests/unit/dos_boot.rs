@@ -363,7 +363,7 @@ fn dsp_fa_probe_gets_no_reply_and_the_next_command_reads_the_version(){
     disk[..code.len()].copy_from_slice(&code);
     let r=run(boot(&disk,0).unwrap(),100).unwrap();
     assert!(matches!(r.stop,Stop::Monitor(_)),"{:?}",r.stop);
-    assert_eq!(r.loaded.cpu.regs[3]&0xff,0);
+    assert_eq!(r.loaded.cpu.regs[3]&0xff,0x2a); // Empty DSP reply buffer, bit 7 clear.
     assert_eq!(r.loaded.cpu.regs[0]&0xffff,0x0201);
 }
 
@@ -379,7 +379,7 @@ fn sound_blaster_status_word_probe_runs_in_a_boot_sector(){
     disk[..code.len()].copy_from_slice(&code);
     let r=run(boot(&disk,0).unwrap(),100).unwrap();
     assert!(matches!(r.stop,Stop::Monitor(_)),"{:?}",r.stop);
-    assert_eq!(r.loaded.cpu.regs[0],0x1234_0000);
+    assert_eq!(r.loaded.cpu.regs[0],0x1234_002a);
 }
 
 #[test]
@@ -396,12 +396,12 @@ fn sound_blaster_status_word_acknowledges_irq_without_consuming_the_reply(){
     assert!(ports::transfer(&mut p,0xed,0x22e,4).is_err());
     assert!(ports::transfer(&mut p,0xed,0x22f,2).is_err());
     assert!(p.sb.pending_irq());
-    assert_eq!(port_io(&mut p,0xed,0x22e,0xabcd_ffff),0xabcd_0080);
+    assert_eq!(port_io(&mut p,0xed,0x22e,0xabcd_ffff),0xabcd_00aa);
     assert!(!p.sb.pending_irq());
     assert_eq!(p.speaker.pic,pic);
     assert_eq!(p.cpu.eflags,flags);
     assert_eq!(port_io(&mut p,0xec,0x22a,0),0xaa);
-    assert_eq!(port_io(&mut p,0xed,0x22e,0xffff),0);
+    assert_eq!(port_io(&mut p,0xed,0x22e,0xffff),0x002a);
 }
 
 #[test]

@@ -155,7 +155,10 @@ COM4 is absent, so the modem status and scratch registers both read as
   for an argument, `FAh` is ordinary data.
 - **DSP status word reads** use two ISA byte accesses. `IN AX,DX` at `22Eh`
   puts the reply-ready bit in `AL` and the `22Fh` acknowledgement value in
-  `AH`. This yields `0080h` when a reply is waiting and `0000h` otherwise.
+  `AH`. SB 2.0 hardware has been observed to return `2Ah` in the
+  lower seven status bits (DOSBox-X SB2 hardware notes and 86Box model).
+  This yields `00AAh` when a reply is waiting and `002Ah` otherwise;
+  bit 7 still indicates reply availability.
   The read acknowledges the DSP interrupt and leaves the reply available
   at `22Ah`. Both status ports ignore writes. The boot sector regression
   covers the word probe that stopped Windows 95 OSR2 Setup at `1A47:DE1F`.
