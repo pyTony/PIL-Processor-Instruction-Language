@@ -423,7 +423,11 @@ impl SoundBlaster{
                 // Reading the 8-bit IRQ status acknowledges the DSP latch.
                 if self.irq_pending{self.trace_pic("pic_dsp_ack",pic);self.finish_pic_probe();}
                 self.irq_pending=false;
-                if self.reply.is_empty(){0}else{0x80}
+                // Bit 7 is the documented data-ready flag. The other
+                // bits have the observed Creative SB 2.0 readback value,
+                // 2Ah (AAh when data is ready), not all zeroes.
+                // Keep PIC IRR/ISR independent of this DSP acknowledge.
+                0x2a|if self.reply.is_empty(){0}else{0x80}
             },
             (0x0f,true)=>{if self.irq_pending{self.trace_pic("pic_dsp_ack",pic);self.finish_pic_probe();}self.irq_pending=false;0}, // 16-bit acknowledge (no 16-bit DMA)
             (0x0e|0x0f,false)=>0,
@@ -487,11 +491,11 @@ mod tests{
         assert_eq!(sb.trace_json(),"null");
         sb.enable_trace();
         write(&mut sb,&mut pic,&ram,0x226,0);
-        for _ in 0..1000{assert_eq!(read(&mut sb,&mut pic,&ram,0x22e),0x80);}
+        for _ in 0..1000{assert_eq!(read(&mut sb,&mut pic,&ram,0x22e),0xaa);}
         assert_eq!(read(&mut sb,&mut pic,&ram,0x22a),0xaa);
         write(&mut sb,&mut pic,&ram,0x22c,0xf2);
         let j=sb.trace_json();
-        assert!(j.contains(r#"["in",558,128,0,0,1000]"#),"{j}");
+        assert!(j.contains(r#"["in",558,170,0,0,1000]"#),"{j}");
         assert!(j.contains(r#"["irq",0,5,0,0,1]"#),"{j}");
         for n in 0..600{write(&mut sb,&mut pic,&ram,0x224,(n%2)as u8);}
         let t=sb.trace.as_ref().unwrap();
@@ -503,9 +507,9 @@ mod tests{
     #[test]fn reset_version_and_dsp_reply_status(){
         let(mut sb,mut pic,ram)=(SoundBlaster::default(),Pair::default(),Ram::new(1<<20));
         write(&mut sb,&mut pic,&ram,0x226,1);write(&mut sb,&mut pic,&ram,0x226,0);
-        assert_eq!(read(&mut sb,&mut pic,&ram,0x22e),0x80);
+        assert_eq!(read(&mut sb,&mut pic,&ram,0x22e),0xaa);
         assert_eq!(read(&mut sb,&mut pic,&ram,0x22a),0xaa);
-        assert_eq!(read(&mut sb,&mut pic,&ram,0x22e),0);
+        assert_eq!(read(&mut sb,&mut pic,&ram,0x22e),0x2a);
         write(&mut sb,&mut pic,&ram,0x22c,0xe1);
         assert_eq!(read(&mut sb,&mut pic,&ram,0x22a),2);
         assert_eq!(read(&mut sb,&mut pic,&ram,0x22a),1);
@@ -515,15 +519,39 @@ mod tests{
         assert_eq!(read(&mut sb,&mut pic,&ram,0x22a),0xff);
         // ESS AudioDrive probe (E7h): SB 2.01 leaves the reply buffer empty.
         write(&mut sb,&mut pic,&ram,0x22c,0xe7);
-        assert_eq!(read(&mut sb,&mut pic,&ram,0x22e),0);
+        assert_eq!(read(&mut sb,&mut pic,&ram,0x22e),0x2a);
         write(&mut sb,&mut pic,&ram,0x22c,0xe1);
         assert_eq!((read(&mut sb,&mut pic,&ram,0x22a),read(&mut sb,&mut pic,&ram,0x22a)),(2,1));
+    }
+    #[test]fn masked_software_irq_probe_preserves_full_status_byte(){
+        let(mut sb,mut pic,ram)=(SoundBlaster::default(),Pair::default(),Ram::new(1024));
+        // A hardware probe can test the request register without CPU
+        // delivery. Its subsequent byte read must preserve the board's
+        // full status value, not just bit 7.
+        pic.write(0x21,0x20).unwrap();
+        pic.write(0x20,0x0a).unwrap();
+        assert_eq!(pic.read(0x20),0);
+        write(&mut sb,&mut pic,&ram,0x22c,0xf2);
+        assert!(sb.pending_irq());
+        assert_eq!(pic.read(0x20),0x20);
+        assert!(!pic.soundblaster_ready(5));
+        assert_eq!(read(&mut sb,&mut pic,&ram,0x22e),0x2a);
+        assert!(!sb.pending_irq());
+        assert_eq!(pic.read(0x20),0x20);
+        assert!(!pic.soundblaster_ready(5));
+        // A reply still sets bit 7; reading status never consumes it.
+        write(&mut sb,&mut pic,&ram,0x22c,0xe1);
+        assert_eq!(read(&mut sb,&mut pic,&ram,0x22e),0xaa);
+        assert_eq!(read(&mut sb,&mut pic,&ram,0x22a),2);
+        assert_eq!(read(&mut sb,&mut pic,&ram,0x22e),0xaa);
+        assert_eq!(read(&mut sb,&mut pic,&ram,0x22a),1);
+        assert_eq!(read(&mut sb,&mut pic,&ram,0x22e),0x2a);
     }
     #[test]fn dsp_fa_probe_preserves_replies_and_irq_and_can_still_be_an_argument(){
         let(mut sb,mut pic,ram)=(SoundBlaster::default(),Pair::default(),Ram::new(1024));
         write(&mut sb,&mut pic,&ram,0x22c,0xfa);
         assert!(!sb.pending_irq());
-        assert_eq!(read(&mut sb,&mut pic,&ram,0x22e),0);
+        assert_eq!(read(&mut sb,&mut pic,&ram,0x22e),0x2a);
         // FAh as the argument of E0h must be complemented and queued.
         for value in [0xe0,0xfa,0xf2]{write(&mut sb,&mut pic,&ram,0x22c,value);}
         assert!(sb.pending_irq());
@@ -532,7 +560,7 @@ mod tests{
         assert!(sb.pending_irq());
         assert_eq!(pic,before);
         assert_eq!(read(&mut sb,&mut pic,&ram,0x22a),0x05);
-        assert_eq!(read(&mut sb,&mut pic,&ram,0x22e),0);
+        assert_eq!(read(&mut sb,&mut pic,&ram,0x22e),0x2a);
         assert!(sb.io(0x22c,false,0xff,&ram,&mut pic).is_err());
     }
     #[test]fn prince_of_persia_write_to_dsp_read_port_is_ignored(){
@@ -542,9 +570,9 @@ mod tests{
         // Prince writes 22Ah during startup; it is read-only, not a command
         // register. A queued DSP reset acknowledgement must survive.
         write(&mut sb,&mut pic,&ram,0x22a,0x55);
-        assert_eq!(read(&mut sb,&mut pic,&ram,0x22e),0x80);
+        assert_eq!(read(&mut sb,&mut pic,&ram,0x22e),0xaa);
         assert_eq!(read(&mut sb,&mut pic,&ram,0x22a),0xaa);
-        assert_eq!(read(&mut sb,&mut pic,&ram,0x22e),0);
+        assert_eq!(read(&mut sb,&mut pic,&ram,0x22e),0x2a);
         // Subsequent genuine DSP commands at 22Ch still work.
         write(&mut sb,&mut pic,&ram,0x22c,0xe1);
         write(&mut sb,&mut pic,&ram,0x22a,0xff);
@@ -568,7 +596,7 @@ mod tests{
         assert!(sb.pending_irq());
         assert!(pic.soundblaster_ready(5));
         pic.acknowledge_soundblaster(5);
-        assert_eq!(read(&mut sb,&mut pic,&ram,0x22e),0);
+        assert_eq!(read(&mut sb,&mut pic,&ram,0x22e),0x2a);
         assert!(!sb.pending_irq());
     }
     #[test]fn dma_reads_physical_samples_in_a_paged_guest(){
