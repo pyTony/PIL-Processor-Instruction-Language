@@ -150,13 +150,15 @@ pub(crate) fn bios_word(key:Key,m:Mods)->Option<u16>{
                 if let Some(i)="1234567890-=".find(c){return w(0x78+i as u8,0);}
                 return None;
             }
+            // WM_CHAR already translates Ctrl+letter into a control byte,
+            // while retaining the Ctrl modifier. Accept that byte before
+            // attempting to translate an ordinary letter a second time.
+            if (1..=26).contains(&(c as u32)){
+                let letter=char::from(c as u8+0x60);return w(scan_of(letter)?,c as u8);
+            }
             if m.ctrl{
                 if c.is_ascii_alphabetic(){let l=c.to_ascii_lowercase();return w(scan_of(l)?,l as u8-0x60);}
                 return match c{'['=>w(0x1a,0x1b),'\\'=>w(0x2b,0x1c),']'=>w(0x1b,0x1d),'6'|'^'=>w(0x07,0x1e),'-'|'_'=>w(0x0c,0x1f),'2'|'@'|' '=>w(0x03,0),_=>None};
-            }
-            // A control code typed as such (a terminal sends Ctrl+letter so).
-            if (1..=26).contains(&(c as u32)){
-                let letter=char::from(c as u8+0x60);return w(scan_of(letter)?,c as u8);
             }
             let byte=cp437(c)?;
             if byte<0x20&&!matches!(byte,0x14|0x15){return None;}
