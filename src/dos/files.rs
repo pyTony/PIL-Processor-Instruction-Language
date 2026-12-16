@@ -999,6 +999,14 @@ pub(super) fn service(p:&mut Loaded,ah:u8)->Result<(),String>{
             };
             p.cpu.regs[0]=(p.cpu.regs[0]&!255)|if ready{0xff}else{0};ok(p);
         },
+        0x44 if al==8=>{
+            // DOS 3+: query the logical device, not whether media is
+            // currently inserted. Dine models A:/B: as removable slots;
+            // other logical drives are fixed, regardless of backing file.
+            let Some(index)=p.dos.drive.number(p.cpu.regs[3]as u8)else{fail(p,15);return Ok(())};
+            let fixed=!matches!(p.dos.drive.list[index].letter,b'A'|b'B');
+            set_ax(p,u32::from(fixed));ok(p);
+        },
         0x44 if al==9=>{
             // AL=09 is the drive remote: no drive is a network or SUBST drive,
             // and none has a block device header whose attributes to report,
