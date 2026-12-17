@@ -213,6 +213,10 @@ Since 55376c9, PIL defines rotate OF for every nonzero count (the 386EX
 rule: MSB xor CF for ROL, the two top bits for ROR). The host comparison
 (`hardware_policy` in tests/unit/host_cpu.rs) still checks only CF at counts
 above 1, because host CPUs differ there: some runners keep the old OF.
+Similarly, `IMUL` defines `SF` as the sign bit of the truncated low-half
+result (matching Intel 386+ concrete behaviour) and leaves `PF`/`AF`/`ZF`
+undefined (`undefined_flags = 0x54`); `hardware_policy` checks only `CF`/`OF`
+against the host CPU because AMD runners preserve `SF`.
 
 ## 0.16 verified delivery evidence
 

@@ -257,7 +257,7 @@ if __name__ == "__main__":
             for y in values:
                 a,b=x&mask,y&mask;product=x*y;overflow=not -sign<=product<sign
                 got=interpret(code,a,b,width,0xffffffff,0x8d5)
-                want=(product&mask,(0xffffffff&~0x8d5)|(0x801 if overflow else 0),0xd4)
+                want=(product&mask,(0xffffffff&~0x8d5)|(0x801 if overflow else 0)|(0x80 if product&sign else 0),0x54)
                 assert got==want,(width,x,y,got,want)
                 imul_count+=1
     print(f"{imul_count:,} independent signed IMUL cases passed.")
