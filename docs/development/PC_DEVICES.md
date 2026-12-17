@@ -391,3 +391,15 @@ for BIOS calls. The first 256 and latest 1024 changed accesses are retained.
 The trace is passive and disabled by default; disabling live trace clears it.
 Take a desktop snapshot before opening MS-DOS Prompt and another after the
 failure, before interacting with the black screen.
+
+### VGA BIOS parameter tables
+
+POST publishes the VGA video save-pointer chain at BDA 0040:00A8. The
+read-only ROM table at C000:5100 uses the standard 29-entry, 64-byte
+layout and contains the existing modeled 400-line text modes and
+planar/256-color register profiles. Unsupported alternate scan-line and
+legacy CGA/EGA profiles have zero entries and are not newly implemented.
+A secondary table describes the single color VGA display. Warm POST
+restores the BDA pointer; guest mode changes do not replace it.
+References: RBIL MEMORY.LST (0040:00A8), HelpPC Video Information Tables
+(https://stanislavs.org/helppc/video_information.html).
