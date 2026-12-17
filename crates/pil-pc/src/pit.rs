@@ -18,6 +18,8 @@ impl Counter2{
         }
     }
     pub(crate) fn count(&self,now:u64)->u16{self.count_full(now)as u16}
+    /// The last complete count, not a partially written low/high pair.
+    pub(crate) fn divisor(&self)->u32{self.reload}
     pub fn gate(&mut self,gate:bool,now:u64){
         if self.gate&&!gate{
             if self.mode==0&&!self.armed&&now.saturating_sub(self.epoch)>=u64::from(self.frozen){

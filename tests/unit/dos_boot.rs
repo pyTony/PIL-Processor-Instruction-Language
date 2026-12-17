@@ -1726,3 +1726,24 @@ fn vm86_reflected_bios_keyboard_executes_rom_and_translates_keys(){
     assert_eq!(read_ring(&p),vec![0x0000]);
     assert_eq!(p.ram.load(0x6000,MemWidth::Byte).unwrap(),1);
 }
+
+#[test]
+fn booted_pit_channel_two_accepts_count_without_reprogramming_mode(){
+    let mut disk=image();
+    // Program a count using the BIOS's default mode 3 and low/high access.
+    // Read it back with GATE low, then enable the speaker.
+    let code=[
+        0xb0,0x34,0xe6,0x42,
+        0xb0,0x12,0xe6,0x42,
+        0xb0,0x80,0xe6,0x43,
+        0xe4,0x42,0xa2,0x00,0x06,
+        0xe4,0x42,0xa2,0x01,0x06,
+        0xb0,0x03,0xe6,0x61,
+        0xfa,0xf4,
+    ];
+    disk[..code.len()].copy_from_slice(&code);
+    let r=run(boot(&disk,0).unwrap(),100).unwrap();
+    assert!(matches!(r.stop,Stop::Monitor(_)),"{:?}",r.stop);
+    assert_eq!(r.loaded.ram.load(0x600,MemWidth::Word).unwrap(),0x1234);
+    assert_eq!(r.loaded.speaker.tone(),1_193_182/0x1234);
+}
