@@ -221,6 +221,48 @@ fn native_batched_repeats_and_changed_shortcuts_release_previously_delivered_key
     assert_eq!(keys.input(Input::FocusLost),[native(0x48,true,false,None)]);
 }
 #[test]
+fn boot_clipboard_keeps_complete_multiline_text_and_paces_character_starts(){
+    let mut disk=vec![0u8;1_474_560];disk[510]=0x55;disk[511]=0xaa;
+    let mut session=Session::new(crate::dos::boot::boot(&disk,0).unwrap());
+    session.keymap=super::super::guest_keymap::Keymap::Fi;
+    let text="import sys\r\nprint sys.version\r\nimport math\r\nprint math.sqrt(2)\r\n";
+    let keys=pasted(&session,Some(text.into()));
+    let edges:Vec<_>=keys.iter().map(|key|match *key{
+        PendingKey::Paste{scan,extended,down,word,..}=>(scan,extended,down,word),
+        _=>panic!("expected paced paste edge"),
+    }).collect();
+    let expected:Vec<_>=super::super::guest_keymap::RELEASE_MODIFIERS.into_iter()
+        .chain(super::super::guest_keymap::edges(session.keymap,text)).collect();
+    assert_eq!(edges,expected);
+    assert_eq!(keys.iter().filter(|k|matches!(k,PendingKey::Paste{start:true,..})).count(),
+        text.replace("\r\n","\n").chars().count());
+    // Simulate a delayed guest and rejected sends: only accepted edges
+    // advance the FIFO and only a character's first edge sets the deadline.
+    let mut pending=std::collections::VecDeque::from(keys.clone());
+    let mut pacer=PastePacer::new(None);
+    let at=Instant::now();let mut now=at;
+    let mut sent=Vec::new();
+    for tick in 0..10_000{
+        if let Some(&key)=pending.front(){
+            if pacer.ready(key,now)&&tick%3==0{
+                pending.pop_front();pacer.sent(key,now);sent.push(key);
+            }
+        }else{break;}
+        now+=Duration::from_millis(1);
+    }
+    assert!(pending.is_empty());assert_eq!(sent,keys);
+    assert!(now-at>=Duration::from_millis(20*(text.replace("\r\n","\n").chars().count()as u64-1)));
+    let first=keys.into_iter().find(|k|matches!(k,PendingKey::Paste{start:true,..})).unwrap();
+    let mut slow=PastePacer::new(Some("10"));
+    slow.sent(first,at);
+    assert!(!slow.ready(first,at+Duration::from_millis(99)));
+    assert!(slow.ready(first,at+Duration::from_millis(100)));
+    slow.sent(first,at+Duration::from_secs(10));
+    assert!(!slow.ready(first,at+Duration::from_secs(10)));
+    assert!(slow.ready(PendingKey::Tap(0x1e61),at));
+}
+
+#[test]
 fn native_pending_fifo_retries_full_bios_input_before_its_release_and_paste(){
     let loaded=crate::dos::load(&[0xfb,0xeb,0xfe],"fifo.com").unwrap();
     let mut session=Session::new(loaded);

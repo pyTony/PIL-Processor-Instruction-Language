@@ -62,8 +62,16 @@ mod host_keys;
 fn pasted(session:&Session,text:Option<String>)->Vec<PendingKey>{
     let Some(text)=text else{return Vec::new()};
     if !session.machine().is_some_and(|p|p.booted){return select::paste_keys(&text).into_iter().map(PendingKey::from).collect();}
-    super::guest_keymap::RELEASE_MODIFIERS.into_iter().chain(super::guest_keymap::edges(session.keymap,&text))
-        .map(|(scan,extended,down,word)|PendingKey::Native{scan,extended,down,word}).collect()
+    let mut keys:Vec<_>=super::guest_keymap::RELEASE_MODIFIERS.into_iter()
+        .map(|(scan,extended,down,word)|PendingKey::Paste{scan,extended,down,word,start:false}).collect();
+    // Normalize CRLF before grouping: one character is one complete
+    // modifier/make/break sequence, including any dead-key space.
+    for ch in text.replace("\r\n","\n").replace('\r',"\n").chars(){
+        let mut buf=[0;4];
+        keys.extend(super::guest_keymap::edges(session.keymap,ch.encode_utf8(&mut buf)).into_iter().enumerate()
+            .map(|(i,(scan,extended,down,word))|PendingKey::Paste{scan,extended,down,word,start:i==0}));
+    }
+    keys
 }
 
 /// The keys for one host key (`--tty`, the window's untranslated keys).
@@ -79,14 +87,34 @@ fn typed(session:&Session,key:Key,mods:Mods)->Vec<PendingKey>{
 }
 
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
-enum PendingKey{Tap(u16),Native{scan:u8,extended:bool,down:bool,word:Option<u16>}}
+enum PendingKey{
+    Tap(u16),
+    Native{scan:u8,extended:bool,down:bool,word:Option<u16>},
+    Paste{scan:u8,extended:bool,down:bool,word:Option<u16>,start:bool},
+}
 impl From<u16> for PendingKey{fn from(word:u16)->Self{Self::Tap(word)}}
 impl PendingKey{
     fn send(self,session:&mut Session)->Result<bool,String>{
         match self{
             Self::Tap(word)=>session.key(word as u8,(word>>8)as u8),
-            Self::Native{scan,extended,down,word}=>session.native_key(scan,extended,down,word),
+            Self::Native{scan,extended,down,word}|Self::Paste{scan,extended,down,word,..}=>session.native_key(scan,extended,down,word),
         }
+    }
+}
+
+/// Clipboard typing is paced independently of physical keys and Dine's
+/// DOS clipboard. No catch-up bursts after a slow frame or paused guest.
+struct PastePacer{interval:Duration,next:Option<Instant>}
+impl PastePacer{
+    fn new(rate:Option<&str>)->Self{
+        let cps=rate.and_then(|s|s.parse::<u32>().ok()).filter(|n|(1..=200).contains(n)).unwrap_or(50);
+        Self{interval:Duration::from_secs_f64(1.0/f64::from(cps)),next:None}
+    }
+    fn ready(&self,key:PendingKey,now:Instant)->bool{
+        !matches!(key,PendingKey::Paste{start:true,..})||self.next.is_none_or(|at|now>=at)
+    }
+    fn sent(&mut self,key:PendingKey,now:Instant){
+        if matches!(key,PendingKey::Paste{start:true,..}){self.next=Some(now+self.interval);}
     }
 }
 
@@ -515,7 +543,7 @@ impl NumLockSync{
         Ok(false)
     }
     fn is_keypad(key:&PendingKey)->bool{
-        matches!(key,PendingKey::Native{scan:0x47..=0x53,extended:false,..})
+        matches!(key,PendingKey::Native{scan:0x47..=0x53,extended:false,..}|PendingKey::Paste{scan:0x47..=0x53,extended:false,..})
     }
 }
 
@@ -619,6 +647,7 @@ fn drive(session:&mut Session,front:&mut Front,rx:&mpsc::Receiver<Event>,sound:&
     const FRAME:Duration=Duration::from_millis(16);
     let mut pending=std::collections::VecDeque::<PendingKey>::new();
     let mut pacer=RepeatPacer::default();
+    let mut paste_pacer=PastePacer::new(std::env::var("PIL_PASTE_CPS").ok().as_deref());
     let mut cpu_pacer=CpuPacer::new(front.cpu_khz,Instant::now());
     let mut last_present=Instant::now()-Duration::from_secs(1);
     let mut note=None::<String>;
@@ -840,7 +869,13 @@ fn drive(session:&mut Session,front:&mut Front,rx:&mpsc::Receiver<Event>,sound:&
         let hold_keypad=numlock_sync.sync(session,Instant::now())?;
         while let Some(&key)=pending.front(){
             if hold_keypad&&NumLockSync::is_keypad(&key){break;}
-            if key.send(session)?{pending.pop_front();}else{break;}
+            let now=Instant::now();
+            if !paste_pacer.ready(key,now){break;}
+            if matches!(key,PendingKey::Paste{..})&&!session.paste_ready()?{break;}
+            if key.send(session)?{
+                pending.pop_front();
+                paste_pacer.sent(key,now);
+            }else{break;}
         }
         // Run for about one frame (throttled when a target MHz is selected).
         let until=Instant::now()+FRAME;

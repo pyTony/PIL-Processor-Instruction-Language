@@ -270,6 +270,14 @@ impl Session{
         if vector!=0x09{return Err(format!("IRQ1 through INT {vector:02X}h (PIC base moved), which has no program handler, is not modelled"));}
         console::enqueue(p,word)
     }
+    /// Before synthetic paste injects another edge, wait for hardware
+    /// IRQ1 input to be consumed, not just for space in the scan-code FIFO.
+    /// The BIOS-ring path retains its existing send/retry backpressure.
+    pub(crate) fn paste_ready(&self)->Result<bool,String>{
+        let p=self.loaded.as_ref().ok_or("session state lost")?;
+        if !keyboard::hooked(p)?{return Ok(true);}
+        Ok(!p.speaker.kbd.full()&&!p.speaker.kbd.pending())
+    }
     /// Whether the guest still has unconsumed keyboard input waiting.
     pub(crate) fn repeat_busy(&self,has_bios_word:bool)->bool{
         let Some(p)=self.loaded.as_ref() else{return false;};
