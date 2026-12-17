@@ -117,9 +117,10 @@ The controller uses even ports from `C0h` through `DEh`. Address and count
 registers share a low/high byte pointer independent of the primary DMA
 controller. A word at an even port reads the register once with the high
 byte floating high. Master clear resets requests, masks all channels and
-resets the byte pointer. This models register access only. There is no
-16-bit peripheral transfer engine, cascade arbitration or terminal count
-generation on this controller.
+resets the byte pointer. Channel 5 (`C4h`/`C6h`/`8Bh`) supports 16-bit
+memory-to-device DMA transfers with terminal-count reporting in status bit 1
+(`D0h`) for Sound Blaster 16; channels 4, 6 and 7 remain register-only without
+cascade arbitration.
 
 ## Serial port detection
 
@@ -133,38 +134,52 @@ COM4 is absent, so the modem status and scratch registers both read as
 `FFh`, giving `AX=FFFFh`. On an attached COM1, the equivalent read at
 `03FEh` returns the live modem status in `AL` and the scratch byte in `AH`.
 
-## Sound Blaster 2.0 digital audio
+## Sound Blaster 16 digital audio and CT1745 mixer
 
-- **Configuration (`crates/pil-pc/src/soundblaster.rs`):** Emulates the **8-bit
-  unsigned mono PCM DSP** of a Sound Blaster 2.0 (`BLASTER=A220 I5 D1 T3`,
-  inherited by EXEC children). The OPL2 synthesizer uses `388h`/`389h` and
-  their Sound Blaster aliases `228h`/`229h`. OPL3, MIDI input/UART (`30h`–`37h`),
-  stereo, 16-bit DMA, recording/ADC DMA, hardware mixer volume registers and SB16
-  commands remain unsupported.
+- **Configuration (`crates/pil-pc/src/soundblaster.rs`):** Emulates a **Sound
+  Blaster 16** (`DSP 4.05`, `CT1745` mixer, `BLASTER=A220 I5 D1 H5 T6`,
+  inherited by EXEC children) with 8-bit DMA channel 1 (`83h`), 16-bit DMA
+  channel 5 (`C4h`/`C6h`/`8Bh`), and OPL2 FM synthesis at `388h`/`389h` and
+  Sound Blaster aliases `220h`/`221h` and `228h`/`229h` (`222h`/`223h` report
+  idle status without OPL3 extended voices). OPL3 extended synthesis, MIDI
+  input/UART (`30h`–`37h`), recording/ADC DMA (`B8h`–`BEh`, `C8h`–`CEh`), and
+  hardware ASP/CSP microcode remain unsupported.
 - **Ports & DMA:** Reset via `226h` (`1` then `0` -> `AAh` at `22Ah`), write
-  status at `22Ch`, read status/IRQ ack at `22Eh`, DSP version `2.01` (`E1h`).
-  Supports `10h` direct DAC, `14h` single-cycle DMA, `1Ch` auto-init DMA,
-  `20h`, `38h` (MIDI Write Poll, 1 data byte consumed with no reply or IRQ while
-  external MIDI OUT is unconnected), `40h`, `41h`, `48h`, `80h`,
-  `D0h`/`D1h`/`D3h`/`D4h`/`D8h`/`DAh`, `E0h`/`E1h`/`E4h`/`E8h`, and `F2h`
-  software IRQ (IRQ5 via master 8259A, or IRQ7 via mixer `80h`; 8-bit DMA
-  channel 1 / page `83h` with 64 KiB page wrap and bounded `4,000`–`44,100 Hz`
-  rates).
-- **Board identification** on the emulated DSP 2.01 leaves the reply queue
+  status at `22Ch`, 8-bit read status/IRQ ack at `22Eh`, 16-bit IRQ ack at
+  `22Fh`, DSP version `4.05` (`E1h`), and copyright string (`E3h`:
+  `COPYRIGHT (C) CREATIVE TECHNOLOGY LTD, 1992.\0`). Supports legacy 8-bit
+  commands (`10h`, `14h`, `1Ch`, `20h`, `38h` MIDI Write Poll consuming 1 data
+  byte with no reply or IRQ while external MIDI OUT is unconnected, `40h`, `48h`,
+  `80h`, `90h`, `91h`, `D0h`/`D1h`/`D3h`/`D4h`/`D8h`/`DAh`,
+  `E0h`/`E1h`/`E4h`/`E8h`, `F2h`), SB16 playback and rate commands (`41h`, `42h`,
+  `45h`, `47h`, `B0h`–`B6h` 16-bit signed/unsigned mono/stereo DMA, `C0h`–`C6h`
+  8-bit signed/unsigned mono/stereo DMA, `D5h`/`D6h`/`D9h` 16-bit
+  pause/resume/exit-auto, `F3h` 16-bit software IRQ), and no-ASP probe
+  commands (`04h`, `05h`, `0Eh`, `0Fh` returning `00h`). Channel 1 wraps within
+  64 KiB and channel 5 wraps within 128 KiB (ignoring `8Bh` bit 0), reading
+  physical RAM at bounded `4,000`–`44,100 Hz` rates. Stereo playback is
+  downmixed to mono for the host audio player.
+- **CT1745 Mixer (`224h`/`225h`):** Supports mixer reset (`00h`), SB16 stereo
+  volume/switch/gain/tone registers (`30h`–`47h`), SB Pro compatibility
+  aliases (`04h`, `0Ah`, `0Ch`, `0Eh`, `22h`, `26h`, `28h`, `2Eh`), IRQ setup
+  `80h` (`02h` = IRQ5, `04h` = IRQ7), DMA setup `81h` (`22h` = DMA1+5, `02h` =
+  DMA1 only), and read-only interrupt status `82h` (`20h` | bit 0 for 8-bit IRQ
+  | bit 1 for 16-bit IRQ). Master, Voice, and MIDI volumes scale PCM and OPL2
+  samples sent to host audio.
+- **Board identification** on the emulated DSP `4.05` leaves the reply queue
   and interrupt state unchanged for the ESS AudioDrive (`E7h`) and Jazz16
   board revision (`FAh`) probes. Windows 95 OSR2 Setup wrote `FAh` to `22Ch`
   at `1A57:DE30`. In command position this byte takes no arguments, so a
-  following `E1h` still returns version `2.01`. When a command is waiting
+  following `E1h` still returns version `4.05`. When a command is waiting
   for an argument, `FAh` is ordinary data.
 - **DSP status word reads** use two ISA byte accesses. `IN AX,DX` at `22Eh`
-  puts the reply-ready bit in `AL` and the `22Fh` acknowledgement value in
-  `AH`. SB 2.0 hardware has been observed to return `2Ah` in the
-  lower seven status bits (DOSBox-X SB2 hardware notes and 86Box model).
-  This yields `00AAh` when a reply is waiting and `002Ah` otherwise;
-  bit 7 still indicates reply availability.
-  The read acknowledges the DSP interrupt and leaves the reply available
-  at `22Ah`. Both status ports ignore writes. The boot sector regression
-  covers the word probe that stopped Windows 95 OSR2 Setup at `1A47:DE1F`.
+  puts the reply-ready bit in `AL` and the `22Fh` 16-bit acknowledgement value
+  in `AH`. Lower status bits read `2Ah` (`AAh` when a reply is waiting, `2Ah`
+  otherwise). Reading `22Eh` acknowledges the 8-bit DSP interrupt (`82h` bit 0),
+  reading `22Fh` acknowledges the 16-bit DSP interrupt (`82h` bit 1), and
+  reading `22Eh` leaves replies available at `22Ah`. Both status ports ignore
+  writes. The boot sector regression covers the word probe that stopped Windows
+  95 OSR2 Setup at `1A47:DE1F`.
 - **Host output:** Queues up to 8 PCM blocks to Rust host audio (`--dos-console`
   / `--pildos`; muted with `speaker_volume=0`). Note: `tools/dos_terminal.py`
   exercises guest DMA/IRQ logic without forwarding PCM audio to the host.

@@ -460,7 +460,18 @@ pub fn transfer<F:Firmware>(p:&mut Machine<F>,first:u8,port:u16,width:u8)->Resul
     // The AT spaces the second controller's byte registers two ports
     // apart. A word at an even port touches only one register.
     if (0xc0..=0xde).contains(&port)&&port&1==0{
-        let byte=p.speaker.secondary_dma.cycle(port,input,p.cpu.regs[0] as u8);
+        let value=p.cpu.regs[0] as u8;
+        if matches!(port,0xc4|0xc6|0xd0|0xd4|0xd6|0xd8|0xda|0xdc|0xde){
+            let now=p.clock_offset.map(|_|p.speaker.pit_now(p.clock_offset));
+            p.sb.tick(now,&p.ram,&mut p.speaker.pic)?;
+        }
+        let sec=p.speaker.secondary_dma.cycle(port,input,value);
+        let sb_val=p.sb.io(port,input,value,&p.ram,&mut p.speaker.pic)?;
+        let byte=match (port,input){
+            (0xc4|0xc6,_)=>sb_val.unwrap_or(sec),
+            (0xd0,true)=>sec|sb_val.unwrap_or(0),
+            _=>sec,
+        };
         if input{
             p.cpu.regs[0]=(p.cpu.regs[0]&!0xff)|u32::from(byte);
             if word{p.cpu.regs[0]|=0xff00;}
@@ -496,7 +507,7 @@ pub fn transfer<F:Firmware>(p:&mut Machine<F>,first:u8,port:u16,width:u8)->Resul
         if input{p.cpu.regs[0]=(p.cpu.regs[0]&!0xffff)|u32::from(u16::from_le_bytes([lo,hi]));}
         return Ok(());
     }
-    if word&&matches!(port,0x224|0x228|0x22e|0x388){
+    if word&&matches!(port,0x220|0x222|0x224|0x228|0x22e|0x388){
         // AT word I/O to the 8-bit ISA mixer, FM or DSP status pair
         // uses two byte cycles. At 22Eh the low byte reads DSP status
         // and acknowledges the IRQ, then the high byte reads 22Fh.
@@ -530,10 +541,10 @@ pub fn transfer<F:Firmware>(p:&mut Machine<F>,first:u8,port:u16,width:u8)->Resul
         if input{p.cpu.regs[0]=(p.cpu.regs[0]&!255)|u32::from(value);}
         return Ok(());
     }
-    // Digital audio card and its ISA channel-1 DMA controller. Route
+    // Digital audio card and its ISA channel-1/5 DMA controllers. Route
     // only the documented DMA registers; other channels keep their current
     // compatibility behaviour until their devices are implemented.
-    if matches!(port,0x83|0x220..=0x22f|0x388|0x389){
+    if matches!(port,0x83|0x8b|0x220..=0x22f|0x388|0x389){
         let now=p.clock_offset.map(|_|p.speaker.pit_now(p.clock_offset));
         p.sb.tick(now,&p.ram,&mut p.speaker.pic)?;
         if let Some(value)=p.sb.io(port,input,p.cpu.regs[0]as u8,&p.ram,&mut p.speaker.pic)?{

@@ -355,6 +355,7 @@ fn base_name(path:&[u8])->Vec<u8>{
     let start=path.iter().rposition(|&b|matches!(b,b'/'|b'\\'|b':')).map_or(0,|i|i+1);
     path[start..].iter().filter(|b|b.is_ascii_graphic()).map(|b|b.to_ascii_uppercase()).take(12).collect()
 }
+const BLASTER_ENV:&[u8]=b"BLASTER=A220 I5 D1 H5 T6\0";
 /// DOS 3+ environment: COMSPEC, TEMP on the memory drive when there is one,
 /// an empty string ending the list, the count word 1, then the program's
 /// own path: `path` on the default drive.
@@ -362,7 +363,7 @@ fn environment(path:&[u8],drive:u8,temp:Option<u8>)->Vec<u8>{
     let drive=char::from(drive);
     let mut env=format!("COMSPEC={drive}:\\COMMAND.COM\0").into_bytes();
     if let Some(temp)=temp{env.extend(format!("TEMP={}:\\\0",char::from(temp)).bytes());}
-    env.extend_from_slice(b"BLASTER=A220 I5 D1 T3\0");
+    env.extend_from_slice(BLASTER_ENV);
     env.extend(format!("\0\x01\0{drive}:\\").bytes());env.extend(path);env.push(0);
     env
 }
@@ -370,7 +371,7 @@ pub use files::{MemDir,Source};
 /// Adjust the initial environment when configuration supplies the DOS drive.
 pub(crate) fn select_startup_drive(p:&mut Loaded,letter:u8)->Result<(),String>{
     let env=p.ram.load(u32::from(p.dos.psp)*16+0x2c,MemWidth::Word).map_err(|e|format!("DOS environment pointer: {e:?}"))?*16;
-    let tail=b"COMSPEC=A:\\COMMAND.COM\0".len()+if p.dos.drive.memory_letter().is_some(){b"TEMP=Z:\\\0".len()}else{0}+b"BLASTER=A220 I5 D1 T3\0".len()+3;
+    let tail=b"COMSPEC=A:\\COMMAND.COM\0".len()+if p.dos.drive.memory_letter().is_some(){b"TEMP=Z:\\\0".len()}else{0}+BLASTER_ENV.len()+3;
     for at in [env+8,env+tail as u32]{p.ram.check_write(at,MemWidth::Byte).map_err(|e|format!("DOS environment: {e:?}"))?;}
     p.dos.drive.select_default(letter)?;
     for at in [env+8,env+tail as u32]{p.ram.store(at,MemWidth::Byte,u32::from(letter)).map_err(|e|format!("DOS environment: {e:?}"))?;}
