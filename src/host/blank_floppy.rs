@@ -112,7 +112,29 @@ mod tests{
         session.unmount_media(b'A').unwrap();
         session.unmount_media(b'B').unwrap();
         assert_eq!(session.machine().unwrap().disks.floppies(),0);
-        assert_eq!(&std::fs::read(a).unwrap()[51200..51712],&[0x42;512]);
+        assert_eq!(&std::fs::read(&a).unwrap()[51200..51712],&[0x42;512]);
+        // Remount through the existing-image menu and verify both the
+        // physical disk and subsequent guest writes survive another eject.
+        session.floppy_media(b'A',&a).unwrap();
+        let p=session.machine_mut().unwrap();
+        assert_eq!(p.disks.cmos_floppy_types(),0x30);
+        assert!(p.disks.changed(0));
+        assert_eq!(p.disks.read_sector(0,100).unwrap(),vec![0x42;512]);
+        assert_eq!(p.disks.get(0).unwrap().file.as_deref(),Some(a.as_path()));
+        p.ram.write_bytes(0x6000,&[0x63;512]).unwrap();
+        p.cpu.regs[..4].copy_from_slice(&[0x0301,0x0502,0x0100,0x6000]);
+        crate::bios::disk::int13(p).unwrap();
+        assert_eq!(p.cpu.eflags&1,0);
+        // Bad replacement must leave the working disk mounted.
+        let bad=root.join("bad.img");
+        std::fs::write(&bad,b"invalid geometry").unwrap();
+        assert!(session.floppy_media(b'A',&bad).is_err());
+        assert_eq!(session.machine().unwrap().disks.read_sector(0,100).unwrap(),vec![0x63;512]);
+        session.unmount_media(b'A').unwrap();
+        assert_eq!(&std::fs::read(&a).unwrap()[51200..51712],&[0x63;512]);
+        session.mount_media(b'A',a.to_str().unwrap()).unwrap();
+        assert_eq!(session.machine().unwrap().disks.read_sector(0,100).unwrap(),vec![0x63;512]);
+        session.unmount_media(b'A').unwrap();
         let mut dos=Session::new(crate::dos::load(&[0xc3],"floppy.com").unwrap());
         let c=root.join("direct.img");
         dos.new_floppy(b'B',&c,360).unwrap();

@@ -93,14 +93,27 @@ impl Disk{
         let bytes=self.data.get(start..end).ok_or("El Torito floppy extends past end of ISO")?;
         Ok(Some(Self::floppy(bytes.to_vec())?))
     }
-    /// A floppy image, its geometry from its size (the PC formats).
-    pub fn floppy(data:Vec<u8>)->Result<Self,String>{
-        let (cylinders,heads,sectors)=match data.len(){
+    fn floppy_format(len:u64)->Result<(u32,u32,u32),String>{
+        Ok(match len{
             163_840=>(40,1,8),184_320=>(40,1,9),327_680=>(40,2,8),368_640=>(40,2,9),
             737_280=>(80,2,9),1_228_800=>(80,2,15),1_474_560=>(80,2,18),2_949_120=>(80,2,36),
             n=>return Err(format!("{n} bytes is not a PC floppy image size (160K-2.88M)")),
-        };
+        })
+    }
+    /// A floppy image, its geometry from its size (the PC formats).
+    pub fn floppy(data:Vec<u8>)->Result<Self,String>{
+        let (cylinders,heads,sectors)=Self::floppy_format(data.len() as u64)?;
         Ok(Self{data,cylinders,heads,sectors,sector_size:512,el_torito:None,file:None,backing:None,file_len:None,bytes_read:0,bytes_written:0})
+    }
+    /// Reopen existing writable media without truncating or copying it.
+    pub fn floppy_file(path:&std::path::Path)->Result<Self,String>{
+        let backing=FileStorage::open(path,true).map_err(|e|format!("{}: {e}",path.display()))?;
+        let len=backing.len();
+        let (cylinders,heads,sectors)=Self::floppy_format(len)?;
+        Ok(Self{data:Vec::new(),cylinders,heads,sectors,sector_size:512,
+            el_torito:None,file:Some(path.to_owned()),file_len:Some(len),
+            backing:Some(std::sync::Arc::new(std::sync::Mutex::new(backing))),
+            bytes_read:0,bytes_written:0})
     }
     /// Create exclusively and retain the same handle for guest sector writes.
     pub fn create_floppy(path:&std::path::Path,data:Vec<u8>)->Result<Self,String>{
