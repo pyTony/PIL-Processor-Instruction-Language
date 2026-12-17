@@ -345,6 +345,9 @@ impl Mixer{
 #[derive(Clone,Debug)]
 struct Playback{
     deadline:u64,remaining:Option<u64>,auto:bool,
+    /// A DSP block armed while its DMA channel is masked. No transfer or
+    /// completion clock exists until the controller accepts the request.
+    waiting_dma:bool,
     is_16bit:bool,stereo:bool,signed:bool,samples:usize,legacy:bool,is_silence:bool,
 }
 /// State of an optional Sound Blaster 16 digital audio card with CT1745 mixer and OPL2 FM synthesis.
@@ -485,7 +488,13 @@ impl SoundBlaster{
             self.dma.take(ram,if is_16bit{samples*2}else{samples})?
         };
         self.record("dma_bytes",if use_dma5{5}else{1},bytes.len() as u32);
-        if bytes.is_empty(){return Ok(());}
+        if bytes.is_empty(){
+            // Windows can start the DSP before unmasking the ISA channel.
+            // Preserve the request rather than dropping the whole block.
+            self.playback=Some(Playback{deadline:at,remaining:None,auto,waiting_dma:true,
+                is_16bit,stereo,signed,samples,legacy,is_silence:false});
+            return Ok(());
+        }
         let mut decoded:Vec<i16>=if is_16bit{
             bytes.chunks_exact(2).map(|c|{
                 let raw=u16::from_le_bytes([c[0],c[1]]);
@@ -509,7 +518,7 @@ impl SoundBlaster{
         let frames=if stereo{(actual_samples/2).max(1)}else{actual_samples.max(1)};
         let duration=((frames as u64)*u64::from(PIT_HZ)/u64::from(frame_rate)).max(1);
         self.playback=Some(Playback{
-            deadline:at.saturating_add(duration),remaining:None,auto,
+            deadline:at.saturating_add(duration),remaining:None,auto,waiting_dma:false,
             is_16bit,stereo,signed,samples,legacy,is_silence:false,
         });
         Ok(())
@@ -532,7 +541,16 @@ impl SoundBlaster{
         self.opl.tick(self.now);
         for _ in 0..8{
             let Some(play)=self.playback.as_ref() else{break};
-            if play.remaining.is_some()||play.deadline>self.now{break;}
+            if play.remaining.is_some(){break;}
+            if play.waiting_dma{
+                let masked=if play.is_16bit&&self.hdma_enabled{self.dma5.masked}else{self.dma.masked};
+                if masked{break;}
+                let play=self.playback.take().unwrap();
+                // The block starts now, not at the earlier masked command.
+                self.start_dma(ram,play.samples,play.auto,play.is_16bit,play.stereo,play.signed,play.legacy,self.now)?;
+                break;
+            }
+            if play.deadline>self.now{break;}
             let play=self.playback.take().unwrap();
             self.raise_irq(play.is_16bit,pic);
             if play.auto&&!play.is_silence{
@@ -588,7 +606,7 @@ impl SoundBlaster{
                 let len=u64::from(u16::from_le_bytes([args[0],args[1]]))+1;
                 self.playback=Some(Playback{
                     deadline:self.now+len*u64::from(PIT_HZ)/u64::from(self.rate),
-                    remaining:None,auto:false,is_16bit:false,stereo:false,
+                    remaining:None,auto:false,waiting_dma:false,is_16bit:false,stereo:false,
                     signed:false,samples:len as usize,legacy:true,is_silence:true,
                 });
             },
@@ -933,6 +951,55 @@ mod tests{
         write(&mut sb,&mut pic,&ram,0x22a,0xff);
         assert_eq!(read(&mut sb,&mut pic,&ram,0x22a),4);
         assert_eq!(read(&mut sb,&mut pic,&ram,0x22a),5);
+    }
+    #[test]fn win95_sb16_dma_command_before_unmask_is_not_lost(){
+        let(mut sb,mut pic,ram)=(SoundBlaster::default(),Pair::default(),Ram::new(1<<24));
+        // Observed Windows order: mask DMA1, address FF0000h, count 0ABFh,
+        // mode 59h, DSP 41h 56h 22h and C6h 00h 5Fh 05h, then unmask.
+        for (port,value) in [(0x0a,5),(0x0c,0),(2,0),(2,0),(0x83,0xff),
+            (0x0c,0),(3,0xbf),(3,0x0a),(0x0b,0x59)]{
+            write(&mut sb,&mut pic,&ram,port,value);
+        }
+        for b in [0x41,0x56,0x22,0xc6,0,0x5f,5]{write(&mut sb,&mut pic,&ram,0x22c,b);}
+        assert!(sb.playback.as_ref().unwrap().waiting_dma);
+        sb.tick(Some(100_000),&ram,&mut pic).unwrap();
+        assert_eq!(sb.dma.left,2751);
+        assert!(sb.take_pcm().is_empty());
+        assert!(!sb.pending_irq());
+        write(&mut sb,&mut pic,&ram,0x0a,1);
+        sb.tick(Some(100_001),&ram,&mut pic).unwrap();
+        assert_eq!(sb.dma.left,1375);
+        assert!(!sb.playback.as_ref().unwrap().waiting_dma);
+        assert_eq!(sb.take_pcm()[0].1.len(),1376);
+        let deadline=100_001+1376*u64::from(PIT_HZ)/22050;
+        sb.tick(Some(deadline-1),&ram,&mut pic).unwrap();
+        assert!(!sb.pending_irq());
+        sb.tick(Some(deadline),&ram,&mut pic).unwrap();
+        assert!(sb.pending_irq());
+        assert!(sb.dma.terminal);
+        assert_eq!(sb.dma.left,2751);
+        assert_eq!(sb.take_pcm()[0].1.len(),1376);
+    }
+    #[test]fn masked_dma5_wait_respects_pause_and_reset(){
+        let(mut sb,mut pic,ram)=(SoundBlaster::default(),Pair::default(),Ram::new(1<<20));
+        setup5(&mut sb,&mut pic,&ram,1,0x1000,0,0x49);
+        write(&mut sb,&mut pic,&ram,0xd4,5);
+        for b in [0xb0,0x10,1,0]{write(&mut sb,&mut pic,&ram,0x22c,b);}
+        assert!(sb.playback.as_ref().unwrap().waiting_dma);
+        write(&mut sb,&mut pic,&ram,0x22c,0xd5);
+        write(&mut sb,&mut pic,&ram,0xd4,1);
+        sb.tick(Some(1000),&ram,&mut pic).unwrap();
+        assert!(sb.take_pcm().is_empty());
+        assert!(!sb.pending_irq());
+        write(&mut sb,&mut pic,&ram,0x22c,0xd6);
+        sb.tick(Some(1001),&ram,&mut pic).unwrap();
+        assert_eq!(sb.take_pcm()[0].1.len(),2);
+        assert!(!sb.pending_irq());
+        write(&mut sb,&mut pic,&ram,0x226,1);
+        write(&mut sb,&mut pic,&ram,0x226,0);
+        sb.tick(Some(10000),&ram,&mut pic).unwrap();
+        assert!(sb.playback.is_none());
+        assert!(!sb.pending_irq());
     }
     #[test]fn dma_wraps_within_page_and_irq_waits_for_completion(){
         let(mut sb,mut pic,mut ram)=(SoundBlaster::default(),Pair::default(),Ram::new(1<<20));
