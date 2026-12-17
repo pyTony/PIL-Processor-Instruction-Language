@@ -50,7 +50,8 @@ pub fn initialize(ram:&mut Ram)->Result<(),String>{
         (0x41a,MemWidth::Word,0x1e),(0x41c,MemWidth::Word,0x1e),
         (0x480,MemWidth::Word,0x1e),(0x482,MemWidth::Word,0x3e)]{
         ram.store(at,width,value).map_err(|e|format!("console initialization: {e:?}"))?;
-    }Ok(())
+    }
+    super::video_parameters::initialize_bda(ram)
 }
 
 /// Records the mode a BIOS mode set has just programmed into the display

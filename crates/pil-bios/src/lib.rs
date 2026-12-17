@@ -21,6 +21,7 @@ pub mod rom_font;
 pub mod services;
 pub mod vbe;
 pub mod vectors;
+pub mod video_parameters;
 
 pub use rom_font::rom;
 pub use services::{bios_ticks,bios_timer,dispatch,halt_tick,timer_interrupt,timer_interrupt_at};
