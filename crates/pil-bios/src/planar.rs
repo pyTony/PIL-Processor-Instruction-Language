@@ -251,12 +251,19 @@ pub fn font<F>(p:&mut Machine<F>)->Result<(),String>{
     p.cpu.regs[2]=(p.cpu.regs[2]&0xffff_ff00)|rows;
     Ok(())
 }
-/// AH=12h BL=10h: EGA information of a colour VGA with 256 KiB. Other BL
-/// subfunctions return unchanged (AL stays, which callers read as failure).
+/// AH=12h BL=10h: EGA information of a colour VGA with 256 KiB.
+/// AH=12h BL=30h AL=02h: select 400-scanline text resolution (returns AL=12h).
+/// Other BL subfunctions return unchanged (AL stays, which callers read as failure).
 pub fn alternate<F>(p:&mut Machine<F>){
-    if p.cpu.regs[3]&255==0x10{
-        p.cpu.regs[3]=(p.cpu.regs[3]&0xffff0000)|0x0003;
-        p.cpu.regs[1]=(p.cpu.regs[1]&0xffff0000)|0x0009;
+    match p.cpu.regs[3]&255{
+        0x10=>{
+            p.cpu.regs[3]=(p.cpu.regs[3]&0xffff0000)|0x0003;
+            p.cpu.regs[1]=(p.cpu.regs[1]&0xffff0000)|0x0009;
+        },
+        0x30 if p.cpu.regs[0]&255==0x02=>{
+            p.cpu.regs[0]=(p.cpu.regs[0]&0xffffff00)|0x12;
+        },
+        _=>{},
     }
 }
 /// AH=1Ah: AL=00h reads the display combination, colour VGA (08h) with no

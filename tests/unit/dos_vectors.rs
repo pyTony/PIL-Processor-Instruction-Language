@@ -16,11 +16,12 @@ fn answered_vectors_start_at_read_only_entries_and_others_keep_their_values(){
     for n in 0..=255u8{
         let at=ENTRIES+3*u32::from(n);
         let b:Vec<u32>=(0..3).map(|i|p.ram.load(at+i,MemWidth::Byte).unwrap()).collect();
-        // IRQ0 is executable in V86; INT 1Ch is the default no-op hook.
+        // IRQ0 and IRQ1 are executable in V86; INT 1Bh and INT 1Ch are default no-op hooks.
         // Other service entries retain the private HLT, vector and IRET.
         let expected=match n{
             8=>{let [lo,hi]=TIMER_GUEST_OFFSET.wrapping_sub(0xf018+3).to_le_bytes();vec![0xe9,u32::from(lo),u32::from(hi)]},
-            0x1c=>vec![0x90,0x90,0xcf],
+            9=>{let [lo,hi]=KEYBOARD_GUEST_OFFSET.wrapping_sub(0xf01b+3).to_le_bytes();vec![0xe9,u32::from(lo),u32::from(hi)]},
+            0x1b|0x1c=>vec![0x90,0x90,0xcf],
             _=>vec![0xf4,u32::from(n),0xcf],
         };
         assert_eq!(b,expected);
