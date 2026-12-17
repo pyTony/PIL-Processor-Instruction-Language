@@ -57,13 +57,22 @@ impl Session{
         crate::bios::boot::attach_fixed_disk(self.loaded.as_mut().ok_or("session state lost")?,disk)
     }
     pub(crate) fn mount_media(&mut self,letter:u8,path:&str)->Result<String,String>{
-        let source=open_mount_source(path)?;
-        self.loaded.as_mut().ok_or("session state lost")?.dos.drive.mount(letter,source)?;
+        let p=self.loaded.as_mut().ok_or("session state lost")?;
+        if p.booted&&matches!(letter,b'A'|b'B'){
+            let path=crate::dos_config::host_path(path);
+            // Hardware guests cannot see Dine's internal DOS file mounts.
+            // Reopen the same writable sector backing used by new_floppy.
+            let disk=super::disks::Disk::floppy_file(&path)?;
+            crate::bios::disk::set_floppy(p,letter-b'A',Some(disk))?;
+        }else{
+            let source=open_mount_source(path)?;
+            p.dos.drive.mount(letter,source)?;
+        }
         self.disk_sets.remove(&letter);Ok(format!("{}: {path}",char::from(letter)))
     }
     pub(crate) fn unmount_media(&mut self,letter:u8)->Result<String,String>{
         let p=self.loaded.as_mut().ok_or("session state lost")?;
-        if p.booted&&matches!(letter,b'A'|b'B')&&p.disks.get(letter-b'A').is_some_and(|d|d.file.is_some()){
+        if p.booted&&matches!(letter,b'A'|b'B'){
             crate::bios::disk::set_floppy(p,letter-b'A',None)?;
         }else{p.dos.drive.unmount(letter)?;}
         self.disk_sets.remove(&letter);Ok(format!("{}: unmounted",char::from(letter)))
@@ -85,8 +94,16 @@ impl Session{
     }
     fn insert_set(&mut self,letter:u8,set:disk_set::DiskSet)->Result<String,String>{
         let path=set.images[0].to_str().ok_or("disk-set path is not Unicode")?;
-        let source=open_mount_source(path)?;
-        self.loaded.as_mut().ok_or("session state lost")?.dos.drive.mount(letter,source)?;
+        let p=self.loaded.as_mut().ok_or("session state lost")?;
+        if p.booted{
+            // Preserve disk-set's memory-backed installation media policy.
+            let bytes=std::fs::read(path).map_err(|e|format!("{path}: {e}"))?;
+            let disk=super::disks::Disk::floppy(bytes)?;
+            crate::bios::disk::set_floppy(p,letter-b'A',Some(disk))?;
+        }else{
+            let source=open_mount_source(path)?;
+            p.dos.drive.mount(letter,source)?;
+        }
         let text=set.description(letter);self.disk_sets.insert(letter,set);Ok(text)
     }
     /// A failed read or busy-drive refusal leaves both media and index intact.
