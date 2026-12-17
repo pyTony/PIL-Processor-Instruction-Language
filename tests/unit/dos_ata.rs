@@ -349,6 +349,9 @@ fn packet(p:&mut Loaded,limit:u16,cdb:&[u8]){
     }
 }
 fn cd_reply(p:&mut Loaded,n:usize)->Vec<u8>{
+    // Acknowledge the device's data-phase INTRQ before draining the phase.
+    // The PIC acknowledgement and EOI are independent.
+    assert_eq!(inp(p,0x177),0x48);
     assert_eq!(inp(p,0x172),2);
     assert_eq!(u16::from_le_bytes([inp(p,0x174),inp(p,0x175)])as usize,n);
     (0..n.div_ceil(2)).flat_map(|_|cd_word(p).to_le_bytes()).collect()
@@ -466,6 +469,73 @@ fn atapi_bad_reads_and_writes_report_sense_and_leave_media_intact(){
         packet(&mut p,2048,&[3,0,0,0,18]);assert_eq!(cd_reply(&mut p,18)[2],0);
     }
     assert_eq!(p.disks.cdrom.as_ref().unwrap().data,before);
+}
+
+// Consume the PIC edge without acknowledging the ATAPI device itself.
+fn take_irq15(p:&mut Loaded){
+    assert!(p.speaker.pic.slave_ready(7));
+    p.speaker.pic.acknowledge_slave(7);
+    p.speaker.pic.write(0xa0,0x67).unwrap();
+    p.speaker.pic.write(0x20,0x62).unwrap();
+}
+
+#[test]
+fn atapi_irq15_pending_is_gated_by_nien_and_selection(){
+    let mut p=machine(&[0xf4]);attach_cd(&mut p);
+    out(&mut p,0x376,2); // nIEN
+    packet(&mut p,2048,&[0x00]); // TEST UNIT READY completes with no data
+    assert_eq!(inp(&mut p,0x376),0x40); // alternate status does not acknowledge
+    assert_eq!(p.speaker.pic.read(0xa0)&0x80,0);
+
+    // Enabling interrupts with the absent slave selected must not signal.
+    out(&mut p,0x176,0xb0);
+    out(&mut p,0x376,0);
+    assert_eq!(p.speaker.pic.read(0xa0)&0x80,0);
+    assert_eq!(inp(&mut p,0x177),0);
+    out(&mut p,0x176,0xa0);
+    take_irq15(&mut p);
+    assert_eq!(inp(&mut p,0x376),0x40);
+    assert!(!p.speaker.pic.slave_ready(7)); // high level, no new edge
+
+    // Masking and unmasking an unacknowledged device produces a new edge.
+    out(&mut p,0x376,2);out(&mut p,0x376,0);
+    assert!(p.speaker.pic.slave_ready(7));
+    assert_eq!(inp(&mut p,0x177),0x40);
+    // Reading status cannot erase an edge already latched by the PIC.
+    take_irq15(&mut p);
+    out(&mut p,0x376,2);out(&mut p,0x376,0);
+    assert_eq!(p.speaker.pic.read(0xa0)&0x80,0);
+
+    // Polling main status with nIEN set acknowledges completion before
+    // unmasking, so no deferred IRQ should be generated.
+    out(&mut p,0x376,2);packet(&mut p,2048,&[0x00]);
+    assert_eq!(inp(&mut p,0x177),0x40);
+    out(&mut p,0x376,0);
+    assert_eq!(p.speaker.pic.read(0xa0)&0x80,0);
+
+    // Software reset drops an outstanding device interrupt.
+    out(&mut p,0x376,2);packet(&mut p,2048,&[0x00]);
+    out(&mut p,0x376,6);assert_eq!(inp(&mut p,0x376),0x80);
+    out(&mut p,0x376,0);
+    assert_eq!(p.speaker.pic.read(0xa0)&0x80,0);
+    assert_eq!((inp(&mut p,0x174),inp(&mut p,0x175)),(0x14,0xeb));
+}
+
+#[test]
+fn atapi_irq15_edges_require_device_ack_between_pio_phases(){
+    let mut p=machine(&[0xf4]);attach_cd(&mut p);
+    packet(&mut p,2,&[0x12,0,0,0,4]); // INQUIRY, two 2-byte phases
+    take_irq15(&mut p);
+    assert_eq!(inp(&mut p,0x376),0x48);
+    assert_eq!(cd_word(&mut p),0x8005);
+    // EOI alone did not lower INTRQ, so the second phase cannot raise
+    // another edge. It is still accessible via PIO.
+    assert_eq!(p.speaker.pic.read(0xa0)&0x80,0);
+    assert_eq!(inp(&mut p,0x177),0x48);
+    assert_eq!(cd_word(&mut p),0x2100);
+    take_irq15(&mut p); // completion edge after the main-status read
+    assert_eq!((inp(&mut p,0x172),inp(&mut p,0x177)),(3,0x40));
+    assert_eq!(p.speaker.pic.read(0xa0)&0xc0,0); // neither IDE IRQ pending
 }
 
 #[test]

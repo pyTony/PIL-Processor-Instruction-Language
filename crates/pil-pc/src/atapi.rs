@@ -11,12 +11,14 @@ enum Phase { Idle, Packet, Identify, Reply, Disc }
 pub(super) struct Cdrom {
     error:u8, features:u8, reason:u8, sector:u8, count:u16, head:u8, control:u8,
     status:u8, sense:(u8,u8), phase:Phase, limit:usize,
+    // Device interrupt latch, distinct from the edge latched by the PIC.
+    irq_pending:bool,
     pos:usize, end:usize, phase_end:usize, buf:[u8;512],
 }
 impl Default for Cdrom {
     fn default()->Self {
         Self{error:1,features:0,reason:1,sector:1,count:0xeb14,head:0xa0,control:0,
-            status:0,sense:(0,0),phase:Phase::Idle,limit:0,
+            status:0,sense:(0,0),phase:Phase::Idle,limit:0,irq_pending:false,
             pos:0,end:0,phase_end:0,buf:[0;512]}
     }
 }
@@ -25,12 +27,19 @@ impl Cdrom {
     pub(super) fn io(&mut self,port:u16,input:bool,word:bool,value:u16,cd:&mut Disk,pic:&mut Pair)->u16 {
         let v=value as u8;
         if port==0x376 && !input {
-            if v&4!=0 { self.status=BUSY; self.phase=Phase::Idle; }
+            let was=self.intrq();
+            if v&4!=0 { self.status=BUSY; self.phase=Phase::Idle; self.irq_pending=false; }
             else if self.control&4!=0 { *self=Self::default(); }
             self.control=v;
+            self.raise_edge(was,pic);
             return 0;
         }
-        if port==0x176 && !input { self.head=v|0xa0; return 0; }
+        if port==0x176 && !input {
+            let was=self.intrq();
+            self.head=v|0xa0;
+            self.raise_edge(was,pic);
+            return 0;
+        }
         if self.head&0x10!=0 { return 0; }
         if port==0x170 {
             if !word { return 0xff; }
@@ -43,6 +52,9 @@ impl Cdrom {
             return 0;
         }
         if input {
+            // Main status acknowledges the device; alternate status does not.
+            // Neither can withdraw an edge already latched in the 8259A.
+            if port==0x177 { self.irq_pending=false; }
             return u16::from(match port {
                 0x171=>self.error,0x172=>self.reason,0x173=>self.sector,
                 0x174=>self.count as u8,0x175=>(self.count>>8) as u8,
@@ -60,9 +72,26 @@ impl Cdrom {
         0
     }
 
-    fn irq(&self,pic:&mut Pair) { if self.control&2==0 { pic.raise_slave(7); } }
+    // ATA/ATAPI-6 interrupt pending state: nIEN and drive selection gate
+    // INTRQ, not the underlying pending event. An already-high line cannot
+    // produce another rising edge until status, reset, or gating lowers it.
+    fn intrq(&self)->bool {
+        self.irq_pending && self.control&6==0 && self.head&0x10==0
+    }
+
+    fn raise_edge(&self,was:bool,pic:&mut Pair) {
+        if !was && self.intrq() { pic.raise_slave(7); }
+    }
+
+    fn irq(&mut self,pic:&mut Pair) {
+        let was=self.intrq();
+        self.irq_pending=true;
+        self.raise_edge(was,pic);
+    }
 
     fn command(&mut self,op:u8,pic:&mut Pair) {
+        // A new command also clears the previous device interrupt.
+        self.irq_pending=false;
         self.phase=Phase::Idle;
         self.pos=0;
         self.error=0;
