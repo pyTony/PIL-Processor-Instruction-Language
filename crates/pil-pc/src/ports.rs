@@ -116,7 +116,6 @@ pub struct Speaker{
     control:u8,refresh:bool,
     /// Channel 2 access mode (1 low, 2 high, 3 low then high), the count and
     /// whether the high byte comes next.
-    access:u8,count:u16,high_next:bool,
     counter2:pit::Counter2,
     pub pic:pic::Pair,
     secondary_dma:secondary_dma::SecondaryDma,
@@ -292,8 +291,7 @@ impl Speaker{
     /// The tone the speaker plays now in Hz, or 0 when it is off.
     pub fn tone(&self)->u32{
         if self.control&3!=3{return 0;}
-        // A count of 0 is 65536.
-        PIT_HZ/(if self.count==0{65536}else{u32::from(self.count)})
+        PIT_HZ/self.counter2.divisor()
     }
 }
 /// Runs the IN or OUT at CS:IP when it is one, returning its length;
@@ -754,8 +752,9 @@ pub fn transfer<F:Firmware>(p:&mut Machine<F>,first:u8,port:u16,width:u8)->Resul
                 if !was&&s.tone()!=0{s.beeps+=1;}
                 s.sound(now);
             },
-            // Channel 2 mode: access in bits 5..4; the counting mode is not timed.
-            0x43 if value>>6==2=>{let now=s.pit_io(p.clock_offset);s.pit_trace_push(true,0x43,value,now);s.counter2.command(value,now)?;if value&0x30!=0{s.access=value>>4&3;s.high_next=s.access==2;}s.sound(now);},
+            // Channel 2 owns its mode and byte access phase, including the
+            // default BIOS mode 3 / low-high configuration.
+            0x43 if value>>6==2=>{let now=s.pit_io(p.clock_offset);s.pit_trace_push(true,0x43,value,now);s.counter2.command(value,now)?;s.sound(now);},
             0x43 if value>>6==0=>{let now=s.pit_io(p.clock_offset);s.pit_trace_push(true,0x43,value,now);s.pit.command(value,now)?;},
             // 8254 read-back is distinct from 8253 individual counter
             // commands; D2h latches channel 0 for Windows 95 detection.
@@ -766,11 +765,10 @@ pub fn transfer<F:Firmware>(p:&mut Machine<F>,first:u8,port:u16,width:u8)->Resul
             },
             0x43=>return Err(format!("PIT command {value:02x}h is not modelled")),
             0x40=>{let now=s.pit_io(p.clock_offset);s.pit_trace_push(true,0x40,value,now);s.pit.write(value,now)?;},
-            0x42 if s.access==0=>return Err("PIT channel 2 count written before its mode".into()),
             0x42=>{
-                let now=s.pit_io(p.clock_offset);s.counter2.write(value,now);
-                if s.high_next{s.count=(s.count&0xff)|u16::from(value)<<8;}else{s.count=(s.count&0xff00)|u16::from(value);}
-                if s.access==3{s.high_next=!s.high_next;}
+                let now=s.pit_io(p.clock_offset);
+                s.pit_trace_push(true,0x42,value,now);
+                s.counter2.write(value,now);
                 s.sound(now);
             },
             // The POST diagnostic port: writes go nowhere on a PC. The ROM
@@ -946,6 +944,25 @@ mod retrace_tests{
         assert_eq!(retrace_status(56,None,&crtc_400)&9,9);
         assert_eq!(retrace_status(8,None,&crtc_400)&9,1);
     }
+    #[test]
+    fn speaker_frequency_uses_complete_counter_value_in_all_access_modes(){
+        let mut s=Speaker::default();
+        s.control=3;
+        assert_eq!(s.tone(),PIT_HZ/65536);
+        s.counter2.write(0x34,0);
+        assert_eq!(s.tone(),PIT_HZ/65536,"partial count is not loaded");
+        s.counter2.write(0x12,0);
+        assert_eq!(s.tone(),PIT_HZ/0x1234);
+        s.counter2.command(0x96,1).unwrap(); // LSB only
+        s.counter2.write(0x40,1);
+        assert_eq!(s.tone(),PIT_HZ/0x40);
+        s.counter2.command(0xa6,2).unwrap(); // MSB only
+        s.counter2.write(0x20,2);
+        assert_eq!(s.tone(),PIT_HZ/0x2000);
+        s.counter2.write(0,3);
+        assert_eq!(s.tone(),PIT_HZ/65536);
+    }
+
     #[test]
     fn win95_pit_d2_read_back_latches_channel_zero_without_resetting_timer(){
         let mut s=Speaker::default();
