@@ -364,3 +364,17 @@ configuration table or change the machine's hardware profile. Other INT
   `[F4, n, CF]` bytes remain intact. `vm86_system_probe_entry` handles
   `INT 15h AH=4Fh`, `90h`, and `91h`, and `INT 10h AH=12h BL=30h AL=02h`
   returns `AL=12h` (400-scanline text resolution selected).
+
+### Traced protected-mode page faults
+
+Taking a live snapshot enables dispatch history, as before. While history
+is enabled, delivered #PF records include a `page_fault` object with the
+pending CR2, CR3, error code, PDE/PTE (null for unavailable entries), CPL,
+VM86 flag and pre-delivery dispatch/transition context. Page-table values
+are sampled without a new page walk, A/D changes or TLB fill and describe
+the table contents, not necessarily a cached translation. The desktop
+stop log records at most 128 distinct traced #PF instruction sites between
+snapshots, with recent distinct sites also visible in subsequent snapshots.
+Untraced demand paging keeps the old logging behavior. Take a snapshot
+before reproducing a Windows fault to enable this capture and reset the
+logging window.

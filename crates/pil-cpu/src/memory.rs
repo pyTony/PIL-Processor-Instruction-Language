@@ -477,6 +477,19 @@ impl Ram {
         let range=self.range(at,4,false).map_err(|_|AccessFault::bus(linear,1,write))?;
         Ok(range.fold((0u32,0u32),|(v,i),index|(v|(u32::from(self.byte(index))<<(8*i)),i+1)).0)
     }
+    /// Inspect the current 386-style page tables without a translation,
+    /// TLB fill, device access or accessed/dirty update. These are table
+    /// contents, not a claim about a cached translation's permissions.
+    pub fn diagnostic_page_entries(&self,linear:u32)->(Option<u32>,Option<u32>){
+        let Some(paging)=self.paging.get() else{return (None,None);};
+        let pde_at=(paging.directory&!0xfff).wrapping_add((linear>>22)*4);
+        let pde=self.entry(pde_at,linear,false).ok();
+        let pte=pde.filter(|entry|entry&1!=0).and_then(|entry|{
+            let at=(entry&!0xfff).wrapping_add(((linear>>12)&0x3ff)*4);
+            self.entry(at,linear,false).ok()
+        });
+        (pde,pte)
+    }
     /// The bus address of linear byte `linear` (before the A20 gate). With
     /// paging on: the PDE at CR3 + bits 31-22 * 4, then the PTE at its frame +
     /// bits 21-12 * 4. A missing entry is #PF with error bit 0 clear; a user

@@ -651,6 +651,9 @@ fn exception(p:&mut Loaded,e:&super::flow::ExecError,lazy:&mut super::LazyFlags)
         if let (13,Some(code))=(vector,event.error_code){
             stoplog::selector_fault(p,code,&mut site.diagnostic);
         }
+        if let (14,Some(address),Some(code))=(vector,event.cr2,event.error_code){
+            stoplog::page_fault(p,address,code,&mut site.diagnostic);
+        }
         return Some(vectors::deliver_protected(p,event).map(|()|{crate::interrupt::after_fault(&mut p.cpu,e);site}));
     }
     // A divide error with vector 0 still at its entry goes to the DOS
