@@ -544,8 +544,14 @@ impl SoundBlaster{
     }
     fn execute(&mut self,command:u8,args:&[u8],ram:&Ram,pic:&mut Pair)->Result<(),String>{
         match command{
-            // ASP/CSP probes when no ASP chip is fitted.
+            // ASP/CSP probes when no ASP chip is fitted. The Windows 95
+            // SB16 driver sends 05h,00h,00h followed by the status query 03h.
+            // Report idle status (as in 86Box), not a DSP reset or an IRQ.
+            0x03=>self.answer(0x00),
             0x04|0x05|0x0e=>{},
+            // 08h/03h requests the optional chip's version. FFh denotes
+            // absence (DOSBox-X's non-ASP profile); do not advertise a CSP.
+            0x08 if args[0]==0x03=>self.answer(0xff),
             0x0f=>self.answer(0x00),
             0x10=>self.queue(args),
             0x14=>{
@@ -632,7 +638,7 @@ impl SoundBlaster{
             return Ok(());
         }
         let required=match value{
-            0x04|0x0f|0x10|0x38|0x40|0xe0|0xe4=>1,
+            0x04|0x08|0x0f|0x10|0x38|0x40|0xe0|0xe4=>1,
             0x05|0x0e|0x14|0x41|0x42|0x48|0x80=>2,
             0xb0|0xb2|0xb4|0xb6|0xb8|0xba|0xbc|0xbe|
             0xc0|0xc2|0xc4|0xc6|0xc8|0xca|0xcc|0xce=>3,
@@ -826,6 +832,32 @@ mod tests{
         sb.reset_hardware();
         assert!(!sb.pending_irq());assert!(sb.trace_json().contains(r#"["reset",0,0,0,0,1]"#));
         sb.disable_trace();assert_eq!(sb.trace_json(),"null");
+    }
+    #[test]fn win95_sb16_optional_asp_status_probe_does_not_stop_or_raise_irq(){
+        let(mut sb,mut pic,ram)=(SoundBlaster::default(),Pair::default(),Ram::new(1<<20));
+        write(&mut sb,&mut pic,&ram,0x226,1);
+        write(&mut sb,&mut pic,&ram,0x226,0);
+        assert_eq!(read(&mut sb,&mut pic,&ram,0x22a),0xaa);
+        // Exact codec-parameter/status sequence from the Windows 95 trace.
+        for value in [0x05,0,0]{write(&mut sb,&mut pic,&ram,0x22c,value);}
+        assert_eq!(read(&mut sb,&mut pic,&ram,0x22e),0x2a);
+        write(&mut sb,&mut pic,&ram,0x22c,0x03);
+        assert_eq!(read(&mut sb,&mut pic,&ram,0x22e),0xaa);
+        assert_eq!(read(&mut sb,&mut pic,&ram,0x22a),0);
+        assert_eq!(read(&mut sb,&mut pic,&ram,0x22e),0x2a);
+        write(&mut sb,&mut pic,&ram,0x22c,0x08);
+        assert_eq!(read(&mut sb,&mut pic,&ram,0x22e),0x2a,"wait for subcommand");
+        write(&mut sb,&mut pic,&ram,0x22c,0x03);
+        assert_eq!(read(&mut sb,&mut pic,&ram,0x22e),0xaa);
+        assert_eq!(read(&mut sb,&mut pic,&ram,0x22a),0xff,"optional chip absent");
+        assert_eq!(read(&mut sb,&mut pic,&ram,0x22e),0x2a);
+        assert!(!sb.pending_irq());
+        assert!(sb.playback.is_none());
+        assert!(sb.pcm.is_empty());
+        write(&mut sb,&mut pic,&ram,0x22c,0xe1);
+        assert_eq!((read(&mut sb,&mut pic,&ram,0x22a),read(&mut sb,&mut pic,&ram,0x22a)),(4,5));
+        assert!(sb.io(0x22c,false,0x08,&ram,&mut pic).is_ok());
+        assert!(sb.io(0x22c,false,0x99,&ram,&mut pic).is_err(),"unknown ASP subcommands remain explicit");
     }
     #[test]fn reset_version_and_dsp_reply_status(){
         let(mut sb,mut pic,ram)=(SoundBlaster::default(),Pair::default(),Ram::new(1<<20));

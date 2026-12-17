@@ -155,7 +155,10 @@ COM4 is absent, so the modem status and scratch registers both read as
   `45h`, `47h`, `B0h`–`B6h` 16-bit signed/unsigned mono/stereo DMA, `C0h`–`C6h`
   8-bit signed/unsigned mono/stereo DMA, `D5h`/`D6h`/`D9h` 16-bit
   pause/resume/exit-auto, `F3h` 16-bit software IRQ), and no-ASP probe
-  commands (`04h`, `05h`, `0Eh`, `0Fh` returning `00h`). Channel 1 wraps within
+  commands (`03h` idle status `00h`, `04h`/`05h`/`0Eh` ignored after
+  consuming their parameters, `08h 03h` absent chip version `FFh`, and
+  `0Fh` returning `00h`). The optional ASP/CSP itself is not emulated.
+  Status behavior follows 86Box; absent-chip version follows DOSBox-X. Channel 1 wraps within
   64 KiB and channel 5 wraps within 128 KiB (ignoring `8Bh` bit 0), reading
   physical RAM at bounded `4,000`–`44,100 Hz` rates. Stereo playback is
   downmixed to mono for the host audio player.
