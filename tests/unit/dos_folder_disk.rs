@@ -208,3 +208,68 @@ fn folder_device_names_are_reserved_in_both_directions(){
     // is the only safe way to prove a new device-named host file was not made.
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+/// Read the VFAT slots immediately preceding an 8.3 entry, as a guest would.
+fn visible_name(raw:&[u8],alias:&Name)->String{
+    let i=raw.chunks_exact(32).position(|e|e[11]!=15 && &e[..11]==alias).unwrap();
+    let sum=alias.iter().fold(0u16,|s,&b|(((s&1)<<7)+(s>>1)+u16::from(b))&255);
+    let mut units=Vec::new();
+    for (index,e) in raw[..i*32].rchunks_exact(32).enumerate(){
+        assert_eq!(e[0]&0x3f,(index+1) as u8);
+        assert_eq!(&e[11..14],&[15,0,sum as u8]);
+        assert_eq!(&e[26..28],&[0,0]);
+        for field in [&e[1..11],&e[14..26],&e[28..32]]{
+            units.extend(field.chunks_exact(2).map(|p|u16::from_le_bytes([p[0],p[1]])));
+        }
+        if e[0]&0x40!=0{
+            if let Some(end)=units.iter().position(|&x|x==0){
+                assert!(units[end+1..].iter().all(|&x|x==0xffff));
+                units.truncate(end);
+            }
+            return String::from_utf16(&units).unwrap();
+        }
+    }
+    panic!("missing VFAT name");
+}
+
+#[test]
+fn folder_disk_vfat_names_keep_dos_aliases_and_write_back(){
+    let dir=scratch("vfat");
+    let file=dir.join("Sample report.txt");
+    // Reserve this name before the host can assign it as an NTFS alias.
+    std::fs::write(dir.join("SAMPLE~1.TXT"),b"reserved").unwrap();
+    std::fs::write(&file,b"old").unwrap();
+    let sub=dir.join("Mixed Folder");
+    std::fs::create_dir(&sub).unwrap();
+    for i in 0..20{
+        std::fs::write(sub.join(format!("{i:02} pitkä tiedosto.txt")),[i as u8]).unwrap();
+    }
+    let built=build(&dir).unwrap();
+    let mut v=Volume::new(built.image);
+    let root=&v.image[v.root..v.data];
+    assert_eq!(visible_name(root,b"SAMPLE~2TXT"),"Sample report.txt");
+    assert_eq!(visible_name(root,b"MIXEDF~1   "),"Mixed Folder");
+    let e=root.chunks_exact(32).find(|e|e[11]==0x10).unwrap();
+    let c=usize::from(u16::from_le_bytes([e[26],e[27]]));
+    assert_eq!(v.fat_get(c),c as u16+1);
+    let at=v.data+(c-2)*v.unit;
+    assert_eq!(visible_name(&v.image[at..at+62*32],b"19PITK~1TXT"),"19 pitkä tiedosto.txt");
+    v.put_root(b"SAMPLE~2TXT",b"new");
+    assert!(write_back(&v.image,&built.snapshot).unwrap().starts_with("1 changed and 0 new"));
+    assert_eq!(std::fs::read(file).unwrap(),b"new");
+    assert_eq!(std::fs::read(dir.join("SAMPLE~1.TXT")).unwrap(),b"reserved");
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn vfat_slots_handle_exact_lengths_and_split_utf16(){
+    for name in ["a".repeat(13),"a".repeat(26),"a".repeat(255),format!("{}🚀","a".repeat(12))]{
+        let units:Vec<_>=name.encode_utf16().collect();
+        let alias=b"LONGNA~1TXT";
+        let mut slots=Vec::new();
+        append_long_name(&mut slots,&units,alias);
+        assert_eq!(slots.len(),units.len().div_ceil(13));
+        slots.push(entry(alias,0x20,0,0,0,0));
+        assert_eq!(visible_name(&slots.concat(),alias),name);
+    }
+}
