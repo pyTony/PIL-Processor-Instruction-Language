@@ -396,8 +396,11 @@ written back first. The change lasts for this console session.
 A booted system reads sectors, so `--hd-folder DIR` lays the folder out as
 a real disk: a partition table with one primary FAT16 partition (type 04h;
 06h when the folder needs more than 32 MB) holding the folder's files and
-subdirectories, 8.3 names as Dine's `--mount` lists them (BASIS~N aliases
-for long names, sorted by host name). The disk has 65 cylinders (32 MB)
+subdirectories. VFAT-aware guests see the original host names and case.
+DOS programs retain the same 8.3 aliases as Dine's `--mount` (BASIS~N for
+long names). Names that conflict or cannot be represented on VFAT appear
+only under their short aliases. Restart the guest to rebuild a mounted
+folder after updating PIL. The disk has 65 cylinders (32 MB)
 or as many as the folder needs plus 16 MB free, up to 504 MB; at most
 8,000 entries, 511 in the top folder, 64 MiB a file and 384 MiB in all.
 PIL reports and skips host entries with reserved DOS device names such as
@@ -417,7 +420,8 @@ The disk is a temporary image file; the guest reads and writes it as any
 other disk, and the host folder does not change while the machine runs.
 **When the run ends** (the console closes, or the probe's budget is spent)
 the files the guest created or changed are copied into the folder, and new
-directories are made (new names in lower case, as Linux lists them).
+directories are made. Write-back still uses the original host paths for existing
+files and lowercase 8.3 aliases for new files and directories.
 Nothing in the folder is deleted or renamed: a file deleted on the disk
 stays, a renamed one appears under its new name beside the old. A host file
 that also changed on the host during the run is not overwritten; the run's

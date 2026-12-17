@@ -3,7 +3,7 @@
 //! A booted operating system reads sectors, not host files, so the folder
 //! is laid out as a real disk: a master boot record with one primary FAT16
 //! partition (type 04h below 32 MiB, else 06h) from cylinder 0, head 1,
-//! holding the folder's files and subdirectories under 8.3 names (the
+//! holding the folder's files and subdirectories under VFAT and 8.3 names (the
 //! names DOS lists for them in Dine's `--mount`, BASIS~N aliases for long
 //! ones). The image is a temporary file behind a fixed disk like
 //! `--hd-image`, so INT 13h and the AT controller read and write it as any
@@ -34,7 +34,7 @@ const MAX_DEPTH:usize=16;
 
 type Name=[u8;11];
 
-struct Node{name:Name,host:PathBuf,time:u16,date:u16,kind:Kind}
+struct Node{name:Name,long:Vec<u16>,host:PathBuf,time:u16,date:u16,kind:Kind}
 enum Kind{File(Vec<u8>),Dir(Vec<Node>)}
 
 /// What the folder held when the disk was made: each file's DOS path
@@ -79,7 +79,10 @@ fn read_dir(dir:&Path,depth:usize,count:&mut usize,total:&mut usize,notes:&mut V
         if slot.is_none(){*slot=super::files::alias(n,&taken);if let Some(s)=slot{taken.insert(*s);}}
     }
     let mut nodes=Vec::new();
-    for((_,host,meta),name)in hosts.into_iter().zip(names){
+    // A case-sensitive host may contain two names that a VFAT guest
+    // cannot distinguish. Reserve every DOS alias before adding long names.
+    let mut visible:BTreeSet<_>=taken.iter().map(fcb_name).collect();
+    for((original,host,meta),name)in hosts.into_iter().zip(names){
         let name=name.ok_or_else(||format!("{}: no free 8.3 name",host.display()))?;
         *count+=1;if *count>MAX_ENTRIES{return Err(format!("the folder has more than {MAX_ENTRIES} files and directories"));}
         let(time,date)=super::files::stamp(meta.modified().ok());
@@ -89,28 +92,41 @@ fn read_dir(dir:&Path,depth:usize,count:&mut usize,total:&mut usize,notes:&mut V
             *total+=bytes.len();if *total>MAX_TOTAL{return Err(format!("the folder holds more than {} MiB",MAX_TOTAL>>20));}
             Kind::File(bytes)
         };
-        nodes.push(Node{name,host,time,date,kind});
+        let mut long=Vec::new();
+        let short=fcb_name(&name);
+        if original!=short{
+            let folded=original.to_uppercase();
+            if !original.contains(['/', '\\', '\u{ffff}']) && crate::containers::safe_name(&original).is_ok()
+                && original.encode_utf16().count()<=255 && (folded==short || visible.insert(folded)){
+                long.extend(original.encode_utf16());
+            }else{
+                notes.push(format!("using only {short} (unsupported or conflicting VFAT name): {}",host.display()));
+            }
+        }
+        nodes.push(Node{name,long,host,time,date,kind});
     }
     Ok(nodes)
 }
 
 /// Clusters a directory or file of `bytes` takes (a directory at least one).
 fn clusters(bytes:usize,unit:usize)->usize{bytes.div_ceil(unit)}
+fn long_slots(nodes:&[Node])->usize{nodes.iter().map(|n|n.long.len().div_ceil(13)).sum()}
+fn directory_bytes(nodes:&[Node])->usize{(2+nodes.len()+long_slots(nodes))*32}
 fn needed(nodes:&[Node],unit:usize)->usize{
     nodes.iter().map(|n|match &n.kind{
         Kind::File(b)=>clusters(b.len(),unit),
-        Kind::Dir(c)=>clusters((c.len()+2)*32,unit).max(1)+needed(c,unit),
+        Kind::Dir(c)=>clusters(directory_bytes(c),unit).max(1)+needed(c,unit),
     }).sum()
 }
 fn content(nodes:&[Node])->usize{
-    nodes.iter().map(|n|match &n.kind{Kind::File(b)=>b.len(),Kind::Dir(c)=>(c.len()+2)*32+content(c)}).sum()
+    nodes.iter().map(|n|match &n.kind{Kind::File(b)=>b.len(),Kind::Dir(c)=>directory_bytes(c)+content(c)}).sum()
 }
 
 /// The FAT16 layout of a partition of `sectors`: sectors per cluster, sectors
 /// per FAT and the number of clusters. The smallest cluster that keeps the
 /// count under 65525.
-fn layout(sectors:usize)->Option<(usize,usize,usize)>{
-    let root=ROOT_ENTRIES*32/SECTOR;
+fn layout(sectors:usize,root_entries:usize)->Option<(usize,usize,usize)>{
+    let root=root_entries*32/SECTOR;
     [1usize,2,4,8,16,32,64].into_iter().find_map(|spc|{
         let fat=((sectors/spc+2)*2).div_ceil(SECTOR);
         let count=(sectors.checked_sub(1+2*fat+root)?)/spc;
@@ -126,6 +142,9 @@ pub(crate) fn build(dir:&Path)->Result<Built,String>{
     let mut notes=Vec::new();let(mut count,mut total)=(0,0);
     let root=read_dir(dir,0,&mut count,&mut total,&mut notes)?;
     if root.len()+1>ROOT_ENTRIES{return Err(format!("{}: {} entries; the root directory holds {}",dir.display(),root.len(),ROOT_ENTRIES-1));}
+    // Keep the original root capacity for short entries and round up to
+    // whole sectors. Even 511 maximal names fit the 16-bit BPB field.
+    let root_entries=(ROOT_ENTRIES+long_slots(&root)).next_multiple_of(SECTOR/32);
     // 65 cylinders (32 MiB less a little) keep the partition below 65536
     // sectors: a 16-bit sector count (type 04h), as early FAT16 readers expect.
     let want=(65*CYLINDER*SECTOR).max(content(&root)+content(&root)/8+(16<<20));
@@ -133,14 +152,14 @@ pub(crate) fn build(dir:&Path)->Result<Built,String>{
     loop{
         if cylinders>1024{return Err(format!("{}: does not fit a 504 MB disk",dir.display()));}
         let part=cylinders*CYLINDER-START;
-        if let Some((spc,fat,count))=layout(part){
-            if needed(&root,spc*SECTOR)<=count{return Ok(write(dir,&root,cylinders,part,spc,fat,notes));}
+        if let Some((spc,fat,count))=layout(part,root_entries){
+            if needed(&root,spc*SECTOR)<=count{return Ok(write(dir,&root,root_entries,cylinders,part,spc,fat,notes));}
         }
         cylinders+=cylinders/8+1;
     }
 }
 
-fn write(dir:&Path,root:&[Node],cylinders:usize,part:usize,spc:usize,fat_sectors:usize,notes:Vec<String>)->Built{
+fn write(dir:&Path,root:&[Node],root_entries:usize,cylinders:usize,part:usize,spc:usize,fat_sectors:usize,notes:Vec<String>)->Built{
     let total=cylinders*CYLINDER;
     let mut image=vec![0u8;total*SECTOR];
     // Master boot record: INT 18h (no bootable disk) as its code, one
@@ -157,7 +176,7 @@ fn write(dir:&Path,root:&[Node],cylinders:usize,part:usize,spc:usize,fat_sectors
     let base=START*SECTOR;let b=&mut image[base..base+SECTOR];
     b[0..3].copy_from_slice(&[0xeb,0x3c,0x90]);b[3..11].copy_from_slice(b"PIL 1.0 ");
     b[11..13].copy_from_slice(&512u16.to_le_bytes());b[13]=spc as u8;b[14..16].copy_from_slice(&1u16.to_le_bytes());
-    b[16]=2;b[17..19].copy_from_slice(&(ROOT_ENTRIES as u16).to_le_bytes());
+    b[16]=2;b[17..19].copy_from_slice(&(root_entries as u16).to_le_bytes());
     if part<65536{b[19..21].copy_from_slice(&(part as u16).to_le_bytes());}else{b[32..36].copy_from_slice(&(part as u32).to_le_bytes());}
     b[21]=0xf8;b[22..24].copy_from_slice(&(fat_sectors as u16).to_le_bytes());
     b[24..26].copy_from_slice(&63u16.to_le_bytes());b[26..28].copy_from_slice(&16u16.to_le_bytes());
@@ -165,7 +184,7 @@ fn write(dir:&Path,root:&[Node],cylinders:usize,part:usize,spc:usize,fat_sectors
     b[36]=0x80;b[38]=0x29;b[39..43].copy_from_slice(&crate::containers::crc32(dir.to_string_lossy().as_bytes()).to_le_bytes());
     b[43..54].copy_from_slice(b"PIL FOLDER ");b[54..62].copy_from_slice(b"FAT16   ");
     b[62..64].copy_from_slice(&[0xcd,0x18]);b[510]=0x55;b[511]=0xaa;
-    let fat_at=base+SECTOR;let root_at=fat_at+2*fat_sectors*SECTOR;let data_at=root_at+ROOT_ENTRIES*32;
+    let fat_at=base+SECTOR;let root_at=fat_at+2*fat_sectors*SECTOR;let data_at=root_at+root_entries*32;
     let unit=spc*SECTOR;
     let mut w=Writer{image,fat:vec![0u16;fat_sectors*SECTOR/2],next:2,data_at,unit,snapshot:Snapshot::default()};
     w.fat[0]=0xfff8;w.fat[1]=0xffff;
@@ -187,6 +206,25 @@ fn entry(name:&Name,attr:u8,time:u16,date:u16,cluster:usize,size:usize)->[u8;32]
     e
 }
 
+/// VFAT stores 13 UTF-16 units per slot, highest ordinal first. An
+/// exact multiple of 13 has no terminator or extra padding slot.
+fn append_long_name(out:&mut Vec<[u8;32]>,name:&[u16],alias:&Name){
+    if name.is_empty(){return;}
+    let checksum=alias.iter().fold(0u8,|sum,&b|sum.rotate_right(1).wrapping_add(b));
+    for (i,chunk) in name.chunks(13).enumerate().rev(){
+        let mut slot=[0u8;32];
+        slot[0]=(i+1) as u8;
+        if i+1==name.len().div_ceil(13){slot[0]|=0x40;}
+        slot[11]=0x0f;
+        slot[13]=checksum;
+        for (j,at) in [1,3,5,7,9,14,16,18,20,22,24,28,30].into_iter().enumerate(){
+            let unit=chunk.get(j).copied().unwrap_or(if j==chunk.len(){0}else{0xffff});
+            slot[at..at+2].copy_from_slice(&unit.to_le_bytes());
+        }
+        out.push(slot);
+    }
+}
+
 struct Writer{image:Vec<u8>,fat:Vec<u16>,next:usize,data_at:usize,unit:usize,snapshot:Snapshot}
 impl Writer{
     /// Allocate a contiguous chain for `bytes` and copy them in; the first
@@ -203,6 +241,7 @@ impl Writer{
     fn place(&mut self,nodes:&[Node],prefix:&str,parent:usize)->Vec<[u8;32]>{
         let mut out=Vec::new();
         for n in nodes{
+            append_long_name(&mut out,&n.long,&n.name);
             let path=join(prefix,&fcb_name(&n.name));
             match &n.kind{
                 Kind::File(bytes)=>{
@@ -213,7 +252,7 @@ impl Writer{
                 Kind::Dir(children)=>{
                     self.snapshot.dirs.insert(path.clone(),n.host.clone());
                     // Reserve the directory's clusters, then fill them in.
-                    let size=clusters((children.len()+2)*32,self.unit).max(1)*self.unit;
+                    let size=clusters(directory_bytes(children),self.unit).max(1)*self.unit;
                     let first=self.store(&vec![0;size],true);
                     let mut raw=vec![entry(b".          ",0x10,n.time,n.date,first,0),entry(b"..         ",0x10,n.time,n.date,parent,0)];
                     raw.extend(self.place(children,&path,first));
