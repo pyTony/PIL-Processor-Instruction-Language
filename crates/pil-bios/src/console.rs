@@ -385,10 +385,19 @@ fn text_mode_writes(mode:u32,keep:bool)->Writes{
 /// This preflight is limited to standard text mode sets, whose complete
 /// memory write set is known and can be retried atomically.
 pub(crate) fn preflight_text_mode<F>(p:&Machine<F>)->Result<(),pil_cpu::memory::AccessFault>{
-    let al=p.cpu.regs[0]&255;
-    let mode=al&0x7f;
+    let ax=p.cpu.regs[0]&0xffff;
+    let (mode,keep)=match ax{
+        0x0000..=0x00ff=>(ax&0x7f,ax&0x80!=0),
+        0x4f02=>{
+            let bx=p.cpu.regs[3]&0xffff;
+            // Match VBE's reserved-bit and linear-framebuffer checks.
+            if bx&0x7e00!=0{return Ok(());}
+            (bx&0x01ff,bx&0x8000!=0)
+        },
+        _=>return Ok(()),
+    };
     if matches!(mode,0..=3|7){
-        for (at,width,_) in text_mode_writes(mode,al&0x80!=0){
+        for (at,width,_) in text_mode_writes(mode,keep){
             p.ram.check_write(at,width)?;
         }
     }

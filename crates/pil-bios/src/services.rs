@@ -249,11 +249,11 @@ impl From<String> for Vm86CallbackError{
 pub fn vm86_video_entry<F>(p:&mut Machine<F>)->Result<bool,Vm86CallbackError>{
     let Some(frame)=vectors::vm86_callback_frame(p,0x10)? else{return Ok(false);};
     let ah=(p.cpu.regs[0]>>8)as u8;
-    if ah==0{
-        console::preflight_text_mode(p).map_err(|fault|if fault.page.is_some(){
-            Vm86CallbackError::PageFault(fault)
-        }else{Vm86CallbackError::Service(format!("BIOS console write: {fault:?}"))})?;
-    }
+    // VBE 4F02h can select legacy text modes too. Do not turn a guest
+    // page fault into a VBE failure status before the monitor can map VRAM.
+    console::preflight_text_mode(p).map_err(|fault|if fault.page.is_some(){
+        Vm86CallbackError::PageFault(fault)
+    }else{Vm86CallbackError::Service(format!("BIOS console write: {fault:?}"))})?;
     match dispatch(p,0x10)?{
         Some(None)=>{},
         _=>return Err(format!("unimplemented V86 BIOS video service AH={ah:02x}h").into()),
