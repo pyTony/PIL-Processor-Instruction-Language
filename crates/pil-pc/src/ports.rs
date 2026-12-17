@@ -13,6 +13,8 @@ use super::*;
 mod secondary_dma;
 #[path="pit.rs"]
 mod pit;
+#[path="vga_trace.rs"]
+mod vga_trace;
 #[path="string_io.rs"]
 pub mod string_io;
 pub use string_io::{access as string_access,io as string_io,Error as StringError};
@@ -133,6 +135,7 @@ pub struct Speaker{
     pub pit:pit::Counter0,
     /// Diagnostic: guest accesses to PIT ports 40h, 42h and 43h (off by default).
     pit_trace:Option<PitTrace>,
+    vga_trace:Option<vga_trace::Trace>,
     pit_clock:Option<(std::time::Instant,u64)>,
     /// The PIT clock at the last guest access to ports 40h-43h or 61h.
     pit_last_io:u64,
@@ -247,6 +250,11 @@ impl Speaker{
         if value&0x02!=0{self.pit.command(0x00,now)?;}
         Ok(())
     }
+    pub fn enable_vga_trace(&mut self){if self.vga_trace.is_none(){self.vga_trace=Some(vga_trace::Trace::default());}}
+    pub fn disable_vga_trace(&mut self){self.vga_trace=None;}
+    pub fn vga_trace_json(&self)->String{
+        self.vga_trace.as_ref().map_or_else(||r#"{"enabled":false}"#.into(),vga_trace::Trace::json)
+    }
     pub fn enable_pit_trace(&mut self){if self.pit_trace.is_none(){self.pit_trace=Some(PitTrace::default());}}
     fn pit_trace_push(&mut self,out:bool,port:u16,value:u8,now:u64){
         let Some(t)=self.pit_trace.as_mut()else{return;};
@@ -325,6 +333,24 @@ pub fn io<F:Firmware>(p:&mut Machine<F>)->Result<Option<u32>,String>{
 /// FIRST is the effective scalar IN/OUT opcode and WIDTH is the operand
 /// size in bytes.  The caller handles its own guest instruction retirement.
 pub fn transfer<F:Firmware>(p:&mut Machine<F>,first:u8,port:u16,width:u8)->Result<(),String>{
+    if p.speaker.vga_trace.is_some()&&first&2!=0
+        &&matches!(port,0x3b4|0x3b5|0x3c0|0x3c2|0x3c4|0x3c5|0x3ce|0x3cf|0x3d4|0x3d5|0x3d8){
+        let before=vga_trace::Registers::capture(&p.vga);
+        let value=match width{1=>p.cpu.regs[0]&255,2=>p.cpu.regs[0]&65535,_=>p.cpu.regs[0]};
+        let result=transfer_device(p,first,port,width);
+        if result.is_ok(){
+            let after=vga_trace::Registers::capture(&p.vga);
+            let vm86=p.image.segment_state().v86();
+            if let Some(trace)=p.speaker.vga_trace.as_mut(){
+                trace.record(p.selectors[1],p.cpu.eip,vm86,p.image.controls[1],port,width,value,p.vga.mode_sets,before,after);
+            }
+        }
+        return result;
+    }
+    transfer_device(p,first,port,width)
+}
+
+fn transfer_device<F:Firmware>(p:&mut Machine<F>,first:u8,port:u16,width:u8)->Result<(),String>{
     let input=first&2==0;
     if p.rom_mode && !input && width==1 {
         // Observe byte OUTs before their normal device dispatch. The capture

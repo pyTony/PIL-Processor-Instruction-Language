@@ -159,6 +159,7 @@ impl Session{
         let p=self.loaded.as_mut().ok_or("session state lost")?;
         let started=!p.history.enabled();
         if started{p.history=history::History::new(32);}
+        p.speaker.enable_vga_trace();
         // A before/after snapshot pair starts a fresh bounded PF logging window.
         self.pf_seen.clear();
         let recent_exceptions:Vec<ExceptionSite>=self.recent_exceptions.iter().cloned().collect();
@@ -214,6 +215,7 @@ impl Session{
     pub(crate) fn disable_live_trace(&mut self)->Result<(),String>{
         let p=self.loaded.as_mut().ok_or("session state lost")?;
         p.history=history::History::default();
+        p.speaker.disable_vga_trace();
         Ok(())
     }
     fn remember_exception(&mut self,site:&ExceptionSite){

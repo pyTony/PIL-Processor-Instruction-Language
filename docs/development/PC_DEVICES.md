@@ -378,3 +378,16 @@ snapshots, with recent distinct sites also visible in subsequent snapshots.
 Untraced demand paging keeps the old logging behavior. Take a snapshot
 before reproducing a Windows fault to enable this capture and reset the
 logging window.
+
+### VGA register write tracing
+
+A live snapshot also starts a bounded `vga_register_trace` for subsequent
+guest OUT instructions. It records actual changes in sequencer, graphics
+controller, attribute and CRTC registers and the monochrome/color bank
+select, with CS:EIP, VM86, CR3, port, access width, value and BIOS mode-set
+counter. Index selection alone, unchanged values, DAC palette data and
+host-assisted BIOS writes are not recorded; use the existing service trace
+for BIOS calls. The first 256 and latest 1024 changed accesses are retained.
+The trace is passive and disabled by default; disabling live trace clears it.
+Take a desktop snapshot before opening MS-DOS Prompt and another after the
+failure, before interacting with the black screen.
