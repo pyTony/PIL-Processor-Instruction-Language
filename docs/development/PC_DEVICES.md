@@ -189,8 +189,10 @@ COM4 is absent, so the modem status and scratch registers both read as
 The virtual-machine monitor may explicitly chain to the original INT 13h
 ROM address after intercepting the software interrupt. The disk firmware
 callback recognizes that entry in V86 only when the instruction bytes
-match and the mapping is either the original ROM or an exact 4 KiB copy
-of its page. A private marker alone is insufficient. It uses the active guest address space for
+match and the mapping is either the original ROM or a genuine 4 KiB shadow
+copy of its page at the same page offset (accepting per-VM shadow pages
+with other vectors or bytes patched while rejecting unrelated guest pages or
+modified entry bytes). A private marker alone is insufficient. It uses the active guest address space for
 BDA, sector buffer and saved FLAGS access, and returns CF in the interrupt
 frame before the ordinary CPU IRET. It does not intercept the guest's INT
 13h, alter the IDT, or grant port access. The disk service retains the
@@ -344,3 +346,21 @@ original BIOS entry. The callback preserves the other registers and saved
 flags, then returns through IRET. It does not advertise a new BIOS system
 configuration table or change the machine's hardware profile. Other INT
 15h VM86 functions remain outside this change.
+
+### Executable ROM INT 09h, INT 15h AH=4Fh/90h/91h, and patched ROM shadows
+
+- **Executable BIOS IRQ1 (`INT 09h`, `F000:F01B`):** Jumps to real 16-bit
+  8086 ROM code (`crates/pil-bios/src/int09_rom.rs`) that reads port `60h`,
+  invokes `INT 15h AH=4Fh`, updates BDA shift/lock/enhanced state
+  (`0040:0017`, `0018`, `0096`), translates scan codes into the BDA ring
+  (`0040:0080..0082`, initialized to `001Eh..003Eh`), handles Ctrl+Break
+  (`0040:0071` bit 7, `INT 1Bh` as `NOP; NOP; IRET`), and sends EOI to port
+  `20h`. Real-mode Dine programs retain host-assisted `INT 09h`, while
+  reflected VM86 IRQ1 executes real instructions so VMM port traps apply
+  normally.
+- **VM86 BIOS shadow & service updates:** `vm86_callback_frame` accepts a
+  4 KiB ROM shadow page at matching page offset when its 256-entry table
+  overwhelmingly matches the original ROM and the target entry's
+  `[F4, n, CF]` bytes remain intact. `vm86_system_probe_entry` handles
+  `INT 15h AH=4Fh`, `90h`, and `91h`, and `INT 10h AH=12h BL=30h AL=02h`
+  returns `AL=12h` (400-scanline text resolution selected).

@@ -1012,19 +1012,19 @@ fn vm86_disk_callback_does_not_intercept_a_remapped_rom_address(){
 }
 
 #[test]
-fn vm86_disk_bios_accepts_exact_read_only_rom_shadow_not_modified_page(){
-    for altered in [false,true]{
+fn vm86_disk_bios_accepts_exact_and_patched_rom_shadow_not_modified_entry(){
+    for patch_at in [None,Some(0x40u32),Some(0x3au32)]{
         let mut p=vm86_disk_frame();
         let copy=p.ram.bytes()[0xff000..0x100000].to_vec();
         p.ram.write_bytes(0x18000,&copy).unwrap();
-        if altered{p.ram.store(0x18040,MemWidth::Byte,0x90).unwrap();}
+        if let Some(off)=patch_at{p.ram.store(0x18000+off,MemWidth::Byte,0x90).unwrap();}
         p.ram.store(0x1000,MemWidth::Dword,0x2007).unwrap();
         for i in 0..1024u32{p.ram.store(0x2000+4*i,MemWidth::Dword,(i<<12)|7).unwrap();}
         // User-readable, read-only shadow page. Stack/BDA stay writable.
         p.ram.store(0x2000+4*0xff,MemWidth::Dword,0x18005).unwrap();
         p.image.paging=true;p.image.controls[1]=0x1000;
         p.cpu.regs[0]=0x0301;p.cpu.regs[1]=8;p.cpu.regs[2]=0x0a90;
-        if altered{
+        if patch_at==Some(0x3a){
             p.ram.set_paging(p.image.segment_state().ram_paging());
             let before=p.cpu.clone();
             assert!(!crate::bios::disk::vm86_entry(&mut p).unwrap());
@@ -1547,4 +1547,153 @@ fn sound_blaster_pending_irq_is_delivered_and_traced(){
         assert!(trace.contains(r#"{"port":160,"cs":0,"eip":1542"#),"{trace}");
         assert!(trace.contains("FE 06 00 07 E4 20 E4 A0 BA 2E 02 EC"),"{trace}");
     }
+}
+
+#[test]
+fn vm86_video_bios_accepts_patched_rom_shadow_and_scanline_select(){
+    let mut p=vm86_disk_frame();
+    let copy=p.ram.bytes()[0xff000..0x100000].to_vec();
+    p.ram.write_bytes(0x18000,&copy).unwrap();
+    // Simulate a VMM patching another entry in the shadow page while leaving
+    // INT 10h's [F4, 10, CF] entry intact.
+    p.ram.store(0x18033,MemWidth::Byte,0x63).unwrap();
+    p.ram.store(0x1000,MemWidth::Dword,0x2007).unwrap();
+    for i in 0..1024u32{p.ram.store(0x2000+4*i,MemWidth::Dword,(i<<12)|7).unwrap();}
+    p.ram.store(0x2000+4*0xff,MemWidth::Dword,0x18005).unwrap();
+    p.image.paging=true;p.image.controls[1]=0x1000;
+    p.cpu.eip=0xf030;p.cpu.regs[0]=0x12341202;p.cpu.regs[3]=0x0030;
+    let r=run(p,2).unwrap();
+    assert!(matches!(r.stop,Stop::Budget),"{:?}",r.stop);
+    assert!(r.exceptions.is_empty(),"{:?}",r.exceptions);
+    let mut p=r.loaded;
+    assert_eq!((p.selectors[1],p.cpu.eip,p.cpu.regs[4]),(0,0x7c00,0x9006));
+    assert_eq!(p.cpu.regs[0],0x12341212);
+
+    // Patching INT 10h's own marker is NOT intercepted as a ROM callback.
+    p.ram.store(0x18030,MemWidth::Byte,0x63).unwrap();
+    p.cpu.eip=0xf030;
+    p.ram.set_paging(p.image.segment_state().ram_paging());
+    assert!(!crate::bios::services::vm86_video_entry(&mut p).unwrap());
+}
+
+#[test]
+fn vm86_system_keyboard_intercept_returns_carry_and_preserves_scan(){
+    let mut p=vm86_disk_frame();
+    p.cpu.eip=0xf03f;
+    p.cpu.regs[0]=0x12344f1e;
+    p.ram.store(0x9004,MemWidth::Word,0x3202).unwrap();
+    let r=run(p,2).unwrap();
+    assert!(matches!(r.stop,Stop::Budget),"{:?}",r.stop);
+    assert!(r.exceptions.is_empty(),"{:?}",r.exceptions);
+    let p=r.loaded;
+    assert_eq!((p.selectors[1],p.cpu.eip,p.cpu.regs[4]),(0,0x7c00,0x9006));
+    assert_eq!(p.cpu.regs[0],0x12344f1e);
+    assert_eq!(p.cpu.eflags,0x23203);
+}
+
+#[test]
+fn vm86_reflected_bios_keyboard_executes_rom_and_translates_keys(){
+    let mut p=boot(&image(),0).unwrap();
+    p.history=history::History::new(32);
+    p.clock_offset=None;
+    p.image.real_mode=false;p.image.msw|=1;
+    p.image.tables=[(23,0x1000),(0x20*8+7,0x2000)];
+    for (n,d) in [0u64,0x00cf9a000000ffff,0x00cf92000000ffff].iter().enumerate(){
+        p.ram.write_bytes(0x1000+8*n as u32,&d.to_le_bytes()).unwrap();
+    }
+    // DPL3 interrupt gates for INT 15h (0x5000) and INT 1Bh (0x5100).
+    p.ram.write_bytes(0x2000+0x15*8,&0x0000_ee00_0008_5000u64.to_le_bytes()).unwrap();
+    p.ram.write_bytes(0x2000+0x1b*8,&0x0000_ee00_0008_5100u64.to_le_bytes()).unwrap();
+    p.image.ldt_tr[1]=crate::address::SystemSegment{selector:0x18,base:0x3000,limit:0x8f,kind:0x0b};
+    p.ram.store(0x3004,MemWidth::Dword,0x7000).unwrap();
+    p.ram.store(0x3008,MemWidth::Word,0x10).unwrap();
+    p.ram.store(0x3066,MemWidth::Word,0x68).unwrap();
+    p.ram.write_bytes(0x3068,&[0;0x28]).unwrap();
+    // INT 15h gate: consume AL=20h (clear CF on V86 stack), else pass through (set CF).
+    p.ram.write_bytes(0x5000,&[
+        0x66,0x3d,0x20,0x4f,       // CMP AX, 4F20h
+        0x75,0x07,                 // JNZ pass
+        0x66,0x83,0x64,0x24,0x08,0xfe, // AND WORD [ESP+8], 0FFFEh
+        0xcf,                      // IRETD
+        0x66,0x83,0x4c,0x24,0x08,0x01, // pass: OR WORD [ESP+8], 1
+        0xcf,                      // IRETD
+    ]).unwrap();
+    // INT 1Bh gate: record break callback at 6000h and return.
+    p.ram.write_bytes(0x5100,&[
+        0x50,0x66,0xb8,0x10,0x00,0x8e,0xd8,
+        0xfe,0x05,0x00,0x60,0x00,0x00,
+        0x58,0xcf,
+    ]).unwrap();
+    p.ram.write_bytes(0x7c00,&[0xeb,0xfe]).unwrap();
+    p.ram.store(0x6000,MemWidth::Byte,0).unwrap();
+
+    let send=|p:&mut Loaded,scan:u8|{
+        p.selectors=[0,0xf000,0,0x123,0,0];p.image.selectors=p.selectors;
+        p.image.segments=p.selectors.map(SegmentCache::v86);
+        p.cpu.eip=0xf01b;p.cpu.eflags=0x23002;
+        p.cpu.regs=[0x1111_2222,0x3333_4444,0x5555_6666,0x7777_8888,0x9000,0x9999_aaaa,0xbbbb_cccc,0xdddd_eeee];
+        for (i,w) in [0x7c00,0,0x3002].into_iter().enumerate(){
+            p.ram.store(0x9000+2*i as u32,MemWidth::Word,w).unwrap();
+        }
+        p.speaker.kbd.latch=Some(crate::pc::keyboard::Code{raw:scan,word:None});
+        p.speaker.kbd.unread=true;
+        p.speaker.pic.raise(1);p.speaker.pic.acknowledge_keyboard();
+        let before_regs=p.cpu.regs;
+        let r=run(p.clone(),512).unwrap();
+        assert!(matches!(r.stop,Stop::Budget),"{:?}",r.stop);
+        assert!(r.exceptions.is_empty(),"scan {scan:#x}: {:?}",r.exceptions);
+        *p=r.loaded;
+        assert_eq!((p.selectors[1],p.cpu.eip,p.cpu.regs[4]),(0,0x7c00,0x9006));
+        assert_eq!(p.selectors[3],0x123);
+        assert_eq!(p.cpu.eflags,0x23002);
+        let mut expected_regs=before_regs;
+        expected_regs[4]=0x9006;
+        assert_eq!(p.cpu.regs,expected_regs,"registers clobbered on scan {scan:#x}");
+        p.speaker.pic.write(0x20,0x0b).unwrap();
+        assert_eq!(p.speaker.pic.read(0x20)&2,0,"IRQ1 EOI not sent for scan {scan:#x}");
+    };
+
+    let read_ring=|p:&Loaded|->Vec<u16>{
+        let head=p.ram.load(0x41a,MemWidth::Word).unwrap();
+        let tail=p.ram.load(0x41c,MemWidth::Word).unwrap();
+        let mut out=Vec::new();
+        let mut cur=head;
+        while cur!=tail{
+            out.push(p.ram.load(0x400+cur,MemWidth::Word).unwrap() as u16);
+            cur=if cur+2>=0x3e{0x1e}else{cur+2};
+        }
+        out
+    };
+
+    // Normal, Shift, CapsLock, Ctrl, E0-prefixed nav (with NumLock), fake E0 shift, and INT 15h consume.
+    send(&mut p,0x1e); // 'a' -> 1E61h
+    send(&mut p,0x2a); // LShift down
+    send(&mut p,0x1e); // 'A' -> 1E41h
+    send(&mut p,0xaa); // LShift up
+    send(&mut p,0x3a); send(&mut p,0xba); // CapsLock toggle on
+    send(&mut p,0x1e); // 'A' -> 1E41h
+    send(&mut p,0x3a); send(&mut p,0xba); // CapsLock toggle off
+    send(&mut p,0x1d); // Ctrl down
+    send(&mut p,0x2e); // Ctrl+C -> 2E03h
+    send(&mut p,0x9d); // Ctrl up
+    send(&mut p,0x45); send(&mut p,0xc5); // NumLock on
+    send(&mut p,0xe0); send(&mut p,0x48); // E0 Up arrow -> 4800h (not '8')
+    send(&mut p,0xe0); send(&mut p,0x2a); // E0 fake LShift ignored
+    send(&mut p,0x20); // consumed by INT 15h AH=4Fh (CF=0)
+    send(&mut p,0x1e); // 'a' -> 1E61h (Shift not stuck)
+    assert_eq!(read_ring(&p),vec![0x1e61,0x1e41,0x1e41,0x2e03,0x4800,0x1e61]);
+
+    // Ring wrap around 0040:0080..0082 (001E..003E): place head/tail at 003Ch.
+    p.ram.store(0x41a,MemWidth::Word,0x3c).unwrap();
+    p.ram.store(0x41c,MemWidth::Word,0x3c).unwrap();
+    send(&mut p,0x1e);
+    assert_eq!(p.ram.load(0x41c,MemWidth::Word).unwrap(),0x1e);
+    assert_eq!(read_ring(&p),vec![0x1e61]);
+
+    // Ctrl+Break: set 0040:0071 bit 7, flush ring, enqueue 0000h, call INT 1Bh.
+    send(&mut p,0x1d);
+    send(&mut p,0x46);
+    assert_eq!(p.ram.load(0x471,MemWidth::Byte).unwrap()&0x80,0x80);
+    assert_eq!(read_ring(&p),vec![0x0000]);
+    assert_eq!(p.ram.load(0x6000,MemWidth::Byte).unwrap(),1);
 }

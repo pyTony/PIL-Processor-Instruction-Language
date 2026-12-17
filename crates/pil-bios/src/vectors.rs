@@ -83,7 +83,10 @@ const TIMER_GUEST_PREFIX:&[u8]=&[
     0x66,0xa3,0x6c,0x04,       // store: MOV [046Ch],EAX
     0x1f,0x66,0x58,            // POP DS; POP EAX
 ];
-pub const END:u32=0xf0000+TIMER_GUEST_OFFSET as u32+TIMER_GUEST_PREFIX.len() as u32+3;
+pub const KEYBOARD_GUEST_OFFSET:u16=TIMER_GUEST_OFFSET+TIMER_GUEST_PREFIX.len() as u16+3;
+pub const END:u32=0xf0000+KEYBOARD_GUEST_OFFSET as u32+int09_rom::LEN as u32;
+// Must stay strictly below the 8x8 ROM font at F000:FA6Eh (0xFFA6Eh).
+const _: () = assert!(END <= 0xffa6e);
 /// Points a zero or default-EOI IRQ14 vector at the BIOS handler, so a program
 /// that starts the AT controller with interrupts enabled but has no INT 76h of
 /// its own is not stopped; the handler acknowledges the interrupt.
@@ -105,7 +108,10 @@ pub fn install(ram:&mut Ram)->Result<(),String>{
     // E9 is a 16-bit relative jump; the third byte is displacement, not IRET.
     let timer_disp=TIMER_GUEST_OFFSET.wrapping_sub(FIRST+3*8+3).to_le_bytes();
     code[3*8..3*8+3].copy_from_slice(&[0xe9,timer_disp[0],timer_disp[1]]);
-    // The default user timer hook is genuinely empty in either mode.
+    let kbd_disp=KEYBOARD_GUEST_OFFSET.wrapping_sub(FIRST+3*9+3).to_le_bytes();
+    code[3*9..3*9+3].copy_from_slice(&[0xe9,kbd_disp[0],kbd_disp[1]]);
+    // The default Ctrl-Break and user timer hooks are genuinely empty in either mode.
+    code[3*0x1b..3*0x1b+3].copy_from_slice(&[0x90,0x90,0xcf]);
     code[3*0x1c..3*0x1c+3].copy_from_slice(&[0x90,0x90,0xcf]);
     code.extend_from_slice(TIMER_CODE);code.extend_from_slice(BREAK_CODE);
     code.push(0xf4); // callback continuation, never executed by the guest
@@ -115,6 +121,10 @@ pub fn install(ram:&mut Ram)->Result<(),String>{
     code.extend_from_slice(TIMER_GUEST_PREFIX);
     let wrapper_disp=TIMER_OFFSET.wrapping_sub(TIMER_GUEST_OFFSET+TIMER_GUEST_PREFIX.len() as u16+3).to_le_bytes();
     code.extend_from_slice(&[0xe9,wrapper_disp[0],wrapper_disp[1]]);
+    debug_assert_eq!(ENTRIES+code.len() as u32,0xf0000+u32::from(KEYBOARD_GUEST_OFFSET));
+    let kbd_code=int09_rom::build(KEYBOARD_GUEST_OFFSET);
+    debug_assert_eq!(kbd_code.len(),int09_rom::LEN);
+    code.extend_from_slice(&kbd_code);
     debug_assert_eq!(ENTRIES+code.len() as u32,END);
     ram.write_bytes(ENTRIES,&code).map_err(|e|format!("interrupt entries: {e:?}"))?;
     for n in ANSWERED{ram.store(u32::from(n)*4,MemWidth::Dword,entry(n)).map_err(|e|format!("INT {n:02x}h vector: {e:?}"))?;}
@@ -136,11 +146,25 @@ fn linear<F>(p:&Machine<F>)->u32{p.image.segments[SegmentRegister::Cs.index()].b
 /// Whether CS:IP is at an entry, so firmware answers whatever the vector holds.
 pub fn at_entry<F>(p:&Machine<F>)->bool{let at=linear(p);(ENTRIES..ENTRY_END).contains(&at)&&(at-ENTRIES)%3==0}
 
+fn is_rom_shadow(rom:&[u8],copy:&[u8])->bool{
+    if rom==copy{return true;}
+    // A monitor may copy F000:F000..FFFF into a per-VM shadow page and patch
+    // breakpoints, font bytes, or other vectors while leaving this vector's
+    // [F4, n, CF] entry intact. Require that the 256-entry stub table still
+    // overwhelmingly matches the original ROM so unrelated guest pages with
+    // three marker bytes are never matched.
+    let matching_entries=(0..256usize)
+        .filter(|&n|copy[3*n..3*n+3]==rom[3*n..3*n+3])
+        .count();
+    matching_entries>=200
+}
+
 /// Recognize a host-assisted firmware entry reached through a V86 monitor.
 /// The caller chooses which BIOS services are supported; arbitrary HLTs and
 /// software INT instructions are never intercepted here. Preserve the CPU's
-/// normal IRET, including its privilege checks. Accept the actual ROM or an
-/// exact shadow page, not a guest replacement with just the marker bytes.
+/// normal IRET, including its privilege checks. Accept the actual ROM or a
+/// genuine shadow copy of its page (even if the monitor patched other entries
+/// or bytes in that page), not a guest replacement with just the marker bytes.
 /// Preflight the 16-bit return frame before a service can change the machine.
 pub(crate) fn vm86_callback_frame<F>(p:&Machine<F>,vector:u8)->Result<Option<(u32,u32)>,String>{
     let entry=ENTRIES+3*u32::from(vector);
@@ -149,22 +173,24 @@ pub(crate) fn vm86_callback_frame<F>(p:&Machine<F>,vector:u8)->Result<Option<(u3
     let linear=p.image.segments[SegmentRegister::Cs.index()].base.wrapping_add(p.cpu.eip);
     if linear!=entry{return Ok(None);}
     // A monitor can execute a shadow copy of the BIOS page instead of
-    // mapping the physical ROM. Require the exact full page, not merely
-    // the three-byte marker: unrelated code at this address is not a
-    // firmware callback. Read permission is still checked by the CPU fetch.
+    // mapping the physical ROM. Require a genuine ROM shadow page (at the same
+    // page offset), not merely the three-byte marker: unrelated code at this
+    // address is not a firmware callback. Read permission is still checked by
+    // the CPU fetch.
     let Ok(bytes)=p.image.fetch_signature(&p.ram,p.cpu.eip,3)else{return Ok(None);};
     if bytes[..3]!=[0xf4,vector,0xcf]{return Ok(None);}
     let Ok(mapped)=p.ram.translate(linear,false)else{return Ok(None);};
     let mapped=p.ram.physical_address(mapped);
     if mapped!=entry{
         const PAGE:usize=4096;
+        if (mapped&(PAGE as u32-1))!=(entry&(PAGE as u32-1)){return Ok(None);}
         let original=(entry as usize)&!(PAGE-1);
         let shadow=(mapped as usize)&!(PAGE-1);
         let ram=p.ram.bytes();
         let (Some(rom),Some(copy))=(ram.get(original..original+PAGE),
             shadow.checked_add(PAGE).and_then(|end|ram.get(shadow..end)))
             else{return Ok(None);};
-        if rom!=copy{return Ok(None);}
+        if !is_rom_shadow(rom,copy){return Ok(None);}
     }
     // A BIOS service returns CF in the saved FLAGS word. Preflight the
     // frame and BDA status byte before any sector transfer can take effect.
@@ -314,6 +340,12 @@ pub fn enter_timer_wrapper<F>(p:&mut Machine<F>){
 pub fn enter_break_wrapper<F>(p:&mut Machine<F>){
     set_cs(p,SEGMENT);p.cpu.eip=u32::from(BREAK_OFFSET);p.image.retired();
 }
+/// Return from a host-assisted BIOS INT 09h call via a real ROM IRET byte.
+pub fn enter_iret_wrapper<F>(p:&mut Machine<F>){
+    set_cs(p,SEGMENT);
+    p.cpu.eip=u32::from(BREAK_OFFSET+BREAK_CODE.len() as u16-1);
+    p.image.retired();
+}
 /// Whether CS:IP is INT 09h at its own entry, where the BIOS handler runs.
 pub fn at_keyboard_entry<F>(p:&Machine<F>)->bool{linear(p)==ENTRIES+3*9}
 /// Whether CS:IP is INT 08h at its own entry, where the BIOS handler runs.
@@ -340,7 +372,7 @@ fn deliver_to<F>(p:&mut Machine<F>,segment:u16,offset:u32,return_ip:u32)->Result
 /// the status flags the service left. `Ok(false)` anywhere else.
 pub fn leave<F>(p:&mut Machine<F>)->Result<bool,String>{
     let at=linear(p);
-    if !(ENTRIES..ENTRY_END).contains(&at)||(at-ENTRIES)%3!=2||at==ENTRIES+3*8+2{return Ok(false);}
+    if !(ENTRIES..ENTRY_END).contains(&at)||(at-ENTRIES)%3!=2||at==ENTRIES+3*8+2||at==ENTRIES+3*9+2{return Ok(false);}
     let sp=p.cpu.regs[4]&0xffff;let mut words=[0u32;3];
     for(k,word)in words.iter_mut().enumerate(){
         let address=stack(p,sp.wrapping_add(2*k as u32),false)?;
