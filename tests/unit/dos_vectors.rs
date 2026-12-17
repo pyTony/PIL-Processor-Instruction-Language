@@ -915,3 +915,51 @@ fn bios_keyboard_intercept_returns_carry_and_preserves_registers_in_dos(){
     assert_eq!(r.loaded.cpu.regs[6]&1,1);
     assert_eq!(r.dos_calls,1);
 }
+
+#[test]
+fn dos_prompt_after_font_reload_scrolls_the_active_50_row_page(){
+    for ansi in [false,true]{
+        let mut p=load(&[0xcd,0x21],"rows.com").unwrap();
+        if ansi{console::ansi::install(&mut p).unwrap();}
+        for ax in [0x1112,0x0501]{
+            p.cpu.regs[0]=ax;p.cpu.regs[3]=0;
+            service(&mut p,0x10,&mut vec![]).unwrap();
+        }
+        let base=0xb8000+8192;
+        assert_eq!(p.ram.load(0x44e,MemWidth::Word).unwrap(),8192);
+        p.ram.store(0x452,MemWidth::Word,48<<8).unwrap();
+        p.ram.store(base+160,MemWidth::Word,0x0758).unwrap();
+        let data=if ansi{&b"\x1b[50;1HOK\r\n>"[..]}else{&b"\r\nOK\r\n>"[..]};
+        p.ram.write_bytes(u32::from(p.selectors[3])*16+0x200,data).unwrap();
+        p.cpu.regs[0]=0x4000;p.cpu.regs[3]=1;p.cpu.regs[1]=data.len() as u32;p.cpu.regs[2]=0x200;
+        service(&mut p,0x21,&mut vec![]).unwrap();
+        assert_eq!(p.ram.load(0x452,MemWidth::Word).unwrap(),(49<<8)|1);
+        assert_eq!(p.ram.load(base,MemWidth::Word).unwrap(),0x0758);
+        assert_eq!(p.ram.load(base+48*160,MemWidth::Byte).unwrap(),b'O' as u32);
+        assert_eq!(p.ram.load(base+49*160,MemWidth::Byte).unwrap(),b'>' as u32);
+        assert_eq!(p.ram.load(0xb8000,MemWidth::Word).unwrap(),0x0720);
+    }
+}
+
+#[test]
+fn bios_text_io_uses_font_rows_columns_and_page_bounds(){
+    let mut p=load(&[0xf4],"rows.com").unwrap();
+    for ax in [0,0x1112]{
+        p.cpu.regs[0]=ax;p.cpu.regs[3]=0;
+        service(&mut p,0x10,&mut vec![]).unwrap();
+    }
+    p.ram.store(0x450,MemWidth::Word,(49<<8)|39).unwrap();
+    p.cpu.regs[0]=0x0941;p.cpu.regs[1]=1;p.cpu.regs[3]=0x1e;
+    service(&mut p,0x10,&mut vec![]).unwrap();
+    assert_eq!(p.ram.load(0xb8000+3998,MemWidth::Word).unwrap(),0x1e41);
+    p.cpu.regs[0]=0x0800;service(&mut p,0x10,&mut vec![]).unwrap();
+    assert_eq!(p.cpu.regs[0]&0xffff,0x1e41);
+    p.cpu.regs[0]=0x0942;p.cpu.regs[1]=2;
+    assert!(service(&mut p,0x10,&mut vec![]).is_err());
+    p.cpu.regs[0]=0x0601;p.cpu.regs[1]=48<<8;p.cpu.regs[2]=0xffff;p.cpu.regs[3]=0x0700;
+    service(&mut p,0x10,&mut vec![]).unwrap();
+    assert_eq!(p.ram.load(0xb8000+3918,MemWidth::Word).unwrap(),0x1e41);
+    assert_eq!(p.ram.load(0xb8000+3998,MemWidth::Word).unwrap(),0x0720);
+    p.ram.store(0x44c,MemWidth::Word,2).unwrap();
+    assert!(console::dos_screen(&p,b"x").is_err());
+}

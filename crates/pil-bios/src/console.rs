@@ -151,16 +151,15 @@ pub fn video<F>(p:&mut Machine<F>,ah:u8)->Result<(),String>{
     }
     let page=(p.cpu.regs[3]>>8)&255;
     if page>=8{return Err("BIOS video page must be 0..7".into());}
-    let position=read(p,0x450+page*2)?;
-    let(row,col)=(position>>8,position&255);
-    if row>=25||col>=80{return Err("BIOS video cursor outside 80x25 profile".into());}
-    let first=row*80+col;let base=text_base(p)+page*PAGE;
+    let grid=text_page(p,page)?;
+    let(row,col)=grid.cursor(p)?;
+    let first=row*grid.cols+col;let base=grid.base;
     if ah==8{
         let value=read(p,base+first*2)?;
         p.cpu.regs[0]=(p.cpu.regs[0]&0xffff0000)|value;return Ok(());
     }
     let count=p.cpu.regs[1]&0xffff;
-    if count>CELLS-first{return Err("BIOS repeated write exceeds text page".into());}
+    if count>grid.rows*grid.cols-first{return Err("BIOS repeated write exceeds text page".into());}
     let ch=p.cpu.regs[0]&255;let attr=p.cpu.regs[3]&255;
     let writes:Vec<_>=(first..first+count).map(|cell|if ah==9{
         (base+cell*2,MemWidth::Word,ch|(attr<<8))
@@ -177,69 +176,82 @@ pub fn active_page<F>(p:&Machine<F>)->Result<u32,String>{
     if page>=8{return Err("BIOS active page outside 0..7".into());}Ok(page)
 }
 
-pub fn cursor<F>(p:&Machine<F>,page:u32)->Result<(u32,u32),String>{
-    let position=read(p,0x450+page*2)?;
-    let(row,col)=(position>>8,position&255);
-    if row>=ROWS||col>=COLS{return Err("BIOS video cursor outside 80x25 profile".into());}
-    Ok((row,col))
+/// Font reloads change both the visible grid and the distance between
+/// pages. Validate the guest-writable BDA before indexing text RAM.
+#[derive(Clone,Copy)]
+pub struct TextPage{pub base:u32,pub rows:u32,pub cols:u32,page:u32}
+
+pub fn text_page<F>(p:&Machine<F>,page:u32)->Result<TextPage,String>{
+    let cols=read(p,0x44a)?;
+    let rows=byte(p,0x484)?+1;
+    let stride=read(p,0x44c)?;
+    if page>=8 || !(1..=80).contains(&cols) || rows>60 || stride<rows*cols*2
+        || stride%2!=0 || page*stride+rows*cols*2>0x8000{
+        return Err("invalid BIOS text page geometry".into());
+    }
+    Ok(TextPage{base:text_base(p)+page*stride,rows,cols,page})
 }
 
-pub fn page_cells<F>(p:&Machine<F>,page:u32)->Result<Vec<u32>,String>{
-    let base=text_base(p)+page*PAGE;
-    (0..CELLS).map(|cell|read(p,base+cell*2)).collect()
-}
+impl TextPage{
+    pub fn cursor<F>(self,p:&Machine<F>)->Result<(u32,u32),String>{
+        let position=read(p,0x450+self.page*2)?;
+        let(row,col)=(position>>8,position&255);
+        if row>=self.rows||col>=self.cols{return Err(format!("BIOS video cursor outside {}x{} page",self.cols,self.rows));}
+        Ok((row,col))
+    }
 
-/// Move rows inside an inclusive window; vacated rows become blanks in `attr`.
-/// Zero or more lines than the window height clears the whole window.
-pub fn scroll(cells:&mut [u32],window:(u32,u32,u32,u32),lines:u32,attr:u32,up:bool){
-    let(top,left,bottom,right)=window;let height=bottom-top+1;
-    let lines=if lines==0||lines>height{height}else{lines};
-    let rows:Vec<u32>=if up{(top..=bottom).collect()}else{(top..=bottom).rev().collect()};
-    for row in rows{
-        let source=if up{row+lines}else{row.wrapping_sub(lines)};
-        let keep=if up{source<=bottom}else{row>=top+lines};
-        for col in left..=right{
-            cells[(row*COLS+col)as usize]=if keep{cells[(source*COLS+col)as usize]}else{0x20|(attr<<8)};
+    pub fn cells<F>(self,p:&Machine<F>)->Result<Vec<u32>,String>{
+        (0..self.rows*self.cols).map(|cell|read(p,self.base+cell*2)).collect()
+    }
+
+    /// Move rows inside an inclusive window; vacated rows become blanks in `attr`.
+    /// Zero or more lines than the window height clears the whole window.
+    pub fn scroll(self,cells:&mut [u32],window:(u32,u32,u32,u32),lines:u32,attr:u32,up:bool){
+        let(top,left,bottom,right)=window;let height=bottom-top+1;
+        let lines=if lines==0||lines>height{height}else{lines};
+        let rows:Vec<u32>=if up{(top..=bottom).collect()}else{(top..=bottom).rev().collect()};
+        for row in rows{
+            let source=if up{row+lines}else{row.wrapping_sub(lines)};
+            let keep=if up{source<=bottom}else{row>=top+lines};
+            for col in left..=right{
+                cells[(row*self.cols+col)as usize]=if keep{cells[(source*self.cols+col)as usize]}else{0x20|(attr<<8)};
+            }
         }
     }
-}
 
-pub fn window_writes(page:u32,cells:&[u32],window:(u32,u32,u32,u32))->Writes{
-    window_writes_at(VIDEO,page,cells,window)
-}
-fn window_writes_at(video_base:u32,page:u32,cells:&[u32],window:(u32,u32,u32,u32))->Writes{
-    let(top,left,bottom,right)=window;
-    (top..=bottom).flat_map(|row|(left..=right).map(move|col|row*COLS+col))
-        .map(|cell|(video_base+page*PAGE+cell*2,MemWidth::Word,cells[cell as usize])).collect()
+    pub fn window_writes(self,cells:&[u32],window:(u32,u32,u32,u32))->Writes{
+        let(top,left,bottom,right)=window;
+        (top..=bottom).flat_map(|row|(left..=right).map(move|col|row*self.cols+col))
+            .map(|cell|(self.base+cell*2,MemWidth::Word,cells[cell as usize])).collect()
+    }
 }
 
 /// Teletype bytes onto a copy of `page`. Text mode keeps cell attributes; a
 /// bottom-row scroll fills with the attribute under the cursor before that byte.
 pub fn teletype_plan<F>(p:&Machine<F>,page:u32,bytes:&[u8],dos_tabs:bool)->Result<Writes,String>{
-    if page>=8{return Err("BIOS video page must be 0..7".into());}
+    let grid=text_page(p,page)?;
     if !dos_tabs&&bytes.contains(&9){return Err("BIOS teletype TAB policy is not part of this profile".into());}
-    let(mut row,mut col)=cursor(p,page)?;let mut cells=page_cells(p,page)?;
+    let(mut row,mut col)=grid.cursor(p)?;let mut cells=grid.cells(p)?;
     let(mut dirty,mut scrolled)=(Vec::new(),false);
     for &b in bytes{
         let n=if b==9{8-col%8}else{1};
         for _ in 0..n{
-            let ch=if b==9{32}else{u32::from(b)};let incoming=(row*COLS+col)as usize;
+            let ch=if b==9{32}else{u32::from(b)};let incoming=(row*grid.cols+col)as usize;
             match ch{
                 7=>{},
                 8=>col=col.saturating_sub(1),
                 10=>row+=1,
                 13=>col=0,
-                _=>{cells[incoming]=(cells[incoming]&0xff00)|ch;dirty.push(incoming);col+=1;if col==COLS{col=0;row+=1;}},
+                _=>{cells[incoming]=(cells[incoming]&0xff00)|ch;dirty.push(incoming);col+=1;if col==grid.cols{col=0;row+=1;}},
             }
-            if row==ROWS{
+            if row==grid.rows{
                 let attr=cells[incoming]>>8;
-                scroll(&mut cells,(0,0,ROWS-1,COLS-1),1,attr,true);row=ROWS-1;scrolled=true;
+                grid.scroll(&mut cells,(0,0,grid.rows-1,grid.cols-1),1,attr,true);row=grid.rows-1;scrolled=true;
             }
         }
     }
-    let video_base=text_base(p);
-    let base=video_base+page*PAGE;
-    let mut writes=if scrolled{window_writes_at(video_base,page,&cells,(0,0,ROWS-1,COLS-1))}
+    let base=grid.base;
+    let mut writes=if scrolled{grid.window_writes(&cells,(0,0,grid.rows-1,grid.cols-1))}
         else{dirty.into_iter().map(|cell|(base+cell as u32*2,MemWidth::Byte,cells[cell]&255)).collect()};
     writes.push((0x450+page*2,MemWidth::Word,(row<<8)|col));
     Ok(writes)
@@ -282,13 +294,13 @@ pub fn flush_writes<F>(p:&Machine<F>)->Result<Writes,String>{
 
 fn scroll_service<F>(p:&mut Machine<F>,up:bool)->Result<(),String>{
     if graphics_text::is_graphics(byte(p,0x449)?){let writes=graphics_text::scroll(p,up)?;return commit(p,&writes);}
-    let page=active_page(p)?;
+    let grid=text_page(p,active_page(p)?)?;
     let(cx,dx)=(p.cpu.regs[1]&0xffff,p.cpu.regs[2]&0xffff);
-    let(top,left)=(cx>>8,cx&255);let(bottom,right)=((dx>>8).min(ROWS-1),(dx&255).min(COLS-1));
+    let(top,left)=(cx>>8,cx&255);let(bottom,right)=((dx>>8).min(grid.rows-1),(dx&255).min(grid.cols-1));
     if top>bottom||left>right{return Ok(());}
-    let mut cells=page_cells(p,page)?;
-    scroll(&mut cells,(top,left,bottom,right),p.cpu.regs[0]&255,(p.cpu.regs[3]>>8)&255,up);
-    commit(p,&window_writes_at(text_base(p),page,&cells,(top,left,bottom,right)))
+    let mut cells=grid.cells(p)?;
+    grid.scroll(&mut cells,(top,left,bottom,right),p.cpu.regs[0]&255,(p.cpu.regs[3]>>8)&255,up);
+    commit(p,&grid.window_writes(&cells,(top,left,bottom,right)))
 }
 
 fn set_mode<F>(p:&mut Machine<F>)->Result<(),String>{
@@ -410,7 +422,10 @@ fn select_page<F>(p:&mut Machine<F>)->Result<(),String>{
     if page>=8{return Err("BIOS video page must be 0..7".into());}
     let mode=byte(p,0x449)?;
     if matches!(mode,4|5|6|0x13)&&page!=0{return Ok(());}
-    let offset=if super::planar::geometry(mode).is_some(){super::planar::page_offset(mode,page)? as u32}else{page*(if mode<2{0x800}else{PAGE})};    commit(p,&[(0x462,MemWidth::Byte,page),(0x44e,MemWidth::Word,offset)])?;
+    let offset=if super::planar::geometry(mode).is_some(){super::planar::page_offset(mode,page)? as u32}else if matches!(mode,0..=3|7){
+        text_page(p,page)?.base-text_base(p)
+    }else{page*PAGE};
+    commit(p,&[(0x462,MemWidth::Byte,page),(0x44e,MemWidth::Word,offset)])?;
     if super::planar::geometry(mode).is_some(){p.vga.bios_sync(Some(offset as u16),None,None);}
     Ok(())
 }

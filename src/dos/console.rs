@@ -1,7 +1,6 @@
 //! DOS CON character I/O, Ctrl-C break check and optional ANSI.SYS driver,
 //! layered above the pure BIOS console in `crate::bios::console`.
 use super::*;
-use crate::bios::color_text::{CELLS,COLS,PAGE,ROWS,VIDEO};
 pub(crate) use crate::bios::console::*;
 
 #[path="ansi.rs"]
