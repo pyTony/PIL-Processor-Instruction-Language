@@ -364,7 +364,7 @@ fn dsp_fa_probe_gets_no_reply_and_the_next_command_reads_the_version(){
     let r=run(boot(&disk,0).unwrap(),100).unwrap();
     assert!(matches!(r.stop,Stop::Monitor(_)),"{:?}",r.stop);
     assert_eq!(r.loaded.cpu.regs[3]&0xff,0x2a); // Empty DSP reply buffer, bit 7 clear.
-    assert_eq!(r.loaded.cpu.regs[0]&0xffff,0x0201);
+    assert_eq!(r.loaded.cpu.regs[0]&0xffff,0x0405);
 }
 
 #[test]
@@ -456,7 +456,7 @@ fn probes_of_absent_isa_cards_read_the_open_bus(){
     port_io(&mut p,0xef,0x300,0x5555);
     // Sound Blaster addresses the card does not decode: FFh, writes ignored,
     // and its DSP still answers a reset.
-    for port in [0x220,0x223,0x227,0x22b,0x22d]{
+    for port in [0x227,0x22b,0x22d]{
         assert_eq!(port_io(&mut p,0xec,port,0)&0xff,0xff,"{port:03x}h");
         port_io(&mut p,0xee,port,0x5a);
     }
@@ -1477,6 +1477,30 @@ fn vm86_ps2_bios_probe_does_not_claim_replaced_rom_or_other_system_calls(){
 }
 
 #[test]
+fn sb16_secondary_dma5_playback_sets_tc_and_16bit_irq_status(){
+    let mut p=boot(&image(),0).unwrap();
+    p.clock_offset=None;
+    p.ram.store(0x20000,MemWidth::Word,0x1234).unwrap();
+    p.ram.store(0x20002,MemWidth::Word,0x5678).unwrap();
+    port_io(&mut p,0xee,0xd8,0);
+    port_io(&mut p,0xee,0xc4,0);port_io(&mut p,0xee,0xc4,0); // word addr 0000h
+    port_io(&mut p,0xee,0xc6,1);port_io(&mut p,0xee,0xc6,0); // 2 words
+    port_io(&mut p,0xee,0x8b,2); // page 02h -> physical 020000h
+    port_io(&mut p,0xee,0xd6,0x49); // channel 5 single-cycle read
+    port_io(&mut p,0xee,0xd4,1); // unmask channel 5
+    for b in [0xb0u32,0x10,0x01,0x00]{port_io(&mut p,0xee,0x22c,b);}
+    assert_eq!(p.sb.take_pcm(),vec![(11_025,vec![0x1234,0x5678])]);
+    assert_eq!(port_io(&mut p,0xec,0xd0,0)&0x02,0x02);
+    assert_eq!(port_io(&mut p,0xec,0xd0,0)&0x02,0x00);
+    for _ in 0..4{p.sb.tick(None,&p.ram,&mut p.speaker.pic).unwrap();}
+    assert!(p.sb.pending_irq());
+    port_io(&mut p,0xee,0x224,0x82);
+    assert_eq!(port_io(&mut p,0xec,0x225,0),0x22);
+    assert_eq!(port_io(&mut p,0xec,0x22f,0),0);
+    assert!(!p.sb.pending_irq());
+}
+
+#[test]
 fn sound_blaster_pending_irq_is_delivered_and_traced(){
     for irq in [5u8,7]{
         let mut disk=image();
@@ -1494,7 +1518,7 @@ fn sound_blaster_pending_irq_is_delivered_and_traced(){
         p.sb.enable_trace();
         if irq==7{
             port_io(&mut p,0xee,0x224,0x80);
-            port_io(&mut p,0xee,0x225,8);
+            port_io(&mut p,0xee,0x225,4);
         }
         let vector=8+irq;
         p.ram.store(u32::from(vector)*4,MemWidth::Dword,0x600).unwrap();
