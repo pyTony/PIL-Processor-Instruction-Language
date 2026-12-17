@@ -302,6 +302,9 @@ impl SoundBlaster{
             0x1c|0x90=>self.start(ram,usize::from(self.block_length)+1,true,self.now)?,
             0x91=>self.start(ram,usize::from(self.block_length)+1,false,self.now)?,
             0x20=>self.answer(0x80), // silent/unconnected ADC
+            // MIDI Write Poll (1 data byte): external MIDI OUT is unconnected,
+            // so consume the byte without queueing a DSP reply or raising an IRQ.
+            0x38=>{},
             0x40=>{
                 self.rate=(1_000_000/(256-u32::from(args[0]))).clamp(4_000,44_100);
             },
@@ -343,7 +346,7 @@ impl SoundBlaster{
             return Ok(());
         }
         let required=match value{
-            0x10|0x40|0xe0|0xe4=>1,
+            0x10|0x38|0x40|0xe0|0xe4=>1,
             0x14|0x41|0x48|0x80=>2,
             _=>0,
         };
@@ -675,6 +678,37 @@ mod tests{
             sb.tick(clock,&ram,&mut pic).unwrap();
             assert_eq!(sb.now,expected);
         }
+    }
+    #[test]fn dsp_midi_write_poll_consumes_one_byte_without_reply_or_irq(){
+        let(mut sb,mut pic,ram)=(SoundBlaster::default(),Pair::default(),Ram::new(1024));
+        let before=pic.clone();
+        // 38h takes 1 MIDI byte: FFh (invalid as a command) and E1h (version command)
+        // must be consumed as MIDI data without queueing a reply or raising an IRQ.
+        for data in [0xffu8,0xe1]{
+            write(&mut sb,&mut pic,&ram,0x22c,0x38);
+            write(&mut sb,&mut pic,&ram,0x22c,data);
+            assert_eq!(read(&mut sb,&mut pic,&ram,0x22e),0x2a);
+            assert!(!sb.pending_irq());
+            assert_eq!(pic,before);
+        }
+        // Subsequent DSP commands still work normally.
+        write(&mut sb,&mut pic,&ram,0x22c,0xe1);
+        assert_eq!((read(&mut sb,&mut pic,&ram,0x22a),read(&mut sb,&mut pic,&ram,0x22a)),(2,1));
+        // 38h as the argument to E0h is treated as ordinary data.
+        write(&mut sb,&mut pic,&ram,0x22c,0xe0);
+        write(&mut sb,&mut pic,&ram,0x22c,0x38);
+        assert_eq!(read(&mut sb,&mut pic,&ram,0x22a),!0x38u8);
+        // Resetting the DSP while waiting for the 38h data byte clears pending state.
+        write(&mut sb,&mut pic,&ram,0x22c,0x38);
+        write(&mut sb,&mut pic,&ram,0x226,1);
+        write(&mut sb,&mut pic,&ram,0x226,0);
+        assert_eq!(read(&mut sb,&mut pic,&ram,0x22a),0xaa);
+        write(&mut sb,&mut pic,&ram,0x22c,0xe1);
+        assert_eq!((read(&mut sb,&mut pic,&ram,0x22a),read(&mut sb,&mut pic,&ram,0x22a)),(2,1));
+        // Unmodelled MIDI commands and FFh in command position still error explicitly.
+        assert!(sb.io(0x22c,false,0x30,&ram,&mut pic).is_err());
+        assert!(sb.io(0x22c,false,0x34,&ram,&mut pic).is_err());
+        assert!(sb.io(0x22c,false,0xff,&ram,&mut pic).is_err());
     }
     #[test]fn invalid_dma_mode_and_unknown_dsp_command_are_explicit(){
         let(mut sb,mut pic,ram)=(SoundBlaster::default(),Pair::default(),Ram::new(1<<20));

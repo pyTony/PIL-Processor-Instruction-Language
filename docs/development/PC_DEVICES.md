@@ -138,15 +138,18 @@ COM4 is absent, so the modem status and scratch registers both read as
 - **Configuration (`crates/pil-pc/src/soundblaster.rs`):** Emulates the **8-bit
   unsigned mono PCM DSP** of a Sound Blaster 2.0 (`BLASTER=A220 I5 D1 T3`,
   inherited by EXEC children). The OPL2 synthesizer uses `388h`/`389h` and
-  their Sound Blaster aliases `228h`/`229h`. OPL3, MIDI/UART, stereo, 16-bit DMA,
-  recording/ADC DMA and SB16 commands remain unsupported.
+  their Sound Blaster aliases `228h`/`229h`. OPL3, MIDI input/UART (`30h`–`37h`),
+  stereo, 16-bit DMA, recording/ADC DMA, hardware mixer volume registers and SB16
+  commands remain unsupported.
 - **Ports & DMA:** Reset via `226h` (`1` then `0` -> `AAh` at `22Ah`), write
   status at `22Ch`, read status/IRQ ack at `22Eh`, DSP version `2.01` (`E1h`).
   Supports `10h` direct DAC, `14h` single-cycle DMA, `1Ch` auto-init DMA,
-  `20h`, `40h`, `41h`, `48h`, `80h`, `D0h`/`D1h`/`D3h`/`D4h`/`D8h`/`DAh`,
-  `E0h`/`E1h`/`E4h`/`E8h`, and `F2h` software IRQ (IRQ5 via master 8259A, or
-  IRQ7 via mixer `80h`; 8-bit DMA channel 1 / page `83h` with 64 KiB page wrap
-  and bounded `4,000`–`44,100 Hz` rates).
+  `20h`, `38h` (MIDI Write Poll, 1 data byte consumed with no reply or IRQ while
+  external MIDI OUT is unconnected), `40h`, `41h`, `48h`, `80h`,
+  `D0h`/`D1h`/`D3h`/`D4h`/`D8h`/`DAh`, `E0h`/`E1h`/`E4h`/`E8h`, and `F2h`
+  software IRQ (IRQ5 via master 8259A, or IRQ7 via mixer `80h`; 8-bit DMA
+  channel 1 / page `83h` with 64 KiB page wrap and bounded `4,000`–`44,100 Hz`
+  rates).
 - **Board identification** on the emulated DSP 2.01 leaves the reply queue
   and interrupt state unchanged for the ESS AudioDrive (`E7h`) and Jazz16
   board revision (`FAh`) probes. Windows 95 OSR2 Setup wrote `FAh` to `22Ch`
