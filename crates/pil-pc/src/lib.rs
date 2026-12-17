@@ -37,7 +37,7 @@ pub struct Machine<F>{
     pub timer_tick_adjust:i64,
     /// The PC speaker behind ports 42h, 43h and 61h.
     pub speaker:ports::Speaker,
-    /// ISA Sound Blaster 2.0 DSP, DMA1 and PCM queue.
+    /// ISA Sound Blaster 16 DSP, CT1745 mixer, DMA1/5 and PCM queue.
     pub sb:soundblaster::SoundBlaster,
     /// The host's local time, as seconds east of UTC, for the clock (INT 1Ah
     /// AH00, AH2A, AH2C); None keeps the deterministic clock from midnight
