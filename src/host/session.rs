@@ -34,7 +34,7 @@ pub(crate) enum FolderMenu{
     #[cfg_attr(not(any(windows,all(unix,feature="x11"),test)),allow(dead_code))]
     Restart(Option<std::path::PathBuf>),
 }
-pub struct Session{pub(crate) folder_menu:FolderMenu,loaded:Option<Loaded>,stop:Stop,steps:usize,started:bool,exceptions:Vec<ExceptionSite>,recent_exceptions:std::collections::VecDeque<ExceptionSite>,ud_seen:std::collections::HashSet<(u8,u16,u32)>,ud_pending:Vec<ExceptionSite>,exception_count:usize,idle_hint:bool,native_video:bool,backend:Option<Box<dyn InstructionBackend>>,disk_sets:BTreeMap<u8,disk_set::DiskSet>,
+pub struct Session{pub(crate) folder_menu:FolderMenu,loaded:Option<Loaded>,stop:Stop,steps:usize,started:bool,exceptions:Vec<ExceptionSite>,recent_exceptions:std::collections::VecDeque<ExceptionSite>,ud_seen:std::collections::HashSet<(u8,u16,u32)>,pf_seen:std::collections::HashSet<(u16,u32)>,ud_pending:Vec<ExceptionSite>,exception_count:usize,idle_hint:bool,native_video:bool,backend:Option<Box<dyn InstructionBackend>>,disk_sets:BTreeMap<u8,disk_set::DiskSet>,
     /// The guest's keyboard layout for pasted text in a booted machine.
     pub(crate) keymap:super::guest_keymap::Keymap}
 impl Session{
@@ -68,7 +68,7 @@ impl Session{
         }else{p.dos.drive.unmount(letter)?;}
         self.disk_sets.remove(&letter);Ok(format!("{}: unmounted",char::from(letter)))
     }
-    pub fn new(loaded:Loaded)->Self{Self{folder_menu:Default::default(),loaded:Some(loaded),stop:Stop::Budget,steps:0,started:false,exceptions:Vec::new(),recent_exceptions:std::collections::VecDeque::new(),ud_seen:std::collections::HashSet::new(),ud_pending:Vec::new(),exception_count:0,idle_hint:false,native_video:false,backend:None,disk_sets:BTreeMap::new(),keymap:Default::default()}}
+    pub fn new(loaded:Loaded)->Self{Self{folder_menu:Default::default(),loaded:Some(loaded),stop:Stop::Budget,steps:0,started:false,exceptions:Vec::new(),recent_exceptions:std::collections::VecDeque::new(),ud_seen:std::collections::HashSet::new(),pf_seen:std::collections::HashSet::new(),ud_pending:Vec::new(),exception_count:0,idle_hint:false,native_video:false,backend:None,disk_sets:BTreeMap::new(),keymap:Default::default()}}
     pub(crate) fn set_backend(&mut self,backend:Box<dyn InstructionBackend>){self.backend=Some(backend);}
     /// Install disk one only after the manifest and media have been checked.
     pub(crate) fn disk_set(&mut self,letter:u8,manifest:&Path)->Result<String,String>{
@@ -137,13 +137,7 @@ impl Session{
         self.idle_hint=probe.completed>=1000&&polls.saturating_mul(200)>probe.completed&&probe.output.is_empty();
         self.exception_count+=probe.exception_count;
         for site in probe.exceptions{
-            if site.vector!=14{
-                if self.ud_seen.insert((site.vector,site.cs,site.eip)){
-                    self.ud_pending.push(site.clone());
-                }
-                if self.recent_exceptions.len()>=16{self.recent_exceptions.pop_front();}
-                self.recent_exceptions.push_back(site.clone());
-            }
+            self.remember_exception(&site);
             if self.exceptions.len()<64{self.exceptions.push(site);}
         }
         self.steps+=probe.completed;self.stop=probe.stop;self.loaded=Some(probe.loaded);
@@ -165,6 +159,8 @@ impl Session{
         let p=self.loaded.as_mut().ok_or("session state lost")?;
         let started=!p.history.enabled();
         if started{p.history=history::History::new(32);}
+        // A before/after snapshot pair starts a fresh bounded PF logging window.
+        self.pf_seen.clear();
         let recent_exceptions:Vec<ExceptionSite>=self.recent_exceptions.iter().cloned().collect();
         Ok((super::live_diagnostics::capture(p,steps,host_pending,status,&recent_exceptions),started))
     }
@@ -220,7 +216,21 @@ impl Session{
         p.history=history::History::default();
         Ok(())
     }
-    /// Drain newly seen delivered non-page-fault exceptions (per vector and CS:EIP)
+    fn remember_exception(&mut self,site:&ExceptionSite){
+        if site.vector==14{
+            // Routine demand paging is noisy. Log distinct traced sites only,
+            // bounded between snapshots; do not crowd out repeated non-PFs.
+            if !site.diagnostic.contains(r#""page_fault":"#)
+                ||self.pf_seen.len()>=128
+                ||!self.pf_seen.insert((site.cs,site.eip)){return;}
+            self.ud_pending.push(site.clone());
+        }else if self.ud_seen.insert((site.vector,site.cs,site.eip)){
+            self.ud_pending.push(site.clone());
+        }
+        if self.recent_exceptions.len()>=16{self.recent_exceptions.pop_front();}
+        self.recent_exceptions.push_back(site.clone());
+    }
+    /// Drain newly seen delivered exceptions (including opt-in traced #PFs)
     /// so the host console can append them to `PILdos-stops.jsonl`.
     pub(crate) fn drain_new_ud(&mut self)->Vec<ExceptionSite>{
         std::mem::take(&mut self.ud_pending)

@@ -34,6 +34,21 @@ pub(super) fn exception_diagnostic(p:&Loaded,vector:u8)->String{
     out.push('}');
     out
 }
+/// Fault-specific context must use the pending CR2 value, not the old
+/// CR2 register in the generic pre-delivery record. Opt in with the same
+/// instruction history used by live snapshots; ordinary demand paging
+/// otherwise keeps the existing compact diagnostics.
+pub(super) fn page_fault(p:&Loaded,address:u32,code:u16,out:&mut String){
+    if !p.history.enabled(){return;}
+    use std::fmt::Write as _;
+    let (pde,pte)=p.ram.diagnostic_page_entries(address);
+    let json_entry=|entry:Option<u32>|entry.map_or_else(||"null".to_string(),|n|n.to_string());
+    let _=write!(out,r#","page_fault":{{"cr2":{address},"cr3":{},"error_code":{code},"pde":{},"pte":{},"vm86":{},"cpl":{},"cs_cache":{},"dispatches":{},"transitions":{},"recent_cs":{}}}"#,
+        p.image.controls[1],json_entry(pde),json_entry(pte),p.image.segment_state().v86(),
+        p.image.segment_state().cpl(),cs_cache_json(p),p.history.recent_json(32),
+        p.transitions.events_json(),p.transitions.cs_changes_json());
+}
+
 fn cs_cache_json(p:&Loaded)->String{
     use crate::address::SegmentAccess;
     let cs=p.image.segments[1];
@@ -127,6 +142,28 @@ pub(super) fn selector_fault(p:&Loaded,code:u16,out:&mut String){
 #[cfg(test)]
 mod tests{
     use super::*;
+    #[test]
+    fn page_fault_context_uses_pending_address_and_does_not_walk_guest_pages(){
+        let mut p=load(&[0x90],"PAGE.COM").unwrap();
+        p.image.controls=[0xdeadbeef,0x1000];
+        p.ram.store(0x1000,MemWidth::Dword,0x2007).unwrap();
+        p.ram.store(0x200c,MemWidth::Dword,0).unwrap();
+        p.image.paging=true;
+        p.ram.set_paging(Some(crate::memory::Paging{directory:0x1000,user:true,wp:true}));
+        let mut out=String::new();
+        page_fault(&p,0x3000,6,&mut out);
+        assert!(out.is_empty());
+        p.history=history::History::new(32);
+        page_fault(&p,0x3000,6,&mut out);
+        assert!(out.contains(r#""page_fault":{"cr2":12288,"cr3":4096,"error_code":6,"pde":8199,"pte":0"#),"{out}");
+        assert!(!p.ram.tlb_contains(0x3000));
+        assert_eq!(p.ram.load_physical_byte(0x1000).unwrap(),7);
+        assert_eq!(p.ram.load_physical_byte(0x200c).unwrap(),0);
+        out.clear();
+        page_fault(&p,0x400000,4,&mut out);
+        assert!(out.contains(r#""pde":0,"pte":null"#),"{out}");
+    }
+
     #[test]
     fn selector_context_preserves_rpl_and_observes_table_and_stack_limits(){
         let mut p=load(&[0x1f],"POP.COM").unwrap();
