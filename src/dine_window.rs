@@ -109,6 +109,22 @@ fn free_pointer(press:bool,shift:bool,drag:bool)->FreePointer{
     else{FreePointer::Ignore}
 }
 
+// Host-owned mouse presses must not become guest presses on a later
+// WM_MOUSEMOVE carrying the same held-button bits. An explicit new press
+// also clears stale ownership when its predecessor was released outside.
+#[cfg(any(windows,test))]
+#[derive(Clone,Copy,Default)]
+struct MouseButtonGate{blocked:u16}
+#[cfg(any(windows,test))]
+impl MouseButtonGate{
+    fn suppress(&mut self,buttons:u16){self.blocked|=buttons&7;}
+    fn filter(&mut self,buttons:u16,new_press:u16)->u16{
+        self.blocked&=!new_press;
+        self.blocked&=buttons;
+        buttons&!self.blocked
+    }
+}
+
 // Win32 emits a synthetic left-Ctrl event alongside right Alt on AltGr
 // layouts. Translated-input clients want the character, not those two
 // modifiers. Only suppress a recognized pair; ordinary right Alt and
@@ -173,6 +189,9 @@ mod windows {
     const WM_SIZE:u32=0x05;
     const WM_PAINT:u32=0x0f;
     const WM_SETCURSOR:u32=0x20;
+    const WM_MOUSEACTIVATE:u32=0x21;
+    const MA_ACTIVATEANDEAT:isize=2;
+    const HTCLIENT:u16=1;
     const WM_INPUT:u32=0x00ff;
     const WM_MOUSEMOVE:u32=0x0200;
     const WM_LBUTTONDOWN:u32=0x0201;
@@ -213,6 +232,7 @@ mod windows {
     static POINTER_CAPTURED:AtomicBool=AtomicBool::new(false);
     static RAW_RELATIVE:AtomicBool=AtomicBool::new(false);
     static SUPPRESS_RAW_INPUT:AtomicBool=AtomicBool::new(false);
+    static HOST_MENU_ACTIVE:AtomicBool=AtomicBool::new(false);
     // Only the focused booted-PC console claims shell switching shortcuts.
     static GUEST_SYSTEM_KEYS:AtomicBool=AtomicBool::new(false);
     static CAPTURED_SYSTEM_KEYS:AtomicU16=AtomicU16::new(0);
@@ -224,6 +244,7 @@ mod windows {
     static BOOTED_KEYBOARD:AtomicBool=AtomicBool::new(false);
     std::thread_local!{
         static ALTGR:std::cell::Cell<AltGrFilter>=std::cell::Cell::new(AltGrFilter::default());
+        static MOUSE_GATE:std::cell::Cell<super::MouseButtonGate>=std::cell::Cell::new(super::MouseButtonGate::default());
     }
     /// Set for a window that takes keyboard and mouse input (the DOS console).
     static INPUT:OnceLock<Mutex<Option<mpsc::Sender<Input>>>>=OnceLock::new();
@@ -533,6 +554,17 @@ mod windows {
         CallNextHookEx(ptr::null_mut(),code,w,l)
     }
 
+    fn mouse_press_bit(msg:u32)->u16{
+        match msg{WM_LBUTTONDOWN=>1,WM_RBUTTONDOWN=>2,WM_MBUTTONDOWN=>4,_=>0}
+    }
+    fn suppress_mouse_buttons(buttons:u16){
+        MOUSE_GATE.with(|slot|{let mut gate=slot.get();gate.suppress(buttons);slot.set(gate);});
+    }
+    unsafe fn held_mouse_buttons()->u16{
+        u16::from(GetAsyncKeyState(1)<0)
+            |(u16::from(GetAsyncKeyState(2)<0)<<1)
+            |(u16::from(GetAsyncKeyState(4)<0)<<2)
+    }
     unsafe extern "system" fn wndproc(hwnd:Handle,msg:u32,w:usize,l:isize)->isize{
         match msg{
             WM_CONFINE_POINTER=>{
@@ -540,11 +572,13 @@ mod windows {
                 0
             },
             WM_HOST_MENU=>{
+                HOST_MENU_ACTIVE.store(true,Ordering::Release);
                 apply_clip(hwnd,false);
+                if GetCapture()==hwnd{ReleaseCapture();}
                 send(Input::FocusLost);
                 SUPPRESS_RAW_INPUT.store(true,Ordering::Release);
                 let menu=CreatePopupMenu();
-                if menu.is_null(){SUPPRESS_RAW_INPUT.store(false,Ordering::Release);send(Input::Menu{id:0});return 0;}
+                if menu.is_null(){HOST_MENU_ACTIVE.store(false,Ordering::Release);SUPPRESS_RAW_INPUT.store(false,Ordering::Release);send(Input::Menu{id:0});return 0;}
                 if let Some(groups)=HOST_MENU.get().and_then(|m|m.lock().ok()){
                     for (title,items) in groups.iter(){
                         let sub=CreatePopupMenu();
@@ -561,6 +595,9 @@ mod windows {
                 SetCursor(LoadCursorW(ptr::null_mut(),32512));
                 let id=TrackPopupMenu(menu,0x100|0x2,point.x,point.y,0,hwnd,ptr::null());
                 DestroyMenu(menu);
+                // Menu selection may finish before the host button is up.
+                suppress_mouse_buttons(held_mouse_buttons());
+                HOST_MENU_ACTIVE.store(false,Ordering::Release);
                 SUPPRESS_RAW_INPUT.store(false,Ordering::Release);
                 send(Input::Menu{id:id as u16});0
             },
@@ -627,6 +664,17 @@ mod windows {
                 // A passive display without an input consumer stays native.
                 if !sent{DefWindowProcW(hwnd,msg,w,l)}else{0}
             },
+            WM_MOUSEACTIVATE=>{
+                // Click-to-focus belongs to the host, not to the guest.
+                // Keep title-bar/resize and passive-window behavior native.
+                let press=mouse_press_bit(((l as usize>>16)&0xffff)as u32);
+                if l as u16==HTCLIENT&&press!=0&&INPUT.get().is_some_and(|s|
+                    s.lock().is_ok_and(|g|g.is_some())){
+                    suppress_mouse_buttons(press);
+                    return MA_ACTIVATEANDEAT;
+                }
+                DefWindowProcW(hwnd,msg,w,l)
+            },
             WM_SETFOCUS=>{
                 send(Input::NumLock(GetKeyState(VK_NUMLOCK)&1!=0));
                 DefWindowProcW(hwnd,msg,w,l)
@@ -665,7 +713,7 @@ mod windows {
             },
             WM_INPUT=>{
                 let confined_and_free=CONFINE_WANTED.load(Ordering::Acquire)&&!POINTER_CAPTURED.load(Ordering::Acquire);
-                if INPUT.get().is_some()&&!SUPPRESS_RAW_INPUT.load(Ordering::Acquire)&&!confined_and_free{
+                if INPUT.get().is_some()&&!SUPPRESS_RAW_INPUT.load(Ordering::Acquire)&&!HOST_MENU_ACTIVE.load(Ordering::Acquire)&&!confined_and_free{
                     let mut buf=[0u64;8];
                     let mut size=std::mem::size_of_val(&buf) as u32;
                     let header_size=std::mem::size_of::<RawInputHeader>() as u32;
@@ -688,11 +736,18 @@ mod windows {
             },
             WM_MOUSEMOVE|WM_LBUTTONDOWN|WM_LBUTTONUP|WM_RBUTTONDOWN|WM_RBUTTONUP|WM_MBUTTONDOWN|WM_MBUTTONUP=>{
                 let mut shift=w&4!=0;
-                let press=matches!(msg,WM_LBUTTONDOWN|WM_RBUTTONDOWN|WM_MBUTTONDOWN);
+                let press_bit=mouse_press_bit(msg);
+                let press=press_bit!=0;
+                let physical=(w&1)as u16|((w>>1)&1)as u16*2|((w>>4)&1)as u16*4;
+                if HOST_MENU_ACTIVE.load(Ordering::Acquire){
+                    suppress_mouse_buttons(physical);
+                    return 0;
+                }
                 if CONFINE_WANTED.load(Ordering::Acquire)&&!POINTER_CAPTURED.load(Ordering::Acquire){
                     match super::free_pointer(press,shift,GetCapture()==hwnd){
                         super::FreePointer::Host=>shift=true,
                         super::FreePointer::Recapture=>{
+                            suppress_mouse_buttons(physical|press_bit);
                             SetFocus(hwnd);
                             apply_clip(hwnd,true);
                             return 0;
@@ -707,7 +762,7 @@ mod windows {
                 let x=i32::from(l as u16 as i16)-px;
                 let y=i32::from((l>>16) as u16 as i16)-py;
                 // An interactive console window maps the pointer itself.
-                let buttons=(w&1) as u16|((w>>1)&1) as u16*2|((w>>4)&1) as u16*4;
+                let buttons=MOUSE_GATE.with(|slot|{let mut gate=slot.get();let visible=gate.filter(physical,press_bit);slot.set(gate);visible});
                 // Keep the pointer while a button is down, so a drag that
                 // leaves the window still ends here.
                 if INPUT.get().is_some(){
@@ -720,9 +775,6 @@ mod windows {
                     let max_y=i32::from(MOUSE_MAX_Y.load(Ordering::Relaxed));
                     let vx=((x.clamp(0,pw-1)*(max_x+1))/pw).clamp(0,max_x) as u16;
                     let vy=((y.clamp(0,ph-1)*(max_y+1))/ph).clamp(0,max_y) as u16;
-                    let buttons=u16::from(w&1!=0)
-                        |(u16::from(w&2!=0)<<1)
-                        |(u16::from(w&0x10!=0)<<2);
                     let queue=MOUSE_EVENTS.get_or_init(||Mutex::new(VecDeque::new()));
                     if let Ok(mut guard)=queue.lock(){
                         if msg==WM_MOUSEMOVE && guard.back().is_some_and(|e|e.2==buttons) {
@@ -748,6 +800,8 @@ mod windows {
             },
             WM_CLOSE=>{apply_clip(hwnd,false);send(Input::FocusLost);DestroyWindow(hwnd);0},
             WM_DESTROY=>{
+                HOST_MENU_ACTIVE.store(false,Ordering::Release);
+                MOUSE_GATE.with(|slot|slot.set(super::MouseButtonGate::default()));
                 debug_log("WM_DESTROY: VGA window closed");
                 apply_clip(hwnd,false);
                 CONFINE_WANTED.store(false,Ordering::Release);
@@ -1083,6 +1137,26 @@ mod tests {
         }
         assert!(!capture(0x2e,true,true,true,true,0)); // Ctrl+Alt+Del
         assert!(!capture(0x73,true,true,false,true,0)); // Alt+F4 normal path
+    }
+
+    #[test]
+    fn host_activation_and_recapture_buttons_do_not_leak_in_motion(){
+        use super::MouseButtonGate;
+        for button in [1,2,4]{
+            let mut gate=MouseButtonGate::default();
+            gate.suppress(button);
+            assert_eq!(gate.filter(button,0),0); // motion while host press held
+            assert_eq!(gate.filter(button,0),0);
+            let other=if button==1{2}else{1};
+            assert_eq!(gate.filter(button|other,other),other);
+            assert_eq!(gate.filter(other,0),other); // host button released
+            assert_eq!(gate.filter(0,0),0);
+            assert_eq!(gate.filter(button,button),button); // intentional click
+            assert_eq!(gate.filter(0,0),0);
+            gate.suppress(button);
+            // The release may have happened outside the client window.
+            assert_eq!(gate.filter(button,button),button);
+        }
     }
 
     #[test]
