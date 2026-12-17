@@ -47,7 +47,8 @@ pub fn initialize(ram:&mut Ram)->Result<(),String>{
         (0x463,MemWidth::Word,0x3d4),(0x44c,MemWidth::Word,PAGE),(0x484,MemWidth::Byte,24),(0x465,MemWidth::Byte,0x29),
         // VGA BIOS: 9x16 text cells, EGA feature/switch bytes, VGA flags.
         (0x485,MemWidth::Word,16),(0x487,MemWidth::Byte,0x60),(0x488,MemWidth::Byte,0x09),(0x489,MemWidth::Byte,0x11),
-        (0x41a,MemWidth::Word,0x1e),(0x41c,MemWidth::Word,0x1e)]{
+        (0x41a,MemWidth::Word,0x1e),(0x41c,MemWidth::Word,0x1e),
+        (0x480,MemWidth::Word,0x1e),(0x482,MemWidth::Word,0x3e)]{
         ram.store(at,width,value).map_err(|e|format!("console initialization: {e:?}"))?;
     }Ok(())
 }

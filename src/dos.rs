@@ -1598,8 +1598,8 @@ fn run_with_backend_inner(mut p:Loaded,budget:usize,output:&mut impl crate::host
             }
             if vector==9&&vectors::at_keyboard_entry(&p){
                 match int09::bios(&mut p){
-                    Ok(int09::Bios::Done)=>{p.cpu.eip=(p.cpu.eip+2)&0xffff;p.image.retired();execution_steps+=1;completed+=1;dos_calls+=1;*instructions.entry("BIOS INT 09h (keyboard)".into()).or_insert(0)+=1;continue;},
-                    Ok(int09::Bios::HandledBreak)=>{p.dos.pending_scan=None;p.cpu.eip=(p.cpu.eip+2)&0xffff;p.image.retired();execution_steps+=1;completed+=1;dos_calls+=1;*instructions.entry("BIOS INT 09h (keyboard)".into()).or_insert(0)+=1;continue;},
+                    Ok(int09::Bios::Done)=>{vectors::enter_iret_wrapper(&mut p);execution_steps+=1;completed+=1;dos_calls+=1;*instructions.entry("BIOS INT 09h (keyboard)".into()).or_insert(0)+=1;continue;},
+                    Ok(int09::Bios::HandledBreak)=>{p.dos.pending_scan=None;vectors::enter_iret_wrapper(&mut p);execution_steps+=1;completed+=1;dos_calls+=1;*instructions.entry("BIOS INT 09h (keyboard)".into()).or_insert(0)+=1;continue;},
                     Ok(int09::Bios::Break)=>{p.dos.pending_scan=None;vectors::enter_break_wrapper(&mut p);execution_steps+=1;completed+=1;dos_calls+=1;*instructions.entry("BIOS INT 09h (Ctrl+Break, INT 1Bh)".into()).or_insert(0)+=1;continue;},
                     Err(message)=>break Stop::Service(message),
                 }
