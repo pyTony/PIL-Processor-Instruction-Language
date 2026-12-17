@@ -300,3 +300,26 @@ fn booted_machine_dac_writes_do_not_clobber_active_vbe_display() {
     assert!(m.vga.vbe.active.is_some());
     assert_eq!(m.vga.display.mode, BDA_VBE_MODE);
 }
+
+#[test]
+fn vbe_32bit_lfb_to_standard_text_restores_registers_and_visible_glyphs(){
+    let mut p=load_vbe_com();
+    for (ax,bx,keep) in [(0x0003,0,false),(0x0083,0,true),(0x4f02,3,false),(0x4f02,0x8003,true)]{
+        assert_eq!(call_int10(&mut p,0x4f02,0x4122,0,0),0x004f);
+        assert_eq!(desktop_vga_frame(&p).map(|(w,h,_)|(w,h)),Some((800,600)));
+        p.ram.store(0xb8000,MemWidth::Word,0x0f41).unwrap();
+        assert_eq!(call_int10(&mut p,ax,bx,0,0),if ax==0x4f02{0x004f}else{ax});
+        assert!(p.vga.vbe.active.is_none());
+        assert!(p.ram.svga().is_none());
+        assert_eq!(p.vga.crtc()[1],0x4f);
+        assert_eq!(p.vga.crtc()[9],0x4f);
+        assert_eq!(p.vga.crtc()[0x13],0x28);
+        assert_eq!(p.vga.idle.seq,[3,0,3,0,2]);
+        assert_eq!(p.vga.attr[0x10],0x0c);
+        assert_eq!(p.ram.load(0xb8000,MemWidth::Word).unwrap(),if keep{0x0f41}else{0x0720});
+        p.ram.store(0xb8000,MemWidth::Word,0x0f41).unwrap();
+        let (w,h,pixels)=desktop_vga_frame(&p).unwrap();
+        assert_eq!((w,h),(720,400));
+        assert!(pixels.iter().any(|&pixel|pixel==0xffffff));
+    }
+}

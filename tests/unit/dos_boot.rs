@@ -1190,6 +1190,15 @@ fn vm86_system_f9_probe_reports_unsupported_with_carry_and_preserves_flags(){
 
 #[test]
 fn vm86_text_mode_set_fault_is_delivered_and_retries_after_guest_maps_video(){
+    text_mode_set_fault_retry(false);
+}
+
+#[test]
+fn vm86_vbe_text_mode_set_fault_is_delivered_and_retries_after_guest_maps_video(){
+    text_mode_set_fault_retry(true);
+}
+
+fn text_mode_set_fault_retry(vbe:bool){
     let mut p=vm86_disk_frame();
     // Guest monitor with flat ring-zero code/data, a #PF gate, and a
     // ring-zero stack. Everything except the first text aperture page
@@ -1217,7 +1226,14 @@ fn vm86_text_mode_set_fault_is_delivered_and_retries_after_guest_maps_video(){
     crate::bios::console::display(&mut p,0x00).unwrap();
     p.cpu.regs[0]=0x0012;crate::bios::console::display(&mut p,0x00).unwrap();
     p.ram.planar_mut().unwrap().set_pixel(0,0,9);
-    p.cpu.regs[0]=0x12340003;
+    if vbe{
+        p.cpu.regs[0]=0x4f02;p.cpu.regs[3]=0x4122;
+        crate::bios::vbe::service(&mut p).unwrap();
+        assert_eq!(p.cpu.regs[0],0x004f);
+        assert!(p.vga.vbe.active.is_some());
+        p.cpu.regs[3]=3;
+    }
+    p.cpu.regs[0]=if vbe{0x12344f02}else{0x12340003};
     p.image.paging=true;p.image.controls[1]=0x1000;
     let r=run(p,1).unwrap();
     assert!(matches!(r.stop,Stop::Budget),"{:?}",r.stop);
@@ -1227,18 +1243,31 @@ fn vm86_text_mode_set_fault_is_delivered_and_retries_after_guest_maps_video(){
     assert_eq!((p.image.controls[0],p.selectors[1],p.cpu.eip),(0xb8000,8,0x6000));
     assert_eq!(p.ram.load(p.cpu.regs[4],MemWidth::Dword).unwrap(),6);
     assert_eq!(p.ram.load(p.cpu.regs[4]+4,MemWidth::Dword).unwrap(),0xf030);
-    assert_eq!(p.ram.load(0x449,MemWidth::Byte).unwrap(),0x12);
-    assert_eq!(p.ram.planar().unwrap().pixel(0,0),9);
+    if vbe{
+        assert_eq!(p.ram.load(0x449,MemWidth::Byte).unwrap(),0x6f);
+        assert_eq!(p.vga.vbe.active.unwrap().mode,0x122);
+        assert!(p.ram.svga().is_some());
+    }else{
+        assert_eq!(p.ram.load(0x449,MemWidth::Byte).unwrap(),0x12);
+        assert_eq!(p.ram.planar().unwrap().pixel(0,0),9);
+    }
     assert_eq!(p.ram.load(0x9004,MemWidth::Word).unwrap(),0x3202);
     let r=run(p,9).unwrap();
     assert!(matches!(r.stop,Stop::Budget),"{:?}",r.stop);
     assert!(r.exceptions.is_empty(),"{:?}",r.exceptions);
     let p=r.loaded;
     assert_eq!((p.selectors[1],p.cpu.eip,p.cpu.regs[4]),(0,0x7c00,0x9006));
-    assert_eq!(p.cpu.regs[0],0x12340003);
+    assert_eq!(p.cpu.regs[0],if vbe{0x1234004f}else{0x12340003});
     assert_eq!(p.ram.load(0x449,MemWidth::Byte).unwrap(),3);
     assert_eq!(p.ram.load(0xb8000,MemWidth::Word).unwrap(),0x0720);
     assert!(p.ram.planar().is_none());
+    assert!(p.ram.svga().is_none());
+    assert!(p.vga.vbe.active.is_none());
+    assert_eq!(p.vga.crtc()[1],0x4f);
+    assert_eq!(p.vga.crtc()[9],0x4f);
+    assert_eq!(p.vga.crtc()[0x13],0x28);
+    assert_eq!(p.vga.idle.seq,[3,0,3,0,2]);
+    assert_eq!(p.vga.attr[0x10],0x0c);
 }
 
 #[test]
