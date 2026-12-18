@@ -2103,3 +2103,29 @@ fn vm86_int10_cursor_shape_emulates_cga_scanlines_in_vga_text(){
     call_01(&mut p,0x0607);
     assert_eq!(p.vga.crtc()[10..=11],[0x06,0x07]);
 }
+
+#[test]
+fn vm86_int10_planar_teletype_writes_planes_with_paging_enabled(){
+    let mut p=vm86_disk_frame();
+    p.cpu.regs[0]=0x0012;
+    crate::bios::console::display(&mut p,0).unwrap();
+    assert!(p.ram.planar().is_some());
+
+    // Identity-map low 4 MiB only; host-only PLANE_ALIAS (0xF000_0000) is unmapped in CR3.
+    p.ram.store(0x1000,MemWidth::Dword,0x2007).unwrap();
+    for i in 0..1024u32{p.ram.store(0x2000+4*i,MemWidth::Dword,(i<<12)|7).unwrap();}
+    p.image.paging=true;p.image.controls[1]=0x1000;
+
+    p.cpu.eip=0xf030;p.cpu.regs[0]=0x12340e56;p.cpu.regs[3]=0x0007; // 'V' in white (7)
+    let r=run(p,64).unwrap();
+    assert!(matches!(r.stop,Stop::Budget),"{:?}",r.stop);
+    assert!(r.exceptions.is_empty(),"{:?}",r.exceptions);
+    let p=r.loaded;
+    assert_eq!((p.selectors[1],p.cpu.eip,p.cpu.regs[4]),(0,0x7c00,0x9006));
+    assert_eq!(p.ram.load(0x450,MemWidth::Word).unwrap(),1);
+    let planar=p.ram.planar().unwrap();
+    for plane in 0..3usize{
+        assert!((0..16).any(|row|planar.peek(plane,row*80)!=0),"plane {plane} missing glyph pixels");
+    }
+    assert!((0..16).all(|row|planar.peek(3,row*80)==0));
+}
