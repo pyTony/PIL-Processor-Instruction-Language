@@ -31,6 +31,7 @@ __pycache__/
 # On-demand host-menu guest-state diagnostics.
 /PILdos-snapshots.jsonl
 /PILdos-text-*.txt
+/PILdos-com1-*.log
 /PILdos-perf-*.csv
 /PILdos-perf-*.svg
 
