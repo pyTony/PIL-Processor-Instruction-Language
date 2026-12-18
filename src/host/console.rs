@@ -444,7 +444,17 @@ pub(crate) fn run_on(session:&mut Session,options:&Options,front:&mut Front,rx:&
     if let Some(p)=session.machine_mut(){p.speaker.take_sound();p.sb.take_pcm();}
     let mut sound=speaker::Sound::host(options.speaker_volume);
     let mut sb_sound=sb_audio::Sound::host(options.speaker_volume);
-    let result=drive(session,front,rx,&mut sound,&mut sb_sound);
+    // Opt-in raw guest diagnostics. Never redirect host or guest input, and
+    // never make unavailable host logging a reason for a guest to stop.
+    let mut com1_log=if std::env::var_os("PIL_COM1_LOG").is_some(){
+        match serial_capture::Log::open(){
+            Ok(log)=>{eprintln!("Capturing guest COM1 to {}",log.path().display());Some(log)},
+            Err(e)=>{eprintln!("COM1 capture could not start: {e}");None},
+        }
+    }else{None};
+    let result=drive(session,front,rx,&mut sound,&mut sb_sound,&mut com1_log);
+    // Also save bytes pending after an early error or frontend close.
+    if com1_log.is_some(){let _=drain_com1(session,&mut com1_log);}
     #[cfg(windows)]
     crate::dine_window::Window::booted_keyboard(false);
     front.reset();
@@ -636,7 +646,24 @@ impl PerfSample{
 fn perf_percent(value:Option<f64>)->String{value.map_or_else(||"n/a".into(),|v|format!("{v:.1}%"))}
 fn perf_average(value:Option<f64>)->String{value.map_or_else(||"n/a".into(),|v|format!("{v:.1}"))}
 
-fn drive(session:&mut Session,front:&mut Front,rx:&mpsc::Receiver<Event>,sound:&mut speaker::Sound,sb_sound:&mut sb_audio::Sound)->Result<String,String>{
+/// Drain exactly the same UART transmit queue the console used to discard.
+fn drain_com1(session:&mut Session,log:&mut Option<serial_capture::Log>)->Option<String>{
+    let Some(serial)=session.machine_mut().and_then(|p|p.com1.as_mut())else{return None;};
+    if serial.tx.is_empty(){return None;}
+    if let Some(active)=log.as_mut(){
+        if let Err(e)=active.write(&serial.tx){
+            let msg=format!("COM1 capture failed for {}: {e}",active.path().display());
+            eprintln!("{msg}");
+            *log=None;
+            serial.tx.clear();
+            return Some(msg);
+        }
+    }
+    serial.tx.clear();
+    None
+}
+
+fn drive(session:&mut Session,front:&mut Front,rx:&mpsc::Receiver<Event>,sound:&mut speaker::Sound,sb_sound:&mut sb_audio::Sound,com1_log:&mut Option<serial_capture::Log>)->Result<String,String>{
     let _timer_period=TimerPeriod::new();
     // Normal native blocks should run in sufficiently large batches to
     // preserve Mandelbrot throughput. Host input is checked at each outer
@@ -918,7 +945,7 @@ fn drive(session:&mut Session,front:&mut Front,rx:&mpsc::Receiver<Event>,sound:&
             if let Some(p)=session.machine_mut(){sound.take(&mut p.speaker);sb_sound.take(&mut p.sb);}
             if session.status().0!="running"||Instant::now()>=until{break;}
         }
-        if let Some(p)=session.machine_mut(){if let Some(com1)=p.com1.as_mut(){com1.tx.clear();}}
+        if let Some(msg)=drain_com1(session,com1_log){note=Some(msg);}
         if let Some((at,previous))=perf{
             let now=Instant::now();
             let elapsed=now.saturating_duration_since(at);
@@ -1701,6 +1728,8 @@ mod sb_audio;
 pub(crate) mod audio;
 #[path="perf_log.rs"]
 mod perf_log;
+#[path="serial_capture.rs"]
+mod serial_capture;
 #[path="text_capture.rs"]
 mod text_capture;
 #[path="select.rs"]

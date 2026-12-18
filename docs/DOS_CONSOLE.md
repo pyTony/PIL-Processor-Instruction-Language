@@ -263,6 +263,33 @@ identical scrolling rows and output that disappears between samples can
 produce missing or repeated lines. For an exact byte stream, use guest
 file redirection if available.
 
+## Capture guest COM1 diagnostics
+
+The Rust window and interactive terminal can save raw bytes sent by the
+guest's emulated COM1 UART. Set the environment variable `PIL_COM1_LOG=1`
+before launching PIL (the launched process must inherit it); unset it to
+return to the usual discard behavior. For example, in PowerShell:
+
+```powershell
+$env:PIL_COM1_LOG = '1'
+.\target\release\pil.exe --dos-console --window --boot images\guest.iso
+Remove-Item Env:PIL_COM1_LOG
+```
+
+Use the normal guest boot arguments and select a guest serial-debug mode
+if available. A new `PILdos-com1-TIMESTAMP-PID.log` is created in the
+current working directory for each interactive session, never overwriting
+an existing file. The byte stream is available during boot and at normal
+stop or close, including non-UTF-8 data and original line endings. This
+captures transmitted data, not UART divisor writes, loopback traffic, direct host
+keyboard input, or VGA output. It does not configure the guest's debug
+settings and does not change the UART or mouse emulation. If the file
+cannot be written, the console reports the error and the guest continues.
+Review the capture for private guest data before sharing it.
+
+Headless `--boot-probe` already includes the COM1 output in its report;
+the option here is for the interactive Rust console.
+
 ## Copy and paste (window)
 
 In the window a left drag selects character cells in reading order, shown
