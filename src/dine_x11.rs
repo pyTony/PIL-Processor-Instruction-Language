@@ -495,23 +495,23 @@ impl Drop for Window{
     }
 }
 
-/// Run `program` with `args`, text to its stdin when `text` is given, and
+/// Run `program` with `args`, bytes to its stdin when `input` is given, and
 /// return its stdout; none when it is missing, fails or takes over 2 seconds.
 /// Writes attach `stdout` to `/dev/null`: clipboard daemons (`xclip`,
 /// `wl-copy`, `xsel`) fork a background holder that would keep a piped stdout
 /// open until another client takes the selection.
-fn tool(program:&str,args:&[&str],text:Option<&str>)->Option<String>{
+fn tool(program:&str,args:&[&str],input:Option<&[u8]>)->Option<String>{
     use std::process::{Command,Stdio};
-    let writing=text.is_some();
+    let writing=input.is_some();
     let mut child=Command::new(program).args(args)
         .stdin(if writing{Stdio::piped()}else{Stdio::null()})
         .stdout(if writing{Stdio::null()}else{Stdio::piped()})
         .stderr(Stdio::null()).spawn().ok()?;
-    if let Some(text)=text{
+    if let Some(input)=input{
         let mut stdin=child.stdin.take()?;
-        let data=text.to_string();
+        let data=input.to_vec();
         // A thread, so a tool that does not read cannot stall the console.
-        thread::spawn(move||{let _=stdin.write_all(data.as_bytes());});
+        thread::spawn(move||{let _=stdin.write_all(&data);});
     }
     let rx=if writing{None}else{
         let mut out=child.stdout.take()?;
@@ -537,10 +537,17 @@ fn tool(program:&str,args:&[&str],text:Option<&str>)->Option<String>{
 /// Put `text` on the host clipboard with the first tool that takes it:
 /// Termux:API, Wayland or X11 helpers. Returns whether one did.
 pub(crate) fn set_clipboard(text:&str)->bool{
-    tool("termux-clipboard-set",&[],Some(text)).is_some()
-        ||tool("wl-copy",&[],Some(text)).is_some()
-        ||tool("xclip",&["-selection","clipboard"],Some(text)).is_some()
-        ||tool("xsel",&["--clipboard","--input"],Some(text)).is_some()
+    let bytes=text.as_bytes();
+    tool("termux-clipboard-set",&[],Some(bytes)).is_some()
+        ||tool("wl-copy",&[],Some(bytes)).is_some()
+        ||tool("xclip",&["-selection","clipboard"],Some(bytes)).is_some()
+        ||tool("xsel",&["--clipboard","--input"],Some(bytes)).is_some()
+}
+
+/// Put a Windows BMP image onto the Wayland or X11 clipboard.
+pub(crate) fn set_clipboard_bmp(bmp:&[u8])->bool{
+    tool("wl-copy",&["--type","image/bmp"],Some(bmp)).is_some()
+        ||tool("xclip",&["-selection","clipboard","-t","image/bmp"],Some(bmp)).is_some()
 }
 
 /// The host clipboard's text, from the same tools.

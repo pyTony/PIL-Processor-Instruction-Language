@@ -34,9 +34,9 @@ pub(crate) enum Input{
 }
 
 #[cfg(windows)]
-pub(crate) use self::windows::{Window,set_clipboard,clipboard};
+pub(crate) use self::windows::{Window,set_clipboard,set_clipboard_bmp,clipboard};
 #[cfg(all(unix,feature="x11"))]
-pub(crate) use crate::dine_x11::{Window,set_clipboard,clipboard};
+pub(crate) use crate::dine_x11::{Window,set_clipboard,set_clipboard_bmp,clipboard};
 
 /// Shared host scaling preference. Integer scaling remains the default.
 #[cfg(any(windows,all(unix,feature="x11")))]
@@ -422,33 +422,44 @@ mod windows {
         fn RegisterRawInputDevices(devices:*const RawInputDevice,count:u32,size:u32)->i32;
         fn GetRawInputData(raw:Handle,command:u32,data:*mut c_void,size:*mut u32,header_size:u32)->u32;
     }
+    const CF_DIB:u32=8;
     const CF_UNICODETEXT:u32=13;
     const GMEM_MOVEABLE:u32=0x0002;
 
-    /// Put `text` on the Windows clipboard, owned by the window. Returns
-    /// whether it got there.
-    pub(crate) fn set_clipboard(text:&str)->bool{
-        let wide:Vec<u16>=text.encode_utf16().chain(std::iter::once(0)).collect();
+    fn write_clipboard(format:u32,bytes:&[u8])->bool{
         let hwnd=WINDOW.load(Ordering::Acquire);
-        if hwnd==0{return false;}
+        if hwnd==0||bytes.is_empty(){return false;}
         unsafe{
             if OpenClipboard(hwnd as Handle)==0{return false;}
             let mut done=false;
             if EmptyClipboard()!=0{
-                let memory=GlobalAlloc(GMEM_MOVEABLE,wide.len()*2);
+                let memory=GlobalAlloc(GMEM_MOVEABLE,bytes.len());
                 if !memory.is_null(){
-                    let at=GlobalLock(memory).cast::<u16>();
+                    let at=GlobalLock(memory).cast::<u8>();
                     if at.is_null(){GlobalFree(memory);}else{
-                        ptr::copy_nonoverlapping(wide.as_ptr(),at,wide.len());
+                        ptr::copy_nonoverlapping(bytes.as_ptr(),at,bytes.len());
                         GlobalUnlock(memory);
                         // The clipboard owns the memory once this succeeds.
-                        if SetClipboardData(CF_UNICODETEXT,memory).is_null(){GlobalFree(memory);}else{done=true;}
+                        if SetClipboardData(format,memory).is_null(){GlobalFree(memory);}else{done=true;}
                     }
                 }
             }
             CloseClipboard();
             done
         }
+    }
+
+    /// Put `text` on the Windows clipboard, owned by the window. Returns
+    /// whether it got there.
+    pub(crate) fn set_clipboard(text:&str)->bool{
+        let wide:Vec<u16>=text.encode_utf16().chain(std::iter::once(0)).collect();
+        // Safety: `wide` lives for the call and holds initialized little-endian u16 units.
+        let bytes=unsafe{std::slice::from_raw_parts(wide.as_ptr().cast::<u8>(),wide.len()*2)};
+        write_clipboard(CF_UNICODETEXT,bytes)
+    }
+    /// Put a 24-bit Windows BMP's DIB payload (`bmp[14..]`) on the Windows clipboard.
+    pub(crate) fn set_clipboard_bmp(bmp:&[u8])->bool{
+        bmp.get(14..).is_some_and(|dib|write_clipboard(CF_DIB,dib))
     }
     /// The text on the Windows clipboard, if there is any.
     pub(crate) fn clipboard()->Option<String>{
