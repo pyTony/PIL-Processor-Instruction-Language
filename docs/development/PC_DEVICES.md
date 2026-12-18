@@ -420,15 +420,18 @@ References: RBIL MEMORY.LST (0040:00A8), HelpPC Video Information Tables
   The `INT 10h` vector executes 16-bit ROM code at `F000:D000` for `AH=00h`
   (mode set via real byte `OUT`s to VGA registers, Plane 2 font loads, palette/DAC
   writes, and BDA/VRAM clear), `AH=01h` (cursor shape via `3D4h`/`3D5h` + BDA),
-  `AH=02h` (cursor position via `3D4h`/`3D5h` + BDA), and `AH=05h` (active page
-  start address via `3D4h`/`3D5h` + BDA), preserving caller flags across
-  `AH` dispatch (`PUSHF`/`POPF`) and forwarding remaining subfunctions to
-  `VIDEO_CALLBACK_OFFSET`.
+  `AH=02h` (cursor position via `3D4h`/`3D5h` + BDA), `AH=05h` (active page
+  start address via `3D4h`/`3D5h` + BDA), and `AH=0Eh` (text-mode teletype
+  output, line wrap, bottom-row scroll, BDA cursor update, and CRTC `0Eh`/`0Fh`
+  cursor `OUT`s), preserving caller flags across `AH` dispatch (`PUSHF`/`POPF`)
+  and forwarding graphics modes, BEL (`07h`), TAB (`09h`), invalid BDA geometry,
+  and remaining subfunctions to `VIDEO_CALLBACK_OFFSET`.
 - **VM86 video `#PF` reflection (`crates/pil-bios/src/console.rs`, `services.rs`):**
   Before executing host-assisted VM86 text-mode `INT 10h` (`AH=06h..0Ah`,
-  `0Eh`, `13h`), `preflight_vm86_video` checks the target linear VRAM window and
-  caller buffer for guest paging faults so demand-mapped pages reflect `#PF`
-  cleanly and retry after mapping.
+  `13h`, and forwarded `0Eh` cases), `preflight_vm86_video` checks the target
+  linear VRAM window and caller buffer for guest paging faults so demand-mapped
+  pages reflect `#PF` cleanly and retry after mapping, while ROM text-mode
+  `AH=0Eh` faults naturally in guest instructions.
 - **VBE preservation under VM86 port trapping (`crates/pil-pc/src/vga_regs.rs`):**
   Untrapped VGA register writes triggering sequencer reset (`seq[0] & 3 != 3`)
   or alphanumeric text selection (`gc[6] & 1 == 0`) clear active VBE (`svga`

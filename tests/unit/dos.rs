@@ -645,6 +645,26 @@ fn bios_enhanced_keyboard_checks_and_reads_preserve_extended_words(){
  assert_eq!(r.stop,Stop::Exit(0));assert_eq!(r.loaded.cpu.regs[3],0x48e0);
 }
 #[test]
+fn bios_standard_keyboard_reads_translate_e0_extended_keys(){
+ let mut p=load(&[0xcd,0x16],"keys.com").unwrap();
+ assert_eq!(p.ram.load(0x496,MemWidth::Byte).unwrap()&0x10,0x10);
+ for (raw,std_expected,ext_expected) in [
+  (0x48e0u16,0x4800u32,0x48e0u32),
+  (0x00e0,0x00e0,0x00e0),
+  (0xe00d,0x1c0d,0xe00d),
+  (0xe02f,0x352f,0xe02f),
+  (0x4be0,0x4b00,0x4be0),
+ ]{
+  assert!(p.enqueue_key(raw).unwrap());
+  p.cpu.regs[0]=0xabcd1100;service(&mut p,0x16,&mut vec![]).unwrap();
+  assert_eq!(p.cpu.regs[0],0xabcd0000|ext_expected);
+  p.cpu.regs[0]=0xabcd0100;service(&mut p,0x16,&mut vec![]).unwrap();
+  assert_eq!(p.cpu.regs[0],0xabcd0000|std_expected);
+  p.cpu.regs[0]=0xabcd0000;service(&mut p,0x16,&mut vec![]).unwrap();
+  assert_eq!(p.cpu.regs[0],0xabcd0000|std_expected);
+ }
+}
+#[test]
 fn bios_compaq_speed_probe_reports_absent_without_touching_state(){
  let mut p=load(&[0xcd,0x16],"probe.com").unwrap();p.enqueue_key(0x1e61).unwrap();
  p.cpu.regs[0]=0xabcd_f1ff;p.cpu.eflags=0xad7;p.cpu.undefined_flags=0x891;let old=p.clone();

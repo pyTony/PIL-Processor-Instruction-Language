@@ -718,12 +718,12 @@ fn drive(session:&mut Session,front:&mut Front,rx:&mpsc::Receiver<Event>,sound:&
                     }
                 },
                 Event::HostNumLock(on)=>numlock_sync.note_host(on),
-                Event::Copy=>front.copy(session)?,
+                Event::Copy=>if let Err(e)=front.copy(session){note=Some(e);},
                 Event::Paste=>pending.extend(pasted(session,front.paste())),
                 Event::HostMenu=>{host_menu_open=front.media_menu(session,capture.is_some());},
                 Event::HostCommand(id)=>{
                     host_menu_open=false;
-                    if id==1{front.copy(session)?;}
+                    if id==1{if let Err(e)=front.copy(session){note=Some(e);}}
                     else if id==2{pending.extend(pasted(session,front.paste()));}
                     else if id==3{note=Some(save_live_snapshot(session,pending.len()).unwrap_or_else(|e|e));}
                     else if id==4{note=Some(session.disable_live_trace().map(|_|"Dispatch history disabled".to_string()).unwrap_or_else(|e|e));}
@@ -799,10 +799,11 @@ fn drive(session:&mut Session,front:&mut Front,rx:&mpsc::Receiver<Event>,sound:&
                     // with the button still down (that pasted a second time).
                     if pressed&&(shift||!active){front.selecting.hold(buttons);last_serial_mouse=None;host_menu_open=front.media_menu(session,capture.is_some());continue;}
                     if front.selects(active,shift){
-                        match front.select(session,x,y,width,height,buttons)?{
-                            select::Gesture::Copy=>front.copy(session)?,
-                            select::Gesture::Paste=>pending.extend(pasted(session,front.paste())),
-                            select::Gesture::None=>{},
+                        match front.select(session,x,y,width,height,buttons){
+                            Ok(select::Gesture::Copy)=>if let Err(e)=front.copy(session){note=Some(e);},
+                            Ok(select::Gesture::Paste)=>pending.extend(pasted(session,front.paste())),
+                            Ok(select::Gesture::None)=>{},
+                            Err(e)=>{front.clear_selection();note=Some(e);},
                         }
                     }else if !paused&&width>0&&height>0{
                         if serial_active{
@@ -1389,12 +1390,10 @@ impl Front{
     fn clear_selection(&mut self){self.selecting.clear();}
     /// Copy the selection, or the whole screen, to the host clipboard.
     fn copy(&mut self,session:&Session)->Result<(),String>{
-        let(columns,_,text)=select::screen_text(session)?;
-        let chosen=select::copy_text(&text,columns,self.selecting.selection);
+        let chosen=select::copy_selection(&mut self.selecting,session)?;
         #[cfg(any(windows,all(unix,feature="x11")))]
         if self.window.is_some(){crate::dine_window::set_clipboard(&chosen);}
         let _=chosen;
-        self.selecting.clear();
         Ok(())
     }
     /// Copy host UI text without sending it through a DOS session.

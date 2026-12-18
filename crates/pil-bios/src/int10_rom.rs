@@ -4,11 +4,12 @@
 //! `F000:F030`. A booted protected/virtual-8086 monitor that chains to the
 //! saved BIOS `INT 10h` vector executes real 16-bit instructions here for
 //! standard mode sets (`AH=00h`), cursor shape (`AH=01h`), cursor position
-//! (`AH=02h`) and active text page selection (`AH=05h`) using byte `OUT`
-//! instructions and BDA/VRAM accesses, so a monitor's VGA I/O port traps and
-//! page mappings work without altering the physical display hardware.
-//! Other `INT 10h` functions (`AH=03h`, `06h..=1Ah`, `4Fh` VBE, etc.) jump to
-//! the firmware callback stub in `vectors.rs`.
+//! (`AH=02h`), active text page selection (`AH=05h`) and text-mode teletype
+//! output (`AH=0Eh`) using byte `OUT` instructions and BDA/VRAM accesses, so a
+//! monitor's VGA I/O port traps and page mappings work without altering the
+//! physical display hardware. Other `INT 10h` functions (`AH=03h`, `06h..=1Ah`,
+//! `4Fh` VBE, graphics/BEL/TAB teletype, etc.) jump to the firmware callback
+//! stub in `vectors.rs`.
 
 use pil_pc::vga;
 
@@ -115,6 +116,7 @@ pub fn build(base: u16, callback_offset: u16) -> Vec<u8> {
     let fn_cursor_shape = a.label();
     let fn_cursor_pos = a.label();
     let fn_select_page = a.label();
+    let fn_teletype = a.label();
     let forward = a.label();
 
     // Entry dispatch by AH, preserving caller flags when forwarding.
@@ -127,6 +129,8 @@ pub fn build(base: u16, callback_offset: u16) -> Vec<u8> {
     a.jz(fn_cursor_pos);
     a.emit(&[0x80, 0xfc, 0x05]); // CMP AH, 05h
     a.jz(fn_select_page);
+    a.emit(&[0x80, 0xfc, 0x0e]); // CMP AH, 0Eh
+    a.jz(fn_teletype);
     a.mark(forward);
     a.emit(&[0x9d]); // POPF
     a.jmp_abs(callback_offset);
@@ -135,17 +139,91 @@ pub fn build(base: u16, callback_offset: u16) -> Vec<u8> {
     // AH = 01h: Set text-mode cursor shape (CX = start/end)
     // ---------------------------------------------------------------------
     a.mark(fn_cursor_shape);
+    let cs_out = a.label();
+    let cs_scale = a.label();
+    let cs_start_scale = a.label();
+    let cs_end_check = a.label();
+    let cs_end_not7 = a.label();
+    let cs_end_scale = a.label();
     a.emit(&[
         0x9d,                         // POPF
-        0x50, 0x52, 0x1e,             // PUSH AX; PUSH DX; PUSH DS
+        0x50, 0x53, 0x51, 0x52, 0x1e, // PUSH AX, BX, CX, DX, DS
         0xb8, 0x40, 0x00, 0x8e, 0xd8, // MOV AX, 0040h; MOV DS, AX
         0x89, 0x0e, 0x60, 0x00,       // MOV [0060h], CX
-        0x8b, 0x16, 0x63, 0x00,       // MOV DX, [0063h]
-        0xb0, 0x0a, 0xee, 0x42,       // MOV AL, 0Ah; OUT DX, AL; INC DX
-        0x88, 0xe8, 0xee, 0x4a,       // MOV AL, CH; OUT DX, AL; DEC DX
-        0xb0, 0x0b, 0xee, 0x42,       // MOV AL, 0Bh; OUT DX, AL; INC DX
-        0x88, 0xc8, 0xee,             // MOV AL, CL; OUT DX, AL
-        0x1f, 0x5a, 0x58, 0xcf,       // POP DS; POP DX; POP AX; IRET
+        0xf6, 0x06, 0x87, 0x00, 0x01, // TEST BYTE [0087h], 01h (cursor emulation disabled?)
+    ]);
+    a.jnz(cs_out);
+    a.emit(&[0x83, 0x3e, 0x85, 0x00, 0x08]); // CMP WORD [0085h], 8
+    a.jbe(cs_out);
+    a.emit(&[0x83, 0x3e, 0x85, 0x00, 0x20]); // CMP WORD [0085h], 32
+    a.ja(cs_out);
+    a.emit(&[
+        0x8a, 0x1e, 0x85, 0x00, // MOV BL, [0085h] (cell height)
+        0xf6, 0xc5, 0x60,       // TEST CH, 60h (hidden/blink)
+    ]);
+    a.jnz(cs_out);
+    a.emit(&[
+        0x89, 0xc8,       // MOV AX, CX
+        0x25, 0x1f, 0x1f, // AND AX, 1F1Fh
+        0x80, 0xfc, 0x07, // CMP AH, 7
+    ]);
+    a.ja(cs_out);
+    a.emit(&[0x3c, 0x07]); // CMP AL, 7
+    a.ja(cs_out);
+    a.emit(&[0x38, 0xc4]); // CMP AH, AL (start > end)
+    a.ja(cs_out);
+    a.emit(&[0x3d, 0x07, 0x06]); // CMP AX, 0607h
+    a.jnz(cs_scale);
+    a.emit(&[
+        0x88, 0xdd, 0x80, 0xed, 0x03, // MOV CH, BL; SUB CH, 3
+        0x88, 0xd9, 0x80, 0xe9, 0x02, // MOV CL, BL; SUB CL, 2
+    ]);
+    a.jmp(cs_out);
+
+    a.mark(cs_scale);
+    a.emit(&[
+        0x88, 0xc7, // MOV BH, AL (orig_end)
+        0x84, 0xe4, // TEST AH, AH
+    ]);
+    a.jnz(cs_start_scale);
+    a.emit(&[0x30, 0xed]); // XOR CH, CH
+    a.jmp(cs_end_check);
+    a.mark(cs_start_scale);
+    a.emit(&[
+        0x88, 0xe0, // MOV AL, AH
+        0xf6, 0xe3, // MUL BL
+        0xd1, 0xe8, // SHR AX, 1
+        0xd1, 0xe8, // SHR AX, 1
+        0xd1, 0xe8, // SHR AX, 1
+        0x88, 0xc5, // MOV CH, AL
+    ]);
+    a.mark(cs_end_check);
+    a.emit(&[0x80, 0xff, 0x07]); // CMP BH, 7
+    a.jnz(cs_end_not7);
+    a.emit(&[0x88, 0xd9, 0x80, 0xe9, 0x02]); // MOV CL, BL; SUB CL, 2
+    a.jmp(cs_out);
+    a.mark(cs_end_not7);
+    a.emit(&[0x84, 0xff]); // TEST BH, BH
+    a.jnz(cs_end_scale);
+    a.emit(&[0x30, 0xc9]); // XOR CL, CL
+    a.jmp(cs_out);
+    a.mark(cs_end_scale);
+    a.emit(&[
+        0x88, 0xf8, // MOV AL, BH
+        0xf6, 0xe3, // MUL BL
+        0xd1, 0xe8, // SHR AX, 1
+        0xd1, 0xe8, // SHR AX, 1
+        0xd1, 0xe8, // SHR AX, 1
+        0x88, 0xc1, // MOV CL, AL
+    ]);
+    a.mark(cs_out);
+    a.emit(&[
+        0x8b, 0x16, 0x63, 0x00,             // MOV DX, [0063h]
+        0xb0, 0x0a, 0xee, 0x42,             // MOV AL, 0Ah; OUT DX, AL; INC DX
+        0x88, 0xe8, 0xee, 0x4a,             // MOV AL, CH; OUT DX, AL; DEC DX
+        0xb0, 0x0b, 0xee, 0x42,             // MOV AL, 0Bh; OUT DX, AL; INC DX
+        0x88, 0xc8, 0xee,                   // MOV AL, CL; OUT DX, AL
+        0x1f, 0x5a, 0x59, 0x5b, 0x58, 0xcf, // POP DS, DX, CX, BX, AX; IRET
     ]);
 
     // ---------------------------------------------------------------------
@@ -233,6 +311,207 @@ pub fn build(base: u16, callback_offset: u16) -> Vec<u8> {
         0x1f, 0x5e, 0x5a, 0x59, 0x5b, 0x58, // POP DS, SI, DX, CX, BX, AX
         0xcf,                               // IRET
     ]);
+
+    // ---------------------------------------------------------------------
+    // AH = 0Eh: Teletype output on the active text page (AL = character)
+    // ---------------------------------------------------------------------
+    a.mark(fn_teletype);
+    let tt_forward = a.label();
+    let tt_mode_ok = a.label();
+    let tt_color_vram = a.label();
+    let tt_got_vram = a.label();
+    let tt_bs = a.label();
+    let tt_cr = a.label();
+    let tt_lf = a.label();
+    let tt_check_scroll = a.label();
+    let tt_fill_last = a.label();
+    let tt_cursor = a.label();
+
+    a.emit(&[0x3c, 0x07]); // CMP AL, 07h (BEL -> host speaker bell)
+    a.jz(forward);
+    a.emit(&[0x3c, 0x09]); // CMP AL, 09h (TAB -> host policy)
+    a.jz(forward);
+
+    a.emit(&[
+        0x50, 0x53, 0x51, 0x52, 0x56, 0x57, 0x55, 0x1e, 0x06, // save AX..ES
+        0xfc,                                                 // CLD
+        0xbb, 0x40, 0x00, 0x8e, 0xdb,                         // MOV BX, 0040h; MOV DS, BX
+        0x89, 0xc5,                                           // MOV BP, AX (saved char in AL)
+        0xa0, 0x49, 0x00,                                     // MOV AL, [0049h]
+        0x3c, 0x03,                                           // CMP AL, 03h
+    ]);
+    a.jbe(tt_mode_ok);
+    a.emit(&[0x3c, 0x07]); // CMP AL, 07h
+    a.jz(tt_mode_ok);
+    a.jmp(tt_forward);
+
+    a.mark(tt_mode_ok);
+    a.emit(&[
+        0x8a, 0x1e, 0x62, 0x00, // MOV BL, [0062h] (active page)
+        0x80, 0xfb, 0x08,       // CMP BL, 8
+    ]);
+    a.jnb(tt_forward);
+    a.emit(&[
+        0x8b, 0x0e, 0x4a, 0x00, // MOV CX, [004Ah] (cols)
+        0x85, 0xc9,             // TEST CX, CX
+    ]);
+    a.jz(tt_forward);
+    a.emit(&[0x83, 0xf9, 0x50]); // CMP CX, 80
+    a.ja(tt_forward);
+    a.emit(&[
+        0x8a, 0x3e, 0x84, 0x00, // MOV BH, [0084h] (rows - 1)
+        0x80, 0xff, 0x3c,       // CMP BH, 60
+    ]);
+    a.jnb(tt_forward);
+    a.emit(&[
+        0xfe, 0xc7,       // INC BH (BH = rows in 1..=60)
+        0x88, 0xf8,       // MOV AL, BH
+        0xf6, 0xe1,       // MUL CL
+        0xd1, 0xe0,       // SHL AX, 1
+        0x89, 0xc7,       // MOV DI, AX (rows * cols * 2)
+        0xa1, 0x4c, 0x00, // MOV AX, [004Ch] (stride)
+        0xa8, 0x01,       // TEST AL, 1
+    ]);
+    a.jnz(tt_forward);
+    a.emit(&[0x39, 0xf8]); // CMP AX, DI
+    a.jcc(0x72, tt_forward);
+    a.emit(&[
+        0x30, 0xf6, // XOR DH, DH
+        0x88, 0xda, // MOV DL, BL
+        0xf7, 0xe2, // MUL DX (DX:AX = page * stride)
+        0x85, 0xd2, // TEST DX, DX
+    ]);
+    a.jnz(tt_forward);
+    a.emit(&[
+        0x89, 0xc6, // MOV SI, AX (SI = page_off)
+        0x01, 0xf8, // ADD AX, DI
+    ]);
+    a.jcc(0x72, tt_forward);
+    a.emit(&[0x3d, 0x00, 0x80]); // CMP AX, 8000h
+    a.ja(tt_forward);
+
+    // Read and bounds-check BDA cursor DX = [0050h + 2*page].
+    a.emit(&[
+        0x30, 0xe4,             // XOR AH, AH
+        0x88, 0xd8,             // MOV AL, BL
+        0x01, 0xc0,             // ADD AX, AX
+        0x89, 0xc7,             // MOV DI, AX
+        0x8b, 0x95, 0x50, 0x00, // MOV DX, [DI+0050h] (DH = row, DL = col)
+        0x38, 0xfe,             // CMP DH, BH
+    ]);
+    a.jnb(tt_forward);
+    a.emit(&[0x38, 0xca]); // CMP DL, CL
+    a.jnb(tt_forward);
+
+    // Select VRAM segment ES (0B000h for mono CRTC 3B4h, else 0B800h).
+    a.emit(&[0x81, 0x3e, 0x63, 0x00, 0xb4, 0x03]); // CMP WORD [0063h], 03B4h
+    a.jnz(tt_color_vram);
+    a.emit(&[0xb8, 0x00, 0xb0]); // MOV AX, 0B000h
+    a.jmp(tt_got_vram);
+    a.mark(tt_color_vram);
+    a.emit(&[0xb8, 0x00, 0xb8]); // MOV AX, 0B800h
+    a.mark(tt_got_vram);
+    a.emit(&[
+        0x8e, 0xc0,       // MOV ES, AX
+        // Incoming cell byte offset DI = page_off + (row * cols + col) * 2
+        0x88, 0xf0,       // MOV AL, DH
+        0xf6, 0xe1,       // MUL CL
+        0x00, 0xd0,       // ADD AL, DL
+        0x80, 0xd4, 0x00, // ADC AH, 0
+        0xd1, 0xe0,       // SHL AX, 1
+        0x01, 0xf0,       // ADD AX, SI
+        0x89, 0xc7,       // MOV DI, AX
+        0x89, 0xe8,       // MOV AX, BP (AL = char)
+    ]);
+    a.emit(&[0x3c, 0x08]); a.jz(tt_bs);
+    a.emit(&[0x3c, 0x0d]); a.jz(tt_cr);
+    a.emit(&[0x3c, 0x0a]); a.jz(tt_lf);
+
+    // Printable character: byte write only, preserving the cell's attribute.
+    a.emit(&[
+        0x26, 0x88, 0x05, // MOV ES:[DI], AL
+        0xfe, 0xc2,       // INC DL
+        0x38, 0xca,       // CMP DL, CL
+    ]);
+    a.jnz(tt_cursor);
+    a.emit(&[0x30, 0xd2, 0xfe, 0xc6]); // XOR DL, DL; INC DH
+    a.jmp(tt_check_scroll);
+
+    a.mark(tt_bs);
+    a.emit(&[0x84, 0xd2]); // TEST DL, DL
+    a.jz(tt_cursor);
+    a.emit(&[0xfe, 0xca]); // DEC DL
+    a.jmp(tt_cursor);
+
+    a.mark(tt_cr);
+    a.emit(&[0x30, 0xd2]); // XOR DL, DL
+    a.jmp(tt_cursor);
+
+    a.mark(tt_lf);
+    a.emit(&[0xfe, 0xc6]); // INC DH
+
+    a.mark(tt_check_scroll);
+    a.emit(&[0x38, 0xfe]); // CMP DH, BH
+    a.jnz(tt_cursor);
+    // Bottom-row scroll: preserve pre-scroll incoming cell's attribute.
+    a.emit(&[
+        0x26, 0x8a, 0x65, 0x01, // MOV AH, ES:[DI+1]
+        0xb0, 0x20,             // MOV AL, 20h
+        0x89, 0xc5,             // MOV BP, AX
+        0x89, 0xf7,             // MOV DI, SI
+        0x89, 0xc8,             // MOV AX, CX
+        0xd1, 0xe0,             // SHL AX, 1
+        0x01, 0xc6,             // ADD SI, AX
+        0x88, 0xf8,             // MOV AL, BH
+        0xfe, 0xc8,             // DEC AL
+    ]);
+    a.jz(tt_fill_last);
+    a.emit(&[
+        0xf6, 0xe1, // MUL CL
+        0x51, 0x1e, // PUSH CX; PUSH DS
+        0x89, 0xc1, // MOV CX, AX
+        0x8c, 0xc0, // MOV AX, ES
+        0x8e, 0xd8, // MOV DS, AX
+        0xf3, 0xa5, // REP MOVSW
+        0x1f, 0x59, // POP DS; POP CX
+    ]);
+    a.mark(tt_fill_last);
+    a.emit(&[
+        0x89, 0xe8, // MOV AX, BP
+        0x51,       // PUSH CX
+        0xf3, 0xab, // REP STOSW
+        0x59,       // POP CX
+        0xfe, 0xce, // DEC DH
+    ]);
+
+    a.mark(tt_cursor);
+    a.emit(&[
+        0x30, 0xe4,             // XOR AH, AH
+        0x88, 0xd8,             // MOV AL, BL
+        0x01, 0xc0,             // ADD AX, AX
+        0x89, 0xc7,             // MOV DI, AX
+        0x89, 0x95, 0x50, 0x00, // MOV [DI+0050h], DX
+        0x88, 0xf0,             // MOV AL, DH
+        0xf6, 0xe1,             // MUL CL
+        0x00, 0xd0,             // ADD AL, DL
+        0x80, 0xd4, 0x00,       // ADC AH, 0
+        0x8b, 0x0e, 0x4e, 0x00, // MOV CX, [004Eh]
+        0xd1, 0xe9,             // SHR CX, 1
+        0x01, 0xc8,             // ADD AX, CX
+        0x89, 0xc3,             // MOV BX, AX
+        0x8b, 0x16, 0x63, 0x00, // MOV DX, [0063h]
+        0xb0, 0x0e, 0xee, 0x42, // MOV AL, 0Eh; OUT DX, AL; INC DX
+        0x88, 0xf8, 0xee, 0x4a, // MOV AL, BH; OUT DX, AL; DEC DX
+        0xb0, 0x0f, 0xee, 0x42, // MOV AL, 0Fh; OUT DX, AL; INC DX
+        0x88, 0xd8, 0xee,       // MOV AL, BL; OUT DX, AL
+        0x07, 0x1f, 0x5d, 0x5f, 0x5e, 0x5a, 0x59, 0x5b, 0x58, // POP ES..AX
+        0x9d,                   // POPF
+        0xcf,                   // IRET
+    ]);
+
+    a.mark(tt_forward);
+    a.emit(&[0x07, 0x1f, 0x5d, 0x5f, 0x5e, 0x5a, 0x59, 0x5b, 0x58]);
+    a.jmp(forward);
 
     // ---------------------------------------------------------------------
     // AH = 00h: Set Video Mode (00h..=07h, 0Dh, 0Eh, 10h..=13h, bit 7 no-clear)
