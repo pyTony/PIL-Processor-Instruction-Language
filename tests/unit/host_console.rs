@@ -833,6 +833,34 @@ fn cpu_speed_menu_and_pacer_throttle_and_clamp_backlog(){
 }
 
 #[test]
+fn interactive_com1_capture_drains_guest_transmit_bytes_exactly_once(){
+    let mut disk=vec![0u8;1_474_560];disk[510]=0x55;disk[511]=0xaa;
+    let code=[
+        0xfa,                            // CLI
+        0xba,0xfb,0x03,0xb0,0x80,0xee, // DLAB on
+        0xba,0xf8,0x03,0xb0,0x01,0xee, // divisor low, not transmitted
+        0xba,0xfb,0x03,0xb0,0x03,0xee, // DLAB off, 8N1
+        0xba,0xf8,0x03,0xb0,b'A',0xee,  // THR byte
+        0xb0,0xff,0xee,0xf4,
+    ];
+    disk[..code.len()].copy_from_slice(&code);
+    let mut session=Session::new(crate::dos::boot::boot(&disk,0).unwrap());
+    session.run(64).unwrap();
+    assert_eq!(session.machine().unwrap().com1.as_ref().unwrap().tx,[b'A',0xff]);
+    let stamp=std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+    let dir=std::env::temp_dir().join(format!("pil-test-com1-drain-{}-{stamp}",std::process::id()));
+    std::fs::create_dir(&dir).unwrap();
+    let mut log=Some(serial_capture::Log::open_in(&dir).unwrap());
+    let path=log.as_ref().unwrap().path().to_owned();
+    assert!(drain_com1(&mut session,&mut log).is_none());
+    assert!(session.machine().unwrap().com1.as_ref().unwrap().tx.is_empty());
+    assert!(drain_com1(&mut session,&mut log).is_none());
+    assert_eq!(std::fs::read(&path).unwrap(),[b'A',0xff]);
+    drop(log);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
 fn booted_serial_mouse_range_and_visibility_track_guest_port_state(){
     let mut disk=vec![0u8;1_474_560];disk[0]=0xfa;disk[1]=0xf4;disk[510]=0x55;disk[511]=0xaa;
     let mut session=Session::new(crate::dos::boot::boot(&disk,0).unwrap());
