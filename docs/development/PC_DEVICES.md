@@ -406,3 +406,37 @@ A secondary table describes the single color VGA display. Warm POST
 restores the BDA pointer; guest mode changes do not replace it.
 References: RBIL MEMORY.LST (0040:00A8), HelpPC Video Information Tables
 (https://stanislavs.org/helppc/video_information.html).
+
+### Executable ROM INT 10h, INT 16h blocking wait, and full VGA parameter table
+
+- **Complete VGA parameter table & scanline selection (`crates/pil-bios/src/video_parameters.rs`, `planar.rs`):**
+  The read-only parameter table at `C000:5100` populates standard VGA entries
+  `00h..=07h` (200/350/400-line text and CGA modes `00h..=07h` plus `00h*`/`01h*`/`02h*`/`03h*`/`07h*`)
+  and `0Dh..=1Ch` (`0Dh`–`13h` plus alternate 400-line/9-dot entries), leaving
+  EGA/mono-specific `08h..=0Ch` zeroed. `INT 10h AH=12h BL=30h` supports
+  `AL=00h` (200 scanlines), `AL=01h` (350 scanlines), and `AL=02h` (400
+  scanlines), updating BDA `0040:0089h` and returning `AL=12h`.
+- **Executable ROM `INT 10h` (`crates/pil-bios/src/int10_rom.rs`):**
+  The `INT 10h` vector executes 16-bit ROM code at `F000:D000` for `AH=00h`
+  (mode set via real byte `OUT`s to VGA registers, Plane 2 font loads, palette/DAC
+  writes, and BDA/VRAM clear), `AH=01h` (cursor shape via `3D4h`/`3D5h` + BDA),
+  `AH=02h` (cursor position via `3D4h`/`3D5h` + BDA), and `AH=05h` (active page
+  start address via `3D4h`/`3D5h` + BDA), preserving caller flags across
+  `AH` dispatch (`PUSHF`/`POPF`) and forwarding remaining subfunctions to
+  `VIDEO_CALLBACK_OFFSET`.
+- **VM86 video `#PF` reflection (`crates/pil-bios/src/console.rs`, `services.rs`):**
+  Before executing host-assisted VM86 text-mode `INT 10h` (`AH=06h..0Ah`,
+  `0Eh`, `13h`), `preflight_vm86_video` checks the target linear VRAM window and
+  caller buffer for guest paging faults so demand-mapped pages reflect `#PF`
+  cleanly and retry after mapping.
+- **VBE preservation under VM86 port trapping (`crates/pil-pc/src/vga_regs.rs`):**
+  Untrapped VGA register writes triggering sequencer reset (`seq[0] & 3 != 3`)
+  or alphanumeric text selection (`gc[6] & 1 == 0`) clear active VBE (`svga`
+  aperture and VBE state) in `vga_regs::sync`, whereas VM86 `OUT` traps during
+  `INT 10h AH=00h` intercept before reaching host VGA hardware so an active
+  host VBE framebuffer stays intact for windowed sessions.
+- **Executable ROM `INT 16h` (`crates/pil-bios/src/vectors.rs`):**
+  `INT 16h` enters 16-bit ROM code (`INT16_GUEST_OFFSET`) where blocking reads
+  (`AH=00h`/`10h`) poll the BDA keyboard ring (`0040:001Ah` vs `0040:001Ch`) with
+  `STI; HLT` until a key arrives (preserving flags with `PUSHF`/`POPF`) before
+  forwarding to `KEYBOARD_BIOS_CALLBACK_OFFSET`.

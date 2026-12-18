@@ -252,7 +252,8 @@ pub fn font<F>(p:&mut Machine<F>)->Result<(),String>{
     Ok(())
 }
 /// AH=12h BL=10h: EGA information of a colour VGA with 256 KiB.
-/// AH=12h BL=30h AL=02h: select 400-scanline text resolution (returns AL=12h).
+/// AH=12h BL=30h AL=00h/01h/02h: select 200/350/400-scanline text resolution
+/// (updates 40:89h flags and returns AL=12h).
 /// Other BL subfunctions return unchanged (AL stays, which callers read as failure).
 pub fn alternate<F>(p:&mut Machine<F>){
     match p.cpu.regs[3]&255{
@@ -260,7 +261,16 @@ pub fn alternate<F>(p:&mut Machine<F>){
             p.cpu.regs[3]=(p.cpu.regs[3]&0xffff0000)|0x0003;
             p.cpu.regs[1]=(p.cpu.regs[1]&0xffff0000)|0x0009;
         },
-        0x30 if p.cpu.regs[0]&255==0x02=>{
+        0x30=>{
+            let bits=match p.cpu.regs[0]&255{
+                0x00=>0x80,
+                0x01=>0x00,
+                0x02=>0x10,
+                _=>return,
+            };
+            if let Ok(flags)=p.ram.load(0x489,MemWidth::Byte){
+                let _=p.ram.store(0x489,MemWidth::Byte,(flags&!0x90)|bits);
+            }
             p.cpu.regs[0]=(p.cpu.regs[0]&0xffffff00)|0x12;
         },
         _=>{},

@@ -84,7 +84,29 @@ const TIMER_GUEST_PREFIX:&[u8]=&[
     0x1f,0x66,0x58,            // POP DS; POP EAX
 ];
 pub const KEYBOARD_GUEST_OFFSET:u16=TIMER_GUEST_OFFSET+TIMER_GUEST_PREFIX.len() as u16+3;
-pub const END:u32=0xf0000+KEYBOARD_GUEST_OFFSET as u32+int09_rom::LEN as u32;
+// When a V86 monitor reflects INT 10h or INT 16h to the saved ROM vector,
+// unhandled INT 10h functions and non-blocking / post-wait INT 16h calls
+// arrive at these private [F4, vector, CF] callbacks inside the same F000 page.
+pub const VIDEO_CALLBACK_OFFSET:u16=KEYBOARD_GUEST_OFFSET+int09_rom::LEN as u16;
+const VIDEO_CALLBACK_CODE:&[u8]=&[0xf4,0x10,0xcf];
+pub const INT16_GUEST_OFFSET:u16=VIDEO_CALLBACK_OFFSET+VIDEO_CALLBACK_CODE.len() as u16;
+// Wait in guest code when AH=00h/10h finds an empty BDA keyboard ring:
+//   PUSHF; CMP AH,0; JE wait; CMP AH,10h; JE wait; POPF; JMP +24
+// wait: POPF; PUSH DS; PUSH BX; MOV BX,0040h; MOV DS,BX
+// poll: STI; MOV BX,[001Ah]; CMP BX,[001Ch]; JNE +3; HLT; JMP poll
+// ready: POP BX; POP DS -> falls into KEYBOARD_BIOS_CALLBACK_OFFSET.
+const INT16_GUEST_CODE:&[u8]=&[
+    0x9c,
+    0x80,0xfc,0x00, 0x74,0x08,
+    0x80,0xfc,0x10, 0x74,0x03,
+    0x9d, 0xeb,0x18,
+    0x9d, 0x1e, 0x53, 0xbb,0x40,0x00, 0x8e,0xdb,
+    0xfb, 0x8b,0x1e,0x1a,0x00, 0x3b,0x1e,0x1c,0x00, 0x75,0x03, 0xf4, 0xeb,0xf2,
+    0x5b, 0x1f,
+];
+pub const KEYBOARD_BIOS_CALLBACK_OFFSET:u16=INT16_GUEST_OFFSET+INT16_GUEST_CODE.len() as u16;
+const KEYBOARD_BIOS_CALLBACK_CODE:&[u8]=&[0xf4,0x16,0xcf];
+pub const END:u32=0xf0000+KEYBOARD_BIOS_CALLBACK_OFFSET as u32+KEYBOARD_BIOS_CALLBACK_CODE.len() as u32;
 // Must stay strictly below the 8x8 ROM font at F000:FA6Eh (0xFFA6Eh).
 const _: () = assert!(END <= 0xffa6e);
 /// Points a zero or default-EOI IRQ14 vector at the BIOS handler, so a program
@@ -110,6 +132,10 @@ pub fn install(ram:&mut Ram)->Result<(),String>{
     code[3*8..3*8+3].copy_from_slice(&[0xe9,timer_disp[0],timer_disp[1]]);
     let kbd_disp=KEYBOARD_GUEST_OFFSET.wrapping_sub(FIRST+3*9+3).to_le_bytes();
     code[3*9..3*9+3].copy_from_slice(&[0xe9,kbd_disp[0],kbd_disp[1]]);
+    let vid_disp=int10_rom::GUEST_OFFSET.wrapping_sub(FIRST+3*0x10+3).to_le_bytes();
+    code[3*0x10..3*0x10+3].copy_from_slice(&[0xe9,vid_disp[0],vid_disp[1]]);
+    let int16_disp=INT16_GUEST_OFFSET.wrapping_sub(FIRST+3*0x16+3).to_le_bytes();
+    code[3*0x16..3*0x16+3].copy_from_slice(&[0xe9,int16_disp[0],int16_disp[1]]);
     // The default Ctrl-Break and user timer hooks are genuinely empty in either mode.
     code[3*0x1b..3*0x1b+3].copy_from_slice(&[0x90,0x90,0xcf]);
     code[3*0x1c..3*0x1c+3].copy_from_slice(&[0x90,0x90,0xcf]);
@@ -125,8 +151,16 @@ pub fn install(ram:&mut Ram)->Result<(),String>{
     let kbd_code=int09_rom::build(KEYBOARD_GUEST_OFFSET);
     debug_assert_eq!(kbd_code.len(),int09_rom::LEN);
     code.extend_from_slice(&kbd_code);
+    debug_assert_eq!(ENTRIES+code.len() as u32,0xf0000+u32::from(VIDEO_CALLBACK_OFFSET));
+    code.extend_from_slice(VIDEO_CALLBACK_CODE);
+    debug_assert_eq!(ENTRIES+code.len() as u32,0xf0000+u32::from(INT16_GUEST_OFFSET));
+    code.extend_from_slice(INT16_GUEST_CODE);
+    debug_assert_eq!(ENTRIES+code.len() as u32,0xf0000+u32::from(KEYBOARD_BIOS_CALLBACK_OFFSET));
+    code.extend_from_slice(KEYBOARD_BIOS_CALLBACK_CODE);
     debug_assert_eq!(ENTRIES+code.len() as u32,END);
     ram.write_bytes(ENTRIES,&code).map_err(|e|format!("interrupt entries: {e:?}"))?;
+    let vid_code=int10_rom::build(int10_rom::GUEST_OFFSET,VIDEO_CALLBACK_OFFSET);
+    ram.write_bytes(0xf0000+u32::from(int10_rom::GUEST_OFFSET),&vid_code).map_err(|e|format!("INT 10h ROM handler: {e:?}"))?;
     for n in ANSWERED{ram.store(u32::from(n)*4,MemWidth::Dword,entry(n)).map_err(|e|format!("INT {n:02x}h vector: {e:?}"))?;}
     let master_eoi=u32::from(SEGMENT)<<16|u32::from(IRQ_MASTER_OFFSET);
     for n in 0x0a..=0x0fu8{ram.store(u32::from(n)*4,MemWidth::Dword,master_eoi).map_err(|e|format!("INT {n:02x}h vector: {e:?}"))?;}
@@ -167,7 +201,10 @@ fn is_rom_shadow(rom:&[u8],copy:&[u8])->bool{
 /// or bytes in that page), not a guest replacement with just the marker bytes.
 /// Preflight the 16-bit return frame before a service can change the machine.
 pub(crate) fn vm86_callback_frame<F>(p:&Machine<F>,vector:u8)->Result<Option<(u32,u32)>,String>{
-    let entry=ENTRIES+3*u32::from(vector);
+    vm86_callback_frame_at(p,vector,ENTRIES+3*u32::from(vector))
+}
+
+pub(crate) fn vm86_callback_frame_at<F>(p:&Machine<F>,vector:u8,entry:u32)->Result<Option<(u32,u32)>,String>{
     if !p.booted||p.rom_mode||!p.image.segment_state().v86()
         ||p.cpu.eflags&0x20000==0{return Ok(None);}
     let linear=p.image.segments[SegmentRegister::Cs.index()].base.wrapping_add(p.cpu.eip);

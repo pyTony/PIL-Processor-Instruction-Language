@@ -160,6 +160,18 @@ fn cga_dac(i:usize)->[u8;3]{
     let bright=if i&0x10!=0{21}else{0};let c=|bit:usize|if i&bit!=0{42+bright}else{bright};
     [c(4),if i&0x17==6{21}else{c(2)},c(1)]
 }
+/// 6-bit RGB bytes of the standard 256-colour VGA DAC palette.
+pub fn default_palette_bytes()->Vec<u8>{
+    default_palette().into_iter().flatten().collect()
+}
+/// 6-bit RGB bytes of the 64-colour EGA DAC palette.
+pub fn ega_dac_bytes()->Vec<u8>{
+    (0..64).flat_map(ega_dac).collect()
+}
+/// 6-bit RGB bytes of the 64-colour CGA-compatible DAC palette.
+pub fn cga_dac_bytes()->Vec<u8>{
+    (0..64).flat_map(cga_dac).collect()
+}
 impl Vga {
     /// Legacy CGA latch. Port 3D8h is output-only; BIOS 0040:0065 is
     /// software's shadow and direct OUT must not update that RAM byte.

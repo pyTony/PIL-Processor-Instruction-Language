@@ -1090,10 +1090,10 @@ fn vm86_video_bios_far_chain_sets_and_queries_planar_mode(){
     p.ram.store(0x1000,MemWidth::Dword,0x2007).unwrap();
     for i in 0..1024u32{p.ram.store(0x2000+4*i,MemWidth::Dword,(i<<12)|7).unwrap();}
     p.image.paging=true;p.image.controls[1]=0x1000;
-    let r=run(p,9).unwrap();
+    let r=run(p,80_000).unwrap();
     assert!(matches!(r.stop,Stop::Budget),"{:?}",r.stop);
     assert!(r.exceptions.is_empty(),"{:?}",r.exceptions);
-    assert_eq!(r.instructions.get("V86 BIOS INT 10h ROM callback"),Some(&2));
+    assert_eq!(r.instructions.get("V86 BIOS INT 10h ROM callback"),Some(&1));
     let p=r.loaded;
     assert_eq!((p.selectors[1],p.cpu.eip,p.cpu.regs[4]),(0,0x7c0f,0x9000));
     assert_eq!(p.cpu.regs[0],0x12345010);
@@ -1107,10 +1107,11 @@ fn vm86_video_bios_far_chain_sets_and_queries_planar_mode(){
 #[test]
 fn vm86_video_bios_rejects_replacement_page_and_unmodelled_service(){
     let mut p=vm86_disk_frame();
-    p.cpu.eip=0xf030;p.cpu.regs[0]=0x0010;
+    let cb=u32::from(crate::bios::vectors::VIDEO_CALLBACK_OFFSET);
+    p.cpu.eip=cb;p.cpu.regs[0]=0x0010;
     p.ram.store(0x1000,MemWidth::Dword,0x2007).unwrap();
     p.ram.store(0x2000+4*0xff,MemWidth::Dword,0x18007).unwrap();
-    p.ram.write_bytes(0x18030,&[0xf4,0x10,0xcf]).unwrap();
+    p.ram.write_bytes(0x18000+(cb-0xf000),&[0xf4,0x10,0xcf]).unwrap();
     p.image.paging=true;p.image.controls[1]=0x1000;
     p.ram.set_paging(p.image.segment_state().ram_paging());
     let before=p.cpu.clone();
@@ -1133,7 +1134,7 @@ fn vm86_keyboard_status_returns_zf_without_consuming_key(){
         p.ram.store(0x9004,MemWidth::Word,0x3243).unwrap();
         if let Some(key)=key{assert!(crate::bios::console::enqueue(&mut p,key).unwrap());}
         let before=crate::bios::console::ring(&p).unwrap();
-        let r=run(p,2).unwrap();
+        let r=run(p,16).unwrap();
         assert!(matches!(r.stop,Stop::Budget),"{:?}",r.stop);
         assert!(r.exceptions.is_empty(),"{:?}",r.exceptions);
         let p=r.loaded;
@@ -1208,9 +1209,11 @@ fn text_mode_set_fault_retry(vbe:bool){
         p.ram.write_bytes(0x3000+8*n as u32,&d.to_le_bytes()).unwrap();
     }
     p.ram.write_bytes(0x4000+14*8,&0x0000_8e00_0008_6000u64.to_le_bytes()).unwrap();
-    p.image.ldt_tr[1]=crate::address::SystemSegment{selector:0x18,base:0x5000,limit:0x67,kind:0x0b};
+    p.image.ldt_tr[1]=crate::address::SystemSegment{selector:0x18,base:0x5000,limit:0xef,kind:0x0b};
     p.ram.store(0x5004,MemWidth::Dword,0x7000).unwrap();
     p.ram.store(0x5008,MemWidth::Word,0x10).unwrap();
+    p.ram.store(0x5066,MemWidth::Word,0x68).unwrap();
+    p.ram.write_bytes(0x5068,&[0;0x88]).unwrap();
     p.ram.store(0x1000,MemWidth::Dword,0x2007).unwrap();
     for i in 0..1024u32{p.ram.store(0x2000+4*i,MemWidth::Dword,(i<<12)|7).unwrap();}
     p.ram.store(0x2000+4*0xb8,MemWidth::Dword,0).unwrap();
@@ -1235,27 +1238,32 @@ fn text_mode_set_fault_retry(vbe:bool){
     }
     p.cpu.regs[0]=if vbe{0x12344f02}else{0x12340003};
     p.image.paging=true;p.image.controls[1]=0x1000;
-    let r=run(p,1).unwrap();
-    assert!(matches!(r.stop,Stop::Budget),"{:?}",r.stop);
-    assert_eq!(r.exceptions.len(),1);
-    assert_eq!((r.exceptions[0].vector,r.exceptions[0].cs,r.exceptions[0].eip),(14,0xf000,0xf030));
-    let p=r.loaded;
-    assert_eq!((p.image.controls[0],p.selectors[1],p.cpu.eip),(0xb8000,8,0x6000));
-    assert_eq!(p.ram.load(p.cpu.regs[4],MemWidth::Dword).unwrap(),6);
-    assert_eq!(p.ram.load(p.cpu.regs[4]+4,MemWidth::Dword).unwrap(),0xf030);
-    if vbe{
+    let p=if vbe{
+        let cb=u32::from(crate::bios::vectors::VIDEO_CALLBACK_OFFSET);
+        let r=run(p,13).unwrap();
+        assert!(matches!(r.stop,Stop::Budget),"{:?}",r.stop);
+        assert_eq!(r.exceptions.len(),1);
+        assert_eq!((r.exceptions[0].vector,r.exceptions[0].cs,r.exceptions[0].eip),(14,0xf000,cb));
+        let p=r.loaded;
+        assert_eq!((p.image.controls[0],p.selectors[1],p.cpu.eip),(0xb8000,8,0x6000));
+        assert_eq!(p.ram.load(p.cpu.regs[4],MemWidth::Dword).unwrap(),6);
+        assert_eq!(p.ram.load(p.cpu.regs[4]+4,MemWidth::Dword).unwrap(),cb);
         assert_eq!(p.ram.load(0x449,MemWidth::Byte).unwrap(),0x6f);
         assert_eq!(p.vga.vbe.active.unwrap().mode,0x122);
         assert!(p.ram.svga().is_some());
+        assert_eq!(p.ram.load(0x9004,MemWidth::Word).unwrap(),0x3202);
+        let r=run(p,16).unwrap();
+        assert!(matches!(r.stop,Stop::Budget),"{:?}",r.stop);
+        assert!(r.exceptions.is_empty(),"{:?}",r.exceptions);
+        r.loaded
     }else{
-        assert_eq!(p.ram.load(0x449,MemWidth::Byte).unwrap(),0x12);
-        assert_eq!(p.ram.planar().unwrap().pixel(0,0),9);
-    }
-    assert_eq!(p.ram.load(0x9004,MemWidth::Word).unwrap(),0x3202);
-    let r=run(p,9).unwrap();
-    assert!(matches!(r.stop,Stop::Budget),"{:?}",r.stop);
-    assert!(r.exceptions.is_empty(),"{:?}",r.exceptions);
-    let p=r.loaded;
+        let r=run(p,60_000).unwrap();
+        assert!(matches!(r.stop,Stop::Budget),"{:?}",r.stop);
+        assert_eq!(r.exceptions.len(),1);
+        assert_eq!((r.exceptions[0].vector,r.exceptions[0].cs),(14,0xf000));
+        assert_eq!(r.loaded.image.controls[0],0xb8000);
+        r.loaded
+    };
     assert_eq!((p.selectors[1],p.cpu.eip,p.cpu.regs[4]),(0,0x7c00,0x9006));
     assert_eq!(p.cpu.regs[0],if vbe{0x1234004f}else{0x12340003});
     assert_eq!(p.ram.load(0x449,MemWidth::Byte).unwrap(),3);
@@ -1341,7 +1349,7 @@ fn vm86_video_rom_8x8_reload_returns_to_guest_with_50_rows(){
     p.ram.store(0x1000,MemWidth::Dword,0x2007).unwrap();
     for i in 0..1024u32{p.ram.store(0x2000+4*i,MemWidth::Dword,(i<<12)|7).unwrap();}
     p.image.paging=true;p.image.controls[1]=0x1000;
-    let r=run(p,2).unwrap();
+    let r=run(p,16).unwrap();
     assert!(matches!(r.stop,Stop::Budget),"{:?}",r.stop);
     assert!(r.exceptions.is_empty(),"{:?}",r.exceptions);
     assert_eq!(r.instructions.get("V86 BIOS INT 10h ROM callback"),Some(&1));
@@ -1366,7 +1374,7 @@ fn vm86_vbe_service_trace_records_success_and_bios_failure(){
         p.cpu.eip=0xf030;p.cpu.regs[0]=0x12344f01;
         p.cpu.regs[1]=mode;p.cpu.regs[7]=0x8000;
         if enabled{p.services_trace.enable();}
-        let r=run(p,2).unwrap();
+        let r=run(p,16).unwrap();
         assert!(matches!(r.stop,Stop::Budget),"{:?}",r.stop);
         assert!(r.exceptions.is_empty(),"{:?}",r.exceptions);
         assert_eq!(r.instructions.get("V86 BIOS INT 10h ROM callback"),Some(&1));
@@ -1584,23 +1592,24 @@ fn vm86_video_bios_accepts_patched_rom_shadow_and_scanline_select(){
     let copy=p.ram.bytes()[0xff000..0x100000].to_vec();
     p.ram.write_bytes(0x18000,&copy).unwrap();
     // Simulate a VMM patching another entry in the shadow page while leaving
-    // INT 10h's [F4, 10, CF] entry intact.
+    // INT 10h's [F4, 10, CF] callback entry intact.
     p.ram.store(0x18033,MemWidth::Byte,0x63).unwrap();
     p.ram.store(0x1000,MemWidth::Dword,0x2007).unwrap();
     for i in 0..1024u32{p.ram.store(0x2000+4*i,MemWidth::Dword,(i<<12)|7).unwrap();}
     p.ram.store(0x2000+4*0xff,MemWidth::Dword,0x18005).unwrap();
     p.image.paging=true;p.image.controls[1]=0x1000;
     p.cpu.eip=0xf030;p.cpu.regs[0]=0x12341202;p.cpu.regs[3]=0x0030;
-    let r=run(p,2).unwrap();
+    let r=run(p,16).unwrap();
     assert!(matches!(r.stop,Stop::Budget),"{:?}",r.stop);
     assert!(r.exceptions.is_empty(),"{:?}",r.exceptions);
     let mut p=r.loaded;
     assert_eq!((p.selectors[1],p.cpu.eip,p.cpu.regs[4]),(0,0x7c00,0x9006));
     assert_eq!(p.cpu.regs[0],0x12341212);
 
-    // Patching INT 10h's own marker is NOT intercepted as a ROM callback.
-    p.ram.store(0x18030,MemWidth::Byte,0x63).unwrap();
-    p.cpu.eip=0xf030;
+    // Patching INT 10h's own callback marker is NOT intercepted as a ROM callback.
+    let cb=u32::from(crate::bios::vectors::VIDEO_CALLBACK_OFFSET);
+    p.ram.store(0x18000+(cb-0xf000),MemWidth::Byte,0x63).unwrap();
+    p.cpu.eip=cb;
     p.ram.set_paging(p.image.segment_state().ram_paging());
     assert!(!crate::bios::services::vm86_video_entry(&mut p).unwrap());
 }
@@ -1746,4 +1755,144 @@ fn booted_pit_channel_two_accepts_count_without_reprogramming_mode(){
     assert!(matches!(r.stop,Stop::Monitor(_)),"{:?}",r.stop);
     assert_eq!(r.loaded.ram.load(0x600,MemWidth::Word).unwrap(),0x1234);
     assert_eq!(r.loaded.speaker.tone(),1_193_182/0x1234);
+}
+
+#[test]
+fn vm86_int10_mode_set_traps_vga_ports_and_preserves_host_vbe(){
+    let mut p=vm86_disk_frame();
+    p.cpu.regs[0]=0x4f02;p.cpu.regs[3]=0x4122;
+    crate::bios::vbe::service(&mut p).unwrap();
+    assert!(p.vga.vbe.active.is_some());
+    assert!(p.ram.svga().is_some());
+
+    // GDT + #GP gate (0x5000) + TSS (0x3000) whose I/O bitmap denies 3C0h..3DFh.
+    p.image.tables=[(23,0x1000),(14*8+7,0x2000)];
+    for (n,d) in [0u64,0x00cf9a000000ffff,0x00cf92000000ffff].iter().enumerate(){
+        p.ram.write_bytes(0x1000+8*n as u32,&d.to_le_bytes()).unwrap();
+    }
+    p.ram.write_bytes(0x2000+13*8,&0x0000_8e00_0008_5000u64.to_le_bytes()).unwrap();
+    p.image.ldt_tr[1]=crate::address::SystemSegment{selector:0x18,base:0x3000,limit:0xf0,kind:0x0b};
+    p.ram.store(0x3004,MemWidth::Dword,0x7000).unwrap();
+    p.ram.store(0x3008,MemWidth::Word,0x10).unwrap();
+    p.ram.store(0x3066,MemWidth::Word,0x68).unwrap();
+    p.ram.write_bytes(0x3068,&[0xff;0x80]).unwrap();
+    p.ram.store(0x6000,MemWidth::Byte,0).unwrap();
+    // #GP handler: record trap at 0x6000 and halt.
+    p.ram.write_bytes(0x5000,&[
+        0x50,0x66,0xb8,0x10,0x00,0x8e,0xd8,
+        0xc6,0x05,0x00,0x60,0x00,0x00,0x01,
+        0x58,0x83,0xc4,0x04,0xfa,0xf4,
+    ]).unwrap();
+
+    p.cpu.eip=0xf030;p.cpu.regs[0]=0x12340003;p.cpu.eflags=0x20002;
+    let r=run(p,100).unwrap();
+    assert!(matches!(r.stop,Stop::Monitor(_)),"{:?}",r.stop);
+    assert_eq!(r.exceptions.len(),1);
+    assert_eq!(r.exceptions[0].vector,13);
+    let p=r.loaded;
+    assert_eq!(p.ram.load(0x6000,MemWidth::Byte).unwrap(),1);
+    assert!(p.vga.vbe.active.is_some());
+    assert!(p.ram.svga().is_some());
+}
+
+#[test]
+fn vm86_int10_untrapped_mode_set_leaves_vbe_and_loads_font(){
+    let mut p=vm86_disk_frame();
+    p.cpu.regs[0]=0x4f02;p.cpu.regs[3]=0x4122;
+    crate::bios::vbe::service(&mut p).unwrap();
+    assert!(p.vga.vbe.active.is_some());
+    assert!(p.ram.svga().is_some());
+    p.ram.store(0xb8000,MemWidth::Word,0x5555).unwrap();
+
+    p.cpu.eip=0xf030;p.cpu.regs[0]=0x12340003;
+    let r=run(p,60_000).unwrap();
+    assert!(matches!(r.stop,Stop::Budget),"{:?}",r.stop);
+    assert!(r.exceptions.is_empty(),"{:?}",r.exceptions);
+    let p=r.loaded;
+    assert_eq!((p.selectors[1],p.cpu.eip,p.cpu.regs[4]),(0,0x7c00,0x9006));
+    assert_eq!(p.cpu.regs[0],0x12340003);
+    assert!(p.vga.vbe.active.is_none());
+    assert!(p.ram.svga().is_none());
+    assert!(p.ram.planar().is_none());
+    assert_eq!(p.vga.display,pil_pc::vga::Display{mode:3,columns:80,rows:25});
+    assert_eq!(p.vga.crtc()[1],0x4f);
+    assert_eq!(p.vga.crtc()[9],0x4f);
+    assert_eq!(p.vga.idle.seq,[3,0,3,0,2]);
+    assert_eq!(p.vga.attr[16],0x0c);
+    assert_eq!(p.ram.load(0xb8000,MemWidth::Word).unwrap(),0x0720);
+    let font=p.vga.font.as_ref().expect("text font loaded in plane 2");
+    assert!((0..16).any(|i|font.peek(2,65*32+i)!=0));
+}
+
+#[test]
+fn vm86_int10_teletype_reflects_unmapped_vram_page_fault(){
+    let mut p=vm86_disk_frame();
+    p.image.tables=[(23,0x3000),(14*8+7,0x4000)];
+    for (n,d) in [0u64,0x00cf9a000000ffff,0x00cf92000000ffff].iter().enumerate(){
+        p.ram.write_bytes(0x3000+8*n as u32,&d.to_le_bytes()).unwrap();
+    }
+    p.ram.write_bytes(0x4000+14*8,&0x0000_8e00_0008_6000u64.to_le_bytes()).unwrap();
+    p.image.ldt_tr[1]=crate::address::SystemSegment{selector:0x18,base:0x5000,limit:0xef,kind:0x0b};
+    p.ram.store(0x5004,MemWidth::Dword,0x7000).unwrap();
+    p.ram.store(0x5008,MemWidth::Word,0x10).unwrap();
+    p.ram.store(0x5066,MemWidth::Word,0x68).unwrap();
+    p.ram.write_bytes(0x5068,&[0;0x88]).unwrap();
+    p.ram.store(0x1000,MemWidth::Dword,0x2007).unwrap();
+    for i in 0..1024u32{p.ram.store(0x2000+4*i,MemWidth::Dword,(i<<12)|7).unwrap();}
+    p.ram.store(0x2000+4*0xb8,MemWidth::Dword,0).unwrap();
+    p.ram.write_bytes(0x6000,&[
+        0x50,0x66,0xb8,0x10,0x00,0x8e,0xd8,
+        0xc7,0x05,0xe0,0x22,0x00,0x00,0x07,0x80,0x0b,0x00,
+        0x58,0x83,0xc4,0x04,0xcf,
+    ]).unwrap();
+
+    p.cpu.eip=0xf030;p.cpu.regs[0]=0x12340e41;p.cpu.regs[3]=0x0007;
+    p.image.paging=true;p.image.controls[1]=0x1000;
+    let cb=u32::from(crate::bios::vectors::VIDEO_CALLBACK_OFFSET);
+    let r=run(p,13).unwrap();
+    assert!(matches!(r.stop,Stop::Budget),"{:?}",r.stop);
+    assert_eq!(r.exceptions.len(),1);
+    assert_eq!((r.exceptions[0].vector,r.exceptions[0].cs,r.exceptions[0].eip),(14,0xf000,cb));
+    assert_eq!(r.loaded.image.controls[0],0xb8000);
+    let r=run(r.loaded,16).unwrap();
+    assert!(matches!(r.stop,Stop::Budget),"{:?}",r.stop);
+    assert!(r.exceptions.is_empty(),"{:?}",r.exceptions);
+    let p=r.loaded;
+    assert_eq!((p.selectors[1],p.cpu.eip,p.cpu.regs[4]),(0,0x7c00,0x9006));
+    assert_eq!(p.ram.load(0xb8000,MemWidth::Byte).unwrap(),u32::from(b'A'));
+    assert_eq!(p.ram.load(0x450,MemWidth::Word).unwrap(),1);
+}
+
+#[test]
+fn vm86_int16_blocking_read_halts_until_key_arrives(){
+    let mut p=vm86_disk_frame();
+    p.image.tables=[(23,0x1000),(14*8+7,0x2000)];
+    for (n,d) in [0u64,0x00cf9a000000ffff,0x00cf92000000ffff].iter().enumerate(){
+        p.ram.write_bytes(0x1000+8*n as u32,&d.to_le_bytes()).unwrap();
+    }
+    p.ram.write_bytes(0x2000+13*8,&0x0000_8e00_0008_5000u64.to_le_bytes()).unwrap();
+    p.image.ldt_tr[1]=crate::address::SystemSegment{selector:0x18,base:0x3000,limit:0x67,kind:0x0b};
+    p.ram.store(0x3004,MemWidth::Dword,0x7000).unwrap();
+    p.ram.store(0x3008,MemWidth::Word,0x10).unwrap();
+    p.ram.store(0x6000,MemWidth::Byte,0).unwrap();
+    // #GP handler: skip trapped HLT (1 byte), record marker, enqueue 'a', IRETD.
+    p.ram.write_bytes(0x5000,&[
+        0x50,0x66,0xb8,0x10,0x00,0x8e,0xd8,
+        0xc6,0x05,0x00,0x60,0x00,0x00,0x01,
+        0x66,0xc7,0x05,0x1e,0x04,0x00,0x00,0x61,0x1e,
+        0x66,0xc7,0x05,0x1c,0x04,0x00,0x00,0x20,0x00,
+        0x83,0x44,0x24,0x08,0x01,
+        0x58,0x83,0xc4,0x04,0xcf,
+    ]).unwrap();
+
+    p.cpu.eip=0xf042;p.cpu.regs[0]=0x12340000;p.cpu.eflags=0x23002;
+    let r=run(p,40).unwrap();
+    assert!(matches!(r.stop,Stop::Budget),"{:?}",r.stop);
+    assert_eq!(r.exceptions.len(),1);
+    assert_eq!(r.exceptions[0].vector,13);
+    let p=r.loaded;
+    assert_eq!(p.ram.load(0x6000,MemWidth::Byte).unwrap(),1);
+    assert_eq!((p.selectors[1],p.cpu.eip,p.cpu.regs[4]),(0,0x7c00,0x9006));
+    assert_eq!(p.cpu.regs[0],0x12341e61);
+    assert_eq!(crate::bios::console::ring(&p).unwrap(),(0x20,0x20));
 }

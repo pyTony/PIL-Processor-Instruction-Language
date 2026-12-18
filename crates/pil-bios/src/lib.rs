@@ -15,6 +15,7 @@ pub mod console;
 pub mod disk;
 pub mod int09;
 pub mod int09_rom;
+pub mod int10_rom;
 pub mod int14;
 pub mod planar;
 pub mod rom_font;
