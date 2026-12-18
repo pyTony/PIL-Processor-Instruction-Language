@@ -306,6 +306,12 @@ impl Vga {
     pub fn cursor_registers(&self)->(u8,u8){(self.regs[10],self.regs[11])}
     pub fn io(&mut self,port:u16,input:bool,value:u8)->Result<Option<u8>,String>{
         match (port,input) {
+            // Input Status 0 shares 3C2h with the *write-only* miscellaneous
+            // output register. This virtual ISA VGA has a fixed high monitor
+            // sense input (bit 4) and no vertical-retrace IRQ (bit 7 clear).
+            // Reserved bits are zero; unlike Status 1 this read does not
+            // reset the attribute-controller address/data phase.
+            (0x3c2,true)=>return Ok(Some(0x10)),
             // VGA feature control readback is separate from Input Status 1.
             // Retain vertical-sync-select (bit 3); reserved bits read zero.
             // No external feature connector or monitor sync pin is modelled.
@@ -440,6 +446,21 @@ mod tests{
         v.latch_display_start(11,true);
         assert_eq!(v.visible_start(Some((12,false))),0x0011);
     }
+    #[test]
+    fn input_status_zero_is_read_only_and_independent_of_misc_output(){
+        let mut v=Vga::default();
+        for misc in [0x00,0x63,0x66,0x67,0xff]{
+            v.io(0x3c2,false,misc).unwrap();
+            for phase in [false,true]{
+                v.attr_data=phase;
+                let before=v.clone();
+                assert_eq!(v.io(0x3c2,true,0).unwrap(),Some(0x10));
+                assert_eq!(v.io(0x3cc,true,0).unwrap(),Some(misc));
+                assert_eq!(v,before);
+            }
+        }
+    }
+
     #[test]
     fn feature_control_readback_uses_selected_write_bank_without_touching_attribute_phase(){
         let mut v=Vga::default();
