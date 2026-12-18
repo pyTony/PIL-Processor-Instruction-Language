@@ -6,9 +6,9 @@
 
 PIL = Processor Instruction Language, the project's architecture description language (ADL) for x86.
 
-## Current development status: 0.50.0-alpha.1
+## Current development status: 0.51.0-alpha.1
 
-The version in [`Cargo.toml`](Cargo.toml) is **0.50.0-alpha.1**. This `dev`
+The version in [`Cargo.toml`](Cargo.toml) is **0.51.0-alpha.1**. This `dev`
 branch contains the full development tree; [`main`](https://github.com/pyTony/PIL-Processor-Instruction-Language/tree/main)
 is a separately exported runtime-oriented delivery, not a direct merge of `dev`.
 
@@ -18,6 +18,13 @@ FreeCOM sessions, with mounted drives, native text/graphics presentation,
 optional mouse/ANSI support, PC speaker, and Sound Blaster digital PCM.
 This is a **bounded compatibility environment**, not a complete DOS kernel
 or PC. DPMI hosting and AdLib/OPL music are not implemented in full.
+
+## Windows 95 OSR2 MS-DOS Prompt (18 December 2026)
+
+A windowed MS-DOS Prompt accepted commands and returned to the desktop on
+exit in a local test. The shared BIOS now lets a virtual-8086 monitor handle
+VGA port writes and keyboard waits. See the [release notes](delivery/source/RELEASE_NOTES.md)
+for test details and limits.
 
 ## Windows 95 OSR2 milestone (15 December 2026)
 

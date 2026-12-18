@@ -6,6 +6,14 @@ an optional **486DX** CPU profile, **PS/2 mouse** hardware, **SVGA graphics**
 protected-mode Windows (Windows 3.1 Standard Mode, Windows for Workgroups 3.11
 386 Enhanced Mode, and Windows 95).
 
+## Windows 95 OSR2 MS-DOS Prompt (18 December 2026)
+
+A local boot probe used the `686` CPU profile and a copy of an installed
+system disk with an MS-DOS Prompt shortcut in Startup. The windowed prompt
+printed `test` for `echo test`, reported 4.00.1111 for `ver` and returned
+to the desktop on `exit`. Full-screen DOS and the 486DX profile still need
+separate verification for this scenario.
+
 ## Windows 95 OSR2 milestone (15 December 2026)
 
 User-verified on the local Windows host: Windows 95 OSR2 installation completed,
