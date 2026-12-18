@@ -38,7 +38,7 @@ the keyboard layout installed in the guest.
 
 ### Windows 95 boots but My Computer has no CD drive
 
-`cdrom=` attaches the ISO to the [secondary IDE master](BOOT.md#booting-a-cd-with-two-fixed-disks)
+`cdrom=` attaches the ISO to the [secondary IDE master](https://github.com/pyTony/PIL-Processor-Instruction-Language/blob/dev/docs/BOOT.md#booting-a-cd-with-two-fixed-disks)
 at port `170h` on IRQ 15. Windows may detect only the primary controller.
 In that case a real-mode ATAPI driver and MSCDEX can provide a drive letter.
 

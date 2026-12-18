@@ -455,3 +455,11 @@ References: RBIL MEMORY.LST (0040:00A8), HelpPC Video Information Tables
   (`AH=00h`/`10h`) poll the BDA keyboard ring (`0040:001Ah` vs `0040:001Ch`) with
   `STI; HLT` until a key arrives (preserving flags with `PUSHF`/`POPF`) before
   forwarding to `KEYBOARD_BIOS_CALLBACK_OFFSET`.
+
+## RTC alarm registers
+
+CheckIt stopped on a write of `11h` to CMOS register `01h`. Ports
+`70h/71h` now expose independent alarm seconds, minutes and hours at
+`01h`, `03h` and `05h`. All three start at zero and retain raw bytes,
+including wildcard bits, across calendar SET changes. Writes affect only
+the emulated RTC. Alarm matching and alarm interrupts remain unsupported.
