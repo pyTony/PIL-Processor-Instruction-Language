@@ -41,6 +41,23 @@ fn a_boot_sector_runs_with_bios_disk_and_video_services(){
 }
 
 #[test]
+fn booted_vga_bios_rejects_hercules_adapter_probe_without_stopping(){
+    let mut disk=image();
+    let code=[
+        0xb8,0x00,0xef, // mov ax,ef00h
+        0xba,0x00,0x12, // mov dx,1200h
+        0xcd,0x10,      // int 10h
+        0xfa,0xf4,      // cli; hlt
+    ];
+    disk[..code.len()].copy_from_slice(&code);
+    let r=run(boot(&disk,0).unwrap(),100).unwrap();
+    assert!(matches!(r.stop,Stop::Monitor(_)),"{:?}",r.stop);
+    assert_eq!(r.exception_count,0);
+    assert_eq!(r.loaded.cpu.regs[0]&0xffff,0xef00);
+    assert_eq!(r.loaded.cpu.regs[2]&0xffff,0x12ff);
+}
+
+#[test]
 fn int18_boot_failure_stops_at_the_caller_without_entering_the_ivt(){
     let mut disk=vec![0;16*63*512];
     disk[..4].copy_from_slice(&[0xcd,0x18,0xeb,0xfe]);
