@@ -1273,6 +1273,7 @@ fn text_mode_set_fault_retry(vbe:bool){
     assert!(p.vga.vbe.active.is_none());
     assert_eq!(p.vga.crtc()[1],0x4f);
     assert_eq!(p.vga.crtc()[9],0x4f);
+    assert_eq!(p.vga.crtc()[10..=11],[0x0d,0x0e]);
     assert_eq!(p.vga.crtc()[0x13],0x28);
     assert_eq!(p.vga.idle.seq,[3,0,3,0,2]);
     assert_eq!(p.vga.attr[0x10],0x0c);
@@ -1817,6 +1818,7 @@ fn vm86_int10_untrapped_mode_set_leaves_vbe_and_loads_font(){
     assert_eq!(p.vga.display,pil_pc::vga::Display{mode:3,columns:80,rows:25});
     assert_eq!(p.vga.crtc()[1],0x4f);
     assert_eq!(p.vga.crtc()[9],0x4f);
+    assert_eq!(p.vga.crtc()[10..=11],[0x0d,0x0e]);
     assert_eq!(p.vga.idle.seq,[3,0,3,0,2]);
     assert_eq!(p.vga.attr[16],0x0c);
     assert_eq!(p.ram.load(0xb8000,MemWidth::Word).unwrap(),0x0720);
@@ -2034,4 +2036,43 @@ fn vm86_int16_capability_checks_return_enhanced_and_preserve_flags(){
         assert_eq!(p.cpu.regs[0],eax_out);
         assert_eq!(p.cpu.eflags,0x23203);
     }
+}
+
+#[test]
+fn vm86_int10_cursor_shape_emulates_cga_scanlines_in_vga_text(){
+    let call_01=|p:&mut Loaded,cx:u16|{
+        p.selectors=[0,0xf000,0,0,0,0];p.image.selectors=p.selectors;
+        p.image.segments=p.selectors.map(SegmentCache::v86);
+        p.cpu.eip=0xf030;p.cpu.eflags=0x23202;
+        for (i,w) in [0x7c00,0,0x3202].into_iter().enumerate(){
+            p.ram.store(0x9000+2*i as u32,MemWidth::Word,w).unwrap();
+        }
+        p.cpu.regs[0]=0x12340100;
+        p.cpu.regs[1]=0x5678_0000|u32::from(cx);
+        p.cpu.regs[4]=0x9000;
+        let r=run(p.clone(),128).unwrap();
+        assert!(matches!(r.stop,Stop::Budget),"{:?}",r.stop);
+        assert!(r.exceptions.is_empty(),"{:?}",r.exceptions);
+        *p=r.loaded;
+        assert_eq!((p.selectors[1],p.cpu.eip,p.cpu.regs[4]),(0,0x7c00,0x9006));
+        assert_eq!(p.cpu.regs[1],0x5678_0000|u32::from(cx));
+        assert_eq!(p.ram.load(0x460,MemWidth::Word).unwrap(),u32::from(cx));
+    };
+
+    let mut p=vm86_disk_frame();
+    call_01(&mut p,0x0607);
+    assert_eq!(p.vga.crtc()[10..=11],[0x0d,0x0e]);
+
+    call_01(&mut p,0x0007);
+    assert_eq!(p.vga.crtc()[10..=11],[0x00,0x0e]);
+
+    call_01(&mut p,0x2000);
+    assert_eq!(p.vga.crtc()[10..=11],[0x20,0x00]);
+
+    call_01(&mut p,0x0e0f);
+    assert_eq!(p.vga.crtc()[10..=11],[0x0e,0x0f]);
+
+    p.ram.store(0x487,MemWidth::Byte,0x61).unwrap();
+    call_01(&mut p,0x0607);
+    assert_eq!(p.vga.crtc()[10..=11],[0x06,0x07]);
 }

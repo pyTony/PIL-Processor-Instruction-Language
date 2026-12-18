@@ -33,7 +33,7 @@ fn text_lines(mode:u32,scanlines:u16)->[u8;RECORD_SIZE]{
     v.reset_text_mode(mode<2);
     v.bios_cga_mode(mode);
     if mode==7{v.select_mono();}else{v.select_color();}
-    let shape=if mode==7{0x0b0c}else{0x0607};
+    let shape=match scanlines{200=>0x0607,350=>0x0b0c,_=>0x0d0e};
     let cell=match scanlines{200=>8,350=>14,_=>16};
     v.bios_sync(Some(0),Some(0),Some(shape));
     let mut out=record(v,if mode<2{40}else{80},25,cell,if mode<2{0x800}else{0x1000});

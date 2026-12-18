@@ -139,17 +139,91 @@ pub fn build(base: u16, callback_offset: u16) -> Vec<u8> {
     // AH = 01h: Set text-mode cursor shape (CX = start/end)
     // ---------------------------------------------------------------------
     a.mark(fn_cursor_shape);
+    let cs_out = a.label();
+    let cs_scale = a.label();
+    let cs_start_scale = a.label();
+    let cs_end_check = a.label();
+    let cs_end_not7 = a.label();
+    let cs_end_scale = a.label();
     a.emit(&[
         0x9d,                         // POPF
-        0x50, 0x52, 0x1e,             // PUSH AX; PUSH DX; PUSH DS
+        0x50, 0x53, 0x51, 0x52, 0x1e, // PUSH AX, BX, CX, DX, DS
         0xb8, 0x40, 0x00, 0x8e, 0xd8, // MOV AX, 0040h; MOV DS, AX
         0x89, 0x0e, 0x60, 0x00,       // MOV [0060h], CX
-        0x8b, 0x16, 0x63, 0x00,       // MOV DX, [0063h]
-        0xb0, 0x0a, 0xee, 0x42,       // MOV AL, 0Ah; OUT DX, AL; INC DX
-        0x88, 0xe8, 0xee, 0x4a,       // MOV AL, CH; OUT DX, AL; DEC DX
-        0xb0, 0x0b, 0xee, 0x42,       // MOV AL, 0Bh; OUT DX, AL; INC DX
-        0x88, 0xc8, 0xee,             // MOV AL, CL; OUT DX, AL
-        0x1f, 0x5a, 0x58, 0xcf,       // POP DS; POP DX; POP AX; IRET
+        0xf6, 0x06, 0x87, 0x00, 0x01, // TEST BYTE [0087h], 01h (cursor emulation disabled?)
+    ]);
+    a.jnz(cs_out);
+    a.emit(&[0x83, 0x3e, 0x85, 0x00, 0x08]); // CMP WORD [0085h], 8
+    a.jbe(cs_out);
+    a.emit(&[0x83, 0x3e, 0x85, 0x00, 0x20]); // CMP WORD [0085h], 32
+    a.ja(cs_out);
+    a.emit(&[
+        0x8a, 0x1e, 0x85, 0x00, // MOV BL, [0085h] (cell height)
+        0xf6, 0xc5, 0x60,       // TEST CH, 60h (hidden/blink)
+    ]);
+    a.jnz(cs_out);
+    a.emit(&[
+        0x89, 0xc8,       // MOV AX, CX
+        0x25, 0x1f, 0x1f, // AND AX, 1F1Fh
+        0x80, 0xfc, 0x07, // CMP AH, 7
+    ]);
+    a.ja(cs_out);
+    a.emit(&[0x3c, 0x07]); // CMP AL, 7
+    a.ja(cs_out);
+    a.emit(&[0x38, 0xc4]); // CMP AH, AL (start > end)
+    a.ja(cs_out);
+    a.emit(&[0x3d, 0x07, 0x06]); // CMP AX, 0607h
+    a.jnz(cs_scale);
+    a.emit(&[
+        0x88, 0xdd, 0x80, 0xed, 0x03, // MOV CH, BL; SUB CH, 3
+        0x88, 0xd9, 0x80, 0xe9, 0x02, // MOV CL, BL; SUB CL, 2
+    ]);
+    a.jmp(cs_out);
+
+    a.mark(cs_scale);
+    a.emit(&[
+        0x88, 0xc7, // MOV BH, AL (orig_end)
+        0x84, 0xe4, // TEST AH, AH
+    ]);
+    a.jnz(cs_start_scale);
+    a.emit(&[0x30, 0xed]); // XOR CH, CH
+    a.jmp(cs_end_check);
+    a.mark(cs_start_scale);
+    a.emit(&[
+        0x88, 0xe0, // MOV AL, AH
+        0xf6, 0xe3, // MUL BL
+        0xd1, 0xe8, // SHR AX, 1
+        0xd1, 0xe8, // SHR AX, 1
+        0xd1, 0xe8, // SHR AX, 1
+        0x88, 0xc5, // MOV CH, AL
+    ]);
+    a.mark(cs_end_check);
+    a.emit(&[0x80, 0xff, 0x07]); // CMP BH, 7
+    a.jnz(cs_end_not7);
+    a.emit(&[0x88, 0xd9, 0x80, 0xe9, 0x02]); // MOV CL, BL; SUB CL, 2
+    a.jmp(cs_out);
+    a.mark(cs_end_not7);
+    a.emit(&[0x84, 0xff]); // TEST BH, BH
+    a.jnz(cs_end_scale);
+    a.emit(&[0x30, 0xc9]); // XOR CL, CL
+    a.jmp(cs_out);
+    a.mark(cs_end_scale);
+    a.emit(&[
+        0x88, 0xf8, // MOV AL, BH
+        0xf6, 0xe3, // MUL BL
+        0xd1, 0xe8, // SHR AX, 1
+        0xd1, 0xe8, // SHR AX, 1
+        0xd1, 0xe8, // SHR AX, 1
+        0x88, 0xc1, // MOV CL, AL
+    ]);
+    a.mark(cs_out);
+    a.emit(&[
+        0x8b, 0x16, 0x63, 0x00,             // MOV DX, [0063h]
+        0xb0, 0x0a, 0xee, 0x42,             // MOV AL, 0Ah; OUT DX, AL; INC DX
+        0x88, 0xe8, 0xee, 0x4a,             // MOV AL, CH; OUT DX, AL; DEC DX
+        0xb0, 0x0b, 0xee, 0x42,             // MOV AL, 0Bh; OUT DX, AL; INC DX
+        0x88, 0xc8, 0xee,                   // MOV AL, CL; OUT DX, AL
+        0x1f, 0x5a, 0x59, 0x5b, 0x58, 0xcf, // POP DS, DX, CX, BX, AX; IRET
     ]);
 
     // ---------------------------------------------------------------------
