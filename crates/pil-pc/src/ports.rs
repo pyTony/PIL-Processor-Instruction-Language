@@ -589,7 +589,7 @@ fn transfer_device<F:Firmware>(p:&mut Machine<F>,first:u8,port:u16,width:u8)->Re
                 0x0f=>p.cmos_shutdown=p.cpu.regs[0]as u8,
                 // BCD calendar-year writes adjust only this virtual RTC.
                 // The clock registers and status B (SET freezes the clock).
-                0x00|0x02|0x04|0x06..=0x0b|0x32=>p.rtc.write(p.clock_offset,p.cmos_index,p.cpu.regs[0]as u8)?,
+                0x00..=0x0b|0x32=>p.rtc.write(p.clock_offset,p.cmos_index,p.cpu.regs[0]as u8)?,
                 0x10..=0x3f=>{
                     // The guest owns the stored checksum after POST. Changing
                     // a setup byte never resizes RAM or detaches a device.
@@ -844,8 +844,6 @@ pub fn cmos<F>(p:&Machine<F>,index:u8)->Result<u8,String>{
         if let Some(bytes)=&p.rtc.setup{return Ok(bytes[usize::from(index-0x10)]);}
     }
     Ok(match index{
-        // Alarm registers: no alarm set.
-        0x01|0x03|0x05=>0,
         // The helper inspects C; guest reads via port 71h clear it above.
         0x0a=>p.rtc.status_a(),0x0b=>p.rtc.status_b(),0x0c=>p.rtc.status_c(),0x0d=>0x80,
         // Diagnostics passed, normal shutdown.
