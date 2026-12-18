@@ -38,15 +38,31 @@ pub(crate) use self::windows::{Window,set_clipboard,clipboard};
 #[cfg(all(unix,feature="x11"))]
 pub(crate) use crate::dine_x11::{Window,set_clipboard,clipboard};
 
+/// Shared host scaling preference. Integer scaling remains the default.
+#[cfg(any(windows,all(unix,feature="x11")))]
+static FREE_SCALING:std::sync::atomic::AtomicBool=std::sync::atomic::AtomicBool::new(false);
+#[cfg(any(windows,all(unix,feature="x11")))]
+pub(crate) fn free_scaling()->bool{FREE_SCALING.load(std::sync::atomic::Ordering::Relaxed)}
+#[cfg(any(windows,all(unix,feature="x11")))]
+pub(crate) fn set_free_scaling(free:bool){FREE_SCALING.store(free,std::sync::atomic::Ordering::Relaxed);}
+#[cfg(any(windows,all(unix,feature="x11")))]
+pub(crate) fn current_view(cw:i32,ch:i32,fw:i32,fh:i32)->(i32,i32,i32,i32){
+    scaled_view(cw,ch,fw,fh,free_scaling())
+}
+
 /// Centre the largest whole-pixel picture that fits. Shrink proportionally
 /// only when even the native picture would be clipped.
 #[cfg_attr(not(any(windows,all(unix,feature="x11"))),allow(dead_code))]
 pub(crate) fn view(client_w:i32,client_h:i32,frame_w:i32,frame_h:i32)->(i32,i32,i32,i32){
+    scaled_view(client_w,client_h,frame_w,frame_h,false)
+}
+#[cfg_attr(not(any(windows,all(unix,feature="x11"),test)),allow(dead_code))]
+fn scaled_view(client_w:i32,client_h:i32,frame_w:i32,frame_h:i32,free:bool)->(i32,i32,i32,i32){
     if client_w<=0||client_h<=0||frame_w<=0||frame_h<=0{return (0,0,client_w.max(0),client_h.max(0));}
     let (cw,ch,fw,fh)=(i64::from(client_w),i64::from(client_h),i64::from(frame_w),i64::from(frame_h));
     let (fit_w,fit_h)=if cw*fh<=ch*fw{(cw,(cw*fh/fw).max(1))}else{((ch*fw/fh).max(1),ch)};
     let scale=(cw/fw).min(ch/fh);
-    let (w,h)=if scale>=1{(fw*scale,fh*scale)}else{(fit_w,fit_h)};
+    let (w,h)=if !free&&scale>=1{(fw*scale,fh*scale)}else{(fit_w,fit_h)};
     (((cw-w)/2) as i32,((ch-h)/2) as i32,w as i32,h as i32)
 }
 
@@ -161,7 +177,7 @@ fn capture_system_key(vk:u32,down:bool,alt:bool,ctrl:bool,active:bool,owned:u16)
 
 #[cfg(windows)]
 mod windows {
-    use super::{Frame,Input,MenuGroups,view,AutoSize,AltGrFilter,system_key_bit,capture_system_key};
+    use super::{Frame,Input,MenuGroups,current_view as view,AutoSize,AltGrFilter,system_key_bit,capture_system_key};
     // This module is also copied into generated standalone DOS executables.
     // Keep diagnostics self-contained: standalone code has no dine_display.
     fn debug_log(message:&str) {
@@ -1041,6 +1057,11 @@ mod windows {
             if hwnd!=0{unsafe{PostMessageW(hwnd as Handle,WM_CONFINE_POINTER,usize::from(confined),0);}}
         }
         /// Display a host popup on the UI thread; IDs belong to the caller.
+        pub(crate) fn set_scaling(&self,free:bool){
+            super::set_free_scaling(free);
+            let hwnd=WINDOW.load(Ordering::Acquire);
+            if hwnd!=0{unsafe{InvalidateRect(hwnd as Handle,ptr::null(),0);}}
+        }
         pub(crate) fn popup(&self,groups:MenuGroups){
             if let Ok(mut slot)=HOST_MENU.get_or_init(||Mutex::new(Vec::new())).lock(){*slot=groups;}
             let hwnd=WINDOW.load(Ordering::Acquire);
@@ -1091,6 +1112,14 @@ mod windows {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn free_and_integer_scaling_geometry(){
+        assert_eq!(super::scaled_view(1000,700,640,480,true),(33,0,933,700));
+        assert_eq!(super::scaled_view(1000,700,640,480,false),(180,110,640,480));
+        assert_eq!(super::scaled_view(320,300,640,480,false),(0,30,320,240));
+        assert_eq!(super::scaled_view(320,300,640,480,true),(0,30,320,240));
+        assert_eq!(super::scaled_view(1280,960,640,480,true),(0,0,1280,960));
+    }
     use super::{border_rects,view};
 
     #[test]
