@@ -36,6 +36,44 @@ directory. The Rust console reads `boot_hd` and `cdrom` only from an explicit
 without `program` or `args`. Use `guest_keymap=us`, `uk` or `fi` to match
 the keyboard layout installed in the guest.
 
+### Windows 95 boots but My Computer has no CD drive
+
+`cdrom=` attaches the ISO to the [secondary IDE master](BOOT.md#booting-a-cd-with-two-fixed-disks)
+at port `170h` on IRQ 15. Windows may detect only the primary controller.
+In that case a real-mode ATAPI driver and MSCDEX can provide a drive letter.
+
+1. Close PIL. Copy the installed disk image and point `boot_hd=` in a copy
+   of `win95.conf` at the working image. Keep the original image as a backup.
+2. Obtain an ATAPI driver from your own media. The Oak driver used here was
+   `CD1.SYS` on the installation CD's boot floppy image. Driver names and
+   options vary. To transfer it via the supplied profile, put the file in
+   the host's `driveD` folder before booting, then run
+   `COPY D:\CD1.SYS C:\CD1.SYS` in the guest if the shared disk is D:.
+3. Check that `C:\WINDOWS\COMMAND\MSCDEX.EXE` exists and R: is free.
+   Edit the startup files on the guest's C: drive, preserving other entries.
+   Update existing driver, `LASTDRIVE` or MSCDEX lines instead of duplicating
+   them. Use the same device name in both files.
+
+In `C:\CONFIG.SYS` use
+
+```dos
+DEVICE=C:\CD1.SYS /D:MSCD001
+LASTDRIVE=Z
+```
+
+In `C:\AUTOEXEC.BAT` add this before any command that starts Windows.
+
+```dos
+C:\WINDOWS\COMMAND\MSCDEX.EXE /D:MSCD001 /L:R
+```
+
+Restart with the ISO attached. The Oak driver should report the secondary
+master and MSCDEX should assign R:. Once the desktop appears, run
+`DIR R:\` in an MS-DOS Prompt and check the volume label and directory.
+If the driver finds no device, check the active profile and ISO path.
+If the driver succeeds but MSCDEX fails, check the executable path,
+matching `/D:` names and drive letter availability.
+
 ## Sharing D with a booted guest
 
 With one fixed disk, pass `--config` explicitly to attach the configuration's
