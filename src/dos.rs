@@ -333,6 +333,7 @@ fn dos_data(ram:&mut Ram)->Result<(),String>{
     xms::install(ram)?;
     nls::install(ram)
 }
+#[cfg(any(test, feature = "development"))]
 pub fn hello(format:&str)->Result<Vec<u8>,String>{
     // Both original examples address their string relative to the initial PSP DS.
     let mut code=vec![0xba,0x0c,0x01,0xb4,9,0xcd,0x21,0xb8,0,0x4c,0xcd,0x21];

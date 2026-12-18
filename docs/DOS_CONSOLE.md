@@ -510,27 +510,6 @@ acknowledge the DSP interrupt and leave any pending reply at `22Ah`.
 - The blink attribute bit is not shown as blinking.
 - Bytes the program sends to COM1 are dropped.
 
-## Checked
-
-Local Linux:
-
-- `pil --dos-console --tty` in a pseudo-terminal, with FreeCOM from
-  FD14LITE.img and programs/dos mounted as D:.
-  - Up recalled earlier commands, and Left and an insert edited one.
-  - MANDVGA switched to mode 12h, a key returned to the D:\> prompt, and
-    Ctrl+] ended the console.
-- tests/unit/host_console.rs has 7 tests:
-  - the BIOS word tables;
-  - terminal byte sequences;
-  - ANSI redraw;
-  - the font raster and cursor;
-  - INT 16h receiving console keys;
-  - an EXEC child's mode 12h frame (issue #177) and the parent's return to
-    text mode.
-
-The Windows front ends type-check for x86_64-pc-windows-gnu. Neither has
-been run on Windows yet.
-
 ## A fixed disk for a DOS program
 
 `pil --dos-console PROGRAM --hd-image DISK` attaches the image as fixed disk

@@ -1,14 +1,22 @@
 # Current branch workflow
 
 - dev: full development source, tests, oracles, CI, export/package tools and logs.
-- main: runtime source, embedded ISA, build/debug helpers, sample image and user docs.
-- Run python3 tools/export_runtime.py EMPTY_DEST --source-ref DEV_COMMIT to prepare
-  a delivery. CI uses --verify to prove the exported source is self-contained.
-- Commit the exact exported tree on a delivery branch based on main, then open
-  its PR. Never merge dev directly into main. Browser approval is followed by
-  git switch main; git pull --ff-only origin main on the user's phone.
+- main carries runtime source, embedded ISA, end-user launchers, the debugger
+  and user documentation. Keep test modules, SDK test helpers, development
+  commands, benchmark generators, demo programs and build output on dev.
+- On a clean checkout run `python tools/export_runtime.py EMPTY_DEST --verify`.
+  Cargo builds the independent syntax filter under `target/runtime-filter`.
+  It removes gated Rust items in staging. Its parser dependencies stay on dev.
+  Use `--source-branch BRANCH` when verifying a review snapshot before merge.
+- Start a delivery branch from main and replace its payload with the exact
+  export. Preserve the runtime workflow and the executable bit on the shell
+  launcher. Review the diff and open a PR against main. Never merge dev directly
+  into main. The runtime workflow checks the payload against the recorded source
+  revision and builds it independently on Windows and Linux.
 - Keep the full provenance/revision logs and CLAUDE.md on dev. Main carries only
   its release-specific credits/notes, delivery source revision and checksums.
+
+The [native application checks](development/NATIVE_APPLICATION_CHECKS.md) cover the developer verification and benchmark commands.
 
 ## Earlier setup/patch notes (historical)
 

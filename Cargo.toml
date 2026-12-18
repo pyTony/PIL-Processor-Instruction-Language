@@ -27,7 +27,9 @@ crate-type = ["rlib", "cdylib"]
 # tools/verify_dine_library.py also exercises the C ABI on both hosts.
 
 [features]
-default = ["dine-library"]
+default = ["dine-library", "development"]
+# The runtime export omits the development harness and its Cargo feature.
+development = ["pil-cpu/development"]
 # Build the shared DOS runtime C ABI (dine.dll / libdine.so); enabled by default.
 dine-library = []
 # Omit the generated native PIL instruction-form table. The generic interpreter
@@ -44,7 +46,7 @@ x11 = ["dep:x11rb"]
 debug-labels = []
 
 [dev-dependencies]
-pil-cpu = { path = "crates/pil-cpu", features = ["test-support"] }
+pil-cpu = { path = "crates/pil-cpu", features = ["test-support", "development"] }
 pil-pc = { path = "crates/pil-pc", features = ["test-support"] }
 
 # Omit DWARF local-variable records for the 5,369 generated instruction forms

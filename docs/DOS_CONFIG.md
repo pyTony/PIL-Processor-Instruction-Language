@@ -276,8 +276,8 @@ The default DOS session has **no numerical coprocessor**. To opt into the
 partial 80387 implementation, use one of these startup switches:
 
 ```powershell
-python tools/dos_terminal.py --fpu 80387 programs/dos/HELLO.COM
-target/release/pil.exe --dos-session --fpu 80387 programs/dos/HELLO.COM
+python tools/dos_terminal.py --fpu 80387 driveD/PROGRAM.COM
+target/release/pil.exe --dos-session --fpu 80387 driveD/PROGRAM.COM
 ```
 
 The session protocol also accepts `fpu 80387` or `fpu none` **before its first

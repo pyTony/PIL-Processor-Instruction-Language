@@ -14,6 +14,13 @@ opened at startup. `echo test` printed `test`, `ver` reported 4.00.1111 and
 `exit` returned to the desktop. This test did not cover full-screen DOS or
 the 486DX profile.
 
+## Runtime packaging
+
+The debugger opens without a built-in program. Supply a path with
+`pil --repl --load PATH`, or use `pil --debug-service --dos PROGRAM` for DOS.
+Build scripts no longer generate sample binaries. Demos, benchmark drivers,
+test commands and verification suites remain available in the development tree.
+
 ## Other changes since 0.50
 
 - Booted folder disks expose VFAT long names alongside DOS short names.

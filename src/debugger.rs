@@ -1,8 +1,11 @@
-//! Host REPL for PIL demos and a small executable 386 monitor profile.
-use std::collections::{BTreeMap, BTreeSet};
+//! Host REPL for the executable 386 monitor.
+use std::collections::BTreeSet;
+#[cfg(any(test, feature = "development"))]
+use std::collections::BTreeMap;
 use std::io::{self, BufRead, Write};
-use super::{compile, description, execute_flow, instantiate, number, Cpu, Program, View};
-use super::flow::{ExecError, FlowContext};
+use super::{number, Cpu, flow::ExecError};
+#[cfg(any(test, feature = "development"))]
+use super::{compile, description, execute_flow, instantiate, Program, View, flow::FlowContext};
 use super::memory::Ram;
 use super::serial::{MockSerial, SerialTransport};
 
@@ -15,6 +18,7 @@ const DEFAULT_RUN: usize = 100;
 const MAX_TIMED:usize=1_000_000;
 const REGS: [&str;8] = ["eax","ecx","edx","ebx","esp","ebp","esi","edi"];
 
+#[cfg(any(test, feature = "development"))]
 #[derive(Clone, Debug)]
 enum Action {
     Cpu { program: Program, dst: View, src: View, context: FlowContext },
@@ -23,6 +27,7 @@ enum Action {
     MockTx { next: u32 },
     HarnessHalt,
 }
+#[cfg(any(test, feature = "development"))]
 #[derive(Clone, Debug)]
 struct Instruction { label: &'static str, action: Action }
 
@@ -44,6 +49,7 @@ struct Debugger {
     initial: Cpu,
     ram:Ram,
     initial_ram:Ram,
+    #[cfg(any(test, feature = "development"))]
     instructions: BTreeMap<u32, Instruction>,
     breakpoints: BTreeSet<u32>,
     stopped_at_break: Option<u32>,
@@ -59,16 +65,22 @@ struct Debugger {
 }
 
 impl Debugger {
-    fn new(demo: &str) -> Result<Self,String> {
-        let mut d=Self {
+    fn empty() -> Self {
+        Self {
             cpu: Cpu::default(), initial: Cpu::default(),
             ram:Ram::new(256),initial_ram:Ram::new(256),
-            instructions: BTreeMap::new(), breakpoints: BTreeSet::new(),
-            stopped_at_break: None, serial: MockSerial::new(256,256), demo: String::new(),image:None,initial_image:None,tx_events:Vec::new(),cache:super::cache::DecodeCache::default(),
+            #[cfg(any(test, feature = "development"))]
+            instructions: BTreeMap::new(),
+            breakpoints: BTreeSet::new(),
+            stopped_at_break: None, serial: MockSerial::new(256,256), demo: "No program loaded".into(),image:None,initial_image:None,tx_events:Vec::new(),cache:super::cache::DecodeCache::default(),
             last_step_access:None,last_data_access:None,pil_cursor:None,
-        };
-        d.load_demo(demo)?; Ok(d)
+        }
     }
+    #[cfg(any(test, feature = "development"))]
+    fn new(demo: &str) -> Result<Self,String> {
+        let mut d=Self::empty();d.load_demo(demo)?; Ok(d)
+    }
+    #[cfg(any(test, feature = "development"))]
     fn load_demo(&mut self, name: &str) -> Result<(),String> {
         if name=="extensions" {return self.load_image(&super::guest::extension_bytes(),"extensions");}
         if name=="mandelbrot" {return self.load_image(&super::mandelbrot::guest_bytes(8,16)?,"mandelbrot");}
@@ -117,7 +129,9 @@ impl Debugger {
         let (image,ram)=super::guest::Image::load(bytes)?;
         let mut cpu=Cpu::default();cpu.eip=super::guest::ENTRY;cpu.eflags=0x202;
         self.initial=cpu.clone();self.cpu=cpu;self.initial_ram=ram.clone();self.ram=ram;
-        self.cache.clear();self.initial_image=Some(image.clone());self.image=Some(image);self.instructions.clear();self.breakpoints.clear();
+        self.cache.clear();self.initial_image=Some(image.clone());self.image=Some(image);self.breakpoints.clear();
+        #[cfg(any(test, feature = "development"))]
+        {self.instructions.clear();}
         self.stopped_at_break=None;self.serial.clear();self.tx_events.clear();self.last_step_access=None;self.last_data_access=None;self.pil_cursor=None;self.demo=name.into();Ok(())
     }
     fn step_image(&mut self)->Stop {
@@ -166,44 +180,49 @@ impl Debugger {
         self.image=self.initial_image.clone();
         self.cpu=self.initial.clone();self.ram=self.initial_ram.clone();self.serial.clear();self.tx_events.clear();self.stopped_at_break=None;
         self.last_step_access=None;self.last_data_access=None;self.pil_cursor=None;
-        // Keep breakpoints while resetting the currently loaded demo.
+        // Keep breakpoints while resetting the currently loaded program.
     }
     fn step(&mut self) -> Stop {
         self.stopped_at_break=None;
         self.pil_cursor=None;
         if self.image.is_some(){return self.step_image();}
-        let instruction=match self.instructions.get(&self.cpu.eip) {
-            Some(i)=>i, None=>return Stop::MissingInstruction(self.cpu.eip),
-        };
-        match &instruction.action {
-            Action::Cpu{program,dst,src,context} => match execute_flow(program,&mut self.cpu,*dst,*src,*context) {
-                Ok(())=>{self.last_step_access=None;Stop::Advanced},Err(e)=>Stop::Fault(e),
-            },
-            Action::CpuMemory{program,dst,src,context,address}=>{
-                match super::execute_memory_probed(program,&mut self.cpu,*dst,*src,*context,&mut self.ram,*address) {
-                    Ok(probed)=>{
-                        self.last_step_access=probed;
-                        if let Some(a)=probed{if !a.is_stack{self.last_data_access=Some(a);}}
-                        Stop::Advanced
+        #[cfg(any(test, feature = "development"))]
+        {
+            let instruction=match self.instructions.get(&self.cpu.eip) {
+                Some(i)=>i, None=>return Stop::MissingInstruction(self.cpu.eip),
+            };
+            match &instruction.action {
+                Action::Cpu{program,dst,src,context} => match execute_flow(program,&mut self.cpu,*dst,*src,*context) {
+                    Ok(())=>{self.last_step_access=None;Stop::Advanced},Err(e)=>Stop::Fault(e),
+                },
+                Action::CpuMemory{program,dst,src,context,address}=>{
+                    match super::execute_memory_probed(program,&mut self.cpu,*dst,*src,*context,&mut self.ram,*address) {
+                        Ok(probed)=>{
+                            self.last_step_access=probed;
+                            if let Some(a)=probed{if !a.is_stack{self.last_data_access=Some(a);}}
+                            Stop::Advanced
+                        }
+                        Err(e)=>Stop::Fault(e),
                     }
-                    Err(e)=>Stop::Fault(e),
                 }
-            }
-            Action::MockRx{next} => {
-                let byte=match self.serial.try_read() {Some(b)=>b,None=>return Stop::WaitingRx(self.cpu.eip)};
-                self.cpu.regs[0]=(self.cpu.regs[0]&!255)|u32::from(byte);
-                self.cpu.eip = *next;if let Some(image)=self.image.as_mut(){image.retired();}
-                self.last_step_access=None;Stop::Advanced
-            }
-            Action::MockTx{next} => {
-                if self.serial.try_write(self.cpu.regs[0] as u8).is_err() {
-                    return Stop::TxBlocked(self.cpu.eip);
+                Action::MockRx{next} => {
+                    let byte=match self.serial.try_read() {Some(b)=>b,None=>return Stop::WaitingRx(self.cpu.eip)};
+                    self.cpu.regs[0]=(self.cpu.regs[0]&!255)|u32::from(byte);
+                    self.cpu.eip = *next;if let Some(image)=self.image.as_mut(){image.retired();}
+                    self.last_step_access=None;Stop::Advanced
                 }
-                self.tx_events.push(self.cpu.regs[0] as u8);self.cpu.eip = *next;if let Some(image)=self.image.as_mut(){image.retired();}
-                self.last_step_access=None;Stop::Advanced
+                Action::MockTx{next} => {
+                    if self.serial.try_write(self.cpu.regs[0] as u8).is_err() {
+                        return Stop::TxBlocked(self.cpu.eip);
+                    }
+                    self.tx_events.push(self.cpu.regs[0] as u8);self.cpu.eip = *next;if let Some(image)=self.image.as_mut(){image.retired();}
+                    self.last_step_access=None;Stop::Advanced
+                }
+                Action::HarnessHalt=>Stop::Halt(self.cpu.eip),
             }
-            Action::HarnessHalt=>Stop::Halt(self.cpu.eip),
         }
+        #[cfg(not(any(test, feature = "development")))]
+        Stop::MissingInstruction(self.cpu.eip)
     }
     fn run(&mut self, budget:usize)->Result<(usize,Stop),String> {
         if budget==0 || budget>MAX_RUN {return Err(format!("run budget must be 1..{MAX_RUN}"));}
@@ -267,13 +286,16 @@ impl Debugger {
             Stop::WaitingRx(ip)=>format!("RX empty; waiting at EIP={ip:08x}"),
             Stop::TxBlocked(ip)=>format!("TX full; waiting at EIP={ip:08x}"),
             Stop::Halt(ip)=>format!("harness halted at EIP={ip:08x}"),
-            Stop::MissingInstruction(ip)=>format!("no predecoded instruction at EIP={ip:08x}"),
+            Stop::MissingInstruction(ip)=>format!("no instruction at EIP={ip:08x}, load a program first"),
             Stop::Fault(ExecError::StackSegment{eip,error_code})=>format!("#SS({error_code}) at EIP={eip:08x}; instruction not committed"),
             Stop::Fault(ExecError::GeneralProtection{eip,error_code})=>format!("#GP({error_code}) at EIP={eip:08x}; instruction not committed"),
             Stop::Fault(ExecError::MemoryAccess{eip,address,bytes,write})=>format!("RAM {} fault: address={address:08x} bytes={bytes} at EIP={eip:08x}; instruction not committed",if *write {"write"}else{"read"}),
             Stop::Fault(e)=>format!("execution error: {e:?}"),
         }
     }
+}
+#[cfg(any(test, feature = "development"))]
+impl Debugger {
     fn check_selftest(&mut self)->Result<(),String> {
         let expected=super::guest::selftest_bytes()?;
         if self.image.is_none() || self.initial_ram.bytes().get(super::guest::ENTRY as usize..super::guest::ENTRY as usize+expected.len())!=Some(expected.as_slice()) {
@@ -334,6 +356,8 @@ impl Debugger {
     fn step_preview(&self)->Option<super::guest::Operation> {
         self.image.as_ref()?.decode(&self.ram,self.cpu.eip).ok().map(|d|d.operation)
     }
+}
+impl Debugger {
     fn listing(&self,start:u32,count:u64)->Result<String,String>{
         if count==0||count>256{return Err("list count must be 1..256 instructions".into());}
         let mut lines=Vec::new();
@@ -353,7 +377,11 @@ impl Debugger {
                 }
             }
         }else{
+            #[cfg(not(any(test, feature = "development")))]
+            return Err("load a program first".into());
+            #[cfg(any(test, feature = "development"))]
             if !self.instructions.contains_key(&start){return Err("no instruction at listing address".into());}
+            #[cfg(any(test, feature = "development"))]
             for (ip,instruction) in self.instructions.range(start..).take(count as usize){lines.push(format!("{} {ip:08x} {}",if *ip==self.cpu.eip{"*"}else{" "},instruction.label));}
         }
         Ok(lines.join("\n"))
@@ -369,13 +397,18 @@ impl Debugger {
                 _=>None,
             }
         }else{
-            let instruction=self.instructions.get(&self.cpu.eip)?;
-            match &instruction.action{
-                Action::CpuMemory{program,dst,src,context,address}=>{
-                    super::probe_program_access(program,&self.cpu,*dst,*src,*context,&self.ram,*address,None,None,None)
+            #[cfg(any(test, feature = "development"))]
+            {
+                let instruction=self.instructions.get(&self.cpu.eip)?;
+                match &instruction.action{
+                    Action::CpuMemory{program,dst,src,context,address}=>{
+                        super::probe_program_access(program,&self.cpu,*dst,*src,*context,&self.ram,*address,None,None,None)
+                    }
+                    _=>None,
                 }
-                _=>None,
             }
+            #[cfg(not(any(test, feature = "development")))]
+            None
         }
     }
     pub fn active_memory_effect(&self)->Option<(super::ProbedMemoryAccess,&'static str,&[u8])>{
@@ -434,18 +467,23 @@ impl Debugger {
                 _=>None,
             }
         }else{
-            let instruction=self.instructions.get(&self.cpu.eip)?;
-            match &instruction.action{
-                Action::Cpu{program,dst,src,context}=>{
-                    let (trace,early)=program.trace_disassemble(stepped,&self.cpu,*dst,*src,*context,&self.ram,0,None,None,None);
-                    Some((trace,program.tokens.len(),early))
+            #[cfg(any(test, feature = "development"))]
+            {
+                let instruction=self.instructions.get(&self.cpu.eip)?;
+                match &instruction.action{
+                    Action::Cpu{program,dst,src,context}=>{
+                        let (trace,early)=program.trace_disassemble(stepped,&self.cpu,*dst,*src,*context,&self.ram,0,None,None,None);
+                        Some((trace,program.tokens.len(),early))
+                    }
+                    Action::CpuMemory{program,dst,src,context,address}=>{
+                        let (trace,early)=program.trace_disassemble(stepped,&self.cpu,*dst,*src,*context,&self.ram,*address,None,None,None);
+                        Some((trace,program.tokens.len(),early))
+                    }
+                    _=>None,
                 }
-                Action::CpuMemory{program,dst,src,context,address}=>{
-                    let (trace,early)=program.trace_disassemble(stepped,&self.cpu,*dst,*src,*context,&self.ram,*address,None,None,None);
-                    Some((trace,program.tokens.len(),early))
-                }
-                _=>None,
             }
+            #[cfg(not(any(test, feature = "development")))]
+            None
         }
     }
     pub fn step_pil(&mut self)->(String,Stop){
@@ -489,23 +527,25 @@ impl Debugger {
                 },
                 Err(e) => format!("Decode error at EIP={:08x}: {e:?}{mem_line}", self.cpu.eip),
             }
-        } else if let Some(instruction) = self.instructions.get(&self.cpu.eip) {
-            match &instruction.action {
-                Action::Cpu { program, dst, src, .. } => {
-                    let dst_desc = super::guest::register_name(*dst);
-                    let src_desc = super::guest::register_name(*src);
-                    let body = trace_body.unwrap_or_else(|| program.disassemble());
-                    format!("Instruction: {}\nOperands: dst={}, src={}{mem_line}\nPIL ({}/{} stepped):\n{}", instruction.label, dst_desc, src_desc, stepped, program.tokens.len(), body)
-                }
-                Action::CpuMemory { program, dst, src, address, .. } => {
-                    let dst_desc = super::guest::register_name(*dst);
-                    let src_desc = super::guest::register_name(*src);
-                    let body = trace_body.unwrap_or_else(|| program.disassemble());
-                    format!("Instruction: {}\nOperands: dst={}, src={}, addr=0x{:x}{mem_line}\nPIL ({}/{} stepped):\n{}", instruction.label, dst_desc, src_desc, address, stepped, program.tokens.len(), body)
-                }
-                _ => format!("Instruction: {}{mem_line}", instruction.label),
-            }
         } else {
+            #[cfg(any(test, feature = "development"))]
+            if let Some(instruction) = self.instructions.get(&self.cpu.eip) {
+                return match &instruction.action {
+                    Action::Cpu { program, dst, src, .. } => {
+                        let dst_desc = super::guest::register_name(*dst);
+                        let src_desc = super::guest::register_name(*src);
+                        let body = trace_body.unwrap_or_else(|| program.disassemble());
+                        format!("Instruction: {}\nOperands: dst={}, src={}{mem_line}\nPIL ({}/{} stepped):\n{}", instruction.label, dst_desc, src_desc, stepped, program.tokens.len(), body)
+                    }
+                    Action::CpuMemory { program, dst, src, address, .. } => {
+                        let dst_desc = super::guest::register_name(*dst);
+                        let src_desc = super::guest::register_name(*src);
+                        let body = trace_body.unwrap_or_else(|| program.disassemble());
+                        format!("Instruction: {}\nOperands: dst={}, src={}, addr=0x{:x}{mem_line}\nPIL ({}/{} stepped):\n{}", instruction.label, dst_desc, src_desc, address, stepped, program.tokens.len(), body)
+                    }
+                    _ => format!("Instruction: {}{mem_line}", instruction.label),
+                }
+            }
             format!("No instruction at EIP={:08x}{mem_line}", self.cpu.eip)
         }
     }
@@ -536,19 +576,20 @@ impl Debugger {
         let response=match words.as_slice() {
             []=>String::new(),
             ["help"]=>concat!(
-                "help | demo counter|echo|memory|selftest|hello|factorials|loop|mandelbrot|extensions | load <binary> | check | list | step | run [1..10000] | continue [budget]\n",
+                "help | load <binary> | list | step | run [1..10000] | continue [budget]\n",
                 "list [count 1..256] | list <address> <count> (bytes, operands, branch targets; * marks EIP)\n",
                 "dosprobe <com|exe|img|zip path> [steps] (isolated DOS import/run/report; preserves current debugger)\n",
                 "cache [stats|on|off|clear] (binary monitor)\n",
-                "time [steps 1..1000000] | bench [iterations 1..100000] [samples 1..9] | stress [passes 1..1000]\n",
+                "time [steps 1..1000000]\n",
                 "regs | flags | eip | set <register|eip|eflags> <decimal|0xhex>\n",
                 "break <address> | delete <address> | breaks | reset | quit\n",
                 "serial status | serial rx <hex bytes...> | serial tx | serial clear\n",
                 "mem8|mem16|mem32 <address> [values 1..256] [hex|dec] (little-endian + printable ASCII)\n",
                 "mem <address> [count] | poke <address> <hex bytes...> | protect <address> <count>\n",
                 "Image profile: IN/OUT 0xe9 connect to mock serial; HLT is a monitor stop.\n",
-                "Counter, echo and memory use harness operations. Check selftest, factorials, loop, mandelbrot or extensions.").into(),
+            ).into(),
             ["quit"]|["exit"]=>return Ok(("bye".into(),true)),
+            #[cfg(any(test, feature = "development"))]
             ["demo",name]=>{self.load_demo(name)?;format!("loaded {} at EIP={:08x}",self.demo,self.cpu.eip)}
             ["load",path]=>{
                 let bytes=read_guest_image_file(path).map_err(|e|e.to_string())?;
@@ -556,6 +597,7 @@ impl Debugger {
             }
             ["dosprobe",path]=>super::dos::report(&[path.to_string()],10000)?,
             ["dosprobe",path,budget]=>super::dos::report(&[path.to_string()],usize::try_from(number(budget)?).map_err(|_|"budget out of range")?)?,
+            #[cfg(any(test, feature = "development"))]
             ["check"]=>self.check_current()?,
             ["pil"]=>self.current_pil(),
             ["list"]=>self.listing(self.cpu.eip,16)?,
@@ -583,10 +625,15 @@ impl Debugger {
             ["cache","clear"]=>{self.cache.clear();self.cache.summary()},
             ["time"]=>self.timed_run(MAX_RUN)?,
             ["time",budget]=>{let n=number(budget)?;if n==0||n>MAX_TIMED as u64{return Err(format!("timed budget must be 1..{MAX_TIMED}"));}self.timed_run(n as usize)?},
+            #[cfg(any(test, feature = "development"))]
             ["bench"]=>benchmark_mode(1000,3,self.cache.enabled())?,
+            #[cfg(any(test, feature = "development"))]
             ["bench",iterations]=>benchmark_mode(parse_count(iterations)?,3,self.cache.enabled())?,
+            #[cfg(any(test, feature = "development"))]
             ["bench",iterations,samples]=>benchmark_mode(parse_count(iterations)?,parse_count(samples)?,self.cache.enabled())?,
+            #[cfg(any(test, feature = "development"))]
             ["stress"]=>factorial_stress(25)?,
+            #[cfg(any(test, feature = "development"))]
             ["stress",passes]=>factorial_stress(parse_count(passes)?)?,
             [cmd,addr,rest @ ..] if matches!(*cmd,"mem8"|"mem16"|"mem32")=>{
                 if rest.len()>2{return Err("usage: mem8|mem16|mem32 ADDRESS [COUNT] [hex|dec]".into());}
@@ -618,7 +665,7 @@ impl Debugger {
                 let count=number(count)?;
                 if count==0 || count>self.ram.bytes().len() as u64 {return Err("invalid protected range length".into());}
                 self.ram.protect(address,count as usize).map_err(|f|format!("RAM protection rejected: {f:?}"))?;
-                format!("protected {count} bytes at {address:08x}; reset restores demo RAM")
+                format!("protected {count} bytes at {address:08x}; reset restores initial RAM")
             }
             ["regs"]=>{
                 let mut lines=REGS.iter().enumerate().map(|(i,name)|format!("{}={:08x}",name.to_ascii_uppercase(),self.cpu.regs[i])).collect::<Vec<_>>();
@@ -640,7 +687,12 @@ impl Debugger {
                 let ip=u32::try_from(number(addr)?).map_err(|_|"address must fit 32 bits")?;
                 if let Some(image)=&self.image {
                     if !image.contains_offset(ip){return Err("breakpoint outside image".into());}
-                } else if !self.instructions.contains_key(&ip) {return Err("no instruction at breakpoint address".into());}
+                } else {
+                    #[cfg(not(any(test, feature = "development")))]
+                    return Err("load a program first".into());
+                    #[cfg(any(test, feature = "development"))]
+                    if !self.instructions.contains_key(&ip) {return Err("no instruction at breakpoint address".into());}
+                }
                 self.breakpoints.insert(ip);format!("breakpoint at {ip:08x}")
             }
             ["delete",addr]=>{
@@ -710,17 +762,20 @@ pub(crate) fn read_guest_image_file(path:&str)->io::Result<Vec<u8>> {
     }
 }
 pub fn repl<R:BufRead,W:Write>(input:R,output:W)->io::Result<()> {
-    let debugger=Debugger::new("counter").map_err(|e|io::Error::new(io::ErrorKind::Other,e))?;
+    #[cfg(any(test, feature = "development"))]
+    let debugger=Debugger::new("counter").map_err(io::Error::other)?;
+    #[cfg(not(any(test, feature = "development")))]
+    let debugger=Debugger::empty();
     repl_with(input,output,debugger)
 }
 pub fn repl_image<R:BufRead,W:Write>(input:R,output:W,path:&str)->io::Result<()> {
-    let mut debugger=Debugger::new("counter").map_err(|e|io::Error::new(io::ErrorKind::Other,e))?;
+    let mut debugger=Debugger::empty();
     let bytes=read_guest_image_file(path)?;
     debugger.load_image(&bytes,path).map_err(|e|io::Error::new(io::ErrorKind::Other,e))?;
     repl_with(input,output,debugger)
 }
 fn repl_with<R:BufRead,W:Write>(mut input:R,mut output:W,mut debugger:Debugger)->io::Result<()> {
-    writeln!(output,"PIL debugger: PIL demos and limited 386 binary monitor. Type help.")?;
+    writeln!(output,"PIL debugger: 386 binary monitor. Type help or load PATH.")?;
     let mut line=String::new();
     loop {
         write!(output,"pil> ")?;output.flush()?;line.clear();
@@ -740,6 +795,7 @@ fn repl_with<R:BufRead,W:Write>(mut input:R,mut output:W,mut debugger:Debugger)-
 #[path = "../tests/unit/debugger.rs"]
 mod tests;
 
+#[cfg(any(test, feature = "development"))]
 pub fn selftest()->Result<(),String> {
     let mut d=Debugger::new("selftest")?;d.serial.inject_rx(&[0x41]).map_err(|_|"RX injection failed")?;
     let (steps,stop)=d.run(MAX_RUN)?;
@@ -747,11 +803,15 @@ pub fn selftest()->Result<(),String> {
     d.check_selftest()?;println!("PASS: selftest, {steps} completed steps; DX=600D; RAM signatures; mock TX=41");Ok(())
 }
 
+#[cfg(any(test, feature = "development"))]
 fn parse_count(text:&str)->Result<u32,String> {
     u32::try_from(number(text)?).map_err(|_|"count must fit 32 bits".into())
 }
+#[cfg(any(test, feature = "development"))]
 pub fn benchmark(iterations:u32,samples:u32)->Result<String,String> {benchmark_mode(iterations,samples,true)}
+#[cfg(any(test, feature = "development"))]
 pub fn benchmark_mode(iterations:u32,samples:u32,cached:bool)->Result<String,String> {benchmark_details(iterations,samples,cached).map(|x|x.0)}
+#[cfg(any(test, feature = "development"))]
 pub fn benchmark_details(iterations:u32,samples:u32,cached:bool)->Result<(String,f64),String> {
     let bytes=super::guest::loop_bytes(iterations)?;
     if !(1..=9).contains(&samples){return Err("benchmark samples must be 1..9".into());}
@@ -769,6 +829,7 @@ pub fn benchmark_details(iterations:u32,samples:u32,cached:bool)->Result<(String
     let rate=if median==0.0{0.0}else{steps as f64/median};
     Ok((format!("PASS: counted-loop benchmark; {iterations} iterations; {steps} completed instructions/sample\nsamples_ms=[{values}]; median={:.3} ms; {rate:.0} guest instructions/s\n{samples} measured samples, 1 excluded warmup; fresh CPU/RAM per sample.\nEngine=PIL-token-interpreter cache={} (cold per sample); last_sample_hits={} misses={} invalidations={}.\nHost wall time includes fetch validation, misses/compilation and interpreter dispatch; excludes image setup, checking and console output. Not 386 cycles. version={} host={}/{} profile={}",median*1000.0,if cached{"on"}else{"off"},stats.hits,stats.misses,stats.invalidations,env!("CARGO_PKG_VERSION"),std::env::consts::OS,std::env::consts::ARCH,if cfg!(debug_assertions){"debug"}else{"release"}),median))
 }
+#[cfg(any(test, feature = "development"))]
 pub fn factorial_stress(passes:u32)->Result<String,String> {
     if !(1..=1000).contains(&passes){return Err("stress passes must be 1..1000".into());}
     let start=std::time::Instant::now();let mut completed=0;
@@ -779,6 +840,7 @@ pub fn factorial_stress(passes:u32)->Result<String,String> {
     }
     Ok(format!("PASS: factorial stress; {passes} fresh runs; {} results verified; {completed} completed instructions\nelapsed={:.3} ms including setup and result verification; host wall time, not 386 cycles",12*passes,start.elapsed().as_secs_f64()*1000.0))
 }
+#[cfg(any(test, feature = "development"))]
 pub fn numeric_test()->Result<(),String> {
     let mut d=Debugger::new("factorials")?;let (steps,stop)=d.run(1000)?;
     if steps!=336 || !matches!(stop,Stop::Halt(_)){return Err("factorial execution mismatch".into());}
@@ -786,6 +848,7 @@ pub fn numeric_test()->Result<(),String> {
 }
 
 // Exact architectural/transport trace used to check emitted Rust execution.
+#[cfg(any(test, feature = "development"))]
 pub fn backend_trace(cases:&[super::native::Case])->Result<Vec<u8>,String> {
     let mut out=Vec::new();
     for (id,case) in cases.iter().enumerate() {
@@ -812,9 +875,11 @@ pub fn backend_trace(cases:&[super::native::Case])->Result<Vec<u8>,String> {
     Ok(out)
 }
 
+#[cfg(any(test, feature = "development"))]
 pub fn render_mandelbrot(size:u32,iterations:u32)->Result<super::mandelbrot::Render,String>{
     render_mandelbrot_checked(size,iterations,false)
 }
+#[cfg(any(test, feature = "development"))]
 pub fn render_mandelbrot_checked(size:u32,iterations:u32,capture:bool)->Result<super::mandelbrot::Render,String>{
     let bytes=super::mandelbrot::guest_bytes(size,iterations)?;let mut d=Debugger::new("counter")?;d.load_image(&bytes,"mandelbrot render")?;
     let expected_pixels=(size*size)as usize;let budget=u64::from(size)*u64::from(size)*(u64::from(iterations)*26+40);

@@ -32,7 +32,7 @@ class ChangesTests(unittest.TestCase):
         self.assertIn("core", ci.classify(["src/dos/services.rs", "crates/pil-cpu/src/guest.rs"]))
 
     def test_delivery(self):
-        for path in ["tools/package.py", "tools/export_runtime.py", "tests/gui/test_export_runtime.py", "tests/gui/test_build_dine.py"]:
+        for path in ["tools/package.py", "tools/export_runtime.py", "tools/verify_runtime.py", "tools/runtime_filter/src/main.rs", "tests/gui/test_export_runtime.py", "tests/gui/test_build_dine.py"]:
             self.assertEqual(ci.classify([path, "tools/termux_web.html"]), {"frontend", "web", "delivery"})
 
     def test_runtime_launchers_do_not_select_cpu_oracles_or_benchmarks(self):

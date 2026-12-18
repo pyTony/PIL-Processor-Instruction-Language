@@ -5,7 +5,7 @@ cd "$root"
 sh tools/build.sh >&2
 build_root=${CARGO_TARGET_DIR:-target}
 case "${1:-}" in
-  --check) exec "$build_root/debug/pil" --selftest ;;
-  '') exec "$build_root/debug/pil" --repl --load "$build_root/programs/selftest.bin" ;;
+  --check) echo quit | "$build_root/debug/pil" --repl ;;
+  '') exec "$build_root/debug/pil" --repl ;;
   *) exec "$build_root/debug/pil" --repl --load "$1" ;;
 esac

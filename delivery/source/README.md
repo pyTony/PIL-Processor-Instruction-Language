@@ -76,7 +76,7 @@ not direct video-memory writes, BIOS drawings or graphics.
 - `pil --dos-list IMAGE` and `--dos-extract IMAGE NEW_DIRECTORY` inspect
   supported FAT16/ZIP containers.
 - `pil --repl` opens the built-in text debugger without Python.
-- `pil --selftest` runs the built-in diagnostic.
+- `pil --repl --load PATH` opens a raw binary or hex file in the debugger.
 - `pil --help` lists commands and options.
 
 Build the shared Dine library with:
