@@ -148,7 +148,12 @@ with links to all references, examples, user guides, verification plans and hist
 - [Debugger guide](docs/DEBUGGER.md): running programs and inspecting execution.
 - [DOS COM/EXE probe](docs/DOS_PROBE.md): import hello-world programs and rank reached instruction gaps.
 
-## Built-in demos
+## Development demos
+
+The development build enables the `development` feature. The runtime export
+omits the demo programs, benchmark commands, and test harnesses. To build
+locally with the runtime commands, use
+`cargo build --release --locked --no-default-features --features dine-library`.
 
 | Command | Purpose |
 |---|---|
@@ -232,10 +237,11 @@ On Windows PowerShell:
 ./tools/debug.ps1
 ```
 
-These build the debugger and write `target/programs/selftest.bin`, then load
-that real byte program at CS:0100. In the debugger, type one command per line:
+The build scripts compile PIL without generating example files.
+The development debugger includes demos. To try the serial diagnostic, enter
 
 ```
+demo selftest
 list
 step
 serial rx 41
@@ -251,7 +257,7 @@ The program checks arithmetic, flags, conditional branches, register views,
 16/32-bit addresses, DS/SS/FS memory and serial input/output. It tests the
 implemented execution path, not the complete 386 instruction set.
 
-For an automatic check: `sh tools/debug.sh --check`, or on Windows
+To check that the debugger launcher can start PIL, run `sh tools/debug.sh --check`, or on Windows
 `./tools/debug.ps1 -Check`. `cargo test --locked` runs the full Rust suite.
 
 ## Debugger and deliveries
@@ -261,8 +267,7 @@ For an automatic check: `sh tools/debug.sh --check`, or on Windows
 `demo memory` retain the earlier predecoded examples. `load PATH` loads another
 raw binary within the [supported monitor profile](docs/DEBUGGER.md).
 
-Native build archives include the executable, launchers, selftest binary,
-listing and documentation. See [delivery instructions](delivery/README.md).
+Native build archives include the executable, launchers and documentation. See [delivery instructions](delivery/README.md).
 CI archives are Linux x86-64 and Windows x86-64; they do not run on Android or
 ESP32. Termux builds produce the phone's own binary. Releases remain prototypes.
 
@@ -292,9 +297,7 @@ serial tx
 
 The guest sends `Hello, world!` followed by a newline. The console displays
 that newline as `\n`. No RX input is needed. This is a 57-byte real guest
-program using MOV AL, OUT 0xe9 and HLT, with 28 completed steps. The build also
-writes `target/programs/hello.bin`; use `load target/programs/hello.bin` to open
-it, or consult `programs/hello.lst` for instruction addresses. `check` applies
+program using MOV AL, OUT 0xe9 and HLT, with 28 completed steps. See `programs/hello.lst` for instruction addresses. `check` applies
 to the diagnostic selftest; Hello-world can be inspected directly via serial tx.
 
 
@@ -357,10 +360,7 @@ runs on the same host/profile; CPU scheduling and phone power state affect time.
 `pil --numeric-test` runs small automatic correctness checks.
 `pil --stress 100` runs the factorial stress test from the shell.
 
-The build also writes factorials.bin and loop.bin in target/programs. Their
-instruction listings are in programs/. Native archives include those binaries
-under programs/ and can run the same debugger commands and --bench/--stress
-options directly, without compiling.
+The debugger reads the development examples from the compiled-in byte images.
 
 The Mandelbrot guest uses signed fixed-point multiply and shifts, streams
 pixels through serial, and saves a 256×256 image on the host. It needs no guest

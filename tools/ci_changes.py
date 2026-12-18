@@ -57,7 +57,7 @@ def classify(paths):
             selected.update(("core", "dos", "frontend", "integration", "library", "backends"))
         elif path.startswith("tools/bench") or path.startswith("tools/compare."):
             selected.update(("core", "performance"))
-        elif path in {"tools/package.py", "tools/export_runtime.py"}:
+        elif path in {"tools/package.py", "tools/export_runtime.py", "tools/verify_runtime.py"} or path.startswith("tools/runtime_filter/"):
             selected.update(("frontend", "delivery"))
         else:
             return set(MODULES)

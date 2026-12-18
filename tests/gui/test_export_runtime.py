@@ -2,6 +2,8 @@
 import importlib.util
 from pathlib import Path
 import unittest
+import tempfile
+from unittest.mock import patch
 
 spec = importlib.util.spec_from_file_location(
     "export_runtime", Path(__file__).resolve().parents[2] / "tools" / "export_runtime.py")
@@ -10,14 +12,38 @@ spec.loader.exec_module(exporter)
 
 
 class RuntimeExportTests(unittest.TestCase):
-    def test_external_test_paths_are_removed_from_lf_and_crlf_checkouts(self):
+    def test_external_and_inline_tests_and_development_commands_are_removed(self):
         source = ('pub fn entry() {}\n#[cfg(test)]\n'
-                  '#[path="../tests/unit/not_delivered.rs"]\nmod tests;\n')
-        for newline in ("\n", "\r\n"):
-            with self.subTest(newline=repr(newline)):
-                result = exporter.runtime_rust(source.replace("\n", newline).encode())
-                self.assertEqual(result, b"pub fn entry() {}\n")
+                  '#[path="../tests/unit/not_delivered.rs"]\nmod tests;\n'
+                  '#[cfg(test)]\nmod inline { #[test] fn sample() {} }\n'
+                  '#[cfg(feature = "development")]\nfn demo() {}\n'
+                  'pub fn after() {}\n')
+        files = {"module.rs": source.encode()}
+        exporter.filter_sources(files)
+        self.assertEqual(files["module.rs"], b"pub fn entry() {}\npub fn after() {}\n")
 
-    def test_internal_test_items_keep_their_normal_cfg_gate(self):
-        source = b"#[cfg(test)]\nfn internal_fixture() {}\n"
-        self.assertEqual(exporter.runtime_rust(source), source)
+    def test_gui_has_no_demo_or_case_controls(self):
+        data = exporter.runtime_frontend((exporter.ROOT / "tools/pil_debugger.py").read_bytes())
+        for marker in (b"demo hello", b"self.demo", b"cases.json", b"self.case_", b"load_case_index"):
+            self.assertNotIn(marker, data)
+        self.assertIn(b"dos_mode=True", data)
+        with self.assertRaises(ValueError):
+            exporter.runtime_frontend(b"# dev-only begin\n")
+
+    def test_delivery_matches_exactly_except_for_workflow(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            exported, checkout = root / 'export', root / 'checkout'
+            for folder in (exported, checkout):
+                folder.mkdir()
+                (folder / 'payload').write_bytes(b'runtime')
+            names = b'payload\0.github/workflows/runtime.yml\0'
+            with patch.object(exporter.subprocess, 'check_output', return_value=names) as listing:
+                exporter.check_tree(exported, checkout)
+                listing.return_value = names + b'tests/leaked.rs\0'
+                with self.assertRaisesRegex(SystemExit, 'leaked.rs'):
+                    exporter.check_tree(exported, checkout)
+                listing.return_value = names
+                (checkout / 'payload').write_bytes(b'changed')
+                with self.assertRaisesRegex(SystemExit, 'Changed.*payload'):
+                    exporter.check_tree(exported, checkout)

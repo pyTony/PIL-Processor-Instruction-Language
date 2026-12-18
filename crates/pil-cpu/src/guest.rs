@@ -6,36 +6,41 @@ use super::memory::{MemWidth, Ram};
 
 pub const ENTRY:u32=0x100;
 pub const RAM_BYTES:usize=4096;
-pub fn selftest_bytes()->Result<Vec<u8>,String> {
-    include_str!("../../../programs/selftest.hex").split_whitespace().map(|s|u8::from_str_radix(s,16).map_err(|e|e.to_string())).collect()
+#[cfg(any(test, feature = "development"))]
+mod examples {
+    pub fn selftest_bytes()->Result<Vec<u8>,String> {
+        include_str!("../../../programs/selftest.hex").split_whitespace().map(|s|u8::from_str_radix(s,16).map_err(|e|e.to_string())).collect()
+    }
+    pub fn hello_bytes()->Result<Vec<u8>,String> {
+        include_str!("../../../programs/hello.hex").split_whitespace().map(|s|u8::from_str_radix(s,16).map_err(|e|e.to_string())).collect()
+    }
+    // Original demonstration image: aliases, preserved flags, LEA and equal-width moves.
+    pub fn extension_bytes()->Vec<u8>{vec![
+        0x66,0xb8,0x80,0,0,0, // EAX=80
+        0x66,0x0f,0xb6,0xd8, // MOVZX EBX,AL
+        0x66,0x0f,0xbe,0xc8, // MOVSX ECX,AL
+        0x98,0x66,0x98,0x66,0x99, // CBW,CWDE,CDQ
+        0xbf,0,0,0x8d,0x71,5, // DI=0; LEA SI,[BX+DI+5]
+        0x0f,0xbf,0xf8, // MOVSX DI,AX
+        0x0f,0xb7,0xef, // MOVZX BP,DI
+        0x0f,0xbf,0xff,0x0f,0xb7,0xff, // DI self aliases
+        0x89,0x07, // MOV word DS:[BX],AX -> linear180
+        0x0f,0xbf,0x2f,0x0f,0xb7,0x27, // word memory sources -> BP,SP
+        0xf4,
+    ]}
+    pub const LOOP_ITERATIONS:u32=65536;
+    pub const FACTORIALS:[u32;12]=[1,2,6,24,120,720,5040,40320,362880,3628800,39916800,479001600];
+    pub fn factorial_bytes()->Result<Vec<u8>,String> {
+        include_str!("../../../programs/factorials.hex").split_whitespace().map(|s|u8::from_str_radix(s,16).map_err(|e|e.to_string())).collect()
+    }
+    pub fn loop_bytes(iterations:u32)->Result<Vec<u8>,String> {
+        if !(1..=100000).contains(&iterations){return Err("loop iterations must be 1..100000".into());}
+        let mut bytes:Vec<u8>=include_str!("../../../programs/loop.hex").split_whitespace().map(|s|u8::from_str_radix(s,16).map_err(|e|e.to_string())).collect::<Result<_,_>>()?;
+        bytes[2..6].copy_from_slice(&iterations.to_le_bytes());Ok(bytes)
+    }
 }
-pub fn hello_bytes()->Result<Vec<u8>,String> {
-    include_str!("../../../programs/hello.hex").split_whitespace().map(|s|u8::from_str_radix(s,16).map_err(|e|e.to_string())).collect()
-}
-// Original demonstration image: aliases, preserved flags, LEA and equal-width moves.
-pub fn extension_bytes()->Vec<u8>{vec![
-    0x66,0xb8,0x80,0,0,0, // EAX=80
-    0x66,0x0f,0xb6,0xd8, // MOVZX EBX,AL
-    0x66,0x0f,0xbe,0xc8, // MOVSX ECX,AL
-    0x98,0x66,0x98,0x66,0x99, // CBW,CWDE,CDQ
-    0xbf,0,0,0x8d,0x71,5, // DI=0; LEA SI,[BX+DI+5]
-    0x0f,0xbf,0xf8, // MOVSX DI,AX
-    0x0f,0xb7,0xef, // MOVZX BP,DI
-    0x0f,0xbf,0xff,0x0f,0xb7,0xff, // DI self aliases
-    0x89,0x07, // MOV word DS:[BX],AX -> linear180
-    0x0f,0xbf,0x2f,0x0f,0xb7,0x27, // word memory sources -> BP,SP
-    0xf4,
-]}
-pub const LOOP_ITERATIONS:u32=65536;
-pub const FACTORIALS:[u32;12]=[1,2,6,24,120,720,5040,40320,362880,3628800,39916800,479001600];
-pub fn factorial_bytes()->Result<Vec<u8>,String> {
-    include_str!("../../../programs/factorials.hex").split_whitespace().map(|s|u8::from_str_radix(s,16).map_err(|e|e.to_string())).collect()
-}
-pub fn loop_bytes(iterations:u32)->Result<Vec<u8>,String> {
-    if !(1..=100000).contains(&iterations){return Err("loop iterations must be 1..100000".into());}
-    let mut bytes:Vec<u8>=include_str!("../../../programs/loop.hex").split_whitespace().map(|s|u8::from_str_radix(s,16).map_err(|e|e.to_string())).collect::<Result<_,_>>()?;
-    bytes[2..6].copy_from_slice(&iterations.to_le_bytes());Ok(bytes)
-}
+#[cfg(any(test, feature = "development"))]
+pub use examples::*;
 const CONDITIONS:[&str;16]=["o","no","b","ae","e","ne","be","a","s","ns","p","np","l","ge","le","g"];
 #[derive(Clone,Debug,PartialEq,Eq)]
 pub enum GuestError { Decode(String), Execution(ExecError) }

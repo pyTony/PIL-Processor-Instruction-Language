@@ -16,12 +16,13 @@
 
 
 Use `sh tools/debug.sh` (Termux/Linux) or `./tools/debug.ps1` (Windows) to
-build and load programs/selftest.bin. To choose another raw binary, supply its
+build and open the development debugger. To choose another raw binary, supply its
 path to the script. The CLI equivalent is `pil --repl --load PATH`.
-`demo selftest` loads the same built-in image without a file. `load PATH`
+`demo selftest` loads a diagnostic image on the development build. `load PATH`
 replaces the current image only after the entire file is read and validated.
 
 ```
+demo selftest
 list
 step
 serial rx 41
@@ -230,9 +231,7 @@ serial tx
 
 The guest sends `Hello, world!` followed by a newline. The console displays
 that newline as `\n`. No RX input is needed. This is a 57-byte real guest
-program using MOV AL, OUT 0xe9 and HLT, with 28 completed steps. The build also
-writes `target/programs/hello.bin`; use `load target/programs/hello.bin` to open
-it, or consult `programs/hello.lst` for instruction addresses. `check` applies
+program using MOV AL, OUT 0xe9 and HLT, with 28 completed steps. See `programs/hello.lst` for instruction addresses. `check` applies
 to the diagnostic selftest; Hello-world can be inspected directly via serial tx.
 
 
@@ -300,10 +299,7 @@ runs on the same host/profile; CPU scheduling and phone power state affect time.
 `pil --numeric-test` runs small automatic correctness checks.
 `pil --stress 100` runs the factorial stress test from the shell.
 
-The build also writes factorials.bin and loop.bin in target/programs. Their
-instruction listings are in programs/. Native archives include those binaries
-under programs/ and can run the same debugger commands and --bench/--stress
-options directly, without compiling.
+The debugger reads the development examples from the compiled-in byte images.
 
 The Mandelbrot guest uses signed fixed-point multiply and shifts, streams
 pixels through serial, and saves a 256×256 image on the host. It needs no guest

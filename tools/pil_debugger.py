@@ -135,6 +135,7 @@ def parse_container_listing(stdout: str):
     return entries
 
 
+# dev-only begin
 def has_case_manifest(path) -> bool:
     """A COM file with a `cases.json` beside it may be a case program. The
     file name does not matter: load_case_manifest authenticates the bytes."""
@@ -312,6 +313,7 @@ def format_case_inspector(meta, eip):
         f"EDX={meta['expected_edx']:08X} FLAGS&{meta['flags_mask']:04X}={meta['expected_flags']:04X}"
     )
 
+# dev-only end
 
 class CommandHistory:
     """Bounded command history for the listener, navigating previous/next entries."""
@@ -800,9 +802,11 @@ def make_app(root, engine, raw_path=None, snapshot_path=None, *, dos_mode=False)
             self.state, self.previous, self.prev_memory, self.guest = {}, {}, '', bytearray()
             self.history = CommandHistory()
             self.jobs = AsyncJobRunner()
+            # dev-only begin
             self.cases = []
             self.active_case_meta = None
             self._pending_case_index = None
+            # dev-only end
             self._temp_file = None
             self.nasm_path = None
             self._last_dir = str(Path(__file__).resolve().parents[1] / 'programs')
@@ -822,14 +826,19 @@ def make_app(root, engine, raw_path=None, snapshot_path=None, *, dos_mode=False)
                                     ('Step PIL F8', lambda: self.send('pilstep')),
                                     ('Run F5', self.run), ('Pause F6', self.pause),
                                     ('Reset', lambda: self.send('reset')),
-                                    ('Check', lambda: self.send('check'))]:
+                                    # dev-only begin
+                                    ('Check', lambda: self.send('check')),
+                                    # dev-only end
+                                ]:
                 ttk.Button(bar, text=label, command=callback).pack(side='left', padx=3)
+            # dev-only begin
             self.demo = tk.StringVar(value='counter')
             chooser = ttk.Combobox(bar, textvariable=self.demo, state='readonly', width=14,
                                   values=['counter', 'echo', 'memory', 'selftest', 'hello',
                                           'factorials', 'loop', 'mandelbrot', 'extensions'])
             chooser.pack(side='right')
             chooser.bind('<<ComboboxSelected>>', self.on_demo_selected)
+            # dev-only end
             pane = ttk.Panedwindow(root, orient='horizontal')
             pane.pack(fill='both', expand=True, padx=6)
             left, right = ttk.Frame(pane), ttk.Frame(pane)
@@ -844,6 +853,7 @@ def make_app(root, engine, raw_path=None, snapshot_path=None, *, dos_mode=False)
             self.bp = tk.StringVar()
             ttk.Entry(bp, textvariable=self.bp, width=12).pack(side='left', padx=3)
             ttk.Button(bp, text='Toggle breakpoint F9', command=self.breakpoint).pack(side='left')
+            # dev-only begin
             ttk.Label(bp, text='Case:').pack(side='left', padx=(8, 2))
             self.case_var = tk.StringVar()
             self.case_combo = ttk.Combobox(bp, textvariable=self.case_var, state='disabled', width=24)
@@ -851,6 +861,7 @@ def make_app(root, engine, raw_path=None, snapshot_path=None, *, dos_mode=False)
             self.case_combo.bind('<<ComboboxSelected>>', self.on_case_selected)
             self.case_bp_btn = ttk.Button(bp, text='BP @ Test', command=self.break_at_case_test, state='disabled')
             self.case_bp_btn.pack(side='left', padx=2)
+            # dev-only end
             self.console = self.text(left, 'Guest serial output · control/binary bytes escaped', height=9)
             self.regs = ttk.Treeview(right, columns=('value', 'dec'), show='tree headings', height=10)
             self.regs.heading('#0', text='Register')
@@ -946,6 +957,7 @@ def make_app(root, engine, raw_path=None, snapshot_path=None, *, dos_mode=False)
                 self._temp_file = None
 
         def start(self, raw_path, *, is_temp=False, dos_mode=False):
+            # dev-only begin
             if not is_temp and not dos_mode:
                 self._pending_case_index = None
                 if raw_path:
@@ -963,6 +975,7 @@ def make_app(root, engine, raw_path=None, snapshot_path=None, *, dos_mode=False)
                             messagebox.showerror('PIL debugger', msg, parent=root)
                             return
                 self.set_case_manifest([])
+            # dev-only end
             if self.client:
                 self.client.close()
             if not is_temp:
@@ -983,6 +996,7 @@ def make_app(root, engine, raw_path=None, snapshot_path=None, *, dos_mode=False)
                 self.status.set(str(error))
                 messagebox.showerror('PIL debugger', str(error), parent=root)
 
+        # dev-only begin
         def set_case_manifest(self, cases):
             self.cases = list(cases)
             self._pending_case_index = None
@@ -1047,6 +1061,7 @@ def make_app(root, engine, raw_path=None, snapshot_path=None, *, dos_mode=False)
                 return
             self.bp.set(f"0x{self.active_case_meta['test_eip']:x}")
             self.breakpoint()
+        # dev-only end
 
         def send(self, command):
             if not self.client or self.busy or self.closing:
@@ -1118,13 +1133,15 @@ def make_app(root, engine, raw_path=None, snapshot_path=None, *, dos_mode=False)
                 title='Open program (ASM, Hex, Binary, Snapshot, or Image)',
                 initialdir=initial,
                 filetypes=[
-                    ('Programs, ASM, Hex, Snapshots & Manifests', '*.com *.exe *.asm *.hex *.bin *.jsonl *.json'),
+                    ('Programs, ASM, Hex, Snapshots', '*.com *.exe *.asm *.hex *.bin *.jsonl'),
                     ('DOS executables (*.com *.exe)', '*.com *.exe'),
                     ('NASM assembly (*.asm)', '*.asm'),
                     ('PILdos snapshots (*.jsonl)', '*.jsonl'),
                     ('Hex programs (*.hex)', '*.hex'),
                     ('Raw binary (*.bin)', '*.bin'),
+                    # dev-only begin
                     ('Case manifest (*.json)', '*.json'),
+                    # dev-only end
                     ('Disk images & archives (*.img *.ima *.zip)', '*.img *.ima *.zip'),
                     ('All files (*.*)', '*.*'),
                 ],
@@ -1144,6 +1161,7 @@ def make_app(root, engine, raw_path=None, snapshot_path=None, *, dos_mode=False)
                 self.open_nasm_editor(name)
                 return
             try:
+                # dev-only begin
                 if ext == '.json':
                     manifest = load_case_manifest(path)
                     if not manifest:
@@ -1151,6 +1169,7 @@ def make_app(root, engine, raw_path=None, snapshot_path=None, *, dos_mode=False)
                     self.set_case_manifest(manifest)
                     self.load_case_index(0)
                     return
+                # dev-only end
 
                 if ext == '.hex':
                     raw_bytes = read_bounded_hex_file(path)
@@ -1163,26 +1182,28 @@ def make_app(root, engine, raw_path=None, snapshot_path=None, *, dos_mode=False)
                         tmp_path = tmp.name
                     finally:
                         tmp.close()
-                    self.set_case_manifest([])
+                    self.set_case_manifest([])  # dev-only
                     self.start(tmp_path, is_temp=True)
                     self.status.set(f'Loaded hex program: {path.name} ({len(raw_bytes)} bytes)')
                     return
 
                 size = path.stat().st_size
+                # dev-only begin
                 if has_case_manifest(path):
                     manifest = load_case_manifest(path)
                     if manifest:
                         self.set_case_manifest(manifest)
                         self.load_case_index(0)
                         return
+                # dev-only end
                 if ext in {'.com', '.exe'}:
-                    self.set_case_manifest([])
+                    self.set_case_manifest([])  # dev-only
                     self.start(str(path), dos_mode=True)
                     self.status.set(f'Loaded DOS program: {path.name} ({size:,} bytes)')
                     return
                 if not 1 <= size <= MAX_MONITOR_BYTES:
                     raise ValueError(f'Raw monitor images must contain 1..{MAX_MONITOR_BYTES} bytes; rename/save as .COM/.EXE for full DOS debugging ({size} bytes)')
-                self.set_case_manifest([])
+                self.set_case_manifest([])  # dev-only
                 self.start(str(path))
             except (OSError, ValueError) as error:
                 messagebox.showerror('Open program failed', str(error), parent=root)
@@ -1293,7 +1314,7 @@ def make_app(root, engine, raw_path=None, snapshot_path=None, *, dos_mode=False)
                         raise
 
                 def load(tmp_name, size):
-                    self.set_case_manifest([])
+                    self.set_case_manifest([])  # dev-only
                     self.start(tmp_name, is_temp=True)
                     self.status.set(f'Loaded {sel} ({size} bytes) from {img_path.name}')
                     win.destroy()
@@ -1368,7 +1389,7 @@ def make_app(root, engine, raw_path=None, snapshot_path=None, *, dos_mode=False)
                 sel = get_selected()
                 if not sel:
                     return
-                self.set_case_manifest([])
+                self.set_case_manifest([])  # dev-only
                 self.start(f'{img_path}::{sel}', dos_mode=True)
                 self.status.set(f'Debugging DOS entry {sel} from {img_path.name}')
                 if win.winfo_exists():
@@ -1739,7 +1760,7 @@ def make_app(root, engine, raw_path=None, snapshot_path=None, *, dos_mode=False)
                         tmp = tempfile.NamedTemporaryFile(suffix='.com', prefix='pil_nasm_', delete=False)
                         tmp.write(raw_bytes)
                         tmp.close()
-                        self.set_case_manifest([])
+                        self.set_case_manifest([])  # dev-only
                         self.start(tmp.name, is_temp=True, dos_mode=True)
                         self.status.set(f'Debugging NASM DOS .COM ({len(raw_bytes)} bytes)')
                     else:
@@ -1751,7 +1772,7 @@ def make_app(root, engine, raw_path=None, snapshot_path=None, *, dos_mode=False)
                         tmp = tempfile.NamedTemporaryFile(suffix='.com' if use_dos else '.bin', prefix='pil_nasm_', delete=False)
                         tmp.write(raw_bytes)
                         tmp.close()
-                        self.set_case_manifest([])
+                        self.set_case_manifest([])  # dev-only
                         self.start(tmp.name, is_temp=True, dos_mode=use_dos)
                         self.status.set(f"Loaded NASM {'DOS .COM' if use_dos else 'monitor binary'} ({len(raw_bytes)} bytes)")
 
@@ -1845,7 +1866,11 @@ def make_app(root, engine, raw_path=None, snapshot_path=None, *, dos_mode=False)
             else:
                 cell_tag = None
                 self.mem_cell_label.configure(bg='#f1f5f9', fg='#475569')
-            if self.prev_memory and not (message['ok'] and (command == 'reset' or command.startswith('demo '))):
+            replaced = command == 'reset' or command.startswith('load ')
+            # dev-only begin
+            replaced |= command.startswith('demo ')
+            # dev-only end
+            if self.prev_memory and not (message['ok'] and replaced):
                 for s_idx, e_idx in find_changed_memory_spans(self.prev_memory, state['memory']):
                     self.memory.tag_add('changed_byte', s_idx, e_idx)
             self.prev_memory = state['memory']
@@ -1865,10 +1890,13 @@ def make_app(root, engine, raw_path=None, snapshot_path=None, *, dos_mode=False)
                         self.pil_view.see(f'{row}.0')
                     elif line.startswith('✓ '):
                         self.pil_view.tag_add('pil_done', f'{row}.0', f'{row}.end')
+            case_line = ""
+            # dev-only begin
             if message['ok'] and (command.startswith('demo ') or command.startswith('load ')):
                 self.active_case_meta = None
                 self.case_var.set('')
             case_line = format_case_inspector(self.active_case_meta, state['eip'])
+            # dev-only end
             inspector_text = (
                 (case_line + '\n' if case_line else '')
                 + f"Undefined flags={state['undefined_flags']:08X}\n{state['segments']}\nBreakpoints: "
@@ -1876,7 +1904,7 @@ def make_app(root, engine, raw_path=None, snapshot_path=None, *, dos_mode=False)
             )
             self.replace(self.inspector, inspector_text)
             self.address.set(f"0x{state['memory_address']:x}")
-            if message['ok'] and (command == 'reset' or command.startswith('demo ')):
+            if message['ok'] and replaced:
                 self.guest.clear()
             self.guest.extend(message['guest_output'])
             del self.guest[:-65536]
@@ -1898,11 +1926,15 @@ def make_app(root, engine, raw_path=None, snapshot_path=None, *, dos_mode=False)
                     pass
                 else:
                     self.busy = False
+                    # dev-only begin
                     if self._pending_case_index is not None and not self.closing:
                         pending_idx = self._pending_case_index
                         self._pending_case_index = None
                         self.load_case_index(pending_idx)
-                    elif event == 'error':
+                        root.after(20, self.poll)
+                        return
+                    # dev-only end
+                    if event == 'error':
                         self.running = False
                         self.log('Debugger disconnected: ' + value)
                         self.status.set('Disconnected')

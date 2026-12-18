@@ -40,9 +40,12 @@ mod containers;
 #[path="host/hd_check.rs"]
 mod hd_check;
 mod inflate;
+#[cfg(any(test, feature = "development"))]
 mod native;
+#[cfg(any(test, feature = "development"))]
 mod mandelbrot;
 
+#[cfg(any(test, feature = "development"))]
 /// The machines the precompiled forms are enumerated in: 16-bit real mode,
 /// 32-bit protected mode with a 32-bit stack, 16-bit ring-3 protected mode,
 /// and real mode with a 32-bit stack.
@@ -117,34 +120,16 @@ DOS and ROM:
   --dos-unpack-drive IMAGE NEW_DIR    Copy a FAT image into a new writable folder
   --dos-drive-name IMAGE              Suggest a labelled host-folder name
 
-Debugger and checks:
+Debugger:
   --repl [--load PATH]               Interactive debugger
-  --debug-service [--load PATH]      JSON debugger service
-  --selftest                        Run built-in execution checks
-  --numeric-test                    Check numeric instructions
-  --verify-backends                 Compare execution backends
-  --compare-backends [N] [SAMPLES]   Compare and benchmark backends
-  --bench [N] [SAMPLES] [--uncached] Interpreter benchmark
-  --cpu-bench [N] [SAMPLES]          Native CPU benchmark
-  --stress [PASSES]                 Factorial stress check
-  --write-dos-mandel PATH            Write VGA Mandelbrot DOS program
-  --mandelbrot [SIZE] [ITERATIONS]   Render Mandelbrot
-  --compare-mandelbrot [SIZE] [ITERATIONS]
+  --debug-service [--load PATH|--dos PATH]      JSON debugger service
 
-Code generation and examples:
+Code generation:
   --emit-native-application INPUT OUTPUT.rs
                                     Prepare native application calls and relocated startup
   --emit-native-pil INPUT OUTPUT.rs
                                     Emit whole-block PIL-lowered Rust calling shared Dine library
   --emit-rust 8|16|32 [DESCRIPTION]  Emit a Rust instruction implementation
-  --emit-suite-rust [N] [SAMPLES]    Emit backend verification suite
-  --emit-loop-rust [N] [SAMPLES]     Emit small native loop benchmark
-  --write-selftest PATH             Write a raw example
-  --write-hello PATH                Write a raw hello example
-  --write-factorials PATH           Write a factorial example
-  --write-loop PATH                 Write a loop example
-  --write-dos-hello com|exe PATH     Write a DOS hello (new file only)
-  --demo-branch                     Show a conditional branch example
 
 Options (before COMMAND):
   --stop-log PATH                   Append DOS-session/ROM diagnostics (default: PILdos-stops.jsonl)
@@ -164,7 +149,24 @@ pub fn run_cli() -> Result<(), String> {
     }
     if dos_args.len()==1 || matches!(dos_args.get(1).map(String::as_str),Some("--help"|"-h")){
         if dos_args.len()>2{return Err("--help accepts no arguments".into());}
-        print!("{CLI_HELP}");return Ok(());
+        print!("{CLI_HELP}");
+        #[cfg(any(test, feature = "development"))]
+        print!("\nDevelopment commands:\n  --selftest                        Run built-in execution checks
+  --numeric-test                    Check numeric instructions
+  --verify-backends                 Compare execution backends
+  --compare-backends [N] [SAMPLES]   Compare and benchmark backends
+  --bench [N] [SAMPLES] [--uncached] Interpreter benchmark
+  --cpu-bench [N] [SAMPLES]          Native CPU benchmark
+  --stress [PASSES]                 Factorial stress check
+  --write-dos-mandel PATH            Write VGA Mandelbrot DOS program
+  --mandelbrot [SIZE] [ITERATIONS]   Render Mandelbrot
+  --compare-mandelbrot [SIZE] [ITERATIONS]
+  --emit-suite-rust [N] [SAMPLES]    Emit backend verification suite
+  --emit-loop-rust [N] [SAMPLES]     Emit small native loop benchmark
+  --write-dos-hello com|exe PATH     Write a DOS hello (new file only)
+  --demo-branch                     Show a conditional branch example
+");
+        return Ok(());
     }
     let mut _profile=None;
     let mut stop_log=String::from("PILdos-stops.jsonl");
@@ -203,19 +205,22 @@ pub fn run_cli() -> Result<(), String> {
         if dos_args.len()!=3{return Err("usage: pil --dos-drive-name IMAGE.img".into());}
         println!("{}",containers::drive_image_name(std::path::Path::new(&dos_args[2]))?);return Ok(());
     }
-    if dos_args.get(1).map(String::as_str)==Some("--write-dos-mandel"){
-        if dos_args.len()!=3{return Err("usage: pil --write-dos-mandel PATH".into());}
-        use std::io::Write;
-        let bytes=mandelbrot::guest_vga_bytes(128,32)?;
-        let mut f=std::fs::OpenOptions::new().write(true).create_new(true).open(&dos_args[2]).map_err(|e|e.to_string())?;
-        f.write_all(&bytes).map_err(|e|e.to_string())?;println!("wrote {}",dos_args[2]);return Ok(());
-    }
-    if dos_args.get(1).map(String::as_str)==Some("--write-dos-hello"){
-        if dos_args.len()!=4{return Err("usage: pil --write-dos-hello com|exe PATH (new file only)".into());}
-        let bytes=dos::hello(&dos_args[2])?;
-        use std::io::Write;
-        let mut f=std::fs::OpenOptions::new().write(true).create_new(true).open(&dos_args[3]).map_err(|e|e.to_string())?;
-        f.write_all(&bytes).map_err(|e|e.to_string())?;println!("wrote original DOS hello {} ({} bytes)",dos_args[3],bytes.len());return Ok(());
+    #[cfg(any(test, feature = "development"))]
+    {
+        if dos_args.get(1).map(String::as_str)==Some("--write-dos-mandel"){
+            if dos_args.len()!=3{return Err("usage: pil --write-dos-mandel PATH".into());}
+            use std::io::Write;
+            let bytes=mandelbrot::guest_vga_bytes(128,32)?;
+            let mut f=std::fs::OpenOptions::new().write(true).create_new(true).open(&dos_args[2]).map_err(|e|e.to_string())?;
+            f.write_all(&bytes).map_err(|e|e.to_string())?;println!("wrote {}",dos_args[2]);return Ok(());
+        }
+        if dos_args.get(1).map(String::as_str)==Some("--write-dos-hello"){
+            if dos_args.len()!=4{return Err("usage: pil --write-dos-hello com|exe PATH (new file only)".into());}
+            let bytes=dos::hello(&dos_args[2])?;
+            use std::io::Write;
+            let mut f=std::fs::OpenOptions::new().write(true).create_new(true).open(&dos_args[3]).map_err(|e|e.to_string())?;
+            f.write_all(&bytes).map_err(|e|e.to_string())?;println!("wrote original DOS hello {} ({} bytes)",dos_args[3],bytes.len());return Ok(());
+        }
     }
     if dos_args.get(1).map(String::as_str)==Some("--dos-catalog"){
         if dos_args.len()!=4{return Err("usage: pil --dos-catalog SHELL_PROGRAM CATALOG_TSV".into());}
@@ -402,64 +407,54 @@ pub fn run_cli() -> Result<(), String> {
     }
 
     let args = dos_args;
-    if matches!(args.get(1).map(String::as_str),Some("--mandelbrot"|"--compare-mandelbrot")) {
-        if args.len()>4{return Err("usage: pil --mandelbrot|--compare-mandelbrot [size 2..256 power of two] [iterations 1..64]".into());}
-        let parse=|i:usize,default:u32|->R<u32>{if let Some(x)=args.get(i){u32::try_from(number(x.as_str())?).map_err(|_|"parameter out of range".into())}else{Ok(default)}};
-        let (size,iterations)=(parse(2,256)?,parse(3,32)?);
-        println!("{}",if args[1]=="--compare-mandelbrot"{native::compare_mandelbrot(size,iterations)?}else{mandelbrot::render_files(size,iterations)?});return Ok(());
-    }
-    if args.get(1).map(String::as_str)==Some("--verify-backends") {
-        if args.len()!=2{return Err("usage: pil --verify-backends".into());}
-        println!("{}",native::verify()?);return Ok(());
-    }
-    if args.get(1).map(String::as_str)==Some("--cpu-bench") {
-        if args.len()>4{return Err("usage: pil --cpu-bench [iterations] [samples]".into());}
-        let n=if let Some(x)=args.get(2){u32::try_from(number(x)?).map_err(|_|"iterations out of range")?}else{10000};
-        let samples=if let Some(x)=args.get(3){u32::try_from(number(x)?).map_err(|_|"samples out of range")?}else{5};
-        println!("{}",native::cpu_benchmark(n,samples)?);return Ok(());
-    }
-    if matches!(args.get(1).map(String::as_str),Some("--compare-backends"|"--emit-suite-rust"|"--emit-loop-rust")) {
-        if args.len()>4{return Err("usage: pil --compare-backends|--emit-suite-rust|--emit-loop-rust [iterations] [samples]".into());}
-        let n=if let Some(x)=args.get(2){u32::try_from(number(x)?).map_err(|_|"iterations out of range")?}else{10000};
-        let samples=if let Some(x)=args.get(3){u32::try_from(number(x)?).map_err(|_|"samples out of range")?}else{5};
-        match args[1].as_str() {
-            "--emit-suite-rust" => print!("{}",native::emit_suite(n,samples)?),
-            "--emit-loop-rust" => print!("{}",native::emit_loop(n,samples)?),
-            _ => println!("{}",native::compare(n,samples)?),
+    #[cfg(any(test, feature = "development"))]
+    {
+        if matches!(args.get(1).map(String::as_str),Some("--mandelbrot"|"--compare-mandelbrot")) {
+            if args.len()>4{return Err("usage: pil --mandelbrot|--compare-mandelbrot [size 2..256 power of two] [iterations 1..64]".into());}
+            let parse=|i:usize,default:u32|->R<u32>{if let Some(x)=args.get(i){u32::try_from(number(x.as_str())?).map_err(|_|"parameter out of range".into())}else{Ok(default)}};
+            let (size,iterations)=(parse(2,256)?,parse(3,32)?);
+            println!("{}",if args[1]=="--compare-mandelbrot"{native::compare_mandelbrot(size,iterations)?}else{mandelbrot::render_files(size,iterations)?});return Ok(());
         }
-        return Ok(());
-    }
-    if args.get(1).map(String::as_str)==Some("--write-factorials") || args.get(1).map(String::as_str)==Some("--write-loop") {
-        let path=args.get(2).ok_or("usage: pil --write-factorials|--write-loop PATH")?;
-        let bytes=if args[1]=="--write-factorials"{guest::factorial_bytes()?}else{guest::loop_bytes(guest::LOOP_ITERATIONS)?};
-        std::fs::write(path,bytes).map_err(|e|e.to_string())?;return Ok(());
-    }
-    if args.get(1).map(String::as_str)==Some("--numeric-test") {return debugger::numeric_test();}
-    if args.get(1).map(String::as_str)==Some("--bench") {
-        let mut counts=Vec::new();let mut cached=true;
-        for arg in &args[2..] {
-            if arg=="--uncached" && cached {cached=false;}else{counts.push(arg);}
+        if args.get(1).map(String::as_str)==Some("--verify-backends") {
+            if args.len()!=2{return Err("usage: pil --verify-backends".into());}
+            println!("{}",native::verify()?);return Ok(());
         }
-        if counts.len()>2{return Err("usage: pil --bench [iterations] [samples] [--uncached]".into());}
-        let n=if let Some(x)=counts.first(){u32::try_from(number(x)?).map_err(|_|"iterations out of range")?}else{1000};
-        let samples=if let Some(x)=counts.get(1){u32::try_from(number(x)?).map_err(|_|"samples out of range")?}else{3};
-        println!("{}",debugger::benchmark_mode(n,samples,cached)?);return Ok(());
-    }
-    if args.get(1).map(String::as_str)==Some("--stress") {
-        if args.len()>3{return Err("usage: pil --stress [passes]".into());}
-        let passes=if let Some(x)=args.get(2){u32::try_from(number(x)?).map_err(|_|"passes out of range")?}else{25};
-        println!("{}",debugger::factorial_stress(passes)?);return Ok(());
-    }
-    if args.get(1).map(String::as_str)==Some("--write-hello") {
-        let path=args.get(2).ok_or("usage: pil --write-hello PATH")?;
-        std::fs::write(path,guest::hello_bytes()?).map_err(|e|e.to_string())?;return Ok(());
-    }
-    if args.get(1).map(String::as_str)==Some("--write-selftest") {
-        let path=args.get(2).ok_or("usage: pil --write-selftest PATH")?;
-        std::fs::write(path,guest::selftest_bytes()?).map_err(|e|e.to_string())?;return Ok(());
-    }
-    if args.get(1).map(String::as_str)==Some("--selftest") {
-        return debugger::selftest();
+        if args.get(1).map(String::as_str)==Some("--cpu-bench") {
+            if args.len()>4{return Err("usage: pil --cpu-bench [iterations] [samples]".into());}
+            let n=if let Some(x)=args.get(2){u32::try_from(number(x)?).map_err(|_|"iterations out of range")?}else{10000};
+            let samples=if let Some(x)=args.get(3){u32::try_from(number(x)?).map_err(|_|"samples out of range")?}else{5};
+            println!("{}",native::cpu_benchmark(n,samples)?);return Ok(());
+        }
+        if matches!(args.get(1).map(String::as_str),Some("--compare-backends"|"--emit-suite-rust"|"--emit-loop-rust")) {
+            if args.len()>4{return Err("usage: pil --compare-backends|--emit-suite-rust|--emit-loop-rust [iterations] [samples]".into());}
+            let n=if let Some(x)=args.get(2){u32::try_from(number(x)?).map_err(|_|"iterations out of range")?}else{10000};
+            let samples=if let Some(x)=args.get(3){u32::try_from(number(x)?).map_err(|_|"samples out of range")?}else{5};
+            match args[1].as_str() {
+                "--emit-suite-rust" => print!("{}",native::emit_suite(n,samples)?),
+                "--emit-loop-rust" => print!("{}",native::emit_loop(n,samples)?),
+                _ => println!("{}",native::compare(n,samples)?),
+            }
+            return Ok(());
+        }
+        if args.get(1).map(String::as_str)==Some("--numeric-test") {return debugger::numeric_test();}
+        if args.get(1).map(String::as_str)==Some("--bench") {
+            let mut counts=Vec::new();let mut cached=true;
+            for arg in &args[2..] {
+                if arg=="--uncached" && cached {cached=false;}else{counts.push(arg);}
+            }
+            if counts.len()>2{return Err("usage: pil --bench [iterations] [samples] [--uncached]".into());}
+            let n=if let Some(x)=counts.first(){u32::try_from(number(x)?).map_err(|_|"iterations out of range")?}else{1000};
+            let samples=if let Some(x)=counts.get(1){u32::try_from(number(x)?).map_err(|_|"samples out of range")?}else{3};
+            println!("{}",debugger::benchmark_mode(n,samples,cached)?);return Ok(());
+        }
+        if args.get(1).map(String::as_str)==Some("--stress") {
+            if args.len()>3{return Err("usage: pil --stress [passes]".into());}
+            let passes=if let Some(x)=args.get(2){u32::try_from(number(x)?).map_err(|_|"passes out of range")?}else{25};
+            println!("{}",debugger::factorial_stress(passes)?);return Ok(());
+        }
+        if args.get(1).map(String::as_str)==Some("--selftest") {
+            return debugger::selftest();
+        }
     }
     if args.get(1).map(String::as_str)==Some("--debug-service") {
         return match args.len(){
@@ -476,24 +471,27 @@ pub fn run_cli() -> Result<(), String> {
         }
         return debugger::repl(std::io::stdin().lock(),std::io::stdout().lock()).map_err(|e|e.to_string());
     }
-    if args.get(1).map(String::as_str)==Some("--demo-branch") {
-        let cmp=compile(&instantiate(CMP,32),32)?;
-        let jb=compile(&instantiate(description("jb")?,32),32)?;
-        let mut cpu=Cpu::default();cpu.eip=0x100;cpu.regs[0]=10;cpu.regs[1]=20;
-        let dst=View{register:0,low:0,width:32};let src=View{register:1,low:0,width:32};
-        execute(&cmp,&mut cpu,dst,src)?;
-        execute_flow(&jb,&mut cpu,dst,src,FlowContext{next_eip:0x106,displacement:-4,displacement_bits:8,code_limit:u32::MAX}).map_err(|e|format!("{e:?}"))?;
-        println!("CMP 10,20; JB -4: EIP=0x{:08x} (expected 0x00000102)",cpu.eip);
-        return Ok(());
-    }
-    if args.get(1).map(String::as_str)==Some("--emit-precompiled-forms") {
-        let path=args.get(2).ok_or("usage: pil --emit-precompiled-forms PATH [--common] [--check]")?;
-        let (mut check,mut common)=(false,false);
-        for flag in &args[3..]{
-            match flag.as_str(){"--check" if !check=>check=true,"--common" if !common=>common=true,_=>return Err("usage: pil --emit-precompiled-forms PATH [--common] [--check]".into())}
+    #[cfg(any(test, feature = "development"))]
+    {
+        if args.get(1).map(String::as_str)==Some("--demo-branch") {
+            let cmp=compile(&instantiate(CMP,32),32)?;
+            let jb=compile(&instantiate(description("jb")?,32),32)?;
+            let mut cpu=Cpu::default();cpu.eip=0x100;cpu.regs[0]=10;cpu.regs[1]=20;
+            let dst=View{register:0,low:0,width:32};let src=View{register:1,low:0,width:32};
+            execute(&cmp,&mut cpu,dst,src)?;
+            execute_flow(&jb,&mut cpu,dst,src,FlowContext{next_eip:0x106,displacement:-4,displacement_bits:8,code_limit:u32::MAX}).map_err(|e|format!("{e:?}"))?;
+            println!("CMP 10,20; JB -4: EIP=0x{:08x} (expected 0x00000102)",cpu.eip);
+            return Ok(());
         }
-        let set=if common{precompiled::FormSet::Common}else{precompiled::FormSet::Full};
-        println!("{}",precompiled::emit_set(path,check,set,&form_machines()?)?);return Ok(());
+        if args.get(1).map(String::as_str)==Some("--emit-precompiled-forms") {
+            let path=args.get(2).ok_or("usage: pil --emit-precompiled-forms PATH [--common] [--check]")?;
+            let (mut check,mut common)=(false,false);
+            for flag in &args[3..]{
+                match flag.as_str(){"--check" if !check=>check=true,"--common" if !common=>common=true,_=>return Err("usage: pil --emit-precompiled-forms PATH [--common] [--check]".into())}
+            }
+            let set=if common{precompiled::FormSet::Common}else{precompiled::FormSet::Full};
+            println!("{}",precompiled::emit_set(path,check,set,&form_machines()?)?);return Ok(());
+        }
     }
     if args.get(1).map(String::as_str)==Some("--emit-native-application"){
         if args.len()!=4{return Err("usage: pil --emit-native-application INPUT OUTPUT.rs".into());}

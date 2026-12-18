@@ -16,6 +16,7 @@ path = "src/lib.rs"
 pil-ir = { path = "../pil-ir" }
 
 [features]
+development = []
 # Omit the generated native PIL instruction-form table (see the pil crate).
 compact-interpreter = []
 # Compile only the most frequently used real- and 32-bit protected-mode
