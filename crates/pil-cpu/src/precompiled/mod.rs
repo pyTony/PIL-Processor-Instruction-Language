@@ -71,9 +71,6 @@ pub fn table()->&'static HashMap<u128,usize>{
     static TABLE:OnceLock<HashMap<u128,usize>>=OnceLock::new();
     TABLE.get_or_init(||forms::FORMS.iter().enumerate().map(|(i,(k,_,_))|(*k,i)).collect())
 }
-/// Number of forms compiled into this build.
-#[cfg(any(test,feature="test-support"))]
-pub fn forms()->usize{forms::FORMS.len()}
 
 /// The native form of `p`, if this build has one and every fixed constant
 /// matches.

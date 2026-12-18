@@ -85,6 +85,7 @@ pub(crate) fn cli(args:&[String],text_alias:bool,log_path:&str)->Result<i32,Stri
     let mut plain=false;
     let mut net=false;
     let mut boot:Option<(String,u8)>=None;
+    let mut cdrom=None;
     let mut hard_disk:Option<String>=None;
     let mut folder:Option<String>=None;
     let mut floppies:Vec<std::path::PathBuf>=Vec::new();
@@ -113,6 +114,7 @@ pub(crate) fn cli(args:&[String],text_alias:bool,log_path:&str)->Result<i32,Stri
                 ram_mb=Some(crate::bios::boot::parse_ram_mb(value)?);at+=1;
             },
             "--floppy"=>{floppies.push(std::path::PathBuf::from(args.get(at+1).ok_or("--floppy takes a diskette image")?));at+=1;},
+            "--cdrom"=>{dos::cdrom_arg(&mut cdrom,args.get(at+1))?;at+=1;},
             "--hd-image"=>{hard_disk=Some(args.get(at+1).ok_or("--hd-image takes a fixed-disk image")?.clone());at+=1;},
             "--hd-folder"=>{folder=Some(args.get(at+1).ok_or("--hd-folder takes a host folder")?.clone());at+=1;},
             "--rtc-year"=>{
@@ -136,43 +138,58 @@ pub(crate) fn cli(args:&[String],text_alias:bool,log_path:&str)->Result<i32,Stri
         }at+=1;
     }
     let defaults=crate::dos_config::console_settings(config)?;
+    if boot.is_none()&&program.is_none(){
+        boot=defaults.boot_hd.clone().map(|path|(path,0x80));
+    }
+    if let Some((_,0x80))=&boot{
+        cdrom=cdrom.or(defaults.cdrom.as_deref());
+    }
+    if cdrom.is_some()&&boot.is_none(){return Err("--cdrom needs --boot-hd or --boot with a diskette".into());}
+    options.guest_keymap=options.guest_keymap.or(defaults.guest_keymap);
     options.ansi|=defaults.ansi;options.mouse|=defaults.mouse;
     options.utc_offset=options.utc_offset.or(defaults.utc_offset);
     options.host_pointer=host_pointer.or(defaults.host_pointer).unwrap_or_default();
     options.speaker_volume=speaker_volume.or(defaults.speaker_volume).unwrap_or(host_console::speaker::DEFAULT_VOLUME);
     options.cpu_khz=cpu_khz.unwrap_or(defaults.cpu_khz);
     if let Some((image,drive))=boot{
-        // A booted disk: the machine without Dine's DOS (no program, drives
-        // or configuration file of its own).
-        // A fixed disk is written back to its file; a diskette is not.
-        // A folder disk's changes go back to the folder when the run ends.
-        let folder=folder.map(|dir|dos::FolderDisk::create(std::path::Path::new(&dir))).transpose()?;
-        if let Some((_,notes))=&folder{for note in notes{eprintln!("--hd-folder: {note}");}}
-        let result=(||{
-            let mut machine=dos::boot_command(&image,drive,hard_disk.as_deref(),folder.as_ref().map(|f|f.0.image.as_path()))?;
-            if let Some(mb)=ram_mb.or(defaults.ram_mb){machine.select_ram_mb(mb)?;}
-            let cpu=cpu.or(defaults.cpu.map(|c|c.name()));
-            let fpu=fpu.or(defaults.fpu.map(|on|if on{"80387"}else{"none"}));
-            if let Some(model)=cpu{machine.select_cpu(crate::address::CpuModel::parse(model)?)?;}
-            if let Some(mode)=fpu{
-                match mode{"none"=>machine.select_fpu(false)?,"80387"=>machine.select_fpu(true)?,_=>return Err("FPU must be none or 80387".into())}
+        use dos::session::FolderMenu;
+        let mut directory=defaults.boot_folder(folder,drive,hard_disk.is_some());
+        loop{
+            let folder=directory.as_deref().map(dos::FolderDisk::create).transpose()?;
+            if let Some((_,notes))=&folder{for note in notes{eprintln!("--hd-folder: {note}");}}
+            let mut restart=None;
+            let result=(||{
+                let mut machine=dos::boot_command(&image,drive,hard_disk.as_deref(),folder.as_ref().map(|f|f.0.image.as_path()),cdrom)?;
+                if let Some(mb)=ram_mb.or(defaults.ram_mb){machine.select_ram_mb(mb)?;}
+                let cpu=cpu.or(defaults.cpu.map(|c|c.name()));
+                let fpu=fpu.or(defaults.fpu.map(|on|if on{"80387"}else{"none"}));
+                if let Some(model)=cpu{machine.select_cpu(crate::address::CpuModel::parse(model)?)?;}
+                if let Some(mode)=fpu{
+                    match mode{"none"=>machine.select_fpu(false)?,"80387"=>machine.select_fpu(true)?,_=>return Err("FPU must be none or 80387".into())}
+                }
+                if net{machine.nic=Some(crate::pc::rtl8139::Rtl8139::new(true));}
+                let mut session=dos::session::Session::new(machine);
+                if (drive==0x80)^hard_disk.is_some(){
+                    session.folder_menu=if folder.is_some(){FolderMenu::Mounted}else{FolderMenu::Available};
+                }
+                if !floppies.is_empty(){
+                    if drive!=0{return Err("--floppy changes the diskette a --boot started from".into());}
+                    let disks=std::iter::once(std::path::PathBuf::from(&image)).chain(floppies.iter().cloned()).collect();
+                    session.boot_diskettes(disks)?;
+                }
+                let result=run(&mut session,&options,plain);
+                session.log_stop(&mut dos::stoplog::Logger::new(log_path,&image));
+                if let FolderMenu::Restart(next)=session.folder_menu{restart=Some(next);}
+                result
+            })();
+            // The session (and its open image file) is gone; copy back.
+            if let Some((folder,_))=folder{
+                match folder.finish(){Ok(report)=>println!("--hd-folder {report}"),Err(e)=>{eprintln!("--hd-folder {e}");if result.is_ok(){return Err(e);}}}
             }
-            if net{machine.nic=Some(crate::pc::rtl8139::Rtl8139::new(true));}
-            let mut session=dos::session::Session::new(machine);
-            if !floppies.is_empty(){
-                if drive!=0{return Err("--floppy changes the diskette a --boot started from".into());}
-                floppies.insert(0,std::path::PathBuf::from(&image));
-                session.boot_diskettes(floppies)?;
-            }
-            let result=run(&mut session,&options,plain);
-            session.log_stop(&mut dos::stoplog::Logger::new(log_path,&image));
-            result
-        })();
-        // The session (and its open image file) is gone; copy back.
-        if let Some((folder,_))=folder{
-            match folder.finish(){Ok(report)=>println!("--hd-folder {report}"),Err(e)=>{eprintln!("--hd-folder {e}");if result.is_ok(){return Err(e);}}}
+            let Some(next)=restart else{return result};
+            result?;
+            directory=next;
         }
-        return result;
     }
     if folder.is_some(){return Err("--hd-folder needs --boot (a booted machine); for DOS use --mount".into());}
     if !floppies.is_empty(){return Err("--floppy needs --boot (a booted machine)".into());}

@@ -33,21 +33,3 @@ pub(super) fn half_block_frame(frame:&(usize,usize,Vec<u32>),columns:u16,rows:u1
     }
     out
 }
-
-#[cfg(test)]
-mod tests{
-    use super::*;
-    #[test]
-    fn two_pixel_rows_use_independent_foreground_and_background(){
-        let frame=(2,2,vec![0xff0000,0x00ff00,0x0000ff,0xffffff]);
-        let ansi=half_block_frame(&frame,3,2);
-        assert!(ansi.contains("\x1b[38;2;255;0;0;48;2;0;0;255m▀"));
-        assert!(ansi.contains("\x1b[38;2;0;255;0;48;2;255;255;255m▀"));
-        assert!(!ansi.contains("\n"));
-    }
-    #[test]
-    fn invalid_frame_is_not_rendered(){
-        assert_eq!(half_block_frame(&(2,2,vec![0]),80,25),"");
-        assert_eq!(half_block_frame(&(0,0,vec![]),80,25),"");
-    }
-}

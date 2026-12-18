@@ -1,4 +1,9 @@
-# PIL / Dine runtime 0.38.0-alpha.1
+# PIL / Dine runtime 0.51.0-alpha.1
+
+For useful software downloads, run `python tools/download_software.py --list`.
+The [software guide](docs/SOFTWARE_DOWNLOADS.md) covers DOS, CP/M, KolibriOS,
+ReactOS and the publisher's historical MS-DOS archive, existing CP/M disks,
+and `--hd-folder` sharing with booted guests.
 
 PIL runs DOS COM/MZ programs through a shared CPU and DOS/BIOS implementation.
 Dine exposes the same program-independent runtime as a shared library. This
@@ -71,7 +76,7 @@ not direct video-memory writes, BIOS drawings or graphics.
 - `pil --dos-list IMAGE` and `--dos-extract IMAGE NEW_DIRECTORY` inspect
   supported FAT16/ZIP containers.
 - `pil --repl` opens the built-in text debugger without Python.
-- `pil --selftest` runs the built-in diagnostic.
+- `pil --repl --load PATH` opens a raw binary or hex file in the debugger.
 - `pil --help` lists commands and options.
 
 Build the shared Dine library with:
@@ -100,3 +105,23 @@ selects its host I/O behavior.
 `DELIVERY.json` records the exact source revision and version; `SHA256SUMS`
 records exported file contents. Development, fixtures and CI stay on dev;
 main receives only this runtime export through a separate reviewed PR.
+
+## Windows 95 OSR2 MS-DOS Prompt (18 December 2026)
+
+A local test opened a windowed MS-DOS Prompt, ran commands and returned
+to the desktop. See the [release notes](docs/RELEASE_NOTES.md) for the scope of
+this test.
+
+## Windows 95 OSR2 milestone (15 December 2026)
+
+User-verified on the local Windows host: Windows 95 OSR2 installation completed,
+Normal Mode reached the desktop with instruction history disabled, Calculator
+returned 2 for 1+1, Notepad accepted typing, and shutdown reached the
+safe-to-turn-off screen. These are manual observations, not automated CI
+coverage or a general Windows compatibility guarantee.
+
+Known limitations: VGA cursor trails and bitmap corruption, defective boot-logo
+display, and warm restart and file persistence not yet verified. The full
+486DX platform milestone remains open. This is an alpha development milestone,
+not a published runtime release. Proprietary installation media, disk images
+and private diagnostic logs are not included.

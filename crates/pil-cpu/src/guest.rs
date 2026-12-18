@@ -6,36 +6,6 @@ use super::memory::{MemWidth, Ram};
 
 pub const ENTRY:u32=0x100;
 pub const RAM_BYTES:usize=4096;
-pub fn selftest_bytes()->Result<Vec<u8>,String> {
-    include_str!("../../../programs/selftest.hex").split_whitespace().map(|s|u8::from_str_radix(s,16).map_err(|e|e.to_string())).collect()
-}
-pub fn hello_bytes()->Result<Vec<u8>,String> {
-    include_str!("../../../programs/hello.hex").split_whitespace().map(|s|u8::from_str_radix(s,16).map_err(|e|e.to_string())).collect()
-}
-// Original demonstration image: aliases, preserved flags, LEA and equal-width moves.
-pub fn extension_bytes()->Vec<u8>{vec![
-    0x66,0xb8,0x80,0,0,0, // EAX=80
-    0x66,0x0f,0xb6,0xd8, // MOVZX EBX,AL
-    0x66,0x0f,0xbe,0xc8, // MOVSX ECX,AL
-    0x98,0x66,0x98,0x66,0x99, // CBW,CWDE,CDQ
-    0xbf,0,0,0x8d,0x71,5, // DI=0; LEA SI,[BX+DI+5]
-    0x0f,0xbf,0xf8, // MOVSX DI,AX
-    0x0f,0xb7,0xef, // MOVZX BP,DI
-    0x0f,0xbf,0xff,0x0f,0xb7,0xff, // DI self aliases
-    0x89,0x07, // MOV word DS:[BX],AX -> linear180
-    0x0f,0xbf,0x2f,0x0f,0xb7,0x27, // word memory sources -> BP,SP
-    0xf4,
-]}
-pub const LOOP_ITERATIONS:u32=65536;
-pub const FACTORIALS:[u32;12]=[1,2,6,24,120,720,5040,40320,362880,3628800,39916800,479001600];
-pub fn factorial_bytes()->Result<Vec<u8>,String> {
-    include_str!("../../../programs/factorials.hex").split_whitespace().map(|s|u8::from_str_radix(s,16).map_err(|e|e.to_string())).collect()
-}
-pub fn loop_bytes(iterations:u32)->Result<Vec<u8>,String> {
-    if !(1..=100000).contains(&iterations){return Err("loop iterations must be 1..100000".into());}
-    let mut bytes:Vec<u8>=include_str!("../../../programs/loop.hex").split_whitespace().map(|s|u8::from_str_radix(s,16).map_err(|e|e.to_string())).collect::<Result<_,_>>()?;
-    bytes[2..6].copy_from_slice(&iterations.to_le_bytes());Ok(bytes)
-}
 const CONDITIONS:[&str;16]=["o","no","b","ae","e","ne","be","a","s","ns","p","np","l","ge","le","g"];
 #[derive(Clone,Debug,PartialEq,Eq)]
 pub enum GuestError { Decode(String), Execution(ExecError) }
@@ -66,6 +36,7 @@ impl Decoded {
     }
 }
 pub const SYSTEM_RANGES:usize=10;
+pub type FetchWindow=(u32,u32,u32,[(u32,u32);SYSTEM_RANGES]);
 #[derive(Clone,Debug,PartialEq,Eq)]
 /// `fetch_base+start..fetch_base+end` is the program; `system` holds host-provided
 /// code ranges (such as Dine's case-map routine and interrupt entries) and waiting
@@ -81,11 +52,20 @@ impl Image {
         (at>=u64::from(self.fetch_base)+u64::from(self.start)&&at<u64::from(self.fetch_base)+u64::from(self.end))
             ||self.system.iter().any(|&(s,e)|at>=u64::from(s)&&at<u64::from(e))
     }
+    pub fn fetch_window(&self)->FetchWindow{(self.fetch_base,self.start,self.end,self.system)}
+    pub fn code_context(&self)->CodeContext{
+        CodeContext{
+            cs:self.segments[1],
+            ss_big:matches!(self.segments[2].access,SegmentAccess::Data{big:true,..}),
+            real_mode:self.real_mode,
+            paging:self.paging,
+            cpu_model:self.cpu_model,
+        }
+    }
     /// Whether code decoded under `other` serves this image too (see
     /// SegmentState::same_code_context); the fetch window must match.
     pub fn same_code_context(&self,other:&Self)->bool{
-        self.fetch_base==other.fetch_base&&self.start==other.start&&self.end==other.end&&self.system==other.system
-            &&self.segment_state().same_code_context(&other.segment_state())
+        self.fetch_window()==other.fetch_window()&&self.code_context()==other.code_context()
     }
     pub fn retired(&mut self){let mut s=self.segment_state();s.retired();self.set_segment_state(s);}
     pub fn segment_state(&self)->SegmentState{SegmentState{controls:self.controls,msw:self.msw,segments:self.segments,selectors:self.selectors,real_mode:self.real_mode,ss_shadow:self.ss_shadow,sti_shadow:self.sti_shadow,tables:self.tables,flag_checkpoint:self.flag_checkpoint,ldt_tr:self.ldt_tr,paging:self.paging,debug:self.debug,cpu_model:self.cpu_model,cr0_hi:self.cr0_hi,cr4:self.cr4}}
@@ -446,12 +426,15 @@ impl Image {
                 let mut text=description(name).map_err(GuestError::Decode)?
                     .replace("$S",&stack_bits.to_string()).replace("$BYTES",&(w/8).to_string()).replace("$REG",&reg.to_string());
                 let operand=if (0x50..=0x5f).contains(&opcode){dst=view(reg,w);register_name(dst).to_string()}
-                else {
-                    let (v,label)=if opcode==0x68{let v=r.unsigned(w)?;(v,format!("0x{v:x}"))}
-                    else if opcode==0x6a{let v=r.byte()? as i8 as i32 as u32 & super::mask(w)as u32;(v,format!("0x{v:x}"))}
-                    else {let seg=push_selector.unwrap_or(match opcode{0x06=>SegmentRegister::Es,0x0e=>SegmentRegister::Cs,0x16=>SegmentRegister::Ss,_=>SegmentRegister::Ds});(u32::from(self.selectors[seg.index()]),format!("{seg:?}").to_ascii_uppercase())};
-                    if matches!(opcode,0x06|0x0e|0x16|0x1e){let seg=push_selector.unwrap_or(match opcode{0x06=>SegmentRegister::Es,0x0e=>SegmentRegister::Cs,0x16=>SegmentRegister::Ss,_=>SegmentRegister::Ds});text=text.replace("read data dst $W",&format!("read_segment selector {}\nzext data selector $W",seg.index()));}
-                    else{text=text.replace("read data dst $W",&format!("const data $W {v}"));}label
+                else if matches!(opcode,0x06|0x0e|0x16|0x1e) {
+                    let seg=push_selector.unwrap_or(match opcode{0x06=>SegmentRegister::Es,0x0e=>SegmentRegister::Cs,0x16=>SegmentRegister::Ss,_=>SegmentRegister::Ds});
+                    text=text.replace("read data dst $W",&format!("read_segment selector {}\nzext data selector $W",seg.index()));
+                    format!("{seg:?}").to_ascii_uppercase()
+                } else {
+                    let v=if opcode==0x68{r.unsigned(w)?}
+                    else{r.byte()? as i8 as i32 as u32 & super::mask(w)as u32};
+                    text=text.replace("read data dst $W",&format!("const data $W {v}"));
+                    format!("0x{v:x}")
                 };
                 (format!("{} {operand}",name.to_ascii_uppercase()),compile(&instantiate(text,w),w))
             }
@@ -955,15 +938,17 @@ fn mul_pil(w: u8, memory: bool) -> String {
     format!("read_gpr acc 0 {w}\n{read_source}\nzext acc_wide acc {d}\nzext source_wide source {d}\nmul product acc_wide source_wide\nconst upper_shift {d} {w}\nlshr upper product upper_shift\nzero fits upper\nnot overflow fits\n{write}\nflag CF overflow\nflag OF overflow\nundef_flag SF\nundef_flag ZF\nundef_flag AF\nundef_flag PF\nretire")
 }
 /// One-operand IMUL: AL/AX/EAX times r/m into AX, DX:AX or EDX:EAX. CF=OF=1
-/// when the signed product does not fit the sign-extended low half.
+/// when the signed product does not fit the sign-extended low half; SF follows
+/// the low half's sign bit.
 fn imul1_pil(w: u8, memory: bool) -> String {
     let read_source = if memory { format!("read_address addr\nload source addr {w}") } else { format!("read source src {w}") };
     let d = w * 2;
+    let sign = w - 1;
     let write = match w {
         8 => "write_gpr 0 product".to_string(),
         _ => format!("const shift {d} {w}\nlshr high_wide product shift\ntrunc high high_wide {w}\nwrite_gpr 0 low\nwrite_gpr 2 high"),
     };
-    format!("read_gpr acc 0 {w}\n{read_source}\nsext acc_wide acc {d}\nsext source_wide source {d}\nmul product acc_wide source_wide\ntrunc low product {w}\nsext restored low {d}\nxor lost product restored\nzero fits lost\nnot overflow fits\n{write}\nflag CF overflow\nflag OF overflow\nundef_flag SF\nundef_flag ZF\nundef_flag AF\nundef_flag PF\nretire")
+    format!("read_gpr acc 0 {w}\n{read_source}\nsext acc_wide acc {d}\nsext source_wide source {d}\nmul product acc_wide source_wide\ntrunc low product {w}\nsext restored low {d}\nxor lost product restored\nzero fits lost\nnot overflow fits\nbit sf low {sign}\n{write}\nflag CF overflow\nflag OF overflow\nflag SF sf\nundef_flag ZF\nundef_flag AF\nundef_flag PF\nretire")
 }
 fn div_pil(w: u8, memory: bool) -> String {
     let read_divisor = if memory { format!("read_address addr\nload divisor addr {w}") } else { format!("read divisor src {w}") };

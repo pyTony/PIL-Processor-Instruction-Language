@@ -495,7 +495,7 @@ fn used_clusters(root:&Path)->u32{
 }
 pub(super) fn read_entry(d:&Drive,entry:&Entry)->Result<Arc<Vec<u8>>,String>{
     match(&entry.node,&d.source){
-        (Node::Image(FatNode::File(i)),Source::Image(tree))=>tree.files.get(*i).cloned().ok_or_else(||"DOS open of a missing image file".into()),
+        (Node::Image(FatNode::File(i)),Source::Image(tree))=>tree.file(*i),
         (Node::Host(path),_)=>{
             let file=std::fs::File::open(path).map_err(|e|format!("DOS open of host file: {e}"))?;
             let mut data=Vec::new();file.take(MAX_OPEN+1).read_to_end(&mut data).map_err(|e|format!("DOS read of host file: {e}"))?;
@@ -858,6 +858,49 @@ fn parse_name(p:&mut Loaded)->Result<(),String>{
     Ok(())
 }
 fn mode_result(p:&mut Loaded,al:u8){p.cpu.regs[0]=(p.cpu.regs[0]&!255)|u32::from(al);}
+/// DOSDATA between the NLS tables and the CON line buffer. Each drive
+/// has its own byte so earlier DS:BX pointers survive subsequent queries.
+const MEDIA_BASE:u16=0x0280;
+/// AH1B/1C return the same geometry as AH36 but supply a media descriptor
+/// pointer instead of the free cluster count. None of these calls uses CF.
+fn allocation_info(p:&mut Loaded,ah:u8,dl:u8)->Result<(),String>{
+    let number=if ah==0x1b{0}else{dl};
+    let Some(index)=p.dos.drive.number(number) else{
+        if ah==0x36{set_ax(p,0xffff);}else{mode_result(p,0xff);}
+        return Ok(());
+    };
+    let drive=&p.dos.drive.list[index];
+    let (per_cluster,clusters,media)=match &drive.source{
+        Source::Image(tree)=>(u32::from(tree.sectors_per_cluster),u32::from(tree.clusters),tree.media_descriptor),
+        Source::Host(_)=>(1,0xffff,0xf8),
+        Source::Memory(_)=>(MEMORY_CLUSTER/512,MEMORY_BYTES/MEMORY_CLUSTER,0xf8),
+        Source::Empty=>(1,0,0xf0),
+    };
+    let bx=if ah==0x36{
+        // Only a free-space query needs the bounded host directory walk.
+        let free=match &drive.source{
+            Source::Image(_)|Source::Empty=>0,
+            Source::Host(root)=>clusters-used_clusters(root).min(0x7fff),
+            Source::Memory(m)=>clusters.saturating_sub(m.clusters()),
+        };
+        set_ax(p,per_cluster);
+        free
+    }else{
+        let offset=MEDIA_BASE+u16::from(drive.letter-b'A');
+        p.ram.store(u32::from(DOSDATA)*16+u32::from(offset),MemWidth::Byte,u32::from(media))
+            .map_err(|e|format!("DOS media descriptor: {e:?}"))?;
+        let ds=ds().index();
+        p.selectors[ds]=DOSDATA;
+        p.image.selectors[ds]=DOSDATA;
+        p.image.segments[ds]=p.image.segments[ds].real_mode_reload(DOSDATA);
+        mode_result(p,per_cluster as u8);
+        u32::from(offset)
+    };
+    p.cpu.regs[3]=(p.cpu.regs[3]&0xffff0000)|bx;
+    p.cpu.regs[1]=(p.cpu.regs[1]&0xffff0000)|512;
+    p.cpu.regs[2]=(p.cpu.regs[2]&0xffff0000)|clusters;
+    Ok(())
+}
 pub(super) fn service(p:&mut Loaded,ah:u8)->Result<(),String>{
     let al=p.cpu.regs[0]as u8;let dl=p.cpu.regs[2]as u8;
     match ah{
@@ -869,18 +912,7 @@ pub(super) fn service(p:&mut Loaded,ah:u8)->Result<(),String>{
         0x29=>parse_name(p)?,
         0x45|0x46=>duplicate(p,ah)?,
         0x19=>p.cpu.regs[0]=(p.cpu.regs[0]&!255)|u32::from(p.dos.drive.letter()-b'A'),
-        0x36=>{
-            let Some(drive)=p.dos.drive.number(dl)else{set_ax(p,0xffff);return Ok(())};
-            // The image is read-only, so it reports 0 free clusters. A host
-            // folder is writable (Dine has no statvfs, so report at least 16 MiB
-            // free in 512-byte clusters); the memory drive uses 2 KiB clusters.
-            let(per_cluster,clusters,free)=match &p.dos.drive.list[drive].source{
-                Source::Image(tree)=>(u32::from(tree.sectors_per_cluster),u32::from(tree.clusters),0),
-                Source::Host(root)=>(1,0xffff,0xffff-used_clusters(root).min(0x7fff)),Source::Empty=>(1,0,0),
-                Source::Memory(m)=>{let total=MEMORY_BYTES/MEMORY_CLUSTER;(MEMORY_CLUSTER/512,total,total.saturating_sub(m.clusters()))},
-            };
-            set_ax(p,per_cluster);p.cpu.regs[3]=(p.cpu.regs[3]&0xffff0000)|free;p.cpu.regs[1]=(p.cpu.regs[1]&0xffff0000)|512;p.cpu.regs[2]=(p.cpu.regs[2]&0xffff0000)|clusters;
-        },
+        0x1b|0x1c|0x36=>allocation_info(p,ah,dl)?,
         0x47=>{
             let Some(drive)=p.dos.drive.number(dl)else{fail(p,0x0f);return Ok(())};
             let mut text=p.dos.drive.list[drive].cwd.iter().map(display).collect::<Vec<_>>().join(&b'\\');text.push(0);
@@ -967,6 +999,14 @@ pub(super) fn service(p:&mut Loaded,ah:u8)->Result<(),String>{
             };
             p.cpu.regs[0]=(p.cpu.regs[0]&!255)|if ready{0xff}else{0};ok(p);
         },
+        0x44 if al==8=>{
+            // DOS 3+: query the logical device, not whether media is
+            // currently inserted. Dine models A:/B: as removable slots;
+            // other logical drives are fixed, regardless of backing file.
+            let Some(index)=p.dos.drive.number(p.cpu.regs[3]as u8)else{fail(p,15);return Ok(())};
+            let fixed=!matches!(p.dos.drive.list[index].letter,b'A'|b'B');
+            set_ax(p,u32::from(fixed));ok(p);
+        },
         0x44 if al==9=>{
             // AL=09 is the drive remote: no drive is a network or SUBST drive,
             // and none has a block device header whose attributes to report,
@@ -986,6 +1026,18 @@ pub(super) fn service(p:&mut Loaded,ah:u8)->Result<(),String>{
                 if offset==0xffff{return Err("DOS IOCTL parameter block exceeds segment end".into());}
                 store_ds(p,offset+1,&[1])?;ok(p);
             }else{fail(p,1);}
+        },
+        0x44 if al==1=>{
+            // CON and attached AUX setters are dispatched before this
+            // fallback. Reject the remaining cases as DOS errors, not stops.
+            let handle=p.cpu.regs[3]as u16;
+            let code=match system_file(p,handle)?{
+                Some(3|4|NUL) if p.cpu.regs[2]&0xff00!=0=>0x0d, // invalid device data
+                Some(3|4|NUL)=>1, // no mutable device state for these devices
+                Some(sft) if p.dos.drive.files.iter().any(|f|f.sft==sft)=>1, // not a character device
+                _=>6, // invalid or closed handle
+            };
+            fail(p,code);
         },
         0x44=>{
             // AL=00 device information: CON for 0..2, AUX/PRN for 3..4, with
@@ -1039,8 +1091,4 @@ pub(super) fn service(p:&mut Loaded,ah:u8)->Result<(),String>{
         _=>return Err(format!("DOS file service AH{ah:02x} has no handler")),
     }
     Ok(())
-}
-#[cfg(test)]
-pub(super) mod probe{
-    pub(in crate::dos) use super::{alias,display,fcb,short,stamp};
 }

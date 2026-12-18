@@ -179,7 +179,7 @@ pub enum PackedOp {
     LogicLazy { r: usize, w: u8 },
     ShiftSetup { b: usize, count: usize, width_slot: usize, yes: usize, no: usize, active: usize, single: usize, last: usize, w: u8 },
     ShiftFlags { cf: usize, cf_defined: usize, of: usize, single: usize, sf: usize, zf: usize, pf: usize, active: usize },
-    ImulCore { a: usize, b: usize, r: usize, overflow: usize, w: u8, dbl: u8 },
+    ImulCore { a: usize, b: usize, r: usize, overflow: usize, sf: usize, w: u8, dbl: u8 },
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum LazyFlags {
@@ -483,23 +483,25 @@ pub fn pack_tokens(tokens: &[Token]) -> Vec<PackedOp> {
             Token::Binary(lost, Binary::Xor, wide3, restored2),
             Token::Zero(fits, lost2),
             Token::Not(overflow, fits2),
-            Token::Write(r3),
+            Token::Bit(sf, r3, sign_bit),
+            Token::Write(r4),
             Token::Flag(Flag::CF, overflow2),
             Token::Flag(Flag::OF, overflow3),
+            Token::Flag(Flag::SF, sf2),
             Token::UndefFlag(Flag::PF),
             Token::UndefFlag(Flag::AF),
             Token::UndefFlag(Flag::ZF),
-            Token::UndefFlag(Flag::SF),
             ..
         ] = rest
         {
             if dbl2 == dbl && aw2 == aw && bw2 == bw && wide2 == wide && r2 == r && dbl3 == dbl
                 && wide3 == wide && restored2 == restored && lost2 == lost && fits2 == fits
-                && r3 == r && overflow2 == overflow && overflow3 == overflow
-                && intermediates_are_dead(&rest[15..],&[*aw,*bw,*wide,*restored,*lost,*fits])
+                && *sign_bit == *w - 1 && r3 == r && r4 == r
+                && overflow2 == overflow && overflow3 == overflow && sf2 == sf
+                && intermediates_are_dead(&rest[16..],&[*aw,*bw,*wide,*restored,*lost,*fits])
             {
-                out.push(PackedOp::ImulCore { a: *a, b: *b, r: *r, overflow: *overflow, w: *w, dbl: *dbl });
-                i += 15;
+                out.push(PackedOp::ImulCore { a: *a, b: *b, r: *r, overflow: *overflow, sf: *sf, w: *w, dbl: *dbl });
+                i += 16;
                 continue;
             }
         }
@@ -1508,28 +1510,9 @@ pub fn execute_flow(p:&Program,cpu:&mut Cpu,dst:View,src:View,context:FlowContex
     let res=execute_state(p,cpu,dst,src,context,None,0,None,None,None,&mut lazy).map(|_|());
     lazy.flush(&mut cpu.eflags,&mut cpu.undefined_flags);res
 }
-#[cfg(any(test,feature="test-support"))]
-pub fn execute_memory(p:&Program,cpu:&mut Cpu,dst:View,src:View,context:FlowContext,ram:&mut Ram,address:u32)->Result<(),ExecError> {
-    let mut lazy=LazyFlags::None;
-    let res=execute_state(p,cpu,dst,src,context,Some(ram),address,None,None,None,&mut lazy).map(|_|());
-    lazy.flush(&mut cpu.eflags,&mut cpu.undefined_flags);res
-}
 pub fn execute_memory_probed(p:&Program,cpu:&mut Cpu,dst:View,src:View,context:FlowContext,ram:&mut Ram,address:u32)->Result<Option<ProbedMemoryAccess>,ExecError> {
     let mut lazy=LazyFlags::None;
     let res=execute_state(p,cpu,dst,src,context,Some(ram),address,None,None,None,&mut lazy);
-    lazy.flush(&mut cpu.eflags,&mut cpu.undefined_flags);res
-}
-#[cfg(any(test,feature="test-support"))]
-pub fn execute_segmented(p:&Program,cpu:&mut Cpu,dst:View,src:View,context:FlowContext,ram:&mut Ram,address:address::AddressContext)->Result<(),ExecError> {
-    let (offset, memory_context)=address.resolve(&cpu.regs)?;
-    let mut lazy=LazyFlags::None;
-    let res=execute_state(p,cpu,dst,src,context,Some(ram),offset,Some(memory_context),None,Some(address.effective),&mut lazy).map(|_|());
-    lazy.flush(&mut cpu.eflags,&mut cpu.undefined_flags);res
-}
-#[cfg(any(test,feature="test-support"))]
-pub fn execute_machine(p:&Program,cpu:&mut Cpu,dst:View,src:View,context:FlowContext,ram:&mut Ram,address:Option<address::AddressContext>,machine:&mut address::SegmentState)->Result<(),ExecError>{
-    let mut lazy=LazyFlags::None;
-    let res=execute_machine_lazy(p,cpu,dst,src,context,ram,address,machine,&mut lazy).map(|_|());
     lazy.flush(&mut cpu.eflags,&mut cpu.undefined_flags);res
 }
 pub fn execute_machine_lazy(p:&Program,cpu:&mut Cpu,dst:View,src:View,context:FlowContext,ram:&mut Ram,mut address:Option<address::AddressContext>,machine:&mut address::SegmentState,lazy:&mut LazyFlags)->Result<Option<ProbedMemoryAccess>,ExecError>{
@@ -1910,7 +1893,7 @@ pub fn execute_state(p:&Program,cpu:&mut Cpu,dst:View,src:View,context:FlowConte
                     }
                 }
             }
-            PackedOp::ImulCore { a, b, r, overflow, w, dbl } => {
+            PackedOp::ImulCore { a, b, r, overflow, sf, w, dbl } => {
                 pending_lazy = LazyFlags::None;
                 let xa = values[a];
                 let xb = values[b];
@@ -1922,13 +1905,18 @@ pub fn execute_state(p:&Program,cpu:&mut Cpu,dst:View,src:View,context:FlowConte
                 let vr = value(wide, w);
                 let restored = (if vr.bits & (1u64 << (w - 1)) != 0 { vr.bits | !mask(w) } else { vr.bits }) & mask(dbl);
                 let ovf = u64::from(wide != restored);
+                let sign = (vr.bits >> (w - 1)) & 1;
                 values[r] = vr;
                 values[overflow] = Value { bits: ovf, width: 1 };
+                values[sf] = Value { bits: sign, width: 1 };
                 pending_dst = Some(vr);
-                const CF_OF: u32 = (1 << 0) | (1 << 11);
-                const UNDEF_REST: u32 = (1 << 2) | (1 << 4) | (1 << 6) | (1 << 7);
-                pending_undefined = (pending_undefined & !CF_OF) | UNDEF_REST;
-                pending_flags = (pending_flags & !(CF_OF | UNDEF_REST)) | (ovf as u32) | ((ovf as u32) << 11);
+                const DEFINED: u32 = (1 << 0) | (1 << 7) | (1 << 11);
+                const UNDEF_REST: u32 = (1 << 2) | (1 << 4) | (1 << 6);
+                pending_undefined = (pending_undefined & !DEFINED) | UNDEF_REST;
+                pending_flags = (pending_flags & !(DEFINED | UNDEF_REST))
+                    | (ovf as u32)
+                    | ((sign as u32) << 7)
+                    | ((ovf as u32) << 11);
             }
             PackedOp::Token(ref t) => match *t {
             Token::CheckpointFlags=>{machine.as_deref().ok_or(ExecError::InvalidContext)?;},
@@ -2702,164 +2690,4 @@ pub fn emit_rust_body(p:&Program,slots:Option<&[Option<u64>]>)->String {
     if p.uses_flow || p.uses_memory {out.push_str("Err(\"flow context required: use execute_with_flow\")\n");}
     else {out.push_str("let mut eip=0; let context=FlowContext{next_eip:0,displacement:0,displacement_bits:32,code_limit:u32::MAX};\nexecute_with_flow(regs,flags,undefined,&mut eip,dst,src,context).map_err(|_|\"invalid execution context\")\n");}
     out.push_str("}\n// Compatibility helper: discards diagnostic undefined-flag metadata.\npub fn execute(regs: &mut [u32;8], flags: &mut u32, dst: (usize,u8), src: (usize,u8)) -> Result<(), &'static str> {\nlet mut undefined = 0; execute_with_metadata(regs,flags,&mut undefined,dst,src)\n}\n"); out
-}
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-#[cfg(test)]
-mod jcc32_packing_tests {
-    use super::*;
-
-    #[test]
-    fn pack_tokens_packs_32bit_jcc_tail() {
-        let mut tokens = vec![
-            Token::ReadFlag(0, Flag::OF),
-            Token::Not(1, 0),
-            Token::ReadFlag(2, Flag::CF),
-            Token::Not(3, 2),
-            Token::ReadFlag(4, Flag::ZF),
-            Token::Not(5, 4),
-            Token::Binary(6, Binary::Or, 2, 4),
-            Token::Not(7, 6),
-            Token::ReadFlag(8, Flag::SF),
-            Token::Not(9, 8),
-            Token::ReadFlag(10, Flag::PF),
-            Token::Not(11, 10),
-            Token::Binary(12, Binary::Xor, 8, 0),
-            Token::Not(13, 12),
-            Token::Binary(14, Binary::Or, 12, 4),
-            Token::Not(15, 14),
-            Token::ReadIp(16, true, 32),
-            Token::ReadDisp(17, 32),
-            Token::Binary(18, Binary::Add, 16, 17),
-            Token::BranchIf(18, 5),
-            Token::Retire,
-        ];
-        assert!(is_conditions16_prefix(&tokens));
-        let packed = pack_tokens(&mut tokens);
-        assert!(
-            packed.iter().any(|op| matches!(op, PackedOp::Jcc16 { cond: 5, w: 32 })),
-            "expected PackedOp::Jcc16 {{ cond: 5, w: 32 }}, got {packed:?}"
-        );
-    }
-}
-
-#[cfg(test)]
-mod pil_ir_parity_tests {
-    use super::*;
-    use std::process::Command;
-    use std::time::{SystemTime, UNIX_EPOCH};
-
-    #[test]
-    fn shared_pil_ir_matches_x86_descriptions_and_codegen() {
-        let ops_all_widths = [
-            "add", "adc", "sub", "sbb", "cmp", "and", "or", "xor", "test", "not", "neg", "inc",
-            "dec", "shl", "shr", "sar", "rol", "ror", "rcl", "rcr", "xchg",
-        ];
-        let ops_8 = ["daa", "das", "clc", "stc", "cmc"];
-
-        let cases: &[(u32, u32, u32, u32)] = &[
-            (0x0000_0000, 0x0000_0000, 0x002, 0x000),
-            (0x1234_567f, 0x9abc_de01, 0x8d5, 0x000),
-            (0xffff_ff80, 0x0000_0081, 0x003, 0x8d5),
-            (0x0000_009a, 0x0000_0007, 0x011, 0x000),
-            (0x8000_0000, 0x0000_001f, 0x041, 0x000),
-        ];
-
-        let mut rust_src = String::new();
-        let mut main_calls = String::new();
-        let mut fn_id = 0usize;
-
-        for (op, widths) in ops_all_widths
-            .iter()
-            .map(|&o| (o, &[8u8, 16, 32][..]))
-            .chain(ops_8.iter().map(|&o| (o, &[8u8][..])))
-        {
-            let raw = description(op).unwrap();
-            for &w in widths {
-                let text = instantiate(&raw, w);
-                let x86_prog = compile(&text, w).unwrap();
-                let ir_prog = pil_ir::compile(&X86_ISA, &text, w).unwrap();
-                let fn_name = format!("x86_{op}_{w}_{fn_id}");
-                fn_id += 1;
-                rust_src.push_str(&pil_ir::codegen::emit_rust(&X86_ISA, &ir_prog, &fn_name));
-
-                let dst_view = View { register: 0, low: 0, width: w };
-                let src_view = View { register: 1, low: 0, width: w };
-                let ir_dst = pil_ir::RegView::new(0, 0, w);
-                let ir_src = pil_ir::RegView::new(1, 0, w);
-
-                for &(a, b, fl, uf) in cases {
-                    let mut x86_cpu = Cpu { regs: [a, b, 3, 4, 5, 6, 7, 8], eflags: fl, undefined_flags: uf, eip: 0x100 };
-                    execute(&x86_prog, &mut x86_cpu, dst_view, src_view).unwrap();
-
-                    let mut ir_regs = [a, b, 3, 4, 5, 6, 7, 8];
-                    let mut ir_flags = fl;
-                    let mut ir_undef = uf;
-                    let mut ir_pc = 0x100u32;
-                    let mut ir_state = pil_ir::exec::CoreState {
-                        regs: &mut ir_regs,
-                        flags: &mut ir_flags,
-                        undefined_flags: &mut ir_undef,
-                        pc: &mut ir_pc,
-                    };
-                    pil_ir::exec::execute(&X86_ISA, &ir_prog, &mut ir_state, ir_dst, ir_src, None, None, 0).unwrap();
-
-                    assert_eq!(ir_regs, x86_cpu.regs, "{op}/{w} regs mismatch for ({a:#x},{b:#x})");
-                    assert_eq!(ir_flags, x86_cpu.eflags, "{op}/{w} flags mismatch for ({a:#x},{b:#x})");
-                    assert_eq!(ir_undef, x86_cpu.undefined_flags, "{op}/{w} undef mismatch for ({a:#x},{b:#x})");
-
-                    main_calls.push_str(&format!(
-                        "{{ let mut r = [{a}u32, {b}, 3, 4, 5, 6, 7, 8]; let mut f = {fl}u32; let mut u = {uf}u32; let mut pc = 0x100u32; let mut m = []; \
-                        {fn_name}(&mut r, &mut f, &mut u, &mut pc, (0, 0), (1, 0), 0x100, 0, 0, &mut m).unwrap(); \
-                        assert_eq!(r, {:?}, \"{op}/{w} codegen regs\"); \
-                        assert_eq!(f, {:#x}u32, \"{op}/{w} codegen flags\"); \
-                        assert_eq!(u, {:#x}u32, \"{op}/{w} codegen undef\"); }}\n",
-                        x86_cpu.regs, x86_cpu.eflags, x86_cpu.undefined_flags
-                    ));
-                }
-            }
-        }
-
-        let dir = std::env::temp_dir().join(format!(
-            "pil-x86-ir-parity-{}-{}",
-            std::process::id(),
-            SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos()
-        ));
-        std::fs::create_dir(&dir).unwrap();
-        let rs = dir.join("parity.rs");
-        let bin = dir.join(if cfg!(windows) { "parity.exe" } else { "parity" });
-        let full = format!("{rust_src}\nfn main() {{\n{main_calls}}}\n");
-        std::fs::write(&rs, full).unwrap();
-        let rustc = std::env::var_os("RUSTC").unwrap_or_else(|| "rustc".into());
-        let out = Command::new(rustc)
-            .args(["--edition=2021", "-Dwarnings", "-O"])
-            .arg(&rs)
-            .arg("-o")
-            .arg(&bin)
-            .output()
-            .unwrap();
-        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
-        assert!(Command::new(&bin).status().unwrap().success());
-        std::fs::remove_dir_all(dir).unwrap();
-    }
 }

@@ -33,18 +33,3 @@ pub(crate) fn command_line(text:&str)->Result<Vec<u8>,String>{
     }
     Ok(bytes)
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test] fn extended_bytes_round_trip_and_ascii_controls_are_preserved(){
-        for b in 128..=255u8{let text=decode(&[b]);assert_eq!(command_line(&text).unwrap(),[b]);}
-        assert_eq!(decode(b"\x1b[31m\r\n"),"\x1b[31m\r\n");
-        assert_eq!(command_line("tämä on demo").unwrap(),b"t\x84m\x84 on demo");
-        assert_eq!(decode(b"t\x84m\x84"),"tämä");
-    }
-    #[test] fn bounds_count_dos_bytes_and_unmappable_characters_fail(){
-        assert_eq!(command_line(&"ä".repeat(125)).unwrap(),vec![0x84;125]);
-        for text in [&"ä".repeat(126),"bad\nline","🙂","€"]{assert!(command_line(text).is_err());}
-    }
-}

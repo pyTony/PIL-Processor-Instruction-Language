@@ -1,6 +1,6 @@
 [package]
 name = "pil"
-version = "0.38.0-alpha.1"
+version = "0.51.0-alpha.1"
 edition = "2021"
 
 [workspace]
@@ -42,10 +42,6 @@ common-forms = ["pil-cpu/common-forms"]
 x11 = ["dep:x11rb"]
 # Keep per-instruction labels from native applications (debugging only).
 debug-labels = []
-
-[dev-dependencies]
-pil-cpu = { path = "crates/pil-cpu", features = ["test-support"] }
-pil-pc = { path = "crates/pil-pc", features = ["test-support"] }
 
 # Omit DWARF local-variable records for the 5,369 generated instruction forms
 # during unoptimized dev/test builds so 7 GB CI runners do not OOM.

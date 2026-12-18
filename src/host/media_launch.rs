@@ -79,18 +79,3 @@ fn expand_hard_disk(image:&std::path::Path)->Result<std::path::PathBuf,String>{
 pub(crate) fn run(_shell:&str,_media:Option<&str>,_log_path:&str)->Result<(),String>{
     Err("the native media browser needs Windows; use diskset/disk in --dos-session on this platform".into())
 }
-
-#[cfg(test)]
-mod tests{
-    use super::*;
-    #[test]
-    fn only_oversized_dos_images_use_external_extraction(){
-        let max=64*1024*1024;
-        assert!(!needs_extraction(std::path::Path::new("disk.img"),max));
-        assert!(!needs_extraction(std::path::Path::new("disk.IMA"),max-1));
-        assert!(needs_extraction(std::path::Path::new("disk.img"),max+1));
-        assert!(needs_extraction(std::path::Path::new("disk.IMA"),max+1));
-        assert!(!needs_extraction(std::path::Path::new("archive.zip"),max+1));
-        assert!(!needs_extraction(std::path::Path::new("folder"),max+1));
-    }
-}

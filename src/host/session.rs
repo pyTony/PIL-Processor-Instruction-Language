@@ -14,33 +14,70 @@ pub(crate) fn open_mount_source(path:&str)->Result<Source,String>{
     let normalized=crate::dos_config::host_path(path);let p=normalized.as_path();
     let is_image=p.extension().and_then(|x|x.to_str()).is_some_and(|x|x.eq_ignore_ascii_case("img")||x.eq_ignore_ascii_case("ima"));
     if is_image&&p.is_file(){
-        let data=super::super::containers::read_image(p)?;
-        return Ok(Source::Image(std::sync::Arc::new(super::super::containers::fat16_tree(&data)?)));
+        return Ok(Source::Image(std::sync::Arc::new(super::super::containers::mount_fat(p)?)));
     }
     if p.is_dir(){return Ok(Source::Host(p.to_path_buf()));}
     Err(format!("mount {path} is not a folder or .img/.ima image"))
 }
+#[cfg(any(windows,all(unix,feature="x11"),test))]
+#[path="blank_floppy.rs"]
+pub(super) mod blank_floppy;
 #[path="disk_set.rs"]
 mod disk_set;
-pub struct Session{loaded:Option<Loaded>,stop:Stop,steps:usize,started:bool,exceptions:Vec<ExceptionSite>,recent_exceptions:std::collections::VecDeque<ExceptionSite>,ud_seen:std::collections::HashSet<(u16,u32)>,ud_pending:Vec<ExceptionSite>,exception_count:usize,idle_hint:bool,native_video:bool,backend:Option<Box<dyn InstructionBackend>>,disk_sets:BTreeMap<u8,disk_set::DiskSet>,
+/// A booted OS discovers fixed disks at startup. The host console closes
+/// the current session and flushes its folder before applying a change.
+#[derive(Debug,Default)]
+pub(crate) enum FolderMenu{
+    #[default] Disabled,
+    Available,
+    Mounted,
+    #[cfg_attr(not(any(windows,all(unix,feature="x11"),test)),allow(dead_code))]
+    Restart(Option<std::path::PathBuf>),
+}
+pub struct Session{pub(crate) folder_menu:FolderMenu,loaded:Option<Loaded>,stop:Stop,steps:usize,started:bool,exceptions:Vec<ExceptionSite>,recent_exceptions:std::collections::VecDeque<ExceptionSite>,ud_seen:std::collections::HashSet<(u8,u16,u32)>,pf_seen:std::collections::HashSet<(u16,u32)>,ud_pending:Vec<ExceptionSite>,exception_count:usize,idle_hint:bool,native_video:bool,backend:Option<Box<dyn InstructionBackend>>,disk_sets:BTreeMap<u8,disk_set::DiskSet>,
     /// The guest's keyboard layout for pasted text in a booted machine.
     pub(crate) keymap:super::guest_keymap::Keymap}
 impl Session{
+    #[cfg(any(windows,all(unix,feature="x11"),test))]
+    pub(crate) fn change_boot_folder(&mut self,dir:Option<std::path::PathBuf>)->Result<(),String>{
+        if !matches!(self.folder_menu,FolderMenu::Available|FolderMenu::Mounted){
+            return Err("No second hard disk slot available".into());
+        }
+        if let Some(path)=&dir{
+            if !path.is_dir(){return Err(format!("{} is not a folder",path.display()));}
+        }else if !matches!(self.folder_menu,FolderMenu::Mounted){
+            return Err("No folder mounted".into());
+        }
+        self.folder_menu=FolderMenu::Restart(dir);
+        Ok(())
+    }
     /// A fixed disk visible to the program through INT 13h and the AT
     /// controller (not as a DOS drive).
     pub(crate) fn attach_fixed_disk(&mut self,disk:crate::pc::disks::Disk)->Result<(),String>{
         crate::bios::boot::attach_fixed_disk(self.loaded.as_mut().ok_or("session state lost")?,disk)
     }
     pub(crate) fn mount_media(&mut self,letter:u8,path:&str)->Result<String,String>{
-        let source=open_mount_source(path)?;
-        self.loaded.as_mut().ok_or("session state lost")?.dos.drive.mount(letter,source)?;
+        let p=self.loaded.as_mut().ok_or("session state lost")?;
+        if p.booted&&matches!(letter,b'A'|b'B'){
+            let path=crate::dos_config::host_path(path);
+            // Hardware guests cannot see Dine's internal DOS file mounts.
+            // Reopen the same writable sector backing used by new_floppy.
+            let disk=super::disks::Disk::floppy_file(&path)?;
+            crate::bios::disk::set_floppy(p,letter-b'A',Some(disk))?;
+        }else{
+            let source=open_mount_source(path)?;
+            p.dos.drive.mount(letter,source)?;
+        }
         self.disk_sets.remove(&letter);Ok(format!("{}: {path}",char::from(letter)))
     }
     pub(crate) fn unmount_media(&mut self,letter:u8)->Result<String,String>{
-        self.loaded.as_mut().ok_or("session state lost")?.dos.drive.unmount(letter)?;
+        let p=self.loaded.as_mut().ok_or("session state lost")?;
+        if p.booted&&matches!(letter,b'A'|b'B'){
+            crate::bios::disk::set_floppy(p,letter-b'A',None)?;
+        }else{p.dos.drive.unmount(letter)?;}
         self.disk_sets.remove(&letter);Ok(format!("{}: unmounted",char::from(letter)))
     }
-    pub fn new(loaded:Loaded)->Self{Self{loaded:Some(loaded),stop:Stop::Budget,steps:0,started:false,exceptions:Vec::new(),recent_exceptions:std::collections::VecDeque::new(),ud_seen:std::collections::HashSet::new(),ud_pending:Vec::new(),exception_count:0,idle_hint:false,native_video:false,backend:None,disk_sets:BTreeMap::new(),keymap:Default::default()}}
+    pub fn new(loaded:Loaded)->Self{Self{folder_menu:Default::default(),loaded:Some(loaded),stop:Stop::Budget,steps:0,started:false,exceptions:Vec::new(),recent_exceptions:std::collections::VecDeque::new(),ud_seen:std::collections::HashSet::new(),pf_seen:std::collections::HashSet::new(),ud_pending:Vec::new(),exception_count:0,idle_hint:false,native_video:false,backend:None,disk_sets:BTreeMap::new(),keymap:Default::default()}}
     pub(crate) fn set_backend(&mut self,backend:Box<dyn InstructionBackend>){self.backend=Some(backend);}
     /// Install disk one only after the manifest and media have been checked.
     pub(crate) fn disk_set(&mut self,letter:u8,manifest:&Path)->Result<String,String>{
@@ -57,8 +94,16 @@ impl Session{
     }
     fn insert_set(&mut self,letter:u8,set:disk_set::DiskSet)->Result<String,String>{
         let path=set.images[0].to_str().ok_or("disk-set path is not Unicode")?;
-        let source=open_mount_source(path)?;
-        self.loaded.as_mut().ok_or("session state lost")?.dos.drive.mount(letter,source)?;
+        let p=self.loaded.as_mut().ok_or("session state lost")?;
+        if p.booted{
+            // Preserve disk-set's memory-backed installation media policy.
+            let bytes=std::fs::read(path).map_err(|e|format!("{path}: {e}"))?;
+            let disk=super::disks::Disk::floppy(bytes)?;
+            crate::bios::disk::set_floppy(p,letter-b'A',Some(disk))?;
+        }else{
+            let source=open_mount_source(path)?;
+            p.dos.drive.mount(letter,source)?;
+        }
         let text=set.description(letter);self.disk_sets.insert(letter,set);Ok(text)
     }
     /// A failed read or busy-drive refusal leaves both media and index intact.
@@ -109,20 +154,12 @@ impl Session{
         self.idle_hint=probe.completed>=1000&&polls.saturating_mul(200)>probe.completed&&probe.output.is_empty();
         self.exception_count+=probe.exception_count;
         for site in probe.exceptions{
-            if site.vector!=14{
-                if self.ud_seen.insert((site.cs,site.eip)){
-                    self.ud_pending.push(site.clone());
-                }
-                if self.recent_exceptions.len()>=16{self.recent_exceptions.pop_front();}
-                self.recent_exceptions.push_back(site.clone());
-            }
+            self.remember_exception(&site);
             if self.exceptions.len()<64{self.exceptions.push(site);}
         }
         self.steps+=probe.completed;self.stop=probe.stop;self.loaded=Some(probe.loaded);
         Ok(probe.output)
     }
-    #[cfg(test)]
-    pub fn loaded(&self)->Option<&Loaded>{self.loaded.as_ref()}
     /// The machine, for a host console in this process.
     pub(crate) fn machine(&self)->Option<&Loaded>{self.loaded.as_ref()}
     pub(crate) fn exit_code(&self)->Option<u8>{match self.stop{Stop::Exit(code)=>Some(code),_=>None}}
@@ -137,6 +174,9 @@ impl Session{
         let p=self.loaded.as_mut().ok_or("session state lost")?;
         let started=!p.history.enabled();
         if started{p.history=history::History::new(32);}
+        p.speaker.enable_vga_trace();
+        // A before/after snapshot pair starts a fresh bounded PF logging window.
+        self.pf_seen.clear();
         let recent_exceptions:Vec<ExceptionSite>=self.recent_exceptions.iter().cloned().collect();
         Ok((super::live_diagnostics::capture(p,steps,host_pending,status,&recent_exceptions),started))
     }
@@ -180,19 +220,34 @@ impl Session{
     }
     pub(crate) fn enable_service_trace(&mut self)->Result<(),String>{
         let p=self.loaded.as_mut().ok_or("session state lost")?;
-        p.services_trace.enable();p.speaker.enable_pit_trace();Ok(())
+        p.services_trace.enable();p.speaker.enable_pit_trace();p.sb.enable_trace();Ok(())
     }
     pub(crate) fn disable_service_trace(&mut self)->Result<(),String>{
         let p=self.loaded.as_mut().ok_or("session state lost")?;
-        p.services_trace.disable();Ok(())
+        p.services_trace.disable();p.sb.disable_trace();Ok(())
     }
     /// Restore the normal execution pipeline when tracing is no longer needed.
     pub(crate) fn disable_live_trace(&mut self)->Result<(),String>{
         let p=self.loaded.as_mut().ok_or("session state lost")?;
         p.history=history::History::default();
+        p.speaker.disable_vga_trace();
         Ok(())
     }
-    /// Drain newly seen delivered `#UD` exceptions (deduplicated per CS:EIP)
+    fn remember_exception(&mut self,site:&ExceptionSite){
+        if site.vector==14{
+            // Routine demand paging is noisy. Log distinct traced sites only,
+            // bounded between snapshots; do not crowd out repeated non-PFs.
+            if !site.diagnostic.contains(r#""page_fault":"#)
+                ||self.pf_seen.len()>=128
+                ||!self.pf_seen.insert((site.cs,site.eip)){return;}
+            self.ud_pending.push(site.clone());
+        }else if self.ud_seen.insert((site.vector,site.cs,site.eip)){
+            self.ud_pending.push(site.clone());
+        }
+        if self.recent_exceptions.len()>=16{self.recent_exceptions.pop_front();}
+        self.recent_exceptions.push_back(site.clone());
+    }
+    /// Drain newly seen delivered exceptions (including opt-in traced #PFs)
     /// so the host console can append them to `PILdos-stops.jsonl`.
     pub(crate) fn drain_new_ud(&mut self)->Vec<ExceptionSite>{
         std::mem::take(&mut self.ud_pending)
@@ -212,6 +267,14 @@ impl Session{
         let vector=p.speaker.pic.keyboard_vector();
         if vector!=0x09{return Err(format!("IRQ1 through INT {vector:02X}h (PIC base moved), which has no program handler, is not modelled"));}
         console::enqueue(p,word)
+    }
+    /// Before synthetic paste injects another edge, wait for hardware
+    /// IRQ1 input to be consumed, not just for space in the scan-code FIFO.
+    /// The BIOS-ring path retains its existing send/retry backpressure.
+    pub(crate) fn paste_ready(&self)->Result<bool,String>{
+        let p=self.loaded.as_ref().ok_or("session state lost")?;
+        if !keyboard::hooked(p)?{return Ok(true);}
+        Ok(!p.speaker.kbd.full()&&!p.speaker.kbd.pending())
     }
     /// Whether the guest still has unconsumed keyboard input waiting.
     pub(crate) fn repeat_busy(&self,has_bios_word:bool)->bool{
@@ -318,7 +381,6 @@ impl Session{
     }
     /// Read the text grid from a specific VRAM byte offset (used by VGA CRTC
     /// `LINE_COMPARE` split-screen, which resets the scanout address to 0).
-    #[cfg(any(windows,all(unix,feature="x11"),test))]
     pub(crate) fn screen_at_origin(&self,origin_override:u32,extra_col:bool,extra_row:bool)->Result<(Vec<u8>,usize,u32,u32,(u32,u32)),String>{
         let p=self.loaded.as_ref().ok_or("session state lost")?;
         Self::screen_from_margin(p,Some(origin_override),extra_col,extra_row)
@@ -696,8 +758,7 @@ pub(crate) fn open(path:&str,mount:Option<&str>,args:Option<&str>,config:Option<
         Some((container,entry))=>{
             let is_image=Path::new(container).extension().and_then(|x|x.to_str()).is_some_and(|x|x.eq_ignore_ascii_case("img")||x.eq_ignore_ascii_case("ima"));
             if is_image{
-                let data=super::super::containers::read_image(Path::new(container))?;
-                let tree=std::sync::Arc::new(super::super::containers::fat16_tree(&data)?);
+                let tree=std::sync::Arc::new(super::super::containers::mount_fat(Path::new(container))?);
                 let bytes=tree.read_entry(entry)?.as_ref().clone();
                 drives.push(Source::Image(tree));inner=Some(entry);
                 bytes

@@ -131,35 +131,3 @@ pub(crate) fn run(shell:&str,catalog:&str)->Result<(),String>{
         }
     }
 }
-
-#[cfg(test)]
-mod catalog_input_tests{
-    use super::*;
-
-    #[test]
-    fn native_window_keys_control_host_catalog(){
-        let cases=[(0x48,Key::Up),(0x50,Key::Down),(0x49,Key::PageUp),
-                   (0x51,Key::PageDown),(0x1c,Key::Enter),(0x01,Key::Escape)];
-        for (scan,key) in cases{
-            let mods=Mods::default();
-            let press=Event::NativeKey{scan,extended:false,down:true,repeat:false,key:Some((key,mods))};
-            assert_eq!(catalog_event(press),Event::Key(key,mods));
-            let repeat=Event::NativeKey{scan,extended:false,down:true,repeat:true,key:Some((key,mods))};
-            assert_eq!(catalog_event(repeat),Event::Key(key,mods));
-            assert_eq!(catalog_event(Event::KeyRepeat(key,mods)),Event::Key(key,mods));
-            let release=Event::NativeKey{scan,extended:false,down:false,repeat:false,key:None};
-            assert_eq!(catalog_event(release),release);
-        }
-        let unknown=Event::NativeKey{scan:0x2a,extended:false,down:true,repeat:false,key:None};
-        assert_eq!(catalog_event(unknown),unknown);
-    }
-
-    #[test]
-    fn mouse_activates_only_on_double_click_of_same_catalog_row(){
-        let now=std::time::Instant::now();
-        assert!(!double_click(None,3,now));
-        assert!(double_click(Some((3,now)),3,now+Duration::from_millis(250)));
-        assert!(!double_click(Some((3,now)),4,now+Duration::from_millis(250)));
-        assert!(!double_click(Some((3,now)),3,now+Duration::from_millis(600)));
-    }
-}

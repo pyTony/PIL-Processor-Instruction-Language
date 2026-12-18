@@ -255,17 +255,37 @@ pub const TR_RESET:SystemSegment=SystemSegment{selector:0,base:0,limit:0xffff,ki
 /// The debug register index (0-5 in `SegmentState::debug`) that MOV DRn
 /// reaches: DR4 and DR5 are DR6 and DR7.
 pub fn debug_index(n:usize)->usize{match n{0..=3=>n,4|6=>4,_=>5}}
+/// The subset of `SegmentState` that instruction decoding and block planning depend on.
+/// `ES`/`DS`/`FS`/`GS`, visible selectors, `msw`, `cr0_hi`, `cr4`, descriptor tables,
+/// `LDTR`/`TR`, `CR2`/`CR3`, debug registers, interrupt shadows and `flag_checkpoint`
+/// are resolved at execution time rather than encoded into cached decode/block forms.
+#[derive(Clone,Copy,Debug,PartialEq,Eq)]
+pub struct CodeContext {
+    pub cs:SegmentCache,
+    pub ss_big:bool,
+    pub real_mode:bool,
+    pub paging:bool,
+    pub cpu_model:CpuModel,
+}
+
 impl SegmentState {
+    pub fn code_context(&self)->CodeContext{
+        CodeContext{
+            cs:self.segments[1],
+            ss_big:matches!(self.segments[2].access,SegmentAccess::Data{big:true,..}),
+            real_mode:self.real_mode,
+            paging:self.paging,
+            cpu_model:self.cpu_model,
+        }
+    }
     /// Whether decoded code and compiled blocks made under `other` serve
-    /// this state too. Decoding reads the segment caches (memory operands
-    /// carry them), the selectors (PUSH Sreg), the mode and CR0; the
-    /// descriptor tables, LDTR, TR, CR2, CR3, the debug registers and the
-    /// interrupt shadows are read when an instruction runs. Code bytes
-    /// under paging are checked through the current page tables by the
-    /// code stamps, so a task switch or a page fault keeps what was decoded.
+    /// this state too. Decoding depends on CS, SS stack width, mode, paging
+    /// (block page clamping) and CPU model; all other segment caches,
+    /// selectors, descriptor tables, control registers, debug registers and
+    /// interrupt shadows are read when an instruction runs. Code bytes under
+    /// paging are checked through the current page tables by the code stamps.
     pub fn same_code_context(&self,other:&Self)->bool{
-        self.segments==other.segments&&self.selectors==other.selectors
-            &&self.msw==other.msw&&self.real_mode==other.real_mode&&self.paging==other.paging&&self.flag_checkpoint==other.flag_checkpoint&&self.cpu_model==other.cpu_model&&self.cr0_hi==other.cr0_hi&&self.cr4==other.cr4
+        self.code_context()==other.code_context()
     }
 }
 impl SegmentState {

@@ -34,34 +34,58 @@ pub(crate) enum Input{
 }
 
 #[cfg(windows)]
-pub(crate) use self::windows::{Window,set_clipboard,clipboard};
+pub(crate) use self::windows::{Window,set_clipboard,set_clipboard_bmp,clipboard};
 #[cfg(all(unix,feature="x11"))]
-pub(crate) use crate::dine_x11::{Window,set_clipboard,clipboard};
+pub(crate) use crate::dine_x11::{Window,set_clipboard,set_clipboard_bmp,clipboard};
 
-/// Where a `frame_w` x `frame_h` picture goes in a client area, centred
-/// (x, y, width, height): the largest whole-number enlargement that fits, so
-/// every guest pixel is the same number of host pixels. When that would use
-/// less than 85% of the size that fits with the picture's proportions (a
-/// 640x480 mode in a window made for 2x text), it is drawn at that size
-/// instead, proportions kept.
-#[cfg_attr(not(any(windows,all(unix,feature="x11"))),allow(dead_code))]
-pub(crate) fn view(client_w:i32,client_h:i32,frame_w:i32,frame_h:i32)->(i32,i32,i32,i32){
+/// Shared host scaling preference. Integer scaling remains the default.
+#[cfg(any(windows,all(unix,feature="x11")))]
+static FREE_SCALING:std::sync::atomic::AtomicBool=std::sync::atomic::AtomicBool::new(false);
+#[cfg(any(windows,all(unix,feature="x11")))]
+pub(crate) fn free_scaling()->bool{FREE_SCALING.load(std::sync::atomic::Ordering::Relaxed)}
+#[cfg(any(windows,all(unix,feature="x11")))]
+pub(crate) fn set_free_scaling(free:bool){FREE_SCALING.store(free,std::sync::atomic::Ordering::Relaxed);}
+#[cfg(any(windows,all(unix,feature="x11")))]
+pub(crate) fn current_view(cw:i32,ch:i32,fw:i32,fh:i32)->(i32,i32,i32,i32){
+    scaled_view(cw,ch,fw,fh,free_scaling())
+}
+
+#[cfg_attr(not(any(windows,all(unix,feature="x11"),test)),allow(dead_code))]
+fn scaled_view(client_w:i32,client_h:i32,frame_w:i32,frame_h:i32,free:bool)->(i32,i32,i32,i32){
     if client_w<=0||client_h<=0||frame_w<=0||frame_h<=0{return (0,0,client_w.max(0),client_h.max(0));}
     let (cw,ch,fw,fh)=(i64::from(client_w),i64::from(client_h),i64::from(frame_w),i64::from(frame_h));
     let (fit_w,fit_h)=if cw*fh<=ch*fw{(cw,(cw*fh/fw).max(1))}else{((ch*fw/fh).max(1),ch)};
     let scale=(cw/fw).min(ch/fh);
-    let (w,h)=if scale>=1&&fw*scale*100>=fit_w*85{(fw*scale,fh*scale)}else{(fit_w,fit_h)};
+    let (w,h)=if !free&&scale>=1{(fw*scale,fh*scale)}else{(fit_w,fit_h)};
     (((cw-w)/2) as i32,((ch-h)/2) as i32,w as i32,h as i32)
 }
 
 /// The whole-number enlargement for a new window: `DINE_WINDOW_SCALE` (1-8)
-/// when set, otherwise the largest that fits the free desktop area
-/// (`room_w` x `room_h`, without the window frame), at least 1.
+/// when set, otherwise double pixels if they fit and native size elsewhere.
 #[cfg_attr(not(any(windows,all(unix,feature="x11"))),allow(dead_code))]
 pub(crate) fn initial_scale(setting:Option<&str>,room_w:i32,room_h:i32,frame_w:i32,frame_h:i32)->i32{
     if let Some(n)=setting.and_then(|s|s.trim().parse::<i32>().ok()).filter(|n|(1..=8).contains(n)){return n;}
     if frame_w<=0||frame_h<=0{return 1;}
-    (room_w/frame_w).min(room_h/frame_h).clamp(1,8)
+    (room_w/frame_w).min(room_h/frame_h).clamp(1,2)
+}
+
+/// Track guest mode changes only while the host window is still at the
+/// size we chose. A user resize takes precedence over automatic sizing.
+#[cfg(any(windows,all(unix,feature="x11"),test))]
+pub(crate) struct AutoSize{
+    frame:(i32,i32),
+    pub(crate) client:(i32,i32),
+}
+#[cfg(any(windows,all(unix,feature="x11"),test))]
+impl AutoSize{
+    pub(crate) fn new(frame:(i32,i32),room:(i32,i32),setting:Option<&str>)->Self{
+        let scale=initial_scale(setting,room.0,room.1,frame.0,frame.1);
+        let client=(frame.0.saturating_mul(scale).clamp(1,16000),frame.1.saturating_mul(scale).clamp(1,16000));
+        Self{frame,client}
+    }
+    pub(crate) fn changed(&self,frame:(i32,i32),client:(i32,i32))->bool{
+        self.frame!=frame && self.client==client && frame.0>0 && frame.1>0
+    }
 }
 
 /// Non-empty border strips `(x, y, width, height)` around the centered picture
@@ -83,9 +107,71 @@ pub(crate) fn border_rects(client_w:i32,client_h:i32,vx:i32,vy:i32,vw:i32,vh:i32
     rects
 }
 
+// A released relative pointer still supports host gestures. Win32 drag
+// capture (GetCapture) lasts through button-up even if Shift comes up first.
+#[cfg(any(windows,test))]
+#[derive(Debug,PartialEq,Eq)]
+enum FreePointer{Host,Recapture,Ignore}
+#[cfg(any(windows,test))]
+fn free_pointer(press:bool,shift:bool,drag:bool)->FreePointer{
+    if drag||press&&shift{FreePointer::Host}
+    else if press{FreePointer::Recapture}
+    else{FreePointer::Ignore}
+}
+
+// Host-owned mouse presses must not become guest presses on a later
+// WM_MOUSEMOVE carrying the same held-button bits. An explicit new press
+// also clears stale ownership when its predecessor was released outside.
+#[cfg(any(windows,test))]
+#[derive(Clone,Copy,Default)]
+struct MouseButtonGate{blocked:u16}
+#[cfg(any(windows,test))]
+impl MouseButtonGate{
+    fn suppress(&mut self,buttons:u16){self.blocked|=buttons&7;}
+    fn filter(&mut self,buttons:u16,new_press:u16)->u16{
+        self.blocked&=!new_press;
+        self.blocked&=buttons;
+        buttons&!self.blocked
+    }
+}
+
+// Win32 emits a synthetic left-Ctrl event alongside right Alt on AltGr
+// layouts. Translated-input clients want the character, not those two
+// modifiers. Only suppress a recognized pair; ordinary right Alt and
+// genuine Ctrl+Alt remain physical keys.
+#[cfg(any(windows,test))]
+#[derive(Clone,Copy,Default)]
+struct AltGrFilter{fake_ctrl:bool,right_alt:bool}
+#[cfg(any(windows,test))]
+impl AltGrFilter{
+    fn skip(&mut self,vk:u16,extended:bool,down:bool,paired:bool)->bool{
+        if matches!(vk,0x11|0xa2)&&!extended{
+            if down&&paired{self.fake_ctrl=true;self.right_alt=true;return true;}
+            if !down&&self.fake_ctrl{self.fake_ctrl=false;return true;}
+        }
+        if matches!(vk,0x12|0xa5)&&extended&&self.right_alt{
+            if !down{self.right_alt=false;}
+            return true;
+        }
+        false
+    }
+}
+
+// Shell-reserved keys claimed by an active hardware guest. Ownership lasts
+// until release, even if Alt is released first or the window loses focus.
+#[cfg(any(windows,test))]
+fn system_key_bit(vk:u32)->u16{
+    match vk{0x5b=>1,0x5c=>2,0x09=>4,0x1b=>8,_=>0}
+}
+#[cfg(any(windows,test))]
+fn capture_system_key(vk:u32,down:bool,alt:bool,ctrl:bool,active:bool,owned:u16)->bool{
+    let bit=system_key_bit(vk);
+    bit!=0&&(owned&bit!=0||down&&active&&(matches!(vk,0x5b|0x5c)||alt&&!ctrl))
+}
+
 #[cfg(windows)]
 mod windows {
-    use super::{Frame,Input,MenuGroups,view,initial_scale};
+    use super::{Frame,Input,MenuGroups,current_view as view,AutoSize,AltGrFilter,system_key_bit,capture_system_key};
     // This module is also copied into generated standalone DOS executables.
     // Keep diagnostics self-contained: standalone code has no dine_display.
     fn debug_log(message:&str) {
@@ -113,6 +199,9 @@ mod windows {
     const WM_SIZE:u32=0x05;
     const WM_PAINT:u32=0x0f;
     const WM_SETCURSOR:u32=0x20;
+    const WM_MOUSEACTIVATE:u32=0x21;
+    const MA_ACTIVATEANDEAT:isize=2;
+    const HTCLIENT:u16=1;
     const WM_INPUT:u32=0x00ff;
     const WM_MOUSEMOVE:u32=0x0200;
     const WM_LBUTTONDOWN:u32=0x0201;
@@ -153,9 +242,20 @@ mod windows {
     static POINTER_CAPTURED:AtomicBool=AtomicBool::new(false);
     static RAW_RELATIVE:AtomicBool=AtomicBool::new(false);
     static SUPPRESS_RAW_INPUT:AtomicBool=AtomicBool::new(false);
+    static HOST_MENU_ACTIVE:AtomicBool=AtomicBool::new(false);
+    // Only the focused booted-PC console claims shell switching shortcuts.
+    static GUEST_SYSTEM_KEYS:AtomicBool=AtomicBool::new(false);
+    static CAPTURED_SYSTEM_KEYS:AtomicU16=AtomicU16::new(0);
     static WINDOW:AtomicIsize=AtomicIsize::new(0);
     static CLOSED:AtomicBool=AtomicBool::new(false);
     static PAINT_REPORTED:AtomicBool=AtomicBool::new(false);
+    // Raw hardware guests interpret their own keyboard layout. Only the
+    // translated host UI/DOS path filters Windows' AltGr modifier pair.
+    static BOOTED_KEYBOARD:AtomicBool=AtomicBool::new(false);
+    std::thread_local!{
+        static ALTGR:std::cell::Cell<AltGrFilter>=std::cell::Cell::new(AltGrFilter::default());
+        static MOUSE_GATE:std::cell::Cell<super::MouseButtonGate>=std::cell::Cell::new(super::MouseButtonGate::default());
+    }
     /// Set for a window that takes keyboard and mouse input (the DOS console).
     static INPUT:OnceLock<Mutex<Option<mpsc::Sender<Input>>>>=OnceLock::new();
     static TITLE:OnceLock<Mutex<String>>=OnceLock::new();
@@ -176,9 +276,6 @@ mod windows {
     const VK_CONTROL:i32=0x11;
     const VK_MENU:i32=0x12;
     const VK_NUMLOCK:i32=0x90;
-    const VK_LCONTROL:i32=0xA2;
-    const VK_LMENU:i32=0xA4;
-    const VK_F4:usize=0x73;
 
     fn send(input:Input)->bool{
         let Some(state)=INPUT.get() else {return false;};
@@ -187,12 +284,32 @@ mod windows {
     }
     fn held(vk:i32)->bool{unsafe{GetKeyState(vk)<0}}
 
+    fn translated_modifiers()->(bool,bool){
+        let filter=ALTGR.with(|s|s.get());
+        if BOOTED_KEYBOARD.load(Ordering::Acquire){return (held(VK_CONTROL),held(VK_MENU));}
+        (if filter.fake_ctrl{held(0xa3)}else{held(VK_CONTROL)},
+         if filter.right_alt{held(0xa4)}else{held(VK_MENU)})
+    }
+    unsafe fn altgr_pair(hwnd:Handle,vk:u16,extended:bool,down:bool)->bool{
+        if !matches!(vk,0x11|0xa2)||extended||!down{return false;}
+        // Inspect, but never remove, the next keyboard message. Windows
+        // puts synthetic left Ctrl and extended right Alt at the same time.
+        let time=GetMessageTime() as u32;
+        let mut next=std::mem::MaybeUninit::<Msg>::uninit();
+        if PeekMessageW(next.as_mut_ptr(),hwnd,WM_KEYDOWN,WM_SYSKEYUP,0)==0{return false;}
+        let next=next.assume_init_ref();
+        next.time==time&&matches!(next.message,WM_KEYDOWN|WM_SYSKEYDOWN)
+            &&matches!(next.wparam,0x12|0xa5)&&next.lparam&(1<<24)!=0
+    }
+
     #[repr(C)]
     #[derive(Default,Clone,Copy)]
     struct Point{x:i32,y:i32}
     #[repr(C)]
     #[derive(Default,Clone,Copy)]
     struct Rect{left:i32,top:i32,right:i32,bottom:i32}
+    #[repr(C)]
+    struct MonitorInfo{size:u32,monitor:Rect,work:Rect,flags:u32}
     #[repr(C)]
     struct Msg{
         hwnd:Handle,message:u32,wparam:usize,lparam:isize,
@@ -232,6 +349,7 @@ mod windows {
     #[link(name="kernel32")]
     extern "system" {
         fn GetModuleHandleW(name:*const u16)->Handle;
+        fn GetProcAddress(module:Handle,name:*const u8)->*mut c_void;
         fn GetLastError()->u32;
         fn GlobalAlloc(flags:u32,bytes:usize)->Handle;
         fn GlobalLock(memory:Handle)->*mut c_void;
@@ -249,6 +367,10 @@ mod windows {
         fn DestroyWindow(window:Handle)->i32;
         fn PostQuitMessage(code:i32);
         fn GetMessageW(message:*mut Msg,window:Handle,min:u32,max:u32)->i32;
+        fn SetWindowsHookExW(kind:i32,callback:Option<unsafe extern "system" fn(i32,usize,isize)->isize>,module:Handle,thread:u32)->Handle;
+        fn UnhookWindowsHookEx(hook:Handle)->i32;
+        fn CallNextHookEx(hook:Handle,code:i32,w:usize,l:isize)->isize;
+        fn GetForegroundWindow()->Handle;
         fn TranslateMessage(message:*const Msg)->i32;
         fn DispatchMessageW(message:*const Msg)->isize;
         fn ShowWindow(window:Handle,how:i32)->i32;
@@ -258,9 +380,16 @@ mod windows {
         fn BeginPaint(window:Handle,paint:*mut Paint)->Handle;
         fn EndPaint(window:Handle,paint:*const Paint)->i32;
         fn GetClientRect(window:Handle,area:*mut Rect)->i32;
+        fn IsZoomed(window:Handle)->i32;
+        fn IsIconic(window:Handle)->i32;
+        fn MonitorFromWindow(window:Handle,flags:u32)->Handle;
+        fn GetMonitorInfoW(monitor:Handle,info:*mut MonitorInfo)->i32;
         fn GetWindowRect(window:Handle,area:*mut Rect)->i32;
         fn IsWindowVisible(window:Handle)->i32;
         fn GetKeyState(key:i32)->i16;
+        fn GetMessageTime()->i32;
+        fn PeekMessageW(message:*mut Msg,window:Handle,min:u32,max:u32,remove:u32)->i32;
+        fn GetAsyncKeyState(key:i32)->i16;
         fn GetFocus()->Handle;
         fn SetFocus(window:Handle)->Handle;
         fn SetForegroundWindow(window:Handle)->i32;
@@ -275,6 +404,7 @@ mod windows {
         fn EmptyClipboard()->i32;
         fn SetClipboardData(format:u32,memory:Handle)->Handle;
         fn GetClipboardData(format:u32)->Handle;
+        fn GetCapture()->Handle;
         fn SetCapture(window:Handle)->Handle;
         fn ReleaseCapture()->i32;
         fn CreatePopupMenu()->Handle;
@@ -286,33 +416,44 @@ mod windows {
         fn RegisterRawInputDevices(devices:*const RawInputDevice,count:u32,size:u32)->i32;
         fn GetRawInputData(raw:Handle,command:u32,data:*mut c_void,size:*mut u32,header_size:u32)->u32;
     }
+    const CF_DIB:u32=8;
     const CF_UNICODETEXT:u32=13;
     const GMEM_MOVEABLE:u32=0x0002;
 
-    /// Put `text` on the Windows clipboard, owned by the window. Returns
-    /// whether it got there.
-    pub(crate) fn set_clipboard(text:&str)->bool{
-        let wide:Vec<u16>=text.encode_utf16().chain(std::iter::once(0)).collect();
+    fn write_clipboard(format:u32,bytes:&[u8])->bool{
         let hwnd=WINDOW.load(Ordering::Acquire);
-        if hwnd==0{return false;}
+        if hwnd==0||bytes.is_empty(){return false;}
         unsafe{
             if OpenClipboard(hwnd as Handle)==0{return false;}
             let mut done=false;
             if EmptyClipboard()!=0{
-                let memory=GlobalAlloc(GMEM_MOVEABLE,wide.len()*2);
+                let memory=GlobalAlloc(GMEM_MOVEABLE,bytes.len());
                 if !memory.is_null(){
-                    let at=GlobalLock(memory).cast::<u16>();
+                    let at=GlobalLock(memory).cast::<u8>();
                     if at.is_null(){GlobalFree(memory);}else{
-                        ptr::copy_nonoverlapping(wide.as_ptr(),at,wide.len());
+                        ptr::copy_nonoverlapping(bytes.as_ptr(),at,bytes.len());
                         GlobalUnlock(memory);
                         // The clipboard owns the memory once this succeeds.
-                        if SetClipboardData(CF_UNICODETEXT,memory).is_null(){GlobalFree(memory);}else{done=true;}
+                        if SetClipboardData(format,memory).is_null(){GlobalFree(memory);}else{done=true;}
                     }
                 }
             }
             CloseClipboard();
             done
         }
+    }
+
+    /// Put `text` on the Windows clipboard, owned by the window. Returns
+    /// whether it got there.
+    pub(crate) fn set_clipboard(text:&str)->bool{
+        let wide:Vec<u16>=text.encode_utf16().chain(std::iter::once(0)).collect();
+        // Safety: `wide` lives for the call and holds initialized little-endian u16 units.
+        let bytes=unsafe{std::slice::from_raw_parts(wide.as_ptr().cast::<u8>(),wide.len()*2)};
+        write_clipboard(CF_UNICODETEXT,bytes)
+    }
+    /// Put a 24-bit Windows BMP's DIB payload (`bmp[14..]`) on the Windows clipboard.
+    pub(crate) fn set_clipboard_bmp(bmp:&[u8])->bool{
+        bmp.get(14..).is_some_and(|dib|write_clipboard(CF_DIB,dib))
     }
     /// The text on the Windows clipboard, if there is any.
     pub(crate) fn clipboard()->Option<String>{
@@ -358,7 +499,7 @@ mod windows {
         let base=TITLE.get().and_then(|t|t.lock().ok().map(|t|t.clone()))
             .unwrap_or_else(||"Dine VGA (keyboard in terminal)".into());
         let text=if POINTER_CAPTURED.load(Ordering::Acquire){
-            format!("{base} - Left Ctrl+Alt releases mouse")
+            format!("{base} - Menu key releases mouse")
         }else{base};
         let wide:Vec<u16>=text.encode_utf16().chain(Some(0)).collect();
         SetWindowTextW(hwnd,wide.as_ptr());
@@ -395,6 +536,56 @@ mod windows {
         }
     }
 
+    #[repr(C)]
+    struct LowLevelKey{vk:u32,scan:u32,flags:u32,time:u32,extra:usize}
+
+    // WH_KEYBOARD_LL sees shell-reserved keys before ordinary window input.
+    // Keep Ctrl+Esc and the secure attention sequence on the host. A captured
+    // Tab/Esc release belongs to the guest even after Alt has gone up.
+    unsafe extern "system" fn system_key_hook(code:i32,w:usize,l:isize)->isize{
+        if code==0&&l!=0{
+            let k=&*(l as *const LowLevelKey);
+            let bit=system_key_bit(k.vk);
+            if bit!=0&&k.flags&0x10==0{
+                let down=k.flags&0x80==0;
+                let hwnd=WINDOW.load(Ordering::Acquire) as Handle;
+                let focused=!hwnd.is_null()&&GetForegroundWindow()==hwnd&&GetFocus()==hwnd
+                    &&!SUPPRESS_RAW_INPUT.load(Ordering::Acquire);
+                let owned=CAPTURED_SYSTEM_KEYS.load(Ordering::Acquire);
+                let owns=owned&bit!=0;
+                let active=focused&&GUEST_SYSTEM_KEYS.load(Ordering::Acquire);
+                let alt=k.flags&0x20!=0;
+                let ctrl=GetAsyncKeyState(VK_CONTROL)<0;
+                if capture_system_key(k.vk,down,alt,ctrl,active,owned){
+                    if down{CAPTURED_SYSTEM_KEYS.fetch_or(bit,Ordering::AcqRel);}
+                    else{CAPTURED_SYSTEM_KEYS.fetch_and(!bit,Ordering::AcqRel);}
+                    let win=matches!(k.vk,0x5b|0x5c);
+                    if active&&(!down||!owns||!win&&alt&&!ctrl){
+                        // Windows keys are enhanced set-1; Tab and Esc are
+                        // ordinary 0F/01 make/break. Alt and Shift themselves
+                        // still arrive through the normal window key path.
+                        let scan=match k.vk{0x09=>0x0f,0x1b=>0x01,_=>k.vk as u8};
+                        send(Input::Physical{vk:k.vk as u16,scan,extended:win,
+                            down,repeat:1,shift:GetAsyncKeyState(VK_SHIFT)<0,ctrl,alt});
+                    }
+                    return 1;
+                }
+            }
+        }
+        CallNextHookEx(ptr::null_mut(),code,w,l)
+    }
+
+    fn mouse_press_bit(msg:u32)->u16{
+        match msg{WM_LBUTTONDOWN=>1,WM_RBUTTONDOWN=>2,WM_MBUTTONDOWN=>4,_=>0}
+    }
+    fn suppress_mouse_buttons(buttons:u16){
+        MOUSE_GATE.with(|slot|{let mut gate=slot.get();gate.suppress(buttons);slot.set(gate);});
+    }
+    unsafe fn held_mouse_buttons()->u16{
+        u16::from(GetAsyncKeyState(1)<0)
+            |(u16::from(GetAsyncKeyState(2)<0)<<1)
+            |(u16::from(GetAsyncKeyState(4)<0)<<2)
+    }
     unsafe extern "system" fn wndproc(hwnd:Handle,msg:u32,w:usize,l:isize)->isize{
         match msg{
             WM_CONFINE_POINTER=>{
@@ -402,11 +593,13 @@ mod windows {
                 0
             },
             WM_HOST_MENU=>{
+                HOST_MENU_ACTIVE.store(true,Ordering::Release);
                 apply_clip(hwnd,false);
+                if GetCapture()==hwnd{ReleaseCapture();}
                 send(Input::FocusLost);
                 SUPPRESS_RAW_INPUT.store(true,Ordering::Release);
                 let menu=CreatePopupMenu();
-                if menu.is_null(){SUPPRESS_RAW_INPUT.store(false,Ordering::Release);send(Input::Menu{id:0});return 0;}
+                if menu.is_null(){HOST_MENU_ACTIVE.store(false,Ordering::Release);SUPPRESS_RAW_INPUT.store(false,Ordering::Release);send(Input::Menu{id:0});return 0;}
                 if let Some(groups)=HOST_MENU.get().and_then(|m|m.lock().ok()){
                     for (title,items) in groups.iter(){
                         let sub=CreatePopupMenu();
@@ -423,6 +616,9 @@ mod windows {
                 SetCursor(LoadCursorW(ptr::null_mut(),32512));
                 let id=TrackPopupMenu(menu,0x100|0x2,point.x,point.y,0,hwnd,ptr::null());
                 DestroyMenu(menu);
+                // Menu selection may finish before the host button is up.
+                suppress_mouse_buttons(held_mouse_buttons());
+                HOST_MENU_ACTIVE.store(false,Ordering::Release);
                 SUPPRESS_RAW_INPUT.store(false,Ordering::Release);
                 send(Input::Menu{id:id as u16});0
             },
@@ -465,31 +661,47 @@ mod windows {
                 0
             },
             WM_KEYDOWN|WM_SYSKEYDOWN|WM_KEYUP|WM_SYSKEYUP=>{
-                // Left Ctrl + Left Alt releases relative-mouse capture without
-                // interfering with AltGr (which uses Right Alt on European layouts).
-                if matches!(msg,WM_KEYDOWN|WM_SYSKEYDOWN)
-                    &&POINTER_CAPTURED.load(Ordering::Acquire)
-                    &&held(VK_LCONTROL)&&held(VK_LMENU)
-                {
-                    apply_clip(hwnd,false);
-                    send(Input::FocusLost);
-                    return 0;
-                }
                 let down=matches!(msg,WM_KEYDOWN|WM_SYSKEYDOWN);
+                let extended=l&(1<<24)!=0;
+                if !BOOTED_KEYBOARD.load(Ordering::Acquire){
+                    let paired=altgr_pair(hwnd,w as u16,extended,down);
+                    if ALTGR.with(|slot|{
+                        let mut filter=slot.get();
+                        let skip=filter.skip(w as u16,extended,down,paired);
+                        slot.set(filter);
+                        skip
+                    }){return 0;}
+                }
+                let (ctrl,alt)=translated_modifiers();
                 if w!=VK_NUMLOCK as usize||!down{
                     send(Input::NumLock(GetKeyState(VK_NUMLOCK)&1!=0));
                 }
                 // TranslateMessage retains layout/AltGr/dead-key text. Physical
                 // identity comes from lParam, never from a translated character.
                 let sent=send(Input::Physical{vk:w as u16,scan:((l>>16)&0x7f)as u8,extended:l&(1<<24)!=0,
-                    down,repeat:(l as u16).max(1),shift:held(VK_SHIFT),ctrl:held(VK_CONTROL),alt:held(VK_MENU)});
-                if !sent||(matches!(msg,WM_SYSKEYDOWN|WM_SYSKEYUP)&&w==VK_F4){DefWindowProcW(hwnd,msg,w,l)}else{0}
+                    down,repeat:(l as u16).max(1),shift:held(VK_SHIFT),ctrl,alt});
+                // Interactive keyboard messages belong to the guest, including
+                // Alt+F4. Default processing would close the host window.
+                // A passive display without an input consumer stays native.
+                if !sent{DefWindowProcW(hwnd,msg,w,l)}else{0}
+            },
+            WM_MOUSEACTIVATE=>{
+                // Click-to-focus belongs to the host, not to the guest.
+                // Keep title-bar/resize and passive-window behavior native.
+                let press=mouse_press_bit(((l as usize>>16)&0xffff)as u32);
+                if l as u16==HTCLIENT&&press!=0&&INPUT.get().is_some_and(|s|
+                    s.lock().is_ok_and(|g|g.is_some())){
+                    suppress_mouse_buttons(press);
+                    return MA_ACTIVATEANDEAT;
+                }
+                DefWindowProcW(hwnd,msg,w,l)
             },
             WM_SETFOCUS=>{
                 send(Input::NumLock(GetKeyState(VK_NUMLOCK)&1!=0));
                 DefWindowProcW(hwnd,msg,w,l)
             },
             WM_KILLFOCUS=>{
+                ALTGR.with(|slot|slot.set(AltGrFilter::default()));
                 apply_clip(hwnd,false);
                 SUPPRESS_RAW_INPUT.store(false,Ordering::Release);
                 send(Input::FocusLost);
@@ -511,7 +723,8 @@ mod windows {
             WM_DEADCHAR|WM_SYSDEADCHAR=>{send(Input::DeadKey);0},
             WM_CHAR|WM_SYSCHAR=>{
                 let Some(ch)=char::from_u32(w as u32) else {return 0;};
-                let (ctrl,alt)=(held(VK_CONTROL),msg==WM_SYSCHAR||held(VK_MENU));
+                let (ctrl,mut alt)=translated_modifiers();
+                if msg==WM_SYSCHAR&&!ALTGR.with(|slot|slot.get().right_alt){alt=true;}
                 // AltGr arrives as Ctrl+Alt with the character it typed.
                 let altgr=ctrl&&alt&&!ch.is_control();
                 let input=Input::Text{scan:((l>>16)&0x7f)as u8,extended:l&(1<<24)!=0,ch,shift:held(VK_SHIFT),ctrl:ctrl&&!altgr,alt:alt&&!altgr};
@@ -521,7 +734,7 @@ mod windows {
             },
             WM_INPUT=>{
                 let confined_and_free=CONFINE_WANTED.load(Ordering::Acquire)&&!POINTER_CAPTURED.load(Ordering::Acquire);
-                if INPUT.get().is_some()&&!SUPPRESS_RAW_INPUT.load(Ordering::Acquire)&&!confined_and_free{
+                if INPUT.get().is_some()&&!SUPPRESS_RAW_INPUT.load(Ordering::Acquire)&&!HOST_MENU_ACTIVE.load(Ordering::Acquire)&&!confined_and_free{
                     let mut buf=[0u64;8];
                     let mut size=std::mem::size_of_val(&buf) as u32;
                     let header_size=std::mem::size_of::<RawInputHeader>() as u32;
@@ -543,16 +756,25 @@ mod windows {
                 DefWindowProcW(hwnd,msg,w,l)
             },
             WM_MOUSEMOVE|WM_LBUTTONDOWN|WM_LBUTTONUP|WM_RBUTTONDOWN|WM_RBUTTONUP|WM_MBUTTONDOWN|WM_MBUTTONUP=>{
-                let shift=w&4!=0;
+                let mut shift=w&4!=0;
+                let press_bit=mouse_press_bit(msg);
+                let press=press_bit!=0;
+                let physical=(w&1)as u16|((w>>1)&1)as u16*2|((w>>4)&1)as u16*4;
+                if HOST_MENU_ACTIVE.load(Ordering::Acquire){
+                    suppress_mouse_buttons(physical);
+                    return 0;
+                }
                 if CONFINE_WANTED.load(Ordering::Acquire)&&!POINTER_CAPTURED.load(Ordering::Acquire){
-                    // When relative-mouse capture has been released, clicking inside
-                    // the client area (without Shift) re-captures the pointer cleanly.
-                    if matches!(msg,WM_LBUTTONDOWN|WM_RBUTTONDOWN|WM_MBUTTONDOWN)&&!shift{
-                        SetFocus(hwnd);
-                        apply_clip(hwnd,true);
-                        return 0;
+                    match super::free_pointer(press,shift,GetCapture()==hwnd){
+                        super::FreePointer::Host=>shift=true,
+                        super::FreePointer::Recapture=>{
+                            suppress_mouse_buttons(physical|press_bit);
+                            SetFocus(hwnd);
+                            apply_clip(hwnd,true);
+                            return 0;
+                        },
+                        super::FreePointer::Ignore=>return 0,
                     }
-                    if !(matches!(msg,WM_RBUTTONDOWN)&&shift){return 0;}
                 }
                 let mut client=Rect::default();
                 if GetClientRect(hwnd,&mut client)==0{return 0;}
@@ -561,22 +783,19 @@ mod windows {
                 let x=i32::from(l as u16 as i16)-px;
                 let y=i32::from((l>>16) as u16 as i16)-py;
                 // An interactive console window maps the pointer itself.
-                let buttons=(w&1) as u16|((w>>1)&1) as u16*2|((w>>4)&1) as u16*4;
+                let buttons=MOUSE_GATE.with(|slot|{let mut gate=slot.get();let visible=gate.filter(physical,press_bit);slot.set(gate);visible});
                 // Keep the pointer while a button is down, so a drag that
                 // leaves the window still ends here.
                 if INPUT.get().is_some(){
-                    if matches!(msg,WM_LBUTTONDOWN|WM_RBUTTONDOWN|WM_MBUTTONDOWN){SetCapture(hwnd);}
+                    if press{SetCapture(hwnd);}
                     else if msg!=WM_MOUSEMOVE&&buttons==0{ReleaseCapture();}
                 }
-                if send(Input::Mouse{x,y,width:pw,height:ph,buttons,shift:w&4!=0,raw_deltas:RAW_RELATIVE.load(Ordering::Acquire)}){return 0;}
+                if send(Input::Mouse{x,y,width:pw,height:ph,buttons,shift,raw_deltas:RAW_RELATIVE.load(Ordering::Acquire)}){return 0;}
                 if pw>0 && ph>0 {
                     let max_x=i32::from(MOUSE_MAX_X.load(Ordering::Relaxed));
                     let max_y=i32::from(MOUSE_MAX_Y.load(Ordering::Relaxed));
                     let vx=((x.clamp(0,pw-1)*(max_x+1))/pw).clamp(0,max_x) as u16;
                     let vy=((y.clamp(0,ph-1)*(max_y+1))/ph).clamp(0,max_y) as u16;
-                    let buttons=u16::from(w&1!=0)
-                        |(u16::from(w&2!=0)<<1)
-                        |(u16::from(w&0x10!=0)<<2);
                     let queue=MOUSE_EVENTS.get_or_init(||Mutex::new(VecDeque::new()));
                     if let Ok(mut guard)=queue.lock(){
                         if msg==WM_MOUSEMOVE && guard.back().is_some_and(|e|e.2==buttons) {
@@ -602,6 +821,8 @@ mod windows {
             },
             WM_CLOSE=>{apply_clip(hwnd,false);send(Input::FocusLost);DestroyWindow(hwnd);0},
             WM_DESTROY=>{
+                HOST_MENU_ACTIVE.store(false,Ordering::Release);
+                MOUSE_GATE.with(|slot|slot.set(super::MouseButtonGate::default()));
                 debug_log("WM_DESTROY: VGA window closed");
                 apply_clip(hwnd,false);
                 CONFINE_WANTED.store(false,Ordering::Release);
@@ -616,9 +837,46 @@ mod windows {
         }
     }
 
+    fn frame_size()->Option<(i32,i32)>{
+        FRAME.get()?.lock().ok()?.as_ref().map(|f|(f.width,f.height))
+    }
+
+    // Only the window worker opts into physical pixels. A process embedding
+    // the library keeps its DPI policy, including on older Windows versions.
+    unsafe fn physical_pixels(){
+        let user32:Vec<u16>="user32.dll\0".encode_utf16().collect();
+        let proc=GetProcAddress(GetModuleHandleW(user32.as_ptr()),b"SetThreadDpiAwarenessContext\0".as_ptr());
+        if !proc.is_null(){
+            let set:unsafe extern "system" fn(isize)->isize=std::mem::transmute(proc);
+            if set(-4)==0{set(-3);} // Per-monitor aware v2, then v1.
+        }
+    }
+
+    unsafe fn follow_mode(hwnd:Handle,size:&mut AutoSize,setting:Option<&str>,opening:bool){
+        let Some(frame)=frame_size() else{return};
+        if (!opening&&size.frame==frame)||IsZoomed(hwnd)!=0||IsIconic(hwnd)!=0{return;}
+        let (mut client,mut outer)=(Rect::default(),Rect::default());
+        if GetClientRect(hwnd,&mut client)==0{return;}
+        if !opening&&!size.changed(frame,(client.right,client.bottom)){return;}
+        if GetWindowRect(hwnd,&mut outer)==0{return;}
+        let dw=outer.right-outer.left-client.right;
+        let dh=outer.bottom-outer.top-client.bottom;
+        let mut info=MonitorInfo{size:std::mem::size_of::<MonitorInfo>() as u32,monitor:Rect::default(),work:Rect::default(),flags:0};
+        if GetMonitorInfoW(MonitorFromWindow(hwnd,2),&mut info)==0{return;}
+        let work=info.work;
+        let next=AutoSize::new(frame,(work.right-work.left-dw,work.bottom-work.top-dh),setting);
+        let (w,h)=(next.client.0+dw,next.client.1+dh);
+        let x=outer.left.min(work.right-w).max(work.left);
+        let y=outer.top.min(work.bottom-h).max(work.top);
+        // Keep focus and stacking order. Never hold the framebuffer lock
+        // across SetWindowPos, which can dispatch nested window messages.
+        if SetWindowPos(hwnd,ptr::null_mut(),x,y,w,h,0x0004|0x0010)!=0{*size=next;}
+    }
+
     fn run(ready:mpsc::Sender<isize>){
         debug_log("Win32 video worker entered");
         unsafe{
+            physical_pixels();
             let class:Vec<u16>="DineVgaFrame\0".encode_utf16().collect();
             let title=TITLE.get().and_then(|t|t.lock().ok().map(|t|t.clone()))
                 .unwrap_or_else(||"Dine VGA (keyboard in terminal)".into());
@@ -642,21 +900,17 @@ mod windows {
             }
             debug_log("RegisterClassW succeeded; calling CreateWindowExW (WS_EX_NOACTIVATE)");
             let ex_style=if interactive{0}else{WS_EX_NOACTIVATE};
-            // Size the client area to the first picture times a whole number,
-            // the largest that fits the desktop (720x400 text: 1440x800 on a
-            // 1920x1080 screen).
-            let (fw,fh)=FRAME.get().and_then(|f|f.lock().ok().and_then(|f|f.as_ref().map(|f|(f.width,f.height)))).unwrap_or((640,480));
+            let frame=frame_size().unwrap_or((640,480));
             let mut decor=Rect::default();
             AdjustWindowRectEx(&mut decor,WS_OVERLAPPEDWINDOW,0,ex_style);
             let (decor_w,decor_h)=(decor.right-decor.left,decor.bottom-decor.top);
             let mut work=Rect{left:0,top:0,right:1024,bottom:768};
             SystemParametersInfoW(SPI_GETWORKAREA,0,(&mut work as *mut Rect).cast(),0);
             let setting=std::env::var("DINE_WINDOW_SCALE").ok();
-            let scale=initial_scale(setting.as_deref(),work.right-work.left-decor_w,work.bottom-work.top-decor_h,fw,fh);
-            let mut outer=Rect{left:0,top:0,right:fw*scale,bottom:fh*scale};
-            AdjustWindowRectEx(&mut outer,WS_OVERLAPPEDWINDOW,0,ex_style);
-            let (outer_w,outer_h)=(outer.right-outer.left,outer.bottom-outer.top);
-            debug_log(&format!("window scale {scale} for {fw}x{fh}: outer {outer_w}x{outer_h}"));
+            let room=(work.right-work.left-decor_w,work.bottom-work.top-decor_h);
+            let mut size=AutoSize::new(frame,room,setting.as_deref());
+            let (outer_w,outer_h)=(size.client.0+decor_w,size.client.1+decor_h);
+            debug_log(&format!("frame {frame:?}: outer {outer_w}x{outer_h}"));
             let hwnd=CreateWindowExW(ex_style,class.as_ptr(),title.as_ptr(),
                 WS_OVERLAPPEDWINDOW,CW_USEDEFAULT,CW_USEDEFAULT,outer_w,outer_h,
                 ptr::null_mut(),ptr::null_mut(),instance,ptr::null_mut());
@@ -673,6 +927,8 @@ mod windows {
             RAW_RELATIVE.store(false,Ordering::Release);
             SUPPRESS_RAW_INPUT.store(false,Ordering::Release);
             if interactive{
+                // The actual monitor and DPI-specific borders are known now.
+                follow_mode(hwnd,&mut size,setting.as_deref(),true);
                 let device=RawInputDevice{usage_page:0x01,usage:0x02,flags:0,target:hwnd};
                 let ok=RegisterRawInputDevices(&device,1,std::mem::size_of::<RawInputDevice>() as u32);
                 debug_log(&format!("RegisterRawInputDevices mouse ok={ok}"));
@@ -707,14 +963,26 @@ mod windows {
             debug_log(&format!("ShowWindow SW_SHOWNOACTIVATE: previous_visible={previous_visible} now_visible={now_visible} rect_ok={rect_ok} bounds=({},{},{},{})",
                 bounds.left,bounds.top,bounds.right,bounds.bottom));
             InvalidateRect(hwnd,ptr::null(),0);
+            CAPTURED_SYSTEM_KEYS.store(0,Ordering::Release);
+            let hook=if interactive{
+                let hook=SetWindowsHookExW(13,Some(system_key_hook),instance,0);
+                if hook.is_null(){debug_log("Guest system-key capture unavailable");}
+                hook
+            }else{ptr::null_mut()};
             let mut msg=std::mem::MaybeUninit::<Msg>::uninit();
             loop{
                 let received=GetMessageW(msg.as_mut_ptr(),ptr::null_mut(),0,0);
                 if received<=0{break;}
                 let message=msg.assume_init_ref();
+                if interactive&&message.hwnd==hwnd&&message.message==WM_PAINT{
+                    follow_mode(hwnd,&mut size,setting.as_deref(),false);
+                }
                 TranslateMessage(message);
                 DispatchMessageW(message);
             }
+            if !hook.is_null(){UnhookWindowsHookEx(hook);}
+            GUEST_SYSTEM_KEYS.store(false,Ordering::Release);
+            CAPTURED_SYSTEM_KEYS.store(0,Ordering::Release);
             WINDOW.store(0,Ordering::Release);
         }
     }
@@ -730,6 +998,10 @@ mod windows {
     }
     impl Window{
         pub(crate) fn new()->Self{Self{worker:None,ready:None,last_had_frame:None,interactive:false}}
+        /// Use raw physical modifiers when a booted guest owns the layout.
+        pub(crate) fn booted_keyboard(booted:bool){
+            BOOTED_KEYBOARD.store(booted,Ordering::Release);
+        }
         /// A window that takes keyboard and mouse input and sends it to
         /// `input`. One per process, as the frame is.
         pub(crate) fn interactive(title:&str,input:mpsc::Sender<Input>)->Self{
@@ -778,7 +1050,11 @@ mod windows {
         pub(crate) fn hide_pointer(&self,hidden:bool){HIDE_POINTER.store(hidden,Ordering::Release);}
         /// Confine the host pointer to the client area when a booted guest uses
         /// a relative mouse (PS/2 or serial), so moves and clicks stay inside
-        /// the window until released with Left Ctrl+Alt or focus loss.
+        /// the window until the host menu opens or the window loses focus.
+        /// Enable shell-key capture only during a booted PC session.
+        pub(crate) fn guest_system_keys(&self,enabled:bool){
+            GUEST_SYSTEM_KEYS.store(enabled,Ordering::Release);
+        }
         pub(crate) fn confine_pointer(&self,confined:bool){
             let previous=CONFINE_WANTED.swap(confined,Ordering::AcqRel);
             if previous==confined{return;}
@@ -786,6 +1062,11 @@ mod windows {
             if hwnd!=0{unsafe{PostMessageW(hwnd as Handle,WM_CONFINE_POINTER,usize::from(confined),0);}}
         }
         /// Display a host popup on the UI thread; IDs belong to the caller.
+        pub(crate) fn set_scaling(&self,free:bool){
+            super::set_free_scaling(free);
+            let hwnd=WINDOW.load(Ordering::Acquire);
+            if hwnd!=0{unsafe{InvalidateRect(hwnd as Handle,ptr::null(),0);}}
+        }
         pub(crate) fn popup(&self,groups:MenuGroups){
             if let Ok(mut slot)=HOST_MENU.get_or_init(||Mutex::new(Vec::new())).lock(){*slot=groups;}
             let hwnd=WINDOW.load(Ordering::Acquire);
@@ -831,28 +1112,5 @@ mod windows {
             debug_log("Win32 video owner dropped; closing worker if present");
             self.dismiss();
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{border_rects,view};
-
-    #[test]
-    fn border_rects_cover_margins_without_overlapping_the_picture(){
-        // Exact fill: no borders.
-        let (vx,vy,vw,vh)=view(1440,800,720,400);
-        assert!(border_rects(1440,800,vx,vy,vw,vh).is_empty());
-
-        // Pillarbox (640x480 inside 1440x800): left and right borders only.
-        let (vx,vy,vw,vh)=view(1440,800,640,480);
-        let rects=border_rects(1440,800,vx,vy,vw,vh);
-        assert_eq!(rects.len(),2);
-        let area:i64=rects.iter().map(|&(_,_,w,h)|i64::from(w)*i64::from(h)).sum::<i64>()+i64::from(vw)*i64::from(vh);
-        assert_eq!(area,1440*800);
-
-        // Centered smaller picture: all four borders, exact total area.
-        let rects=border_rects(1440,800,100,80,640,400);
-        assert_eq!(rects,vec![(0,0,1440,80),(0,480,1440,320),(0,80,100,400),(740,80,700,400)]);
     }
 }

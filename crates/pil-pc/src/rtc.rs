@@ -9,6 +9,8 @@
 use std::time::{SystemTime,UNIX_EPOCH};
 #[derive(Clone,Debug,PartialEq,Eq)]
 pub struct Rtc{adjust_seconds:i64,weekday_adjust:i64,
+    /// Session-local setup RAM, initialized from POST values on first write.
+    pub(crate) setup:Option<Box<[u8;48]>>,
     /// While status B's SET bit is on: the clock registers as frozen and
     /// written (second, minute, hour, weekday, day, month, year, century).
     frozen:Option<[u8;8]>,
@@ -33,7 +35,7 @@ pub struct Rtc{adjust_seconds:i64,weekday_adjust:i64,
 impl Default for Rtc{
     fn default()->Self{
         Self{
-            adjust_seconds:0,weekday_adjust:0,frozen:None,divider_reset:false,
+            adjust_seconds:0,weekday_adjust:0,setup:None,frozen:None,divider_reset:false,
             rate:6,pie:false,uie:false,sqwe:false,status_c:0,irq_raised:false,
             periodic_edge:None,update_edge:None,next_event:None,probe_ticks:0,
         }
@@ -115,6 +117,9 @@ impl Rtc{
     }
     /// Non-destructive Status Register C value (`IRQF` bit 7, `PF` bit 6, `UF` bit 4).
     pub fn status_c(&self)->u8{self.status_c}
+    pub fn diagnostic(&self)->(u8,u8,u8,bool){
+        (self.status_a(),self.status_b(),self.status_c(),self.irq_raised)
+    }
     /// Read Status Register C and clear all interrupt flags (MC146818 read-to-clear).
     pub fn read_status_c(&mut self)->u8{
         let value=self.status_c;
@@ -160,6 +165,22 @@ impl Rtc{
             if self.uie&&self.frozen.is_none()&&self.probe_ticks%1024==0{self.status_c|=0x10;}
         }
         self.update_irq(pic);
+    }
+    /// Clear interrupt enables, pending status flags and staging state on BIOS
+    /// reboot while preserving the battery-backed clock offset and setup RAM.
+    pub fn reset_irqs(&mut self){
+        self.frozen=None;
+        self.divider_reset=false;
+        self.rate=6;
+        self.pie=false;
+        self.uie=false;
+        self.sqwe=false;
+        self.status_c=0;
+        self.irq_raised=false;
+        self.periodic_edge=None;
+        self.update_edge=None;
+        self.next_event=None;
+        self.probe_ticks=0;
     }
     /// Recompute the IRQ pin after changing enables, without advancing time.
     pub fn update_irq(&mut self,pic:&mut crate::ports::pic::Pair){
@@ -256,149 +277,5 @@ impl Rtc{
     pub fn set_dos_time(&mut self,offset:Option<i64>,adjust:i64,seconds:u32)->i64{
         let now=base(offset);let d=self.date_at(now);self.adjust_seconds+=i64::from(seconds)-d.seconds;
         adjust+i64::from(seconds)-(now+adjust).rem_euclid(86400)
-    }
-}
-#[cfg(test)]
-mod tests{
-    use super::*;
-    #[test]fn deadlines_skip_early_samples_and_follow_rate_and_divider_writes(){
-        let mut r=Rtc::default();let mut pic=crate::ports::pic::Pair::default();
-        r.tick(Some(0),&mut pic);
-        assert_eq!(r.next_event,Some(1166));
-        let before=r.clone();
-        for now in [1,100,1165]{r.tick(Some(now),&mut pic);assert_eq!(r,before);}
-        r.tick(Some(1166),&mut pic);assert_eq!(r.status_c(),0x40);
-        assert_eq!(r.next_event,Some(2331));
-        r.read_status_c();
-        r.write_at(0,0x0a,0x2f).unwrap();r.tick(Some(1166),&mut pic);
-        assert_eq!(r.next_event,Some(596591));
-        r.tick(Some(596590),&mut pic);assert_eq!(r.status_c(),0);
-        r.tick(Some(596591),&mut pic);assert_eq!(r.status_c(),0x40);
-        r.write_at(0,0x0a,0x6f).unwrap();r.read_status_c();r.tick(Some(1_193_182),&mut pic);
-        assert_eq!(r.status_c(),0);assert_eq!(r.next_event,Some(u64::MAX));
-        r.write_at(0,0x0a,0x2f).unwrap();r.tick(Some(2_386_364),&mut pic);
-        assert_eq!(r.status_c(),0,"reset interval must not become an event on resume");
-        r.tick(Some(2_982_955),&mut pic);assert_eq!(r.status_c(),0x40);
-    }
-    #[test]fn enabling_latched_flags_asserts_irq_and_disabling_releases_it(){
-        let mut r=Rtc::default();let mut pic=crate::ports::pic::Pair::default();
-        r.tick(Some(0),&mut pic);r.tick(Some(1_193_182),&mut pic);
-        assert_eq!(r.status_c(),0x50);assert!(!pic.slave_ready(0));
-        r.write_at(0,0x0b,0x12).unwrap();r.update_irq(&mut pic);
-        assert_eq!(r.status_c(),0xd0);assert!(pic.slave_ready(0));
-        r.write_at(0,0x0b,0x02).unwrap();r.update_irq(&mut pic);
-        assert_eq!(r.status_c(),0x50,"disabling UIE preserves UF/PF but clears IRQF");
-        r.write_at(0,0x0b,0x92).unwrap();
-        assert_eq!(r.status_b(),0x82,"SET clears UIE");
-    }
-    #[test]fn status_a_rates_pie_uie_and_status_c_drive_slave_irq8(){
-        const HZ:u64=1_193_182;
-        assert_eq!(Rtc::default().status_a(),0x26);
-        for(rate,hz)in [(0,0),(1,256),(2,128),(3,8192),(6,1024),(10,64),(13,8),(15,2)]{assert_eq!(Rtc::periodic_hz(rate),hz,"rate {rate}");}
-        let now=days(2026,12,10)*86400;
-        let mut pic=crate::ports::pic::Pair::default();
-        let mut r=Rtc::default();
-        r.write_at(now,0x0a,0x2d).unwrap();r.write_at(now,0x0b,0x42).unwrap();
-        assert_eq!((r.status_a(),r.status_b()),(0x2d,0x42));
-        // The first sample only sets the reference edge.
-        r.tick(Some(1),&mut pic);assert_eq!(r.status_c(),0);assert!(!pic.slave_ready(0));
-        // Crossing an 8 Hz boundary sets IRQF|PF and raises slave IR0.
-        r.tick(Some(HZ/8+1),&mut pic);assert_eq!(r.status_c(),0xc0);assert!(pic.slave_ready(0));
-        pic.acknowledge_slave(0);pic.write(0xa0,0x20).unwrap();pic.write(0x20,0x20).unwrap();
-        // Without a Status C read, later edges do not raise IRQ8 again.
-        r.tick(Some(2*HZ/8+1),&mut pic);assert!(!pic.slave_ready(0));
-        assert_eq!(r.read_status_c(),0xc0);assert_eq!(r.status_c(),0);
-        r.tick(Some(3*HZ/8+1),&mut pic);assert_eq!(r.status_c(),0xc0);assert!(pic.slave_ready(0));
-        // UIE only: a 1-second boundary sets IRQF|UF (PF is still latched, PIE off does not raise).
-        let mut pic=crate::ports::pic::Pair::default();let mut u=Rtc::default();
-        u.write_at(now,0x0b,0x12).unwrap();
-        u.tick(Some(10),&mut pic);u.tick(Some(HZ/2),&mut pic);assert_eq!(u.status_c()&0x80,0);assert!(!pic.slave_ready(0));
-        u.tick(Some(HZ+10),&mut pic);assert_eq!(u.status_c()&0x90,0x90);assert!(pic.slave_ready(0));
-        // Rate 0 disables periodic flags; a divider reset pauses everything.
-        let mut pic=crate::ports::pic::Pair::default();let mut z=Rtc::default();
-        z.write_at(now,0x0a,0x20).unwrap();z.write_at(now,0x0b,0x42).unwrap();
-        z.tick(Some(1),&mut pic);z.tick(Some(HZ),&mut pic);assert_eq!(z.status_c()&0xc0,0,"UF may latch, but no PF or IRQF");
-        z.write_at(now,0x0a,0x6d).unwrap();assert_eq!(z.status_a(),0x6d);
-        z.read_status_c();
-        z.tick(Some(2*HZ),&mut pic);z.tick(Some(3*HZ),&mut pic);assert_eq!(z.status_c(),0);assert!(!pic.slave_ready(0));
-        // Clockless sessions: PIE at 8 Hz flags every 128 polls.
-        let mut pic=crate::ports::pic::Pair::default();let mut c=Rtc::default();
-        c.write_at(now,0x0a,0x2d).unwrap();c.write_at(now,0x0b,0x42).unwrap();
-        for _ in 0..127{c.tick(None,&mut pic);}assert_eq!(c.status_c(),0);
-        c.tick(None,&mut pic);assert_eq!(c.status_c(),0xc0);assert!(pic.slave_ready(0));
-    }
-    #[test]fn a_clock_in_another_year_keeps_the_month_day_and_time(){
-        let mut r=Rtc::default();
-        let now=days(2026,11,23)*86400+3600;
-        let (y,m,d)=r.date_in_year_at(now,1993);assert_eq!((y,m,d),(1993,11,23));
-        let before=r.date_at(now);
-        r.adjust_seconds+=(days(1993,11,23)-days(2026,11,23))*86400;
-        assert_eq!(r.bios_at(now),[0x19,0x93,0x11,0x23,0x01,0,0]);
-        assert_eq!(r.date_at(now).seconds,before.seconds);
-        let leap=days(2024,2,29)*86400;assert_eq!(Rtc::default().date_in_year_at(leap,1993),(1993,2,28));
-    }
-    #[test]fn bios_snapshot_rolls_over_the_whole_date_at_midnight(){
-        let r=Rtc::default();let last=days(2024,2,29)*86400+86399;
-        assert_eq!(r.bios_at(last),[0x20,0x24,0x02,0x29,0x23,0x59,0x59]);
-        assert_eq!(r.bios_at(last+1),[0x20,0x24,0x03,0x01,0,0,0]);
-        assert_eq!(r.bios_at(days(1999,12,31)*86400+86400),[0x20,0,1,1,0,0,0]);
-    }
-    #[test]fn bios_time_and_date_sets_move_only_the_rtc_fields_they_name(){
-        let now=days(2026,11,16)*86400+12345;let mut r=Rtc::default();
-        r.set_bios_time_at(now,0x23,0x59,0x59).unwrap();
-        assert_eq!(r.bios_at(now),[0x20,0x26,0x11,0x16,0x23,0x59,0x59]);
-        assert_eq!(r.bios_at(now+1),[0x20,0x26,0x11,0x17,0,0,0],"the date rolls over a second later");
-        r.set_bios_date_at(now,0x19,0x99,0x12,0x31).unwrap();
-        assert_eq!(r.bios_at(now),[0x19,0x99,0x12,0x31,0x23,0x59,0x59]);
-        assert_eq!(r.bios_at(now+1),[0x20,0,1,1,0,0,0]);
-        assert_eq!(r.date_at(now).weekday,6,"31 December 1999 was a Friday (Sunday=1)");
-        let old=r.clone();
-        assert!(r.set_bios_time_at(now,0x24,0,0).is_err());assert!(r.set_bios_time_at(now,0x1a,0,0).is_err());
-        assert!(r.set_bios_date_at(now,0x20,0x25,0x02,0x29).is_err());assert!(r.set_bios_date_at(now,0x20,0x26,0x0a,1).is_err());
-        assert_eq!(r,old);
-    }
-    #[test]fn the_set_bit_stages_clock_writes_until_it_is_cleared(){
-        let now=days(2026,11,23)*86400+3600;let mut r=Rtc::default();
-        assert_eq!(r.status_b(),0x02);
-        r.write_at(now,0x0b,0x82).unwrap();assert_eq!(r.status_b(),0x82);
-        // A clock program writes field by field; 31 January passes through
-        // 31 November without complaint while frozen.
-        for (index,value) in [(0,0x30),(2,0x15),(4,0x10),(6,0x02),(7,0x31),(8,0x01),(9,0x94),(0x32,0x19)]{r.write_at(now,index,value).unwrap();}
-        assert_eq!(r.read(None,7),Some(0x31));
-        assert_eq!(r.bios_at(now+5),[0x20,0x26,0x11,0x23,0x01,0,5],"the clock keeps its time until SET clears");
-        r.write_at(now,0x0b,0x02).unwrap();
-        assert_eq!(r.bios_at(now),[0x19,0x94,0x01,0x31,0x10,0x15,0x30]);
-        assert_eq!(r.bios_at(now+30),[0x19,0x94,0x01,0x31,0x10,0x16,0]);
-        assert_eq!(r.date_at(now).weekday,2,"the weekday written (31 January 1994 was a Monday)");
-        // An invalid date written under SET is refused when SET clears, and
-        // the clock stays frozen as it was.
-        r.write_at(now,0x0b,0x82).unwrap();r.write_at(now,7,0x30).unwrap();r.write_at(now,8,0x02).unwrap();
-        let old=r.clone();assert!(r.write_at(now,0x0b,0x02).is_err());assert_eq!(r,old);
-        // Binary or 12-hour mode remains unsupported.
-        // Status A: the divider reset Linux writes around its update.
-        r.write_at(now,0x0a,0x76).unwrap();assert_eq!(r.status_a(),0x66);
-        r.write_at(now,0x0a,0x26).unwrap();assert_eq!(r.status_a(),0x26);
-        for v in [0x06,0x46]{assert!(r.write_at(now,0x0a,v).is_err());}
-        // Binary, 12-hour, alarm (AIE) and DSE modes are not modelled.
-        let mut q=Rtc::default();for v in [0x06,0x00,0x22,0x03]{assert!(q.write_at(now,0x0b,v).is_err());}
-        // Outside SET a single field takes effect at once.
-        q.write_at(now,2,0x45).unwrap();assert_eq!(q.bios_at(now)[5],0x45);
-        assert!(q.write_at(now,0x0c,0).is_err());
-    }
-    #[test]fn calendar_year_writes_preserve_other_fields_and_advance_at_the_new_rate(){
-        let now=days(2026,11,7)*86400+12345;let mut r=Rtc::default();let old=r.date_at(now);
-        r.write_year_at(now,9,0x27).unwrap();let next=r.date_at(now);assert_eq!((next.year,next.month,next.day,next.weekday,next.seconds),(2027,old.month,old.day,old.weekday,old.seconds));
-        assert_eq!(r.date_at(now+86400).day,8);r.write_year_at(now,9,0x26).unwrap();assert_eq!(r.date_at(now),old);
-        r.write_year_at(now,0x32,0x19).unwrap();assert_eq!(r.date_at(now).year,1926);r.write_year_at(now,0x32,0x20).unwrap();assert_eq!(r.date_at(now),old);
-        let old=r.clone();assert!(r.write_year_at(now,9,0xfa).is_err());assert_eq!(r,old);
-        let leap=days(2024,2,29)*86400;let mut r=Rtc::default();assert!(r.write_year_at(leap,9,0x25).is_err());assert_eq!(r,Rtc::default());
-    }
-    #[test]fn dos_date_tracks_guest_midnight_and_setting_date_updates_weekday(){
-        let now=days(2026,11,7)*86400+12*3600;
-        let adjust=23*3600+59*60+59-12*3600;
-        assert_eq!(dos_date_at(now,adjust),(2026,11,7,6));
-        assert_eq!(dos_date_at(now+1,adjust),(2026,11,8,0));
-        let mut r=Rtc::default();let adjust=r.set_dos_date(None,0,2026,11,8);
-        assert_eq!(dos_date(None,adjust),(2026,11,8,0));assert_eq!(r.read(None,6),Some(1));
     }
 }

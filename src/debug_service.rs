@@ -8,7 +8,7 @@ const MAX_QUANTUM:usize=256;
 const MAX_HISTORY:usize=65536;
 fn budget(d:&Debugger,n:usize)->Result<usize,String>{
  let left=MAX_HISTORY.saturating_sub(d.tx_events.len());
- if left==0{return Err("service guest-output history limit reached; reset or select a demo".into());}
+ if left==0{return Err("service guest-output history limit reached; reset or load a program".into());}
  Ok(n.min(left))
 }
 fn quote(text:&str)->String{
@@ -40,12 +40,12 @@ fn memory_effect_json(d:&Debugger)->String{
 }
 fn reply(d:&Debugger,seq:u64,ok:bool,quit:bool,text:&str,kind:&str,bytes:&[u8],view:u32)->String{
  let selectors=d.image.as_ref().map(|i|i.selectors).unwrap_or([0;6]);
- let segments=d.image.as_ref().map(|image|image.segments.iter().enumerate().map(|(n,s)|format!("{}={:04x} base={:08x} limit={:08x}",["ES","CS","SS","DS","FS","GS"][n],image.selectors[n],s.base,s.limit)).collect::<Vec<_>>().join("\n")).unwrap_or_else(||"predecoded monitor demo".into());
+ let segments=d.image.as_ref().map(|image|image.segments.iter().enumerate().map(|(n,s)|format!("{}={:04x} base={:08x} limit={:08x}",["ES","CS","SS","DS","FS","GS"][n],image.selectors[n],s.base,s.limit)).collect::<Vec<_>>().join("\n")).unwrap_or_else(||"no loaded binary".into());
  let stack=d.image.as_ref().and_then(|i|{let ss=i.segments[2];let big=matches!(ss.access,super::super::address::SegmentAccess::Data{big:true,..});ss.base.checked_add(if big{d.cpu.regs[4]}else{d.cpu.regs[4]&0xffff})}).unwrap_or(d.cpu.regs[4]);
  let listing_start=if let Some(image)=&d.image{
   if d.cpu.eip>=image.start && d.cpu.eip<image.end{image.start}else{d.cpu.eip}
  }else{
-  d.instructions.keys().next().copied().unwrap_or(d.cpu.eip)
+  d.cpu.eip
  };
  let listing=d.listing(listing_start,128).unwrap_or_else(|_|d.listing(d.cpu.eip,16).unwrap_or_else(|e|e));
  format!("{{\"protocol\":1,\"seq\":{seq},\"ok\":{ok},\"quit\":{quit},\"text\":{},\"status\":{},\"guest_output\":{},\"state\":{{\"version\":{},\"demo\":{},\"registers\":{},\"eip\":{},\"flags\":{},\"undefined_flags\":{},\"selectors\":{},\"segments\":{},\"breakpoints\":{},\"listing\":{},\"memory_address\":{view},\"memory\":{},\"stack_address\":{stack},\"stack\":{},\"ram_size\":{},\"cache\":{},\"pil\":{},\"memory_effect\":{}}}}}",quote(text),quote(kind),numbers(bytes.iter()),quote(env!("CARGO_PKG_VERSION")),quote(&d.demo),numbers(d.cpu.regs),d.cpu.eip,d.cpu.eflags,d.cpu.undefined_flags,numbers(selectors),quote(&segments),numbers(d.breakpoints.iter()),quote(&listing),quote(&dump(d,view,64)),quote(&dump(d,stack,32)),d.ram.bytes().len(),quote(&d.cache.summary()),quote(&d.current_pil()),memory_effect_json(d))
@@ -59,13 +59,13 @@ fn command(d:&mut Debugger,line:&str,view:&mut u32)->Result<(String,bool,&'stati
   ["run"]|["continue"]|["c"]=>{let(n,stop)=d.run(budget(d,MAX_QUANTUM)?)?;follow_memory_view(d,view);Ok((format!("{n} completed steps; {}",Debugger::stop_text(&stop)),false,status(&stop)))},
   ["run",n]|["continue",n]|["c",n]=>{let n=number(n)?;if n==0||n>MAX_QUANTUM as u64{return Err("service run budget must be1..256".into());}let(n,stop)=d.run(budget(d,n as usize)?)?;follow_memory_view(d,view);Ok((format!("{n} completed steps; {}",Debugger::stop_text(&stop)),false,status(&stop)))},
   ["view",at]=>{let at=u32::try_from(number(at)?).map_err(|_|"view address must fit32 bits")?;if at as usize>=d.ram.bytes().len(){return Err("view address outside RAM".into());}*view=at;Ok((format!("memory view at {at:08x}"),false,"ready"))},
-  ["help"]=>Ok(("step | pilstep | run [1..256] | snapshot | demo NAME | load PATH | reset | regs | flags | list | pil | view ADDRESS | mem/mem8/mem16/mem32 | set REG VALUE | break/delete ADDRESS | breaks | serial rx HEX... | serial tx/status/clear | cache | check | quit".into(),false,"ready")),
-  [name,..] if matches!(*name,"demo"|"load"|"reset"|"regs"|"flags"|"eip"|"set"|"break"|"delete"|"breaks"|"serial"|"cache"|"check"|"list"|"pil"|"mem"|"mem8"|"mem16"|"mem32"|"quit"|"exit"|"q")=>{let(text,quit)=d.command_mode(line,false)?;if *view as usize>=d.ram.bytes().len(){*view=0;}follow_memory_view(d,view);Ok((text,quit,"ready"))},
+  ["help"]=>Ok(("step | pilstep | run [1..256] | snapshot | load PATH | reset | regs | flags | list | pil | view ADDRESS | mem/mem8/mem16/mem32 | set REG VALUE | break/delete ADDRESS | breaks | serial rx HEX... | serial tx/status/clear | cache | quit".into(),false,"ready")),
+  [name,..] if matches!(*name,"load"|"reset"|"regs"|"flags"|"eip"|"set"|"break"|"delete"|"breaks"|"serial"|"cache"|"list"|"pil"|"mem"|"mem8"|"mem16"|"mem32"|"quit"|"exit"|"q")=>{let(text,quit)=d.command_mode(line,false)?;if *view as usize>=d.ram.bytes().len(){*view=0;}follow_memory_view(d,view);Ok((text,quit,"ready"))},
   _=>Err("command is not available in the bounded debugger service; type help".into())
  }
 }
 pub fn serve<R:BufRead,W:Write>(mut input:R,mut output:W,path:Option<&str>)->io::Result<()>{
- let mut d=Debugger::new("counter").map_err(io::Error::other)?;
+ let mut d=Debugger::empty();
  if let Some(path)=path{
   let bytes=super::read_guest_image_file(path)?;
   d.load_image(&bytes,path).map_err(io::Error::other)?;

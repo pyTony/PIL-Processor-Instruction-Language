@@ -9,6 +9,8 @@ pub const CELL_HEIGHT:usize=16;
 /// graphics mode, and AX=1130h BH=02h/06h returns them.
 pub const ROM_FONT14:u32=0xc000_2000;
 pub const ROM_FONT16:u32=0xc000_3000;
+/// BIOS POST/reboot entry targeted by the reset jump at `F000:FFF0`.
+pub const RESET_ENTRY:u32=0xfe05b;
 
 /// Linear address of a real-mode far pointer.
 pub fn linear(pointer:u32)->u32{(pointer>>16)*16+(pointer&0xffff)}
@@ -44,9 +46,10 @@ pub fn font()->Result<Vec<u8>,String>{
 pub fn rom(ram:&mut Ram)->Result<(),String>{
     let mut top=[0xffu8;16];
     top[..5].copy_from_slice(&[0xea,0x5b,0xe0,0x00,0xf0]);
-    top[5..13].copy_from_slice(b"01/10/84");top[13]=0;top[14]=0xfc;top[15]=0;
+    top[5..13].copy_from_slice(b"01/01/89");top[13]=0;top[14]=0xfc;top[15]=0;
     ram.write_bytes(0xc0000,&vec![0xff;0x3fff0]).map_err(|e|format!("{e:?}"))?;
     ram.write_bytes(0xffff0,&top).map_err(|e|format!("{e:?}"))?;
+    ram.write_bytes(RESET_ENTRY,&[0xf4]).map_err(|e|format!("BIOS reset entry: {e:?}"))?;
     ram.write_bytes(0xfe000,b"PIL BIOS (C) 1994, PIL\0").map_err(|e|format!("{e:?}"))?;
     let font8=console::graphics_text::font()?;let upper=console::graphics_text::UPPER_FONT;
     ram.write_bytes(console::graphics_text::FONT,&font8[..1024]).map_err(|e|format!("ROM font: {e:?}"))?;
@@ -54,6 +57,7 @@ pub fn rom(ram:&mut Ram)->Result<(),String>{
     ram.write_bytes(linear(ROM_FONT14),&font14()?).map_err(|e|format!("ROM 8x14 font: {e:?}"))?;
     ram.write_bytes(linear(ROM_FONT16),&font()?).map_err(|e|format!("ROM 8x16 font: {e:?}"))?;
     super::vbe::install_rom(ram)?;
+    super::video_parameters::install_rom(ram)?;
     vectors::install(ram)?;
     // INT 43h starts at the 8x8 graphics font, as after an EGA/VGA BIOS POST.
     ram.store(0x43*4,MemWidth::Dword,0xf000_0000|(console::graphics_text::FONT&0xffff)).map_err(|e|format!("INT 43h vector: {e:?}"))?;

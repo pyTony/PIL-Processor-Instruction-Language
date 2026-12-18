@@ -1,2 +1,7 @@
+/PILdos-perf-*.csv
+/PILdos-perf-*.svg
 /target/
 /images/
+/driveD/
+/cpm_disks/
+/pildos.conf

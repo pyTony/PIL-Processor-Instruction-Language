@@ -37,37 +37,10 @@ mod dos_config;
 #[path="host/own_programs.rs"]
 mod dos_own_programs;
 mod containers;
+#[path="host/hd_check.rs"]
+mod hd_check;
 mod inflate;
-mod native;
-mod mandelbrot;
 
-/// The machines the precompiled forms are enumerated in: 16-bit real mode,
-/// 32-bit protected mode with a 32-bit stack, 16-bit ring-3 protected mode,
-/// and real mode with a 32-bit stack.
-fn form_machines()->Result<Vec<(guest::Image,Ram)>,String>{
-    let p=dos::load(&[0xcd,0x20],"FORMS.COM")?;
-    let mut real16=p.image.clone();real16.end=0xff00;
-    let code_base=real16.segments[1].base;
-    let mut pm32=real16.clone();
-    pm32.real_mode=false;pm32.msw=0x11;pm32.controls[0]=0x11;
-    let code32=address::SegmentCache{base:code_base,limit:0xffff_ffff,access:address::SegmentAccess::Code{readable:true,conforming:false,big:true,dpl:0}};
-    let data32=address::SegmentCache{base:0,limit:0xffff_ffff,access:address::SegmentAccess::Data{writable:true,expand_down:false,big:true,dpl:0}};
-    pm32.segments=[data32,code32,data32,data32,data32,data32];
-    pm32.selectors=[0x10,0x08,0x10,0x10,0x10,0x10];
-    let mut pm16=pm32.clone();
-    let code16=address::SegmentCache{base:code_base,limit:0xffff,access:address::SegmentAccess::Code{readable:true,conforming:false,big:false,dpl:3}};
-    let data16=address::SegmentCache{base:0,limit:0xffff,access:address::SegmentAccess::Data{writable:true,expand_down:false,big:false,dpl:3}};
-    pm16.segments=[data16,code16,data16,data16,data16,data16];
-    pm16.selectors=[0x13,0x0b,0x13,0x13,0x13,0x13];
-    let mut real32_stack=real16.clone();
-    real32_stack.segments[2]=data32;
-    Ok(vec![
-        (real16,p.ram.clone()),
-        (pm32,p.ram.clone()),
-        (pm16,p.ram.clone()),
-        (real32_stack,p.ram),
-    ])
-}
 
 const CLI_HELP:&str = "PIL - Processor Instruction Language
 Usage: pil [OPTIONS] COMMAND [ARGUMENTS]
@@ -86,56 +59,45 @@ DOS and ROM:
       (--tty, default except on Windows) or a window (--window: Win32 on
       Windows; on Linux and Termux:X11 an X11 window, in a build made with
       --features x11).
+      Ctrl+Shift+F11 toggles VGA text capture (PILdos-text-*.txt).
       Ctrl+] in a terminal ends it. Same OPTIONS as --dos-session, plus
       --country 1|358 and --utc-offset SECONDS (default: host time zone).
       --rtc-year YEAR (1980-2099) runs the RTC and DOS date in that year
       from today's date and time, for systems that cannot read this
-      century (Linux 0.99). --boot IMAGE, --boot-hd IMAGE and --hd-image
-      DISK start a disk instead of DOS (docs/BOOT.md); --hd-folder DIR
-      adds a host folder as a FAT16 fixed disk, changes copied back;
+      century (Linux 0.99). --boot IMAGE boots a floppy or El Torito ISO.
+      --boot-hd DISK boots a fixed disk. --cdrom ISO adds a read-only
+      ATAPI CD to a hard disk or floppy boot. --hd-image DISK adds a
+      fixed disk. --hd-folder DIR adds a FAT16 disk with copy-back.
       --guest-keymap us|uk|fi is the booted system's keyboard layout for
       pasted text. In DOS mode --hd-image DISK gives the program a fixed
       disk for INT 13h and the AT controller (not a DOS drive).
-      Without PROGRAM, the configuration's program and args start; its
+      With --config FILE, boot_hd and cdrom can select a hard disk and CD.
+      Without a boot image or PROGRAM, the configuration's program and args start. Its
       fpu, mouse, ansi, utc_offset and host_pointer apply unless options
       are given. --host-pointer: the window's own arrow is hidden while the
       DOS mouse cursor shows (auto, default), never (show) or always (hide).
+  --check-hd IMAGE    Inspect MBR and partition boot sectors read-only
+  --boot-probe IMAGE [--hd] [--cdrom ISO] [--steps N]  Headless boot (docs/BOOT.md)
   --dos-probe [--steps N] PROGRAM...   Bounded DOS compatibility probe
-  --run-rom PATH [--steps N]          Run a 64 or 128 KiB ROM
+  --run-rom PATH [--steps N] [--capture-port PORT --capture-file FILE]
+      Run a 64 or 128 KiB ROM; optionally save raw byte OUTs to PORT
+      in a new file, without altering device I/O (for example test386 EE).
   --dos-list [--all] IMAGE|ZIP        List container entries
   --dos-read IMAGE|ZIP INNER [DEST]   Read/extract one entry
   --dos-extract IMAGE|ZIP NEW_DIR     Extract a container
   --dos-unpack-drive IMAGE NEW_DIR    Copy a FAT image into a new writable folder
   --dos-drive-name IMAGE              Suggest a labelled host-folder name
 
-Debugger and checks:
+Debugger:
   --repl [--load PATH]               Interactive debugger
-  --debug-service [--load PATH]      JSON debugger service
-  --selftest                        Run built-in execution checks
-  --numeric-test                    Check numeric instructions
-  --verify-backends                 Compare execution backends
-  --compare-backends [N] [SAMPLES]   Compare and benchmark backends
-  --bench [N] [SAMPLES] [--uncached] Interpreter benchmark
-  --cpu-bench [N] [SAMPLES]          Native CPU benchmark
-  --stress [PASSES]                 Factorial stress check
-  --write-dos-mandel PATH            Write VGA Mandelbrot DOS program
-  --mandelbrot [SIZE] [ITERATIONS]   Render Mandelbrot
-  --compare-mandelbrot [SIZE] [ITERATIONS]
+  --debug-service [--load PATH|--dos PATH]      JSON debugger service
 
-Code generation and examples:
+Code generation:
   --emit-native-application INPUT OUTPUT.rs
                                     Prepare native application calls and relocated startup
   --emit-native-pil INPUT OUTPUT.rs
                                     Emit whole-block PIL-lowered Rust calling shared Dine library
   --emit-rust 8|16|32 [DESCRIPTION]  Emit a Rust instruction implementation
-  --emit-suite-rust [N] [SAMPLES]    Emit backend verification suite
-  --emit-loop-rust [N] [SAMPLES]     Emit small native loop benchmark
-  --write-selftest PATH             Write a raw example
-  --write-hello PATH                Write a raw hello example
-  --write-factorials PATH           Write a factorial example
-  --write-loop PATH                 Write a loop example
-  --write-dos-hello com|exe PATH     Write a DOS hello (new file only)
-  --demo-branch                     Show a conditional branch example
 
 Options (before COMMAND):
   --stop-log PATH                   Append DOS-session/ROM diagnostics (default: PILdos-stops.jsonl)
@@ -155,7 +117,8 @@ pub fn run_cli() -> Result<(), String> {
     }
     if dos_args.len()==1 || matches!(dos_args.get(1).map(String::as_str),Some("--help"|"-h")){
         if dos_args.len()>2{return Err("--help accepts no arguments".into());}
-        print!("{CLI_HELP}");return Ok(());
+        print!("{CLI_HELP}");
+        return Ok(());
     }
     let mut _profile=None;
     let mut stop_log=String::from("PILdos-stops.jsonl");
@@ -193,20 +156,6 @@ pub fn run_cli() -> Result<(), String> {
     if dos_args.get(1).map(String::as_str)==Some("--dos-drive-name"){
         if dos_args.len()!=3{return Err("usage: pil --dos-drive-name IMAGE.img".into());}
         println!("{}",containers::drive_image_name(std::path::Path::new(&dos_args[2]))?);return Ok(());
-    }
-    if dos_args.get(1).map(String::as_str)==Some("--write-dos-mandel"){
-        if dos_args.len()!=3{return Err("usage: pil --write-dos-mandel PATH".into());}
-        use std::io::Write;
-        let bytes=mandelbrot::guest_vga_bytes(128,32)?;
-        let mut f=std::fs::OpenOptions::new().write(true).create_new(true).open(&dos_args[2]).map_err(|e|e.to_string())?;
-        f.write_all(&bytes).map_err(|e|e.to_string())?;println!("wrote {}",dos_args[2]);return Ok(());
-    }
-    if dos_args.get(1).map(String::as_str)==Some("--write-dos-hello"){
-        if dos_args.len()!=4{return Err("usage: pil --write-dos-hello com|exe PATH (new file only)".into());}
-        let bytes=dos::hello(&dos_args[2])?;
-        use std::io::Write;
-        let mut f=std::fs::OpenOptions::new().write(true).create_new(true).open(&dos_args[3]).map_err(|e|e.to_string())?;
-        f.write_all(&bytes).map_err(|e|e.to_string())?;println!("wrote original DOS hello {} ({} bytes)",dos_args[3],bytes.len());return Ok(());
     }
     if dos_args.get(1).map(String::as_str)==Some("--dos-catalog"){
         if dos_args.len()!=4{return Err("usage: pil --dos-catalog SHELL_PROGRAM CATALOG_TSV".into());}
@@ -247,12 +196,15 @@ pub fn run_cli() -> Result<(), String> {
         return Ok(());
     }
     if dos_args.get(1).map(String::as_str)==Some("--boot-probe"){
-        let usage="usage: pil --boot-probe IMAGE [--hd] [--hd-image DISK] [--hd-folder DIR] [--steps N] [--keys TEXT] [--keys-after N] [--type STEPS:TEXT]... [--change-floppy STEPS:IMAGE]... [--script FILE] [--fpu none|80387] [--cpu 386|486dx|586|686] [--ram MB] [--net] [--rtc-year YEAR] [--guest-keymap us|uk|fi]";
+        let usage="usage: pil --boot-probe IMAGE [--config FILE] [--hd] [--cdrom ISO] [--hd-image DISK] [--hd-folder DIR] [--steps N] [--keys TEXT] [--keys-after N] [--type STEPS:TEXT]... [--change-floppy STEPS:IMAGE]... [--script FILE] [--fpu none|80387] [--cpu 386|486dx|586|686] [--ram MB] [--net] [--rtc-year YEAR] [--guest-keymap us|uk|fi]";
         let(mut image,mut drive,mut steps,mut at,mut keys,mut keys_after)=(None,0u8,10_000_000usize,2,String::new(),5_000_000usize);
-        let mut hard_disk=None;let mut folder=None;let mut typed=Vec::new();let mut changes=Vec::new();let mut rtc_year=None;let mut script=None;let mut fpu:Option<bool>=None;let mut cpu:Option<address::CpuModel>=None;let mut ram_mb:Option<u32>=None;let mut net=false;let mut keymap=dos::guest_keymap::Keymap::default();
+        let mut cdrom=None;
+        let mut config=None;let mut hard_disk=None;let mut folder=None;let mut typed=Vec::new();let mut changes=Vec::new();let mut rtc_year=None;let mut script=None;let mut fpu:Option<bool>=None;let mut cpu:Option<address::CpuModel>=None;let mut ram_mb:Option<u32>=None;let mut net=false;let mut keymap=dos::guest_keymap::Keymap::default();
         while at<dos_args.len(){
             match dos_args[at].as_str(){
+                "--config"=>{config=Some(dos_args.get(at+1).ok_or(usage)?.as_str());at+=1;},
                 "--hd"=>drive=0x80,
+                "--cdrom"=>{dos::cdrom_arg(&mut cdrom,dos_args.get(at+1))?;at+=1;},
                 "--type"=>{
                     let value=dos_args.get(at+1).ok_or(usage)?;
                     let (when,text)=value.split_once(':').ok_or("--type takes STEPS:TEXT")?;
@@ -294,9 +246,12 @@ pub fn run_cli() -> Result<(), String> {
         // A fixed disk (--hd, --hd-image) is written back to its file; a
         // folder disk's changes go back to the folder when the run ends.
         if script.is_some()&&(!keys.is_empty()||!typed.is_empty()||!changes.is_empty()){return Err("--script replaces --keys, --type and --change-floppy".into());}
-        let folder=folder.map(|dir|dos::FolderDisk::create(std::path::Path::new(&dir))).transpose()?;
+        let defaults=if config.is_some(){dos_config::console_settings(config)?}else{Default::default()};
+        cpu=cpu.or(defaults.cpu);fpu=fpu.or(defaults.fpu);ram_mb=ram_mb.or(defaults.ram_mb);
+        let folder=defaults.boot_folder(folder,drive,hard_disk.is_some());
+        let folder=folder.map(|dir|dos::FolderDisk::create(&dir)).transpose()?;
         if let Some((_,notes))=&folder{for note in notes{eprintln!("--hd-folder: {note}");}}
-        let machine=dos::boot_command(image,drive,hard_disk.as_deref(),folder.as_ref().map(|f|f.0.image.as_path()));
+        let machine=dos::boot_command(image,drive,hard_disk.as_deref(),folder.as_ref().map(|f|f.0.image.as_path()),cdrom);
         let machine=machine.and_then(|mut m|{if let Some(mb)=ram_mb{m.select_ram_mb(mb)?;}if let Some(model)=cpu{m.select_cpu(model)?;}if let Some(present)=fpu{m.select_fpu(present)?;}if net{m.nic=Some(pc::rtl8139::Rtl8139::new(true));}Ok(m)});
         let report=machine.and_then(|m|match &script{
             Some(script)=>{
@@ -324,6 +279,13 @@ pub fn run_cli() -> Result<(), String> {
         f.write_all(&bytes).map_err(|e|format!("{image}: {e}"))?;
         println!("{image}: {} file(s) in a {kilobytes} KB ustar diskette",files.len());return Ok(());
     }
+    if dos_args.get(1).map(String::as_str)==Some("--check-hd"){
+        let [_,_,file]=dos_args.as_slice() else{return Err("usage: pil --check-hd IMAGE".into())};
+        let disk=pc::storage::FileStorage::open(std::path::Path::new(file),false)
+            .map_err(|e|format!("{file}: {e}"))?;
+        print!("{}",hd_check::report(&disk).map_err(|e|format!("{file}: {e}"))?);
+        return Ok(());
+    }
     if dos_args.get(1).map(String::as_str)==Some("--new-hd-image"){
         let usage="usage: pil --new-hd-image FILE MEGABYTES (a new, empty fixed-disk image: 16 heads, 63 sectors, up to 1024 cylinders)";
         let (Some(file),Some(size),None)=(dos_args.get(2),dos_args.get(3),dos_args.get(4))else{return Err(usage.into())};
@@ -344,80 +306,42 @@ pub fn run_cli() -> Result<(), String> {
         println!("{}",dos::report(&dos_args[at..],budget)?);return Ok(());
     }
     if dos_args.get(1).map(String::as_str)==Some("--run-rom"){
-        if dos_args.len()<3||dos_args.len()>5{return Err("usage: pil --run-rom PATH [--steps N]".into());}
+        const USAGE:&str="usage: pil --run-rom PATH [--steps N] [--capture-port PORT --capture-file FILE]";
+        if dos_args.len()<3{return Err(USAGE.into());}
         let rom_path=std::path::Path::new(&dos_args[2]);
         let mut budget=dos::MAX_STEPS;
-        if dos_args.len()==5&&dos_args[3]=="--steps"{
-            budget=usize::try_from(number(&dos_args[4])?).map_err(|_|"budget out of range")?;
-        }else if dos_args.len()!=3{
-            return Err("usage: pil --run-rom PATH [--steps N]".into());
+        let mut steps_given=false;
+        let (mut capture_port,mut capture_file)=(None,None);
+        let mut at=3;
+        while at<dos_args.len(){
+            let value=dos_args.get(at+1).ok_or(USAGE)?;
+            match dos_args[at].as_str(){
+                "--steps" if !steps_given=>{
+                    budget=usize::try_from(number(value)?).map_err(|_|"budget out of range")?;
+                    steps_given=true;
+                },
+                "--capture-port" if capture_port.is_none()=>{
+                    capture_port=Some(u16::try_from(number(value)?).map_err(|_|"capture port must fit in 16 bits")?);
+                },
+                "--capture-file" if capture_file.is_none()=>{
+                    if value.is_empty(){return Err("capture file path must not be empty".into());}
+                    capture_file=Some(std::path::PathBuf::from(value));
+                },
+                _=>return Err(USAGE.into()),
+            }
+            at+=2;
         }
-        let probe=dos::run_rom(rom_path,budget)?;
+        let probe=match (capture_port,capture_file){
+            (Some(port),Some(path))=>pc::ports::with_rom_port_capture(port,&path,||dos::run_rom(rom_path,budget))?,
+            (None,None)=>dos::run_rom(rom_path,budget)?,
+            _=>return Err("--capture-port and --capture-file must be specified together".into()),
+        };
         dos::stoplog::Logger::new(&stop_log,&dos_args[2]).record(&probe.loaded,match probe.stop{dos::Stop::Budget=>"running",dos::Stop::WaitingForInput=>"waiting_input",dos::Stop::Exit(_)=>"exit",_=>"stopped"},&format!("{:?}",probe.stop),probe.completed,&probe.exceptions,probe.exception_count);
         print!("{}",dos::format_rom_report(&probe));
         return Ok(());
     }
 
     let args = dos_args;
-    if matches!(args.get(1).map(String::as_str),Some("--mandelbrot"|"--compare-mandelbrot")) {
-        if args.len()>4{return Err("usage: pil --mandelbrot|--compare-mandelbrot [size 2..256 power of two] [iterations 1..64]".into());}
-        let parse=|i:usize,default:u32|->R<u32>{if let Some(x)=args.get(i){u32::try_from(number(x.as_str())?).map_err(|_|"parameter out of range".into())}else{Ok(default)}};
-        let (size,iterations)=(parse(2,256)?,parse(3,32)?);
-        println!("{}",if args[1]=="--compare-mandelbrot"{native::compare_mandelbrot(size,iterations)?}else{mandelbrot::render_files(size,iterations)?});return Ok(());
-    }
-    if args.get(1).map(String::as_str)==Some("--verify-backends") {
-        if args.len()!=2{return Err("usage: pil --verify-backends".into());}
-        println!("{}",native::verify()?);return Ok(());
-    }
-    if args.get(1).map(String::as_str)==Some("--cpu-bench") {
-        if args.len()>4{return Err("usage: pil --cpu-bench [iterations] [samples]".into());}
-        let n=if let Some(x)=args.get(2){u32::try_from(number(x)?).map_err(|_|"iterations out of range")?}else{10000};
-        let samples=if let Some(x)=args.get(3){u32::try_from(number(x)?).map_err(|_|"samples out of range")?}else{5};
-        println!("{}",native::cpu_benchmark(n,samples)?);return Ok(());
-    }
-    if matches!(args.get(1).map(String::as_str),Some("--compare-backends"|"--emit-suite-rust"|"--emit-loop-rust")) {
-        if args.len()>4{return Err("usage: pil --compare-backends|--emit-suite-rust|--emit-loop-rust [iterations] [samples]".into());}
-        let n=if let Some(x)=args.get(2){u32::try_from(number(x)?).map_err(|_|"iterations out of range")?}else{10000};
-        let samples=if let Some(x)=args.get(3){u32::try_from(number(x)?).map_err(|_|"samples out of range")?}else{5};
-        match args[1].as_str() {
-            "--emit-suite-rust" => print!("{}",native::emit_suite(n,samples)?),
-            "--emit-loop-rust" => print!("{}",native::emit_loop(n,samples)?),
-            _ => println!("{}",native::compare(n,samples)?),
-        }
-        return Ok(());
-    }
-    if args.get(1).map(String::as_str)==Some("--write-factorials") || args.get(1).map(String::as_str)==Some("--write-loop") {
-        let path=args.get(2).ok_or("usage: pil --write-factorials|--write-loop PATH")?;
-        let bytes=if args[1]=="--write-factorials"{guest::factorial_bytes()?}else{guest::loop_bytes(guest::LOOP_ITERATIONS)?};
-        std::fs::write(path,bytes).map_err(|e|e.to_string())?;return Ok(());
-    }
-    if args.get(1).map(String::as_str)==Some("--numeric-test") {return debugger::numeric_test();}
-    if args.get(1).map(String::as_str)==Some("--bench") {
-        let mut counts=Vec::new();let mut cached=true;
-        for arg in &args[2..] {
-            if arg=="--uncached" && cached {cached=false;}else{counts.push(arg);}
-        }
-        if counts.len()>2{return Err("usage: pil --bench [iterations] [samples] [--uncached]".into());}
-        let n=if let Some(x)=counts.first(){u32::try_from(number(x)?).map_err(|_|"iterations out of range")?}else{1000};
-        let samples=if let Some(x)=counts.get(1){u32::try_from(number(x)?).map_err(|_|"samples out of range")?}else{3};
-        println!("{}",debugger::benchmark_mode(n,samples,cached)?);return Ok(());
-    }
-    if args.get(1).map(String::as_str)==Some("--stress") {
-        if args.len()>3{return Err("usage: pil --stress [passes]".into());}
-        let passes=if let Some(x)=args.get(2){u32::try_from(number(x)?).map_err(|_|"passes out of range")?}else{25};
-        println!("{}",debugger::factorial_stress(passes)?);return Ok(());
-    }
-    if args.get(1).map(String::as_str)==Some("--write-hello") {
-        let path=args.get(2).ok_or("usage: pil --write-hello PATH")?;
-        std::fs::write(path,guest::hello_bytes()?).map_err(|e|e.to_string())?;return Ok(());
-    }
-    if args.get(1).map(String::as_str)==Some("--write-selftest") {
-        let path=args.get(2).ok_or("usage: pil --write-selftest PATH")?;
-        std::fs::write(path,guest::selftest_bytes()?).map_err(|e|e.to_string())?;return Ok(());
-    }
-    if args.get(1).map(String::as_str)==Some("--selftest") {
-        return debugger::selftest();
-    }
     if args.get(1).map(String::as_str)==Some("--debug-service") {
         return match args.len(){
             2=>debugger::serve(std::io::stdin().lock(),std::io::stdout().lock(),None).map_err(|e|e.to_string()),
@@ -432,25 +356,6 @@ pub fn run_cli() -> Result<(), String> {
             return debugger::repl_image(std::io::stdin().lock(),std::io::stdout().lock(),&args[3]).map_err(|e|e.to_string());
         }
         return debugger::repl(std::io::stdin().lock(),std::io::stdout().lock()).map_err(|e|e.to_string());
-    }
-    if args.get(1).map(String::as_str)==Some("--demo-branch") {
-        let cmp=compile(&instantiate(CMP,32),32)?;
-        let jb=compile(&instantiate(description("jb")?,32),32)?;
-        let mut cpu=Cpu::default();cpu.eip=0x100;cpu.regs[0]=10;cpu.regs[1]=20;
-        let dst=View{register:0,low:0,width:32};let src=View{register:1,low:0,width:32};
-        execute(&cmp,&mut cpu,dst,src)?;
-        execute_flow(&jb,&mut cpu,dst,src,FlowContext{next_eip:0x106,displacement:-4,displacement_bits:8,code_limit:u32::MAX}).map_err(|e|format!("{e:?}"))?;
-        println!("CMP 10,20; JB -4: EIP=0x{:08x} (expected 0x00000102)",cpu.eip);
-        return Ok(());
-    }
-    if args.get(1).map(String::as_str)==Some("--emit-precompiled-forms") {
-        let path=args.get(2).ok_or("usage: pil --emit-precompiled-forms PATH [--common] [--check]")?;
-        let (mut check,mut common)=(false,false);
-        for flag in &args[3..]{
-            match flag.as_str(){"--check" if !check=>check=true,"--common" if !common=>common=true,_=>return Err("usage: pil --emit-precompiled-forms PATH [--common] [--check]".into())}
-        }
-        let set=if common{precompiled::FormSet::Common}else{precompiled::FormSet::Full};
-        println!("{}",precompiled::emit_set(path,check,set,&form_machines()?)?);return Ok(());
     }
     if args.get(1).map(String::as_str)==Some("--emit-native-application"){
         if args.len()!=4{return Err("usage: pil --emit-native-application INPUT OUTPUT.rs".into());}
