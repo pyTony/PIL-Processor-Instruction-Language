@@ -4,7 +4,7 @@
 //! and 1 gate it to the speaker. The CMOS clock and setup bytes read through
 //! ports 70h (index) and 71h (data). Byte IN and OUT only; any other port, a
 //! word access, unsupported CMOS writes or unsupported PIT use stops the run.
-//! Channel 0 supports binary modes 2/3; channel 2 has timed binary modes
+//! Channel 0 supports binary modes 0/2/3/4; channel 2 has timed binary modes
 //! 0/2/3 and latched reads. Port 3DAh (and 3BAh) reports video status.
 //! Writes to the AT coprocessor ports F0h (clear busy) and F1h (reset) are
 //! taken; reads from them stop.

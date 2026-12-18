@@ -62,13 +62,18 @@ and `crates/pil-bios`), independent of any guest program.
 ## PIT channel 0 and joystick absence
 
 - **Channel 0 (`crates/pil-pc/src/pit.rs`):** 1,193,182 Hz input clock, binary
-  modes 2 (rate generator) and 3 (square wave, including aliases 6/7) with
-  low-only, high-only, or low/high byte access; count `0` = `65,536`, count
-  `1` rejected. Counter latches hold an unread snapshot across repeated latch
-  requests; a new control word holds the previous count/IRQ total until the
-  reload completes (live low/high rewrite of the active divisor without a new
-  control word keeps phase for GW-BASIC 3.23). Unsupported modes (`0/1/4/5`),
-  BCD, channel 1, read-back/status, and GATE transitions stop explicitly.
+  modes 0 (terminal-count interrupt), 2 (rate generator), 3 (square wave,
+  aliases 6/7 for modes 2/3) and 4 (software-triggered strobe), with low-only,
+  high-only, or low/high byte access. Count 0 means 65,536, and count 1 is
+  invalid only in modes 2/3. Mode 4 loads a complete count on the next PIT
+  clock, counts down and produces a single rising IRQ0 edge one clock after
+  terminal count; the count continues wrapping without periodic IRQs. A
+  partial low/high rewrite in mode 4 does not stop counting, and a complete
+  rewrite retriggers the strobe. Counter latches hold an unread snapshot;
+  a new control word holds the previous count/IRQ total until reload completes.
+  Mode 2/3 live reloads preserve the phase for an unchanged divisor.
+  Modes 1/5, BCD, channel 1, status read-back, and GATE transitions remain
+  unsupported. Read-back count latches for channels 0 and 2 are supported.
 - **Clocks & timer hooks:** Host-clock sessions advance PIT phase and BIOS
   ticks from monotonic host time (clockless sessions advance whole BIOS ticks
   deterministically). Custom real-mode `INT 1Ch` hooks run through a synthetic
