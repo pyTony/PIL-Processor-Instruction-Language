@@ -127,6 +127,25 @@ mod tests{
     }
 
     #[test]
+    fn hercules_video_adapter_probe_reports_non_hercules_on_vga(){
+        let disk_bytes=vec![0u8;1440*1024];
+        let mut m=boot::boot_bios(&disk_bytes,0).unwrap();
+        for edx in [0x0000_ffff,0x1234_5678,0x1234_0100]{
+            m.cpu.regs=[0x1234_ef00,0x7654_3210,edx,0x1020_3040,
+                0xaabb_ccdd,0x5566_7788,0x1122_3344,0xfedc_ba98];
+            m.cpu.eflags=0x0202;
+            let mut expected=m.cpu.clone();
+            expected.regs[2]=(edx&!0xff)|0xff;
+            let ram=m.ram.clone();
+            let image=m.image.clone();
+            assert_eq!(dispatch(&mut m,0x10).unwrap(),Some(None));
+            assert_eq!(m.cpu,expected);
+            assert_eq!(m.ram,ram);
+            assert_eq!(m.image,image);
+        }
+    }
+
+    #[test]
     fn rom_has_a_copyright_year_string_that_dos_rom_scanners_find(){
         let disk_bytes=vec![0u8;1440*1024];
         let m=boot::boot_bios(&disk_bytes,0).unwrap();
