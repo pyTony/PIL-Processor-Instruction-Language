@@ -13,9 +13,17 @@ pub fn read<F>(p:&Machine<F>,at:u32)->Result<u32,String>{
 
 fn text_base<F>(p:&Machine<F>)->u32{if read(p,0x463).ok()==Some(0x3b4){0xb0000}else{VIDEO}}
 
+fn check_console_write<F>(p:&Machine<F>,at:u32,width:MemWidth)->Result<(),String>{
+    let res=if at>=pil_cpu::memory::PLANE_ALIAS{p.ram.check_plane_alias(at,width)}else{p.ram.check_write(at,width)};
+    res.map_err(|e|format!("BIOS console write: {e:?}"))
+}
+
 fn commit<F>(p:&mut Machine<F>,writes:&[(u32,MemWidth,u32)])->Result<(),String>{
-    for &(at,width,_) in writes{p.ram.check_write(at,width).map_err(|e|format!("BIOS console write: {e:?}"))?;}
-    for &(at,width,value) in writes{p.ram.store(at,width,value).map_err(|e|format!("BIOS console write: {e:?}"))?;}
+    for &(at,width,_) in writes{check_console_write(p,at,width)?;}
+    for &(at,width,value) in writes{
+        let res=if at>=pil_cpu::memory::PLANE_ALIAS{p.ram.store_plane_alias(at,width,value)}else{p.ram.store(at,width,value)};
+        res.map_err(|e|format!("BIOS console write: {e:?}"))?;
+    }
     if writes.iter().any(|(at,_,_)|*at==0x449){
         if read(p,0x463).ok()==Some(0x3b4){p.vga.select_mono();}else{p.vga.select_color();}
     }
@@ -294,7 +302,7 @@ pub fn bios_teletype<F>(p:&Machine<F>,bytes:&[u8],color:u32)->Result<Writes,Stri
 pub mod graphics_text;
 
 pub fn check<F>(p:&Machine<F>,writes:&[(u32,MemWidth,u32)])->Result<(),String>{
-    for &(at,width,_) in writes{p.ram.check_write(at,width).map_err(|e|format!("BIOS console write: {e:?}"))?;}
+    for &(at,width,_) in writes{check_console_write(p,at,width)?;}
     Ok(())
 }
 

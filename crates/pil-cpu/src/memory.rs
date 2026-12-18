@@ -689,6 +689,25 @@ impl Ram {
         let offset=address.checked_sub(PLANE_ALIAS)? as usize;
         (self.planar.as_deref().is_some_and(|p|offset+bytes<=4*p.plane_size())).then_some(offset)
     }
+    /// Verify a host-only `PLANE_ALIAS` write span while planar memory is mapped.
+    pub fn check_plane_alias(&self,address:u32,width:MemWidth)->Result<(),AccessFault>{
+        let bytes=width.bytes()as usize;
+        self.alias(address,bytes).map(|_|()).ok_or_else(||AccessFault::bus(address,bytes,true))
+    }
+    /// Commit a host-only `PLANE_ALIAS` write directly into mapped VGA planes.
+    pub fn store_plane_alias(&mut self,address:u32,width:MemWidth,value:u32)->Result<(),AccessFault>{
+        let bytes=width.bytes()as usize;
+        let offset=self.alias(address,bytes).ok_or_else(||AccessFault::bus(address,bytes,true))?;
+        self.write_plane_alias(offset,bytes,value);
+        Ok(())
+    }
+    fn write_plane_alias(&mut self,offset:usize,bytes:usize,value:u32){
+        if self.video_watch.is_some(){
+            for shift in 0..bytes{self.note_video_write(0xa0000+(offset+shift)%super::vga_planar::PLANE,None);}
+        }
+        let p=self.planar.as_deref_mut().unwrap();let ps=p.plane_size();
+        for shift in 0..bytes{let at=offset+shift;p.poke(at/ps,at%ps,(value>>(shift*8))as u8);}
+    }
     pub fn set_a20_enabled(&mut self,enabled:bool){self.a20_enabled=enabled;}
     pub fn physical_address(&self,address:u32)->u32{if self.a20_enabled{address}else{address&!0x10_0000}}
     /// A contiguous bus span, or None when it crosses an A20 boundary.
@@ -947,9 +966,7 @@ impl Ram {
         }
         self.check_bus(address,bytes,true)?;
         if let Some(offset)=self.alias(address,bytes){
-            if self.video_watch.is_some(){for shift in 0..bytes{self.note_video_write(0xa0000+(offset+shift)%super::vga_planar::PLANE,None);}}
-            let p=self.planar.as_deref_mut().unwrap();let ps=p.plane_size();
-            for shift in 0..bytes{let at=offset+shift;p.poke(at/ps,at%ps,(value>>(shift*8))as u8);}
+            self.write_plane_alias(offset,bytes,value);
             return Ok(());
         }
         for shift in 0..bytes {
