@@ -722,6 +722,37 @@ fn protected_irqs_respect_if_pic_masks_and_instruction_shadows(){
  assert_eq!((p.cpu.eip,p.selectors[1]),(0x10200,8));assert_eq!(p.speaker.kbd.read(),0x1e);
 }
 #[test]
+fn pending_timer_irq_fires_in_narrow_sti_window_between_polls(){
+    for mode in [crate::precompiled::Mode::On,crate::precompiled::Mode::Off]{
+        let mut p=protected_irq_program();
+        p.blocks.mode=Some(mode);
+        // 16-instruction loop: CLI; 10x NOP; STI; NOP; NOP; CLI; JMP -17
+        p.ram.write_bytes(0x10100,&[0xfa,0x90,0x90,0x90,0x90,0x90,0x90,0x90,0x90,0x90,0x90,0xfb,0x90,0x90,0xfa,0xeb,0xef]).unwrap();
+        // INC BYTE PTR [0x15000]; MOV AL, 20h; OUT 20h, AL; IRETD
+        p.ram.write_bytes(0x10200,&[0xfe,0x05,0x00,0x50,0x01,0x00,0xb0,0x20,0xe6,0x20,0xcf]).unwrap();
+        p.cpu.eflags&=!0x200;
+        super::services::timer_interrupt_at(&mut p,42).unwrap();
+        assert!(p.speaker.pic.timer_ready());
+        assert_eq!(p.ram.load(0x15000,MemWidth::Byte).unwrap(),0);
+        let r=run(p,64).unwrap();
+        assert!(matches!(r.stop,Stop::Budget),"{:?}",r.stop);
+        assert_eq!(r.loaded.ram.load(0x15000,MemWidth::Byte).unwrap(),1,"mode={mode:?}");
+        assert!(!r.loaded.speaker.pic.timer_ready(),"mode={mode:?}");
+        assert_eq!(r.instructions.get("IRQ0 to INT 08h"),Some(&1),"mode={mode:?}");
+    }
+    // Verify the 1-instruction STI shadow is still respected.
+    let mut p=protected_irq_program();
+    // CLI; STI; CLI; HLT
+    p.ram.write_bytes(0x10100,&[0xfa,0xfb,0xfa,0xf4]).unwrap();
+    p.ram.write_bytes(0x10200,&[0xfe,0x05,0x00,0x50,0x01,0x00,0xb0,0x20,0xe6,0x20,0xcf]).unwrap();
+    p.cpu.eflags&=!0x200;
+    super::services::timer_interrupt_at(&mut p,42).unwrap();
+    let r=run(p,10).unwrap();
+    assert!(matches!(r.stop,Stop::Monitor(_)),"{:?}",r.stop);
+    assert_eq!(r.loaded.ram.load(0x15000,MemWidth::Byte).unwrap(),0);
+    assert!(r.loaded.speaker.pic.timer_ready());
+}
+#[test]
 fn bios_external_event_wait_reports_unsupported_without_operand_access(){
     let mut p=load(&[0xcd,0x15],"event-wait.com").unwrap();
     // Neither a valid user-byte address nor a valid device port is needed

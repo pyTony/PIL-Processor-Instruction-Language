@@ -25,7 +25,7 @@ pub mod vectors;
 pub mod video_parameters;
 
 pub use rom_font::rom;
-pub use services::{bios_ticks,bios_timer,dispatch,halt_tick,timer_interrupt,timer_interrupt_at};
+pub use services::{bios_ticks,bios_timer,deliver_pending_timer,dispatch,halt_tick,timer_interrupt,timer_interrupt_at};
 
 /// Plain BIOS firmware for a machine with no host DOS layer (`Machine<Bios>`).
 #[derive(Clone,Copy,Debug,Default,PartialEq,Eq)]

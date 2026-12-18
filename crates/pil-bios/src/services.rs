@@ -321,22 +321,33 @@ pub fn timer_interrupt<F>(p:&mut Machine<F>)->Result<(),String>{
 /// Commit a sampled PIT IRQ edge total through the PIC and INT 08h.
 pub fn timer_interrupt_at<F>(p:&mut Machine<F>,now:u32)->Result<(),String>{
     timer_edge(p,now);
+    timer_pending(p,now)?;
+    Ok(())
+}
+
+/// Deliver a PIT IRQ0 already latched in the PIC without re-sampling the host
+/// clock. Requires an active host clock or a latched `irq_edges` sample so
+/// deterministic port-I/O tests that raise IRR before executing `CLI` keep
+/// their un-delivered IRR bit.
+pub fn deliver_pending_timer<F>(p:&mut Machine<F>)->Result<bool,String>{
+    if p.clock_offset.is_none()&&p.speaker.irq_edges.is_none(){return Ok(false);}
+    let now=p.speaker.irq_edges.unwrap_or(p.timer_ticks);
     timer_pending(p,now)
 }
 
-fn timer_pending<F>(p:&mut Machine<F>,now:u32)->Result<(),String>{
-    if p.cpu.eflags&0x200==0||p.image.sti_shadow!=0||p.image.ss_shadow!=0{return Ok(());}
-    if !p.speaker.pic.timer_ready(){return Ok(());}
+fn timer_pending<F>(p:&mut Machine<F>,now:u32)->Result<bool,String>{
+    if p.cpu.eflags&0x200==0||p.image.sti_shadow!=0||p.image.ss_shadow!=0{return Ok(false);}
+    if !p.speaker.pic.timer_ready(){return Ok(false);}
     let vector=p.speaker.pic.timer_vector();
     if !p.image.real_mode{
         vectors::deliver_irq(p,vector)?;
         p.speaker.pic.acknowledge_timer();
-        return Ok(());
+        return Ok(true);
     }
     if !vectors::answered(p,vector)?{
         vectors::deliver_irq(p,vector)?;
         p.speaker.pic.acknowledge_timer();
-        return Ok(());
+        return Ok(true);
     }
     if vector!=0x08{return Err(format!("IRQ0 through INT {vector:02X}h (PIC base moved), which has no program handler, is not modelled"));}
     let hook=!vectors::answered(p,0x1c)?;
@@ -348,13 +359,14 @@ fn timer_pending<F>(p:&mut Machine<F>,now:u32)->Result<(),String>{
     p.ram.store(0x046c,MemWidth::Dword,now).map_err(|e|format!("BIOS timer BDA write: {e:?}"))?;
     if now<p.timer_ticks{p.ram.store(0x0470,MemWidth::Byte,1).map_err(|e|format!("BIOS timer rollover write: {e:?}"))?;}
     p.timer_ticks=now;
-    Ok(())
+    Ok(true)
 }
 
 /// HLT with IF=1 under the host clock while a program owns INT 08h.
 pub fn halt_tick<F>(p:&mut Machine<F>)->Result<(),String>{
     p.speaker.pic.raise_timer();
-    timer_pending(p,p.timer_ticks)
+    timer_pending(p,p.timer_ticks)?;
+    Ok(())
 }
 
 /// The BIOS INT 08h handler, reached by INT 08h at its entry.

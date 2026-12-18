@@ -1350,6 +1350,23 @@ fn run_with_backend_inner(mut p:Loaded,budget:usize,output:&mut impl crate::host
                 p.nic=Some(nic);
             }
         }
+        // A PIT IRQ0 already latched in the PIC must fire on the first
+        // interruptible instruction (for example a narrow `STI; NOP; NOP; CLI`
+        // window) rather than waiting for the next 256-step host-clock poll;
+        // while bit 0 sits in master IRR it also blocks lower-priority IRQs.
+        if p.cpu.eflags&0x200!=0&&p.image.sti_shadow==0&&p.image.ss_shadow==0&&p.speaker.pic.timer_ready(){
+            lazy.flush(&mut p.cpu.eflags,&mut p.cpu.undefined_flags);
+            let vector=p.speaker.pic.timer_vector();
+            match crate::bios::deliver_pending_timer(&mut p){
+                Ok(true)=>{
+                    execution_steps+=1;
+                    *instructions.entry(format!("IRQ0 to INT {vector:02X}h")).or_insert(0)+=1;
+                    continue;
+                },
+                Ok(false)=>{},
+                Err(message)=>break Stop::Service(message),
+            }
+        }
         // A scan code waiting for a program's INT 09h handler (IRQ1).
         if p.speaker.kbd.pending(){
             lazy.flush(&mut p.cpu.eflags,&mut p.cpu.undefined_flags);
