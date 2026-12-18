@@ -8,7 +8,7 @@
 //! One thread reads X events and sends `Input` (keys through
 //! `dine_x11_keys`); the caller's thread draws, scaled in whole numbers
 //! (`dine_window::view`), under a lock shared with the event thread.
-use crate::dine_window::{border_rects,AutoSize,view,Frame,Input,MenuGroups};
+use crate::dine_window::{border_rects,AutoSize,current_view as view,Frame,Input,MenuGroups};
 use crate::dine_x11_keys::{self as keys,Keymap};
 use crate::dine_x11_menu::{Action as MenuAction,PopupMenu,Rect};
 use std::io::Write as _;
@@ -426,6 +426,10 @@ impl Window{
     /// Pointer confinement is implemented on Win32; X11 keeps host pointer free.
     pub(crate) fn confine_pointer(&self,_confined:bool){}
     /// Display a host popup over the window; IDs belong to the caller.
+    pub(crate) fn set_scaling(&self,free:bool){
+        crate::dine_window::set_free_scaling(free);
+        if let Some(s)=self.shared.as_ref(){s.draw_inner(true);}
+    }
     pub(crate) fn popup(&self,groups:MenuGroups){
         if let Ok(g)=self.input.lock(){if let Some(tx)=g.as_ref(){let _=tx.send(Input::FocusLost);}}
         let Some(s)=self.shared.as_ref() else{

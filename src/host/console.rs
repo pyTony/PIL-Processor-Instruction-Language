@@ -740,6 +740,13 @@ fn drive(session:&mut Session,front:&mut Front,rx:&mpsc::Receiver<Event>,sound:&
                     else if id==15{note=Some(session.start_planar_trace().map(|_|"Planar write trace enabled (slow; columns 6,22,38,49,65 rows 370-429)".to_string()).unwrap_or_else(|e|e));}
                     else if id==16{note=Some(session.stop_planar_trace().map(|_|"Planar write trace disabled".to_string()).unwrap_or_else(|e|e));}
                     else if id==14{note=Some(save_guest_frame(session).unwrap_or_else(|e|e));}
+                    else if matches!(id,31|32){
+                        #[cfg(any(windows,all(unix,feature="x11")))]
+                        if let Some(w)=front.window.as_ref(){
+                            w.window.set_scaling(id==31);
+                            note=Some(if id==31{"Display: free scaling"}else{"Display: integer scaling"}.into());
+                        }
+                    }
                     else if id==30{
                         let booted=session.machine().is_some_and(|p|p.booted);
                         if perf.is_some(){
@@ -1230,6 +1237,11 @@ impl Front{
             }
             groups.push(("Mouse pointer".into(),host_pointer_menu_items(self.host_pointer)));
             groups.push(("CPU speed".into(),cpu_speed_menu_items(self.cpu_khz)));
+            let free=crate::dine_window::free_scaling();
+            groups.push(("Display scaling".into(),vec![
+                (31,if free{"* Free scaling (keep aspect ratio)"}else{"Free scaling (keep aspect ratio)"}.into()),
+                (32,if !free{"* Integer scaling"}else{"Integer scaling"}.into()),
+            ]));
             groups.push(("Diagnostics".into(),vec![
                 (17,format!("{} text capture (Ctrl+Shift+F11)",if capturing{"Stop"}else{"Start"})),
                 (3,"Save live guest snapshot".into()),
