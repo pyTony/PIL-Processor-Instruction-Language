@@ -1256,7 +1256,8 @@ impl PresentFpu {
             }
             return Outcome::Unsupported;
         }
-        let exceptions=u16::from(result.inexact)<<5 | u16::from(result.underflow)<<4;
+        let exceptions=u16::from(result.inexact)<<5 | u16::from(result.underflow)<<4
+            | u16::from(result.overflow)<<3;
         let inexact_unmasked=result.inexact && self.state.control & 0x0020 == 0;
         if inexact_unmasked && !self.reports_errors() {
             return Outcome::Unsupported;
@@ -1269,7 +1270,8 @@ impl PresentFpu {
                 return Self::map_access_fault(e,cpu.eip);
             }
         }
-        self.state.status|=exceptions;
+        self.state.status = (self.state.status & !0x0200) | exceptions;
+        if result.rounded_up { self.state.status |= 0x0200; }
         if pop {
             self.state.pop().expect("FSTP requires checked ST(0)");
         }

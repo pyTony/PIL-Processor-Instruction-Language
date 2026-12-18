@@ -1,7 +1,7 @@
 //! Exact bit-level IEEE binary32/binary64 to x87 80-bit conversion, and
-//! finite x87 to IEEE conversion using round-to-nearest, ties-to-even.
-//! No host floating-point values are used. Other x87 rounding modes and
-//! signalling NaNs deliberately remain unsupported.
+//! finite x87 to IEEE conversion using the x87 rounding control.
+//! No host floating-point values are used. Signalling NaNs deliberately
+//! remain unsupported.
 use super::Extended80;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -12,6 +12,8 @@ pub struct Narrowed {
     pub bits: u64,
     pub inexact: bool,
     pub underflow: bool,
+    pub overflow: bool,
+    pub rounded_up: bool,
 }
 fn widen(bits: u64, fractional: u32, exponent_bits: u32, bias: i32)
     -> Result<Extended80, ConversionError> {
@@ -111,8 +113,8 @@ pub fn to_i64(value:Extended80,control:u16)->Result<(i64,bool,bool),()>{
     Ok((val,rounded.inexact,rounded.rounded_up))
 }
 
-fn round_narrow(significand:u64,shift:u32,negative:bool,rc:u16)->(u64,bool){
-    if shift==0{return (significand,false);}
+fn round_narrow(significand:u64,shift:u32,negative:bool,rc:u16)->(u64,bool,bool){
+    if shift==0{return (significand,false,false);}
     if shift<64 {
         let base=significand>>shift;
         let lost=significand&((1u64<<shift)-1);
@@ -124,7 +126,7 @@ fn round_narrow(significand:u64,shift:u32,negative:bool,rc:u16)->(u64,bool){
             2=>!negative&&inexact,
             _=>false,
         };
-        return (base+u64::from(up),inexact);
+        return (base+u64::from(up),inexact,up);
     }
     let inexact=significand!=0;
     let up=match rc&3{
@@ -133,8 +135,28 @@ fn round_narrow(significand:u64,shift:u32,negative:bool,rc:u16)->(u64,bool){
         2=>!negative&&inexact,
         _=>false,
     };
-    (u64::from(up),inexact)
+    (u64::from(up),inexact,up)
 }
+
+/// Masked overflow returns signed infinity or signed maximum finite,
+/// according to RC. Unmasked overflow is handled by the instruction layer.
+fn narrow_overflow(sign:u64,fractional:u32,all_exp:u64,negative:bool,control:u16)
+    ->Result<Narrowed,ConversionError>{
+    if control&0x0008==0 {return Err(ConversionError::OutOfRange);}
+    let infinity=match (control>>10)&3 {
+        0=>true,
+        1=>negative,
+        2=>!negative,
+        _=>false,
+    };
+    let bits=if infinity {
+        sign|(all_exp<<fractional)
+    }else{
+        sign|((all_exp-1)<<fractional)|((1u64<<fractional)-1)
+    };
+    Ok(Narrowed{bits,inexact:true,underflow:false,overflow:true,rounded_up:infinity})
+}
+
 fn narrow(value:Extended80,fractional:u32,exponent_bits:u32,bias:i32,control:u16)
     ->Result<Narrowed,ConversionError>{
     let negative=value.sign_exponent&0x8000!=0;
@@ -142,11 +164,11 @@ fn narrow(value:Extended80,fractional:u32,exponent_bits:u32,bias:i32,control:u16
     let exp=u32::from(value.sign_exponent&0x7fff);
     let all_exp=(1u64<<exponent_bits)-1;
     if exp==0&&value.significand==0 {
-        return Ok(Narrowed{bits:sign,inexact:false,underflow:false});
+        return Ok(Narrowed{bits:sign,inexact:false,underflow:false,overflow:false,rounded_up:false});
     }
     if exp==0x7fff {
         if value.significand!=1u64<<63{return Err(ConversionError::UnsupportedSpecial);}
-        return Ok(Narrowed{bits:sign|(all_exp<<fractional),inexact:false,underflow:false});
+        return Ok(Narrowed{bits:sign|(all_exp<<fractional),inexact:false,underflow:false,overflow:false,rounded_up:false});
     }
     if exp==0||value.significand&(1u64<<63)==0{
         return Err(ConversionError::UnsupportedSpecial);
@@ -154,10 +176,10 @@ fn narrow(value:Extended80,fractional:u32,exponent_bits:u32,bias:i32,control:u16
     let mut e=exp as i32-16383;
     let min_e=1-bias;
     let max_e=((1<<exponent_bits)-2)as i32-bias;
-    if e>max_e{return Err(ConversionError::OutOfRange);}
+    if e>max_e{return narrow_overflow(sign,fractional,all_exp,negative,control);}
     let shift=(63-fractional)+(min_e-e).max(0)as u32;
     let rc=(control>>10)&3;
-    let(mut significand,inexact)=round_narrow(value.significand,shift,negative,rc);
+    let(mut significand,inexact,rounded_up)=round_narrow(value.significand,shift,negative,rc);
     let exp_field;
     let fraction_mask=(1u64<<fractional)-1;
     if e<min_e {
@@ -170,13 +192,15 @@ fn narrow(value:Extended80,fractional:u32,exponent_bits:u32,bias:i32,control:u16
         }
     }else{
         if significand>=1u64<<(fractional+1){significand>>=1;e+=1;}
-        if e>max_e{return Err(ConversionError::OutOfRange);}
+        if e>max_e{return narrow_overflow(sign,fractional,all_exp,negative,control);}
         exp_field=(e+bias)as u64;
     }
     Ok(Narrowed{
         bits:sign|(exp_field<<fractional)|(significand&fraction_mask),
         inexact,
         underflow:inexact&&exp_field==0,
+        overflow:false,
+        rounded_up,
     })
 }
 pub fn to_f32_bits(value:Extended80,control:u16)->Result<Narrowed,ConversionError>{
@@ -212,6 +236,23 @@ mod tests{
         assert_eq!(to_f32_bits(more,0x037f).unwrap().bits,0x3f800001);
         // Round a slightly smaller-magnitude negative value to -1.
         assert_eq!(to_f32_bits(Extended80::from_bits(half.significand,0xbfff),0x037f).unwrap().bits,0xbf800000);
+    }
+    #[test]
+    fn ieee_rounding_carry_overflows_only_when_exponent_exceeds_range(){
+        for (f, max_exp, inf, max) in [
+            (to_f32_bits as fn(Extended80,u16)->Result<Narrowed,ConversionError>,
+             127,0x7f80_0000u64,0x7f7f_ffffu64),
+            (to_f64_bits,1023,0x7ff0_0000_0000_0000,0x7fef_ffff_ffff_ffff),
+        ]{
+            let value=Extended80::from_bits(u64::MAX,0x3fff+max_exp);
+            let rounded=f(value,0x037f).unwrap();
+            assert_eq!(rounded.bits,inf);
+            assert!(rounded.overflow&&rounded.inexact&&rounded.rounded_up);
+            let truncated=f(value,0x0f7f).unwrap();
+            assert_eq!(truncated.bits,max);
+            assert!(!truncated.overflow&&truncated.inexact&&!truncated.rounded_up);
+            assert_eq!(f(value,0x0377),Err(ConversionError::OutOfRange));
+        }
     }
     #[test]
     fn ieee_special_values_do_not_fabricate_nan_semantics(){

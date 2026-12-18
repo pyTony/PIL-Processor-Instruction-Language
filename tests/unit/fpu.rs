@@ -517,6 +517,63 @@ fn present_80387_fstp_m32_rounds_ties_to_even_and_sets_precision_flag() {
 }
 
 #[test]
+fn present_80387_masked_ieee_store_overflow_obeys_rounding_and_pop() {
+    // A finite extended value well beyond either IEEE destination range.
+    // 67 D9 5D FC is FSTP m32 [EBP-4] in a 16-bit code segment.
+    for (opcode, inf, max, sign) in [
+        (0xd9, 0x7f80_0000u64, 0x7f7f_ffffu64, 0x8000_0000u64),
+        (0xdd, 0x7ff0_0000_0000_0000, 0x7fef_ffff_ffff_ffff, 0x8000_0000_0000_0000),
+    ] {
+        for negative in [false,true] {
+            for rc in 0u16..4 {
+                for pop in [false,true] {
+                    let bytes=[0x67,opcode,if pop{0x5d}else{0x55},0xfc,0xcd,0x20];
+                    let mut p=dos::load(&bytes,"x87-masked-store-overflow.com").unwrap();
+                    p.fpu=Fpu::present();
+                    p.cpu.regs[5]=0x304;
+                    let at=p.image.segments[2].base+0x300;
+                    let value=Extended80::from_bits(0x8eb3_9714_297f_0000,0x47c8|if negative{0x8000}else{0});
+                    let state=p.fpu.state_mut().unwrap();
+                    state.control=0x027f|(rc<<10);
+                    state.push(value).unwrap();
+                    state.status|=0x0200; // ensure C1 is overwritten
+                    let r=dos::run(p,12).unwrap();
+                    assert!(matches!(r.stop,dos::Stop::Exit(0)),"{:?}",r.stop);
+                    let low=u64::from(r.loaded.ram.load(at,MemWidth::Dword).unwrap());
+                    let bits=if opcode==0xdd {
+                        low|(u64::from(r.loaded.ram.load(at+4,MemWidth::Dword).unwrap())<<32)
+                    }else{low};
+                    let infinity=rc==0||(rc==1&&negative)||(rc==2&&!negative);
+                    assert_eq!(bits,(if infinity{inf}else{max})|if negative{sign}else{0});
+                    let state=r.loaded.fpu.state().unwrap();
+                    assert_eq!(state.status&0x82ff,if infinity{0x0228}else{0x0028});
+                    assert_eq!(state.st(0),if pop{None}else{Some(value)});
+                    assert_eq!(state.top(),if pop{0}else{7});
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn present_80387_masked_store_overflow_checks_memory_before_retirement() {
+    let p=dos::load(&[0x67,0xd9,0x5d,0xfc],"x87-overflow-protected.com").unwrap();
+    let mut cpu=p.cpu.clone();
+    cpu.regs[5]=0x304;
+    let at=p.image.segments[2].base+0x300;
+    let mut ram=p.ram.clone();
+    ram.store(at,MemWidth::Dword,0xdead_beef).unwrap();
+    ram.protect(at,4).unwrap();
+    let mut fpu=PresentFpu::default();
+    fpu.state.push(Extended80::from_bits(1u64<<63,0x47c8)).unwrap();
+    let old=fpu.state.clone();
+    assert_eq!(fpu.execute(&instruction(&[0x67,0xd9,0x5d,0xfc]),&mut cpu,&mut ram,&p.image),
+               Outcome::MemoryFault);
+    assert_eq!(fpu.state,old);
+    assert_eq!(ram.load(at,MemWidth::Dword).unwrap(),0xdead_beef);
+}
+
+#[test]
 fn present_80387_32bit_sib_addressing_uses_reg_scale_and_disp32() {
     // 67 DD 04 8D 00 02 00 00 = FLD m64 [ECX*4+0200h]
     // followed by FSTP m64 [0200h], so output overwrites the first slot.
