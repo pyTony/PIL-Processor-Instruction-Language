@@ -31,6 +31,7 @@ pub(crate) fn cell_at(x:i32,y:i32,width:i32,height:i32,columns:u32,rows:u32)->(u
 /// The text grid shown now: (columns, rows, one CP437 byte a cell).
 pub(crate) fn screen_text(session:&Session)->Result<(u32,u32,Vec<u8>),String>{
     let p=session.machine().ok_or("session state lost")?;
+    if p.vga.vbe.active.is_some(){return Err("Text copy is unavailable in VBE graphics mode".into());}
     if graphics_mode(p){return super::super::console::graphics_text::screen_text(p);}
     let(cells,columns,_)=session.screen()?;
     let text:Vec<u8>=cells.chunks(2).map(|c|c[0]).collect();
@@ -55,6 +56,14 @@ pub(crate) fn copy_text(text:&[u8],columns:u32,selection:Option<Selection>)->Str
     }
     while lines.last().is_some_and(|l|l.is_empty()){lines.pop();}
     lines.join("\r\n")
+}
+
+/// Clear any active selection and read its host clipboard text from `session`.
+pub(crate) fn copy_selection(selecting:&mut Selecting,session:&Session)->Result<String,String>{
+    let selection=selecting.selection;
+    selecting.clear();
+    let(columns,_,text)=screen_text(session)?;
+    Ok(copy_text(&text,columns,selection))
 }
 
 /// The keys that type `text` into the program: line ends as Enter, tabs as

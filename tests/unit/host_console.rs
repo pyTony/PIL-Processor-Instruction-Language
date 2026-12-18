@@ -1222,3 +1222,24 @@ fn native_alt_switching_chords_keep_physical_make_and_break_edges(){
     assert_eq!(keys.input(Input::FocusLost),[native(0x38,false,false,None),native(0x01,false,false,None)]);
     assert!(keys.input(physical(0x1b,0x01,false,false,NONE)).is_empty());
 }
+
+#[test]
+fn vbe_screen_text_copy_fails_cleanly_with_stale_text_bda(){
+    let mut disk=vec![0u8;1_474_560];
+    disk[510]=0x55;disk[511]=0xaa;
+    let mut p=crate::dos::boot::boot(&disk,0).unwrap();
+    p.cpu.regs[0]=0x4f02;
+    p.cpu.regs[3]=0x4122;
+    crate::bios::vbe::service(&mut p).unwrap();
+    // Simulate a windowed text prompt inside a VBE desktop where BDA mode stays 03h.
+    p.ram.store(0x449,MemWidth::Byte,0x03).unwrap();
+    assert!(p.vga.vbe.active.is_some());
+    let session=Session::new(p);
+    let err=select::screen_text(&session).unwrap_err();
+    assert!(err.contains("VBE graphics mode"),"{err}");
+    let mut selecting=select::Selecting::default();
+    selecting.selection=Some(select::Selection{anchor:(0,0),head:(0,5)});
+    let err=select::copy_selection(&mut selecting,&session).unwrap_err();
+    assert!(err.contains("VBE graphics mode"),"{err}");
+    assert!(selecting.selection.is_none());
+}
