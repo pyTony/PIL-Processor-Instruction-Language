@@ -547,7 +547,12 @@ impl Ram {
     /// A/D bits, filling the TLB, or touching device read latches.
     /// Cached mappings take precedence, as in an architectural read.
     pub fn diagnostic_ram_byte(&self,linear:u32)->Option<u8>{
-        let physical=if let Some(paging)=self.paging.get(){
+        self.diagnostic_ram_byte_in(self.paging.get(),linear)
+    }
+    /// Passive linear RAM read under an explicit `paging` context, without
+    /// changing `self.paging`, guest A/D bits, TLB state, or device read latches.
+    pub fn diagnostic_ram_byte_in(&self,paging:Option<Paging>,linear:u32)->Option<u8>{
+        let physical=if let Some(paging)=paging{
             let page=linear>>12;
             let cached=if let Some(m)=self.micro_tlb.get(page).filter(|m|m.directory==paging.directory&&m.page==page){
                 Some((m.frame,m.bits))

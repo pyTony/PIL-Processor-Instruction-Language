@@ -123,6 +123,9 @@ impl Fdc{
     fn clear_commands(&mut self){
         self.command.clear();self.result.clear();self.sense.clear();
     }
+    pub fn diagnostic(&self)->(u8,usize,usize,usize){
+        (self.dor,self.command.len(),self.result.len(),self.sense.len())
+    }
 }
 
 fn reset_complete<F>(p:&mut Machine<F>){

@@ -105,6 +105,58 @@ fn unchained_profile(p:&Loaded)->Option<String>{
 /// One JSON object, with no embedded newlines, for the append-only log.
 /// The initial executable name belongs to the session; PSP and EXEC depth
 /// distinguish a running child from the original COMMAND.COM loader.
+fn stack_slots(p:&Loaded,paging:Option<crate::memory::Paging>,start:u32,width32:bool,count:usize)->Vec<String>{
+    let mut out=Vec::with_capacity(count);
+    for i in 0..count{
+        let base=start.wrapping_add((i*if width32{4}else{2}) as u32);
+        let Some(b0)=p.ram.diagnostic_ram_byte_in(paging,base) else{break;};
+        let Some(b1)=p.ram.diagnostic_ram_byte_in(paging,base.wrapping_add(1)) else{break;};
+        if width32{
+            let Some(b2)=p.ram.diagnostic_ram_byte_in(paging,base.wrapping_add(2)) else{break;};
+            let Some(b3)=p.ram.diagnostic_ram_byte_in(paging,base.wrapping_add(3)) else{break;};
+            let v=u32::from_le_bytes([b0,b1,b2,b3]);
+            out.push(format!(r#""{v:08x}""#));
+        }else{
+            let v=u16::from_le_bytes([b0,b1]);
+            out.push(format!(r#""{v:04x}""#));
+        }
+    }
+    out
+}
+
+fn stack_json(p:&Loaded)->String{
+    let paging=p.image.segment_state().ram_paging();
+    let ss_seg=p.image.segments[2];
+    let big=matches!(ss_seg.access,crate::address::SegmentAccess::Data{big:true,..});
+    let sp=if big{p.cpu.regs[4]}else{p.cpu.regs[4]&0xffff};
+    let linear=ss_seg.base.wrapping_add(sp);
+    let values=stack_slots(p,paging,linear,big,if big{64}else{32});
+    let ebp=p.cpu.regs[5];
+    let frame_values=if big&&ebp!=sp&&ebp.wrapping_sub(sp)<0x4000{
+        stack_slots(p,paging,ss_seg.base.wrapping_add(ebp),true,16)
+    }else{Vec::new()};
+    format!(
+        r#"{{"ss":{},"sp":{sp},"linear":{linear},"width":{},"values":[{}],"frame_values":[{}]}}"#,
+        p.selectors[2],if big{32}else{16},values.join(","),frame_values.join(",")
+    )
+}
+
+fn devices_json(p:&Loaded)->String{
+    let ((status,error,control,head,transfer),atapi)=p.ata.diagnostic();
+    let ata_json=format!(r#"{{"status":{status},"error":{error},"control":{control},"head":{head},"transfer":"{transfer}"}}"#);
+    let atapi_json=atapi.map_or_else(||"null".into(),|(status,error,reason,control,head,irq_pending,phase)|
+        format!(r#"{{"status":{status},"error":{error},"reason":{reason},"control":{control},"head":{head},"irq_pending":{irq_pending},"phase":"{phase}"}}"#));
+    let (dor,cmd_len,res_len,sense_len)=p.fdc.diagnostic();
+    let fdc_json=format!(r#"{{"dor":{dor},"command_len":{cmd_len},"result_len":{res_len},"sense_len":{sense_len}}}"#);
+    let (sa,sb,sc,irq_raised)=p.rtc.diagnostic();
+    let rtc_json=format!(r#"{{"status_a":{sa},"status_b":{sb},"status_c":{sc},"irq_raised":{irq_raised}}}"#);
+    let com1_json=p.com1.as_ref().map_or_else(||"null".into(),|s|{
+        let (mcr,ier,iir,lsr,rx_len,irq_active,irq_line)=s.diagnostic();
+        format!(r#"{{"mcr":{mcr},"ier":{ier},"iir":{iir},"lsr":{lsr},"rx_len":{rx_len},"irq_active":{irq_active},"irq_line":{irq_line}}}"#)
+    });
+    format!(r#"{{"ata":{ata_json},"atapi":{atapi_json},"fdc":{fdc_json},"rtc":{rtc_json},"com1":{com1_json}}}"#)
+}
+
 pub(super) fn capture(p:&Loaded,steps:usize,host_pending:usize,status:&str,recent_exceptions:&[ExceptionSite])->String{
     let timestamp=SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_millis();
     let mode=bda(p,0x449,MemWidth::Byte).map(|n|n&0x7f);
@@ -184,17 +236,20 @@ pub(super) fn capture(p:&Loaded,steps:usize,host_pending:usize,status:&str,recen
         Some(format!(r#""{drive:02X}":{{"bytes_read":{},"bytes_written":{}}}"#,disk.bytes_read,disk.bytes_written))
     }).collect::<Vec<_>>().join(",");
     let pc=history::Dispatch::capture(p).json();
-    let recent=p.history.recent_json(16);
+    let limit=if p.history.capacity()>32{p.history.capacity()}else{16};
+    let recent=p.history.recent_json(limit);
     let short_loops=p.history.short_loops_json();
     let exceptions_json=format!("[{}]",recent_exceptions.iter().map(|e|format!(
         r#"{{"vector":{},"name":{},"location":"{:04X}:{:08X}","detail":{},"diagnostic":{}}}"#,
         e.vector,stoplog::quote(crate::interrupt::name(e.vector)),e.cs,e.eip,
         stoplog::quote(&e.detail),stoplog::quote(&e.diagnostic)
     )).collect::<Vec<_>>().join(","));
+    let stack=stack_json(p);
+    let devices=devices_json(p);
     let program=stoplog::quote(&String::from_utf8_lossy(&p.dos.own_name));
     let active=current_program(p).map_or_else(||"null".into(),|s|stoplog::quote(&s));
     format!(
-        r#"{{"schema":1,"time_unix_ms":{timestamp},"status":{},"cpu_model":{},"steps":{steps},"initial_executable":{program},"active_executable":{active},"current_psp":"{:04X}","exec_depth":{},"current_instruction":{pc},"history_enabled":{},"history_capacity":{},"recent_dispatches":{recent},"recent_exceptions":{exceptions_json},"short_loops":{short_loops},"interrupts":{interrupts},"disk_io":{{{disk_io}}},"video":{video},"pointer":{pointer},"scanout_frame":{scanout_frame},"mode12_memory":{mode12_memory},"mode13_memory":{mode13_memory},"unchained_256_memory":{unchained_256_memory},"text_cells_first5_hex":{text_cells},"text_write_watch":{text_write_watch},"service_trace":{service_trace},"planar_trace":{planar_trace},"pit_trace":{pit_trace},"vga_register_trace":{vga_trace},"soundblaster_trace":{soundblaster_trace},"keyboard":{keyboard}}}"#,
+        r#"{{"schema":1,"time_unix_ms":{timestamp},"status":{},"cpu_model":{},"steps":{steps},"initial_executable":{program},"active_executable":{active},"current_psp":"{:04X}","exec_depth":{},"current_instruction":{pc},"history_enabled":{},"history_capacity":{},"recent_dispatches":{recent},"recent_exceptions":{exceptions_json},"short_loops":{short_loops},"interrupts":{interrupts},"disk_io":{{{disk_io}}},"video":{video},"pointer":{pointer},"scanout_frame":{scanout_frame},"mode12_memory":{mode12_memory},"mode13_memory":{mode13_memory},"unchained_256_memory":{unchained_256_memory},"text_cells_first5_hex":{text_cells},"text_write_watch":{text_write_watch},"service_trace":{service_trace},"planar_trace":{planar_trace},"pit_trace":{pit_trace},"vga_register_trace":{vga_trace},"soundblaster_trace":{soundblaster_trace},"keyboard":{keyboard},"stack":{stack},"devices":{devices}}}"#,
         stoplog::quote(status),stoplog::quote(p.image.cpu_model.name()),p.dos.psp,p.dos.exec.len(),p.history.enabled(),p.history.capacity()
     )
 }
@@ -284,6 +339,8 @@ mod tests{
         assert!(!started);
         assert!(snapshot.contains(r#""history_capacity":256"#));
         assert!(snapshot.contains(r#""recent_dispatches":[{"sequence":"#));
+        let recent=snapshot.split(r#""recent_dispatches":"#).nth(1).unwrap().split(r#","recent_exceptions":"#).next().unwrap();
+        assert_eq!(recent.matches(r#""sequence":"#).count(),32);
         session.disable_live_trace().unwrap();
         assert_eq!(session.machine().unwrap().history.capacity(),0);
     }
@@ -423,5 +480,42 @@ mod tests{
         let (_,started)=session.live_snapshot(0).unwrap();
         assert!(!started);
         assert_eq!(session.machine().unwrap().history.capacity(),64);
+    }
+    #[test]
+    fn live_snapshot_captures_paged_stack_and_devices_passively(){
+        let mut p=load(&[0x90],"STACK.COM").unwrap();
+        crate::pc::serial::attach(&mut p).unwrap();
+        // Map linear page 0x10000 to physical page 0x12000 (clean PDE/PTE: no A/D bits).
+        p.ram.store(0x2000,MemWidth::Dword,0x3007).unwrap();
+        p.ram.store(0x3040,MemWidth::Dword,0x12007).unwrap();
+        // Stack slots at 0x10100 (ESP=0x100) and frame slots at 0x10140 (EBP=0x140).
+        p.ram.store(0x12100,MemWidth::Dword,0xc000_8e27).unwrap();
+        p.ram.store(0x12104,MemWidth::Dword,0xdead_beef).unwrap();
+        p.ram.store(0x12140,MemWidth::Dword,0x1234_5678).unwrap();
+        p.image.real_mode=false;
+        p.image.msw=0x11;
+        p.image.paging=true;
+        p.image.controls[1]=0x2000;
+        p.image.selectors[2]=0x30;
+        p.selectors[2]=0x30;
+        p.image.segments[2]=crate::address::SegmentCache{
+            base:0,
+            limit:u32::MAX,
+            access:crate::address::SegmentAccess::Data{writable:true,expand_down:false,big:true,dpl:0},
+        };
+        p.cpu.regs[4]=0x10100;
+        p.cpu.regs[5]=0x10140;
+        // Simulate between-slice host view where Ram::paging is None.
+        p.ram.host_access();
+        let snapshot=capture(&p,1,0,"running",&[]);
+        assert!(snapshot.contains(r#""stack":{"ss":48,"sp":65792,"linear":65792,"width":32,"values":["c0008e27","deadbeef""#),"{snapshot}");
+        assert!(snapshot.contains(r#""frame_values":["12345678""#),"{snapshot}");
+        assert!(snapshot.contains(r#""devices":{"ata":{"#),"{snapshot}");
+        assert!(snapshot.contains(r#""fdc":{"#),"{snapshot}");
+        assert!(snapshot.contains(r#""rtc":{"#),"{snapshot}");
+        assert!(snapshot.contains(r#""com1":{"#),"{snapshot}");
+        assert!(!p.ram.tlb_contains(0x10100));
+        assert_eq!(p.ram.load(0x2000,MemWidth::Dword).unwrap(),0x3007);
+        assert_eq!(p.ram.load(0x3040,MemWidth::Dword).unwrap(),0x12007);
     }
 }

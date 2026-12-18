@@ -76,6 +76,15 @@ impl Ata{
             _=>unreachable!(),
         }))
     }
+    pub fn diagnostic(&self)->((u8,u8,u8,u8,&'static str),Option<(u8,u8,u8,u8,u8,bool,&'static str)>){
+        let transfer=match self.transfer{
+            Transfer::None=>"none",
+            Transfer::Read{..}=>"read",
+            Transfer::Write{..}=>"write",
+            Transfer::Identify=>"identify",
+        };
+        ((self.status,self.error,self.control,self.head,transfer),self.secondary.as_deref().map(atapi::Cdrom::diagnostic))
+    }
 }
 
 /// Device control: bit 2 holds the controller in reset (SRST), bit 1 masks

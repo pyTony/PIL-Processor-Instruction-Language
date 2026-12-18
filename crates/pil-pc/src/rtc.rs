@@ -117,6 +117,9 @@ impl Rtc{
     }
     /// Non-destructive Status Register C value (`IRQF` bit 7, `PF` bit 6, `UF` bit 4).
     pub fn status_c(&self)->u8{self.status_c}
+    pub fn diagnostic(&self)->(u8,u8,u8,bool){
+        (self.status_a(),self.status_b(),self.status_c(),self.irq_raised)
+    }
     /// Read Status Register C and clear all interrupt flags (MC146818 read-to-clear).
     pub fn read_status_c(&mut self)->u8{
         let value=self.status_c;
