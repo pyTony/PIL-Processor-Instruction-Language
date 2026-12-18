@@ -52,7 +52,7 @@ pub(crate) fn current_view(cw:i32,ch:i32,fw:i32,fh:i32)->(i32,i32,i32,i32){
 
 /// Centre the largest whole-pixel picture that fits. Shrink proportionally
 /// only when even the native picture would be clipped.
-#[cfg_attr(not(any(windows,all(unix,feature="x11"))),allow(dead_code))]
+#[cfg(test)]
 pub(crate) fn view(client_w:i32,client_h:i32,frame_w:i32,frame_h:i32)->(i32,i32,i32,i32){
     scaled_view(client_w,client_h,frame_w,frame_h,false)
 }
