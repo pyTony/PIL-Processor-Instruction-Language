@@ -247,11 +247,11 @@ impl From<String> for Vm86CallbackError{
 /// existing video BIOS dispatch with guest memory mappings, then return
 /// through the CPU's ordinary IRET. No Dine DOS services are eligible.
 pub fn vm86_video_entry<F>(p:&mut Machine<F>)->Result<bool,Vm86CallbackError>{
-    let Some(frame)=vectors::vm86_callback_frame(p,0x10)? else{return Ok(false);};
+    let Some(frame)=vectors::vm86_callback_frame_at(p,0x10,0xf0000+u32::from(vectors::VIDEO_CALLBACK_OFFSET))? else{return Ok(false);};
     let ah=(p.cpu.regs[0]>>8)as u8;
-    // VBE 4F02h can select legacy text modes too. Do not turn a guest
-    // page fault into a VBE failure status before the monitor can map VRAM.
-    console::preflight_text_mode(p).map_err(|fault|if fault.page.is_some(){
+    // Reflect guest page faults before changing mode or text-page state so the
+    // monitor can map VRAM and retry atomically.
+    console::preflight_vm86_video(p).map_err(|fault|if fault.page.is_some(){
         Vm86CallbackError::PageFault(fault)
     }else{Vm86CallbackError::Service(format!("BIOS console write: {fault:?}"))})?;
     match dispatch(p,0x10)?{
@@ -263,12 +263,12 @@ pub fn vm86_video_entry<F>(p:&mut Machine<F>)->Result<bool,Vm86CallbackError>{
     Ok(true)
 }
 
-/// Nonblocking keyboard BIOS chains from a virtual-8086 monitor.
+/// Keyboard BIOS chains from a virtual-8086 monitor.
 /// Status calls publish ZF in the saved interrupt frame and leave the
-/// keyboard queue intact. Other supported nonblocking calls preserve FLAGS.
-/// Blocking reads require a separate guest IRQ/wait integration.
+/// keyboard queue intact. Blocking reads run a guest STI/HLT poll loop in ROM
+/// until a key arrives, then enter this callback with the queue non-empty.
 pub fn vm86_keyboard_entry<F>(p:&mut Machine<F>)->Result<bool,String>{
-    let Some(frame)=vectors::vm86_callback_frame(p,0x16)? else{return Ok(false);};
+    let Some(frame)=vectors::vm86_callback_frame_at(p,0x16,0xf0000+u32::from(vectors::KEYBOARD_BIOS_CALLBACK_OFFSET))? else{return Ok(false);};
     let ah=(p.cpu.regs[0]>>8)as u8;
     if matches!(ah,0|0x10)&&console::waiting(p,0x16)?{
         return Err("V86 BIOS keyboard blocking read requires guest IRQ/wait integration".into());

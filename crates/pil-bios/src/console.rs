@@ -417,6 +417,58 @@ pub(crate) fn preflight_text_mode<F>(p:&Machine<F>)->Result<(),pil_cpu::memory::
     Ok(())
 }
 
+/// Reflect an architectural page fault if a VM86 `INT 10h` text-mode service
+/// touches unmapped BDA or text-page memory, before any partial state changes.
+pub(crate) fn preflight_vm86_video<F>(p:&Machine<F>)->Result<(),pil_cpu::memory::AccessFault>{
+    preflight_text_mode(p)?;
+    let ah=(p.cpu.regs[0]>>8)&255;
+    if !matches!(ah,0x06|0x07|0x08|0x09|0x0a|0x0e|0x13){return Ok(());}
+    let mode=p.ram.load(0x449,MemWidth::Byte)?;
+    if graphics_text::is_graphics(mode){return Ok(());}
+    let page=if matches!(ah,0x08..=0x0a){(p.cpu.regs[3]>>8)&255}else{p.ram.load(0x462,MemWidth::Byte)?};
+    let cols=p.ram.load(0x44a,MemWidth::Word)?;
+    let rows=p.ram.load(0x484,MemWidth::Byte)?+1;
+    let stride=p.ram.load(0x44c,MemWidth::Word)?;
+    if page>=8||!(1..=80).contains(&cols)||rows>60||stride<rows*cols*2||stride%2!=0||page*stride+rows*cols*2>0x8000{
+        return Ok(());
+    }
+    let crtc=p.ram.load(0x463,MemWidth::Word)?;
+    let base=(if crtc==0x3b4{0xb0000}else{VIDEO})+page*stride;
+    if ah==0x13{
+        let count=p.cpu.regs[1]&0xffff;
+        let step=if p.cpu.regs[0]&2!=0{2}else{1};
+        let es=MemoryContext{segment:SegmentRegister::Es,cache:p.image.segments[SegmentRegister::Es.index()]};
+        let bp=p.cpu.regs[5]&0xffff;
+        for i in 0..count*step{
+            if let Ok(at)=es.translate((bp+i)&0xffff,MemWidth::Byte,false,p.cpu.eip){
+                p.ram.load(at,MemWidth::Byte)?;
+            }
+        }
+    }
+    let cursor_at=0x450+page*2;
+    let position=p.ram.load(cursor_at,MemWidth::Word)?;
+    if ah==0x0e||ah==0x13{p.ram.check_write(cursor_at,MemWidth::Word)?;}
+    if matches!(ah,0x08|0x09|0x0a){
+        let (row,col)=(position>>8,position&255);
+        if row>=rows||col>=cols{return Ok(());}
+        let first=row*cols+col;
+        let count=if ah==0x08{1}else{(p.cpu.regs[1]&0xffff).min(rows*cols-first)};
+        let write=ah!=0x08;
+        let width=if ah==0x0a{MemWidth::Byte}else{MemWidth::Word};
+        for cell in first..first+count{
+            let at=base+cell*2;
+            if write{p.ram.check_write(at,width)?;}else{p.ram.load(at,MemWidth::Word)?;}
+        }
+        return Ok(());
+    }
+    for cell in 0..rows*cols{
+        let at=base+cell*2;
+        p.ram.load(at,MemWidth::Word)?;
+        p.ram.check_write(at,MemWidth::Word)?;
+    }
+    Ok(())
+}
+
 fn select_page<F>(p:&mut Machine<F>)->Result<(),String>{
     let page=p.cpu.regs[0]&255;
     if page>=8{return Err("BIOS video page must be 0..7".into());}
