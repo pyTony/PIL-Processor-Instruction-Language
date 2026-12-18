@@ -4,7 +4,9 @@
 Both run the same command line in a fresh folder holding the same support
 files, through the same session protocol (`run N buffered` until the program
 ends), so neither side's time includes process startup, a window, painting
-or key waits. The original runs through `pil --dos-session` with the folder
+or key waits. With --auto-key, send Enter at explicit input waits (bounded
+by --max-auto-keys); key injection is outside the measured time. Without
+that option, input waits are errors. The original runs through `pil --dos-session` with the folder
 as C:; the native application runs with DINE_PROTOCOL=1, copied (with its
 shared runtime) into the folder so it finds the same files beside itself.
 An empty configuration is used for both. Reports the median wall time of the
@@ -44,19 +46,29 @@ class NativeSession(Session):
         self.last = self._read()
 
 
-def finish(session, limit):
-    """Run to the end; return (seconds, last reply)."""
-    start = time.perf_counter()
+def finish(session, limit, auto_key=False, max_auto_keys=1):
+    """Run to exit, timing only run commands; return seconds, snapshot, key count."""
+    elapsed = 0.0
+    keys = 0
     for _ in range(limit):
+        start = time.perf_counter()
         reply = session.send(SLICE)
+        elapsed += time.perf_counter() - start
         if not reply.get('ok'):
             raise RuntimeError(reply)
+        if reply['status'] == 'waiting_input' and auto_key:
+            if keys >= max_auto_keys:
+                raise RuntimeError('automatic key limit reached')
+            result = session.send('key 13 28')
+            if not result.get('ok'):
+                raise RuntimeError(f'automatic key rejected: {result}')
+            keys += 1
+            continue
         if reply['status'] != 'running':
             break
     else:
         raise RuntimeError('program did not end within the slice limit')
-    elapsed = time.perf_counter() - start
-    return elapsed, session.send('snapshot')
+    return elapsed, session.send('snapshot'), keys
 
 
 def prepare(out, files):
@@ -81,13 +93,13 @@ def one(kind, args, files, limit):
         shutil.copy2(args.native.parent / args.runtime_name, directory / args.runtime_name)
         session = NativeSession(native, directory, config, args.args)
     try:
-        elapsed, reply = finish(session, limit)
+        elapsed, reply, keys = finish(session, limit, args.auto_key, args.max_auto_keys)
     finally:
         session.close()
     if reply['status'] != 'exit':
         raise RuntimeError(f'{kind}: {reply["status"]} {reply.get("detail")}')
     return {
-        'kind': kind, 'seconds': elapsed, 'steps': reply.get('steps'),
+        'kind': kind, 'seconds': elapsed, 'auto_keys': keys, 'steps': reply.get('steps'),
         'native': reply.get('native_total_instructions'),
         'interpreted': reply.get('interpreter_instructions'),
         'exit': reply.get('exit_code', reply.get('detail')),
@@ -105,6 +117,8 @@ def main():
     parser.add_argument('--source', type=Path, action='append', default=[],
                         help='input file for the command line (repeatable)')
     parser.add_argument('--args', default='', help='DOS command line')
+    parser.add_argument('--auto-key', action='store_true', help='send Enter at input waits')
+    parser.add_argument('--max-auto-keys', type=int, default=1, help='maximum automatic Enter keys per run (default 1)')
     parser.add_argument('--runs', type=int, default=5)
     parser.add_argument('--slices', type=int, default=100000, help='safety limit of 1M-step slices')
     parser.add_argument('--out', type=Path, default=ROOT / 'target' / 'native-app-benchmarks')
@@ -116,6 +130,8 @@ def main():
     args.runtime_name = 'dine.dll' if os.name == 'nt' else 'libdine.so'
     if not 1 <= args.runs <= 50:
         parser.error('runs must be 1..50')
+    if args.max_auto_keys < 1:
+        parser.error('--max-auto-keys must be positive')
     args.out.mkdir(parents=True, exist_ok=True)
     args.out = args.out.resolve()
     files = [p.resolve(strict=True) for p in args.support + args.source]
@@ -129,6 +145,7 @@ def main():
     summary = {}
     for kind, runs in results.items():
         summary[kind] = {'median_seconds': statistics.median(r['seconds'] for r in runs),
+                         'auto_keys': [r['auto_keys'] for r in runs],
                          'steps': runs[-1]['steps'], 'native_instructions': runs[-1]['native'],
                          'interpreted_instructions': runs[-1]['interpreted']}
     o, n = summary['original']['median_seconds'], summary['native']['median_seconds']
