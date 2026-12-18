@@ -2039,6 +2039,33 @@ fn vm86_int16_capability_checks_return_enhanced_and_preserve_flags(){
 }
 
 #[test]
+fn vm86_int16_standard_read_strips_e0_low_byte_from_extended_arrows(){
+    let mut p=vm86_disk_frame();
+    crate::bios::console::enqueue(&mut p,0x48e0).unwrap();
+    p.cpu.eip=0xf042;p.cpu.regs[0]=0x12340100;p.cpu.eflags=0x23242;
+    let r=run(p,32).unwrap();
+    assert!(matches!(r.stop,Stop::Budget),"{:?}",r.stop);
+    assert!(r.exceptions.is_empty(),"{:?}",r.exceptions);
+    let mut p=r.loaded;
+    assert_eq!((p.selectors[1],p.cpu.eip,p.cpu.regs[4]),(0,0x7c00,0x9006));
+    assert_eq!(p.cpu.regs[0],0x12344800);
+    assert_eq!(p.cpu.eflags&0x40,0);
+
+    p.selectors=[0,0xf000,0,0,0,0];p.image.selectors=p.selectors;
+    p.image.segments=p.selectors.map(SegmentCache::v86);
+    p.cpu.eip=0xf042;p.cpu.regs[0]=0x12340000;p.cpu.regs[4]=0x9000;p.cpu.eflags=0x23202;
+    for (i,w) in [0x7c00,0,0x3202].into_iter().enumerate(){
+        p.ram.store(0x9000+2*i as u32,MemWidth::Word,w).unwrap();
+    }
+    let r=run(p,32).unwrap();
+    assert!(matches!(r.stop,Stop::Budget),"{:?}",r.stop);
+    assert!(r.exceptions.is_empty(),"{:?}",r.exceptions);
+    let p=r.loaded;
+    assert_eq!((p.selectors[1],p.cpu.eip,p.cpu.regs[4]),(0,0x7c00,0x9006));
+    assert_eq!(p.cpu.regs[0],0x12344800);
+}
+
+#[test]
 fn vm86_int10_cursor_shape_emulates_cga_scanlines_in_vga_text(){
     let call_01=|p:&mut Loaded,cx:u16|{
         p.selectors=[0,0xf000,0,0,0,0];p.image.selectors=p.selectors;

@@ -48,7 +48,9 @@ pub fn initialize(ram:&mut Ram)->Result<(),String>{
         // VGA BIOS: 9x16 text cells, EGA feature/switch bytes, VGA flags.
         (0x485,MemWidth::Word,16),(0x487,MemWidth::Byte,0x60),(0x488,MemWidth::Byte,0x09),(0x489,MemWidth::Byte,0x11),
         (0x41a,MemWidth::Word,0x1e),(0x41c,MemWidth::Word,0x1e),
-        (0x480,MemWidth::Word,0x1e),(0x482,MemWidth::Word,0x3e)]{
+        (0x480,MemWidth::Word,0x1e),(0x482,MemWidth::Word,0x3e),
+        // 101/102-key enhanced keyboard present (bit 4).
+        (0x496,MemWidth::Byte,0x10)]{
         ram.store(at,width,value).map_err(|e|format!("console initialization: {e:?}"))?;
     }
     super::video_parameters::initialize_bda(ram)
@@ -104,9 +106,17 @@ pub fn keyboard<F>(p:&mut Machine<F>,ah:u8)->Result<(),String>{
                 if ah==0||ah==0x10{return Err("BIOS keyboard requires input".into());}
                 p.cpu.eflags|=0x40;p.cpu.undefined_flags&=!0x40;return Ok(());
             }
-            let key=read(p,0x400+head)?;
+            let mut key=read(p,0x400+head)?;
             if ah==0||ah==0x10{commit(p,&[(0x41a,MemWidth::Word,next(head))])?;}
             else{p.cpu.eflags&=!0x40;p.cpu.undefined_flags&=!0x40;}
+            let (scan,ascii)=((key>>8)as u8,(key&0xff)as u8);
+            if matches!(ah,0|1){
+                if matches!(ascii,0xe0|0xf0)&&scan!=0{key&=0xff00;}
+                else if scan==0xe0&&matches!(ascii,0x0a|0x0d){key=(0x1c<<8)|u32::from(ascii);}
+                else if scan==0xe0&&ascii==0x2f{key=0x352f;}
+            }else if ascii==0xf0&&scan!=0{
+                key&=0xff00;
+            }
             p.cpu.regs[0]=(p.cpu.regs[0]&0xffff0000)|key;Ok(())
         },
         2|0x12=>{
