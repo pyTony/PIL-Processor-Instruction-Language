@@ -2187,3 +2187,26 @@ fn vm86_int10_planar_teletype_writes_planes_with_paging_enabled(){
     }
     assert!((0..16).all(|row|planar.peek(3,row*80)==0));
 }
+
+#[test]
+fn cmos_alarm_bytes_round_trip_independently_across_set(){
+    let mut p=boot(&image(),0).unwrap();
+    let alarm=[(1,0x11),(3,0xc0),(5,0x23)];
+    for (index,value) in alarm{
+        port_io(&mut p,0xee,0x70,index);
+        assert_eq!(port_io(&mut p,0xec,0x71,0),0);
+        port_io(&mut p,0xee,0x71,value);
+    }
+    port_io(&mut p,0xee,0x70,0x0b);
+    port_io(&mut p,0xee,0x71,0x82);
+    for (index,value) in alarm{
+        port_io(&mut p,0xee,0x70,index);
+        assert_eq!(port_io(&mut p,0xec,0x71,0),value);
+    }
+    port_io(&mut p,0xee,0x70,3);
+    port_io(&mut p,0xee,0x71,0xff);
+    port_io(&mut p,0xee,0x70,0x0b);
+    port_io(&mut p,0xee,0x71,2);
+    port_io(&mut p,0xee,0x70,3);
+    assert_eq!(port_io(&mut p,0xec,0x71,0),0xff);
+}
