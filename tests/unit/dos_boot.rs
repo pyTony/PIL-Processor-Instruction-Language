@@ -1047,6 +1047,31 @@ fn vm86_disk_bios_accepts_exact_and_patched_rom_shadow_not_modified_entry(){
 }
 
 #[test]
+fn boot_vga_input_status_zero_reads_without_changing_misc_output(){
+    let mut disk=image();
+    let code=[
+        0xfa,                            // CLI
+        0xba,0xc2,0x03,                  // MOV DX,03C2h
+        0x66,0xb8,0xff,0x56,0x34,0x12, // MOV EAX,123456FFh
+        0xec,                            // IN AL,DX (Input Status 0)
+        0x66,0xa3,0x00,0x90,            // MOV [9000h],EAX
+        0xb0,0x66,0xee,                 // write misc output: mono bank
+        0xec,0xa2,0x04,0x90,            // read status, not misc output
+        0xba,0xcc,0x03,0xec,             // read misc output separately
+        0xa2,0x05,0x90,
+        0xf4,
+    ];
+    disk[..code.len()].copy_from_slice(&code);
+    let r=run(boot(&disk,0).unwrap(),64).unwrap();
+    assert!(matches!(r.stop,Stop::Monitor(_)),"{:?}",r.stop);
+    let p=r.loaded;
+    assert_eq!(p.ram.load(0x9000,MemWidth::Dword).unwrap(),0x12345610);
+    assert_eq!(p.ram.load(0x9004,MemWidth::Byte).unwrap(),0x10);
+    assert_eq!(p.ram.load(0x9005,MemWidth::Byte).unwrap(),0x66);
+    assert!(!p.vga.color_io());
+}
+
+#[test]
 fn boot_vga_feature_control_reads_and_writes_selected_bank(){
     let mut disk=image();
     let code=[
