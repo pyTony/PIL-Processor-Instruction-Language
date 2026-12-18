@@ -67,11 +67,19 @@ pub fn plane_window(v:&Vga)->bool{
 pub fn sync<F>(p:&mut Machine<F>){
     if !p.booted{return;}
     if p.vga.vbe.active.is_some(){
-        if p.vga.vbe.is_planar(){
-            let(seq,gc)=(p.vga.idle.seq,p.vga.idle.gc);
-            if let Some(planes)=p.ram.planar_mut(){planes.seq=seq;planes.gc=gc;}
+        // An untrapped standard-VGA sequencer reset or alphanumeric text
+        // selection on the physical hardware exits VBE mode.
+        if p.vga.idle.seq[0]&3!=3||p.vga.idle.gc[6]&1==0{
+            p.ram.set_svga(None);
+            let mode=if p.vga.idle.gc[6]&0x0c==0x08{7}else{3};
+            p.vga.vbe.clear_active(mode);
+        }else{
+            if p.vga.vbe.is_planar(){
+                let(seq,gc)=(p.vga.idle.seq,p.vga.idle.gc);
+                if let Some(planes)=p.ram.planar_mut(){planes.seq=seq;planes.gc=gc;}
+            }
+            return;
         }
-        return;
     }
     let want=plane_window(&p.vga);
     match(p.ram.planar().is_some(),want){
