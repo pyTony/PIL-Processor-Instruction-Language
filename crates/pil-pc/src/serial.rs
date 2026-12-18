@@ -68,6 +68,9 @@ impl Serial{
     }
     /// True when OUT2 gates interrupts on (and loopback is off) with an enabled source pending.
     pub fn irq_active(&self)->bool{self.mcr&0x18==0x08&&self.iir_peek()!=0x01}
+    pub fn diagnostic(&self)->(u8,u8,u8,u8,usize,bool,bool){
+        (self.mcr,self.ier,self.iir_peek(),self.lsr(),self.rx.len(),self.irq_active(),self.irq_line)
+    }
     /// Drive master PIC IRQ4 on a rising edge of the UART's interrupt output.
     pub fn update_irq(&mut self,pic:&mut crate::ports::pic::Pair){
         let active=self.irq_active();

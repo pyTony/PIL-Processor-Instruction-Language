@@ -243,4 +243,15 @@ impl Cdrom {
         };
         self.next(pic);
     }
+
+    pub(super) fn diagnostic(&self)->(u8,u8,u8,u8,u8,bool,&'static str) {
+        let phase=match self.phase {
+            Phase::Idle=>"idle",
+            Phase::Packet=>"packet",
+            Phase::Identify=>"identify",
+            Phase::Reply=>"reply",
+            Phase::Disc=>"disc",
+        };
+        (self.status,self.error,self.reason,self.control,self.head,self.irq_pending,phase)
+    }
 }
