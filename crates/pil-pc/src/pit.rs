@@ -1,6 +1,6 @@
 //! Bounded binary PIT channel 0. Supplied input clocks make device tests exact.
-//! GATE is tied high. A count written without a control word loads at the
-//! end of the current period.
+//! GATE is tied high. Modes 2/3 reload at a period boundary; modes 0/4
+//! are software-triggered and produce a single rising edge.
 /// Channel 2 starts with the conventional BIOS square-wave configuration and
 /// its gate low. Binary modes 0, 2 and 3 are timed; other speaker modes can still be written
 /// for audio but cannot be read as though they were modelled.
@@ -80,8 +80,8 @@ impl Counter2{
 }
 #[derive(Clone,Debug,PartialEq,Eq)]
 pub struct Counter0{mode:u8,access:u8,reload:u32,epoch:u64,irq_base:u64,running:bool,frozen:u16,frozen_irqs:u64,armed:bool,low:Option<u8>,read_high:bool,latch:Option<(u16,bool)>,
-    /// A count written while the counter runs, and the PIT clock where the
-    /// current period ends and the counter loads it.
+    /// A count written while the counter runs, and the PIT clock where it
+    /// loads (at a period boundary in modes 2/3, next clock in mode 4).
     next:Option<(u64,u32)>}
 impl Default for Counter0{fn default()->Self{Self{mode:3,access:3,reload:65536,epoch:0,irq_base:0,running:true,frozen:0,frozen_irqs:0,armed:false,low:None,read_high:false,latch:None,next:None}}}
 impl Counter0{
@@ -89,7 +89,13 @@ impl Counter0{
     /// loaded once its period boundary has passed.
     fn view(&self,now:u64)->(u64,u32,u64){
         match self.next{
-            Some((at,reload)) if now>=at=>(at,reload,self.irq_base+(at-self.epoch)/u64::from(self.reload)),
+            Some((at,reload)) if now>=at=>{
+                let elapsed=at.saturating_sub(self.epoch);
+                // Mode 4 only counts the rising edge after the one-clock
+                // strobe, including an edge coinciding with the new load.
+                let edges=if self.mode==4{u64::from(elapsed>u64::from(self.reload))}else{elapsed/u64::from(self.reload)};
+                (at,reload,self.irq_base+edges)
+            },
             _=>(self.epoch,self.reload,self.irq_base),
         }
     }
@@ -100,6 +106,7 @@ impl Counter0{
         if !self.running{return self.frozen;}
         if self.mode==0{return u64::from(self.reload).wrapping_sub(now.saturating_sub(self.epoch))as u16;}
         let(epoch,reload,_)=self.view(now);
+        if self.mode==4{return u64::from(reload).wrapping_sub(now.saturating_sub(epoch))as u16;}
         let phase=now.saturating_sub(epoch)%u64::from(reload);
         let count=if self.mode==2{u64::from(reload)-phase}else{
             let high=u64::from(reload).div_ceil(2);let at=if phase<high{phase}else{phase-high};
@@ -111,13 +118,15 @@ impl Counter0{
     pub fn interrupts(&self,now:u64)->u64{
         if !self.running{return self.frozen_irqs;}
         if self.mode==0{return self.irq_base+u64::from(now.saturating_sub(self.epoch)>=u64::from(self.reload));}
-        let(epoch,reload,base)=self.view(now);base+now.saturating_sub(epoch)/u64::from(reload)
+        let(epoch,reload,base)=self.view(now);
+        if self.mode==4{return base+u64::from(now.saturating_sub(epoch)>u64::from(reload));}
+        base+now.saturating_sub(epoch)/u64::from(reload)
     }
     pub fn command(&mut self,value:u8,now:u64)->Result<(),String>{
         if value>>6!=0{return Err("PIT channel 0 command selects another channel".into());}
         if value&0x30==0{if self.latch.is_none(){self.latch=Some((self.count(now),self.read_high));}return Ok(());}
-        let mode=(value>>1&7)&3;
-        if value&1!=0||!matches!(value>>1&7,0|2|3|6|7){return Err(format!("PIT channel 0 command {value:02X}h: binary modes 0/2/3 only"));}
+        let mode=match value>>1&7{6=>2,7=>3,n=>n};
+        if value&1!=0||!matches!(mode,0|2|3|4){return Err(format!("PIT channel 0 command {value:02X}h: binary modes 0/2/3/4 only"));}
         self.settle(now);self.frozen=self.count(now);self.frozen_irqs=self.interrupts(now);self.running=false;self.next=None;
         self.mode=mode;self.access=value>>4&3;self.armed=true;self.low=None;self.read_high=false;self.latch=None;Ok(())
     }
@@ -137,11 +146,17 @@ impl Counter0{
             },
         };
         let reload=if raw==0{65536}else{u32::from(raw)};
-        if self.mode!=0&&reload<2{return Err("PIT modes 2/3 require a count of at least two (zero means 65536)".into());}
+        if matches!(self.mode,2|3)&&reload<2{return Err("PIT modes 2/3 require a count of at least two (zero means 65536)".into());}
         self.low=None;
         if self.mode==0{
             if self.running{self.frozen_irqs=self.interrupts(now);}
             self.reload=reload;self.epoch=now.saturating_add(1);self.irq_base=self.frozen_irqs;self.running=true;self.armed=false;self.next=None;
+            return Ok(());
+        }
+        if self.mode==4&&!self.armed{
+            // A complete count retriggers the strobe on the next clock. The
+            // first byte of a low/high pair leaves the old countdown running.
+            self.next=Some((now.saturating_add(1),reload));
             return Ok(());
         }
         if !self.armed{
@@ -246,7 +261,7 @@ mod tests{
     }
     #[test]fn invalid_commands_and_counts_stop_without_mutation(){
         let mut p=start(0x34,20,0);
-        for cmd in [0x31,0x35,0x32,0x76,0xc2]{let old=p.clone();assert!(p.command(cmd,100).is_err());assert_eq!(p,old);}
+        for cmd in [0x31,0x35,0x39,0x32,0x3a,0x76,0xc2]{let old=p.clone();assert!(p.command(cmd,100).is_err());assert_eq!(p,old);}
         p.command(0x34,100).unwrap();p.write(1,100).unwrap();let old=p.clone();assert!(p.write(0,100).is_err());assert_eq!(p,old);p.write(1,100).unwrap();assert_eq!(p.count(101),257);
     }
     #[test]fn mode_zero_fires_one_edge_at_terminal_count_and_reloads_immediately(){
@@ -258,6 +273,63 @@ mod tests{
         p.write(1,200).unwrap();assert_eq!(p.interrupts(250),1);
         p.write(0,250).unwrap();assert_eq!(p.count(251),1);assert_eq!(p.interrupts(251),1);
         assert_eq!(p.count(252),0);assert_eq!(p.interrupts(252),2);
+    }
+    #[test]fn mode_four_strobes_once_after_terminal_count(){
+        for n in [1u16,10,0]{
+            let mut p=start(0x38,n,100);
+            let period=if n==0{65536}else{u64::from(n)};
+            let terminal=101+period;
+            assert_eq!(p.mode_for_trace(),4);
+            assert_eq!(p.count(101),n);
+            assert_eq!(p.count(terminal-1),1);
+            assert_eq!(p.count(terminal),0);
+            assert_eq!(p.interrupts(terminal),0);
+            assert_eq!(p.count(terminal+1),0xffff);
+            assert_eq!(p.interrupts(terminal+1),1);
+            assert_eq!(p.interrupts(terminal+131072),1);
+            p.command(0,terminal+1).unwrap();
+            assert_eq!(p.read(terminal+10),0xff);
+            assert_eq!(p.read(terminal+20),0xff);
+        }
+    }
+    #[test]fn mode_four_partial_write_does_not_stop_and_complete_write_retriggers(){
+        let mut p=start(0x38,10,0);
+        p.write(4,4).unwrap();
+        assert_eq!(p.count(6),5);
+        p.write(0,6).unwrap();
+        assert_eq!(p.count(6),5);
+        assert_eq!(p.count(7),4);
+        assert_eq!(p.interrupts(11),0);
+        assert_eq!(p.interrupts(12),1);
+        // Same-count reload also retriggers, without losing the completed edge.
+        p.write(4,20).unwrap();p.write(0,20).unwrap();
+        assert_eq!(p.count(21),4);
+        assert_eq!(p.interrupts(25),1);
+        assert_eq!(p.interrupts(26),2);
+        // Counter/IRQ total survive a subsequent periodic control word.
+        p.command(0x34,30).unwrap();
+        assert_eq!(p.interrupts(100),2);
+        p.write(2,100).unwrap();p.write(0,100).unwrap();
+        assert_eq!(p.interrupts(103),3);
+    }
+    #[test]fn mode_four_reload_at_terminal_strobe_keeps_rising_edge(){
+        let mut p=start(0x38,3,0);
+        // Old strobe is low at clock 4; the new load at 5 coincides with
+        // the end of that pulse and must not discard the old IRQ edge.
+        p.write(2,4).unwrap();p.write(0,4).unwrap();
+        assert_eq!(p.count(4),0);
+        assert_eq!(p.interrupts(4),0);
+        assert_eq!(p.count(5),2);
+        assert_eq!(p.interrupts(5),1);
+        assert_eq!(p.interrupts(7),1);
+        assert_eq!(p.interrupts(8),2);
+    }
+    #[test]fn mode_four_accepts_both_single_byte_access_modes(){
+        let mut p=Counter0::default();
+        p.command(0x18,0).unwrap();p.write(1,0).unwrap();
+        assert_eq!(p.read(1),1);assert_eq!(p.interrupts(2),0);assert_eq!(p.interrupts(3),1);
+        p.command(0x28,4).unwrap();p.write(1,4).unwrap();
+        assert_eq!(p.read(5),1);assert_eq!(p.interrupts(261),1);assert_eq!(p.interrupts(262),2);
     }
     #[test]fn live_reload_takes_effect_at_the_end_of_the_period(){
         // Mode 2, divisor 100 from clock 1: edges at 101, 201, 301...

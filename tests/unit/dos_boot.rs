@@ -1738,6 +1738,22 @@ fn vm86_reflected_bios_keyboard_executes_rom_and_translates_keys(){
 }
 
 #[test]
+fn booted_pit_channel_zero_accepts_software_triggered_strobe(){
+    let mut p=boot(&image(),0).unwrap();
+    // Clockless port I/O is deterministic, and the counter takes explicit clocks.
+    p.clock_offset=None;
+    port_io(&mut p,0xee,0x43,0x38);
+    port_io(&mut p,0xee,0x40,3);
+    port_io(&mut p,0xee,0x40,0);
+    port_io(&mut p,0xee,0x43,0);
+    assert_eq!(port_io(&mut p,0xec,0x40,0),3);
+    assert_eq!(port_io(&mut p,0xec,0x40,0),0);
+    assert_eq!(p.speaker.pit.interrupts(4),0);
+    assert_eq!(p.speaker.pit.interrupts(5),1);
+    assert_eq!(p.speaker.pit.interrupts(100_000),1);
+}
+
+#[test]
 fn booted_pit_channel_two_accepts_count_without_reprogramming_mode(){
     let mut disk=image();
     // Program a count using the BIOS's default mode 3 and low/high access.
