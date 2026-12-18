@@ -1240,7 +1240,7 @@ fn text_mode_set_fault_retry(vbe:bool){
     p.image.paging=true;p.image.controls[1]=0x1000;
     let p=if vbe{
         let cb=u32::from(crate::bios::vectors::VIDEO_CALLBACK_OFFSET);
-        let r=run(p,13).unwrap();
+        let r=run(p,15).unwrap();
         assert!(matches!(r.stop,Stop::Budget),"{:?}",r.stop);
         assert_eq!(r.exceptions.len(),1);
         assert_eq!((r.exceptions[0].vector,r.exceptions[0].cs,r.exceptions[0].eip),(14,0xf000,cb));
@@ -1848,8 +1848,48 @@ fn vm86_int10_teletype_reflects_unmapped_vram_page_fault(){
 
     p.cpu.eip=0xf030;p.cpu.regs[0]=0x12340e41;p.cpu.regs[3]=0x0007;
     p.image.paging=true;p.image.controls[1]=0x1000;
+    let rom_base=u32::from(crate::bios::int10_rom::GUEST_OFFSET);
+    let r=run(p,256).unwrap();
+    assert!(matches!(r.stop,Stop::Budget),"{:?}",r.stop);
+    assert_eq!(r.exceptions.len(),1);
+    assert_eq!(r.exceptions[0].vector,14);
+    assert_eq!(r.exceptions[0].cs,0xf000);
+    assert!((rom_base..rom_base+0x1000).contains(&r.exceptions[0].eip),"{:x}",r.exceptions[0].eip);
+    assert_eq!(r.loaded.image.controls[0],0xb8000);
+    let p=r.loaded;
+    assert_eq!((p.selectors[1],p.cpu.eip,p.cpu.regs[4]),(0,0x7c00,0x9006));
+    assert_eq!(p.cpu.regs[0],0x12340e41);
+    assert_eq!(p.ram.load(0xb8000,MemWidth::Byte).unwrap(),u32::from(b'A'));
+    assert_eq!(p.ram.load(0x450,MemWidth::Word).unwrap(),1);
+    assert_eq!(p.vga.crtc()[14..=15],[0,1]);
+}
+
+#[test]
+fn vm86_int10_write_char_preflight_reflects_unmapped_vram_page_fault(){
+    let mut p=vm86_disk_frame();
+    p.image.tables=[(23,0x3000),(14*8+7,0x4000)];
+    for (n,d) in [0u64,0x00cf9a000000ffff,0x00cf92000000ffff].iter().enumerate(){
+        p.ram.write_bytes(0x3000+8*n as u32,&d.to_le_bytes()).unwrap();
+    }
+    p.ram.write_bytes(0x4000+14*8,&0x0000_8e00_0008_6000u64.to_le_bytes()).unwrap();
+    p.image.ldt_tr[1]=crate::address::SystemSegment{selector:0x18,base:0x5000,limit:0xef,kind:0x0b};
+    p.ram.store(0x5004,MemWidth::Dword,0x7000).unwrap();
+    p.ram.store(0x5008,MemWidth::Word,0x10).unwrap();
+    p.ram.store(0x5066,MemWidth::Word,0x68).unwrap();
+    p.ram.write_bytes(0x5068,&[0;0x88]).unwrap();
+    p.ram.store(0x1000,MemWidth::Dword,0x2007).unwrap();
+    for i in 0..1024u32{p.ram.store(0x2000+4*i,MemWidth::Dword,(i<<12)|7).unwrap();}
+    p.ram.store(0x2000+4*0xb8,MemWidth::Dword,0).unwrap();
+    p.ram.write_bytes(0x6000,&[
+        0x50,0x66,0xb8,0x10,0x00,0x8e,0xd8,
+        0xc7,0x05,0xe0,0x22,0x00,0x00,0x07,0x80,0x0b,0x00,
+        0x58,0x83,0xc4,0x04,0xcf,
+    ]).unwrap();
+
+    p.cpu.eip=0xf030;p.cpu.regs[0]=0x12340942;p.cpu.regs[1]=0x0001;p.cpu.regs[3]=0x001e;
+    p.image.paging=true;p.image.controls[1]=0x1000;
     let cb=u32::from(crate::bios::vectors::VIDEO_CALLBACK_OFFSET);
-    let r=run(p,13).unwrap();
+    let r=run(p,16).unwrap();
     assert!(matches!(r.stop,Stop::Budget),"{:?}",r.stop);
     assert_eq!(r.exceptions.len(),1);
     assert_eq!((r.exceptions[0].vector,r.exceptions[0].cs,r.exceptions[0].eip),(14,0xf000,cb));
@@ -1859,8 +1899,89 @@ fn vm86_int10_teletype_reflects_unmapped_vram_page_fault(){
     assert!(r.exceptions.is_empty(),"{:?}",r.exceptions);
     let p=r.loaded;
     assert_eq!((p.selectors[1],p.cpu.eip,p.cpu.regs[4]),(0,0x7c00,0x9006));
-    assert_eq!(p.ram.load(0xb8000,MemWidth::Byte).unwrap(),u32::from(b'A'));
+    assert_eq!(p.ram.load(0xb8000,MemWidth::Word).unwrap(),0x1e42);
+}
+
+#[test]
+fn vm86_int10_teletype_traps_crtc_cursor_and_scrolls(){
+    // 1. Trapped CRTC ports (3D4h/3D5h denied in TSS I/O bitmap) raise #GP on cursor update.
+    let mut p=vm86_disk_frame();
+    p.image.tables=[(23,0x1000),(14*8+7,0x2000)];
+    for (n,d) in [0u64,0x00cf9a000000ffff,0x00cf92000000ffff].iter().enumerate(){
+        p.ram.write_bytes(0x1000+8*n as u32,&d.to_le_bytes()).unwrap();
+    }
+    p.ram.write_bytes(0x2000+13*8,&0x0000_8e00_0008_5000u64.to_le_bytes()).unwrap();
+    p.image.ldt_tr[1]=crate::address::SystemSegment{selector:0x18,base:0x3000,limit:0xf0,kind:0x0b};
+    p.ram.store(0x3004,MemWidth::Dword,0x7000).unwrap();
+    p.ram.store(0x3008,MemWidth::Word,0x10).unwrap();
+    p.ram.store(0x3066,MemWidth::Word,0x68).unwrap();
+    p.ram.write_bytes(0x3068,&[0xff;0x80]).unwrap();
+    p.ram.store(0x6000,MemWidth::Byte,0).unwrap();
+    p.ram.write_bytes(0x5000,&[
+        0x50,0x66,0xb8,0x10,0x00,0x8e,0xd8,
+        0xc6,0x05,0x00,0x60,0x00,0x00,0x01,
+        0x58,0x83,0xc4,0x04,0xfa,0xf4,
+    ]).unwrap();
+    p.cpu.eip=0xf030;p.cpu.regs[0]=0x12340e58;
+    let r=run(p,128).unwrap();
+    assert!(matches!(r.stop,Stop::Monitor(_)),"{:?}",r.stop);
+    assert_eq!(r.exceptions.len(),1);
+    assert_eq!(r.exceptions[0].vector,13);
+    assert_eq!(r.loaded.ram.load(0x6000,MemWidth::Byte).unwrap(),1);
+    assert_eq!(r.loaded.ram.load(0xb8000,MemWidth::Byte).unwrap(),u32::from(b'X'));
+    assert_eq!(r.loaded.ram.load(0x450,MemWidth::Word).unwrap(),1);
+
+    // 2. Untrapped teletype updates VRAM, BDA cursor, and CRTC 0Eh/0Fh while preserving state.
+    let call_tt=|p:&mut Loaded,ch:u8|{
+        p.selectors=[0,0xf000,0,0x1234,0x5678,0x9abc];p.image.selectors=p.selectors;
+        p.image.segments=p.selectors.map(SegmentCache::v86);
+        p.cpu.eip=0xf030;p.cpu.eflags=0x23202;
+        for (i,w) in [0x7c00,0,0x3202].into_iter().enumerate(){
+            p.ram.store(0x9000+2*i as u32,MemWidth::Word,w).unwrap();
+        }
+        p.cpu.regs=[0x1111_0e00|u32::from(ch),0x2222_3333,0x4444_5555,0x6666_7777,0x9000,0x8888_9999,0xaaaa_bbbb,0xcccc_dddd];
+        let before=p.cpu.regs;
+        let r=run(p.clone(),3000).unwrap();
+        assert!(matches!(r.stop,Stop::Budget),"{:?}",r.stop);
+        assert!(r.exceptions.is_empty(),"{:?}",r.exceptions);
+        *p=r.loaded;
+        let mut expected=before;
+        expected[4]=0x9006;
+        assert_eq!(p.cpu.regs,expected);
+        assert_eq!(p.selectors[2..],[0,0x1234,0x5678,0x9abc]);
+        assert_eq!((p.selectors[1],p.cpu.eip,p.cpu.eflags),(0,0x7c00,0x23202));
+    };
+
+    let mut p=vm86_disk_frame();
+    p.ram.store(0xb8000,MemWidth::Word,0x1e20).unwrap();
+    call_tt(&mut p,b'A');
+    assert_eq!(p.ram.load(0xb8000,MemWidth::Word).unwrap(),0x1e41);
     assert_eq!(p.ram.load(0x450,MemWidth::Word).unwrap(),1);
+    assert_eq!(p.vga.crtc()[14..=15],[0,1]);
+
+    call_tt(&mut p,8); // BS -> col 0
+    assert_eq!(p.ram.load(0x450,MemWidth::Word).unwrap(),0);
+    assert_eq!(p.vga.crtc()[14..=15],[0,0]);
+    call_tt(&mut p,8); // BS at col 0 stays 0
+    assert_eq!(p.ram.load(0x450,MemWidth::Word).unwrap(),0);
+
+    call_tt(&mut p,b'B');
+    call_tt(&mut p,13); // CR -> col 0
+    call_tt(&mut p,10); // LF -> row 1, col 0
+    assert_eq!(p.ram.load(0x450,MemWidth::Word).unwrap(),0x0100);
+    assert_eq!(p.vga.crtc()[14..=15],[0,80]);
+
+    // Line wrap at bottom-right cell scrolls up 1 row using incoming attribute (0x2f).
+    p.ram.store(0xb8000+80*2,MemWidth::Word,0x175a).unwrap(); // 'Z' at row 1, col 0
+    p.ram.store(0xb8000+(24*80+79)*2,MemWidth::Word,0x2f20).unwrap();
+    p.ram.store(0x450,MemWidth::Word,(24<<8)|79).unwrap();
+    call_tt(&mut p,b'!');
+    assert_eq!(p.ram.load(0xb8000,MemWidth::Word).unwrap(),0x175a);
+    assert_eq!(p.ram.load(0xb8000+(23*80+79)*2,MemWidth::Word).unwrap(),0x2f21);
+    assert_eq!(p.ram.load(0xb8000+(24*80)*2,MemWidth::Word).unwrap(),0x2f20);
+    assert_eq!(p.ram.load(0xb8000+(24*80+79)*2,MemWidth::Word).unwrap(),0x2f20);
+    assert_eq!(p.ram.load(0x450,MemWidth::Word).unwrap(),24<<8);
+    assert_eq!(p.vga.crtc()[14..=15],[0x07,0x80]); // 24 * 80 = 1920 = 0x0780
 }
 
 #[test]
@@ -1895,4 +2016,22 @@ fn vm86_int16_blocking_read_halts_until_key_arrives(){
     assert_eq!((p.selectors[1],p.cpu.eip,p.cpu.regs[4]),(0,0x7c00,0x9006));
     assert_eq!(p.cpu.regs[0],0x12341e61);
     assert_eq!(crate::bios::console::ring(&p).unwrap(),(0x20,0x20));
+}
+
+#[test]
+fn vm86_int16_capability_checks_return_enhanced_and_preserve_flags(){
+    for (eax_in,eax_out) in [(0x1234_92fc,0x1234_80fc),(0x5678_a2fc,0x5678_a2fc)]{
+        let mut p=vm86_disk_frame();
+        p.cpu.eip=0xf042;
+        p.cpu.regs[0]=eax_in;
+        p.cpu.eflags=0x23203;
+        p.ram.store(0x9004,MemWidth::Word,0x3203).unwrap();
+        let r=run(p,16).unwrap();
+        assert!(matches!(r.stop,Stop::Budget),"{:?}",r.stop);
+        assert!(r.exceptions.is_empty(),"{:?}",r.exceptions);
+        let p=r.loaded;
+        assert_eq!((p.selectors[1],p.cpu.eip,p.cpu.regs[4]),(0,0x7c00,0x9006));
+        assert_eq!(p.cpu.regs[0],eax_out);
+        assert_eq!(p.cpu.eflags,0x23203);
+    }
 }

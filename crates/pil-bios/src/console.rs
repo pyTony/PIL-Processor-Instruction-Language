@@ -140,6 +140,10 @@ pub fn keyboard<F>(p:&mut Machine<F>,ah:u8)->Result<(),String>{
         // A Compaq speed probe starts with AL=FFh. No Compaq extension is
         // installed, so preserve its sentinel rather than inventing a speed.
         0xf1 if p.cpu.regs[0]as u8==0xff=>Ok(()),
+        // Enhanced keyboard capability check: AH=10h-12h are supported (AH=80h).
+        0x92=>{p.cpu.regs[0]=(p.cpu.regs[0]&0xffff_00ff)|0x8000;Ok(())},
+        // 122-key keyboard capability check: AH=20h-22h are not supported (AH unchanged).
+        0xa2=>Ok(()),
         _=>Err(format!("unimplemented BIOS keyboard AH={ah:02x}")),
     }
 }

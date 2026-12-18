@@ -835,6 +835,25 @@ fn keyboard_extension_probe_preserves_registers_and_pending_input(){
 }
 
 #[test]
+fn keyboard_capability_checks_report_enhanced_and_absent_122_key(){
+    let mut p=load(&[0xf4],"keys_cap.com").unwrap();
+    console::enqueue(&mut p,0x1e61).unwrap();
+    p.cpu.regs[0]=0x1234_92fc;p.cpu.regs[1]=0x2222_3333;p.cpu.eflags=0x247;
+    let mut expected=p.cpu.clone();expected.regs[0]=0x1234_80fc;
+    let ram=p.ram.clone();
+    service(&mut p,0x16,&mut vec![]).unwrap();
+    assert_eq!(p.cpu,expected);assert_eq!(p.ram,ram);
+
+    p.cpu.regs[0]=0x5678_a2fc;
+    let before=p.cpu.clone();
+    service(&mut p,0x16,&mut vec![]).unwrap();
+    assert_eq!(p.cpu,before);assert_eq!(p.ram,ram);
+
+    p.cpu.regs[0]=0;service(&mut p,0x16,&mut vec![]).unwrap();
+    assert_eq!(p.cpu.regs[0],0x1e61);
+}
+
+#[test]
 fn bios_rom_8x8_reload_changes_row_geometry_without_clearing_text(){
     for (mode,cols) in [(0,40),(3,80),(7,80)]{
         let mut p=load(&[0xf4],"font.com").unwrap();
