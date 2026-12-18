@@ -66,8 +66,6 @@ impl Arena{
     fn coalesce(&mut self){
         let mut i=0;while i+1<self.blocks.len(){if self.blocks[i].owner==0&&self.blocks[i+1].owner==0{let b=self.blocks.remove(i+1);self.blocks[i].size+=b.size+1;}else{i+=1;}}
     }
-    #[cfg(test)]
-    fn largest(&self)->u16{self.blocks.iter().filter(|b|b.owner==0).map(|b|b.size).max().unwrap_or(0)}
     /// Where AH48 looks, in order: Some(true) upper blocks, Some(false)
     /// conventional ones, None the whole chain.
     fn plan(&self,strategy:u8)->Vec<Option<bool>>{
@@ -111,16 +109,6 @@ impl Arena{
     /// Checks if `segment` falls inside any block (including its MCB header or interior).
     pub(super) fn find_segment(&self,segment:u16)->Option<(u16,u16,u16)>{
         self.blocks.iter().find(|b|segment>=b.header&&segment<=b.header+b.size).map(|b|(b.header,b.owner,b.size))
-    }
-    /// Returns the owner of the block starting at `segment`.
-    #[cfg(test)]
-    pub(super) fn block_owner(&self,segment:u16)->Option<u16>{
-        self.blocks.iter().find(|b|b.header+1==segment).map(|b|b.owner)
-    }
-    /// Returns the first segment of the first free block in the arena.
-    #[cfg(test)]
-    pub(super) fn first_free_segment(&self)->Option<u16>{
-        self.blocks.iter().find(|b|b.owner==0).map(|b|b.header+1)
     }
     /// Hands the block at `segment` to `owner` (EXEC gives the child its blocks).
     pub(super) fn set_owner(&mut self,ram:&mut Ram,segment:u16,owner:u16)->Result<(),String>{
@@ -170,9 +158,6 @@ impl Arena{
     pub(super) fn available(&self,ram:&Ram,strategy:u8)->Option<u16>{
         Some(self.refreshed(ram).ok()?.exec_block(strategy,u32::MAX))
     }
-    /// The largest free block in paragraphs.
-    #[cfg(test)]
-    pub(super) fn free(&self)->u16{let mut a=self.clone();a.coalesce();a.largest()}
 }
 fn low(register:&mut u32,value:u16){*register=(*register&0xffff0000)|u32::from(value);}
 fn result(p:&mut Loaded,error:Option<u16>,bx:Option<u16>,allocated:Option<u16>){

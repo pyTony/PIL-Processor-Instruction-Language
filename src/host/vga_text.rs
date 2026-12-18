@@ -96,3 +96,36 @@ pub(crate) fn text_pixels_vga_panned(cells:&[u8],fetch_cols:usize,visible_cols:u
     }
     (width,height,pixels)
 }
+
+
+/// Compose text scanout in physical CRTC scanlines. The glyph renderer works
+/// in logical rows; CRTC 09h bit 7 repeats each row twice. Line Compare is
+/// expressed in physical scanlines and the address resets on the following
+/// scanline, even when the comparison occurs halfway through a repeated row.
+pub(crate) fn compose_text_scanout(
+    top:(usize,usize,Vec<u32>),
+    bottom:Option<(usize,usize,Vec<u32>)>,
+    double_scan:bool,
+    split_y:usize,
+)->(usize,usize,Vec<u32>){
+    let (width,height,mut pixels)=top;
+    let repeat=if double_scan{2}else{1};
+    let physical_height=height*repeat;
+    let split=split_y.min(physical_height);
+    let bottom=bottom.filter(|(w,h,_)|*w==width&&*h*repeat>=physical_height-split);
+    if !double_scan{
+        if let Some((_,_,lower))=bottom{
+            pixels[split*width..].copy_from_slice(&lower[..(height-split)*width]);
+        }
+        return (width,height,pixels);
+    }
+    let mut output=Vec::with_capacity(width*physical_height);
+    for y in 0..physical_height{
+        let (source,row)=match bottom.as_ref(){
+            Some((_,_,lower)) if y>=split=>(lower,(y-split)/repeat),
+            _=>(&pixels,y/repeat),
+        };
+        output.extend_from_slice(&source[row*width..(row+1)*width]);
+    }
+    (width,physical_height,output)
+}

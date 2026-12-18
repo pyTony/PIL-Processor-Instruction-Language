@@ -17,12 +17,13 @@
 //! - **The display** (vga::Display, what the front ends draw) is read from
 //!   the registers: graphics or text (GC 06h bit 0), 256 or 16 colours
 //!   (attribute 10h bit 6), the CRTC horizontal display end and vertical
-//!   display end, maximum scan line and scan doubling, the dot clock halving
-//!   (sequencer 01h bit 3). A state that matches BIOS mode 13h (320x200,
-//!   chain-4), 0Dh, 0Eh, 10h or 12h (16 colours, planar) is shown as that
+//!   display end, maximum scan line and scan doubling, the graphics shift mode
+//!   and chain-4 selection. A state that matches BIOS mode 13h (320x200,
+//!   chain-4), 0Dh, 0Eh, 10h, 11h or 12h (planar) is shown as that
 //!   mode; text is mode 03h (07h with the B0000h map) with its columns and
-//!   rows; anything else (mode X, other sizes) is shown as nothing
-//!   (mode FFh), not as the last known mode.
+//!   rows. Non-BIOS modes retain mode FFh rather than a stale BIOS mode;
+//!   byte-addressed unchained 256-colour graphics additionally expose
+//!   their own scanout geometry (Mode X and related register layouts).
 //!
 //! Not modelled: odd/even graphics addressing at A0000h (CGA-compatible
 //! layouts; memory stays RAM there), the text characters in planes 0 and 1
@@ -66,28 +67,36 @@ pub fn plane_window(v:&Vga)->bool{
 pub fn sync<F>(p:&mut Machine<F>){
     if !p.booted{return;}
     if p.vga.vbe.active.is_some(){
-        if p.vga.vbe.is_planar(){
-            let(seq,gc)=(p.vga.idle.seq,p.vga.idle.gc);
-            if let Some(planes)=p.ram.planar_mut(){planes.seq=seq;planes.gc=gc;}
+        // An untrapped standard-VGA sequencer reset or alphanumeric text
+        // selection on the physical hardware exits VBE mode.
+        if p.vga.idle.seq[0]&3!=3||p.vga.idle.gc[6]&1==0{
+            p.ram.set_svga(None);
+            let mode=if p.vga.idle.gc[6]&0x0c==0x08{7}else{3};
+            p.vga.vbe.clear_active(mode);
+        }else{
+            if p.vga.vbe.is_planar(){
+                let(seq,gc)=(p.vga.idle.seq,p.vga.idle.gc);
+                if let Some(planes)=p.ram.planar_mut(){planes.seq=seq;planes.gc=gc;}
+            }
+            return;
         }
-        return;
     }
     let want=plane_window(&p.vga);
     match(p.ram.planar().is_some(),want){
         (false,true)=>{
             let mode13_chain4=p.ram.load(0x449,crate::memory::MemWidth::Byte).ok()==Some(0x13)
                 &&p.vga.idle.seq[4]&0x08!=0;
-            let mut planes=if mode13_chain4{
-                let mut planes=Planar::new();
+            let mut planes=p.vga.graphics_vram.take().or_else(||p.vga.font.take()).unwrap_or_else(Planar::new);
+            if mode13_chain4{
                 // BIOS mode 13h can leave its chain-4 framebuffer in ordinary
                 // A0000h RAM until the first direct VGA register write maps
-                // the planar aperture. That linear buffer takes precedence
-                // over a parked planar buffer from a preceding 16-colour mode.
+                // the planar aperture. Overlay those 64 KiB bytes into the
+                // lower 16 KiB of each plane while preserving upper VRAM
+                // (4000h..FFFFh) from any parked planar buffer.
                 if let Some(linear)=p.ram.bytes().get(0xa0000..0xb0000){
                     for(i,b)in linear.iter().enumerate(){planes.poke(i&3,i>>2,*b);}
                 }
-                planes
-            }else{p.vga.graphics_vram.take().or_else(||p.vga.font.take()).unwrap_or_else(Planar::new)};
+            }
             planes.seq=p.vga.idle.seq;planes.gc=p.vga.idle.gc;p.ram.set_planar(Some(planes));
         },
         (true,true)=>{let(seq,gc)=(p.vga.idle.seq,p.vga.idle.gc);let planes=p.ram.planar_mut().unwrap();planes.seq=seq;planes.gc=gc;},
@@ -95,6 +104,36 @@ pub fn sync<F>(p:&mut Machine<F>){
         (false,false)=>{},
     }
     p.vga.display=classify(&p.vga);
+}
+
+/// Register-programmed, byte-addressed 256-colour scanout. Four consecutive
+/// pixels come from the four planes at one CRTC address. CRTC Offset is
+/// measured in two address units per row (FreeVGA, CRTC register 13h).
+/// Return width, height and per-plane stride in bytes, independent of BDA
+/// and independent of the CPU host-aperture mapping (Sequencer 04h / GC 05h
+/// bit 4 / GC 06h bits 2-3).
+/// Other CRTC address-counting modes are not implemented by this helper.
+pub fn unchained_256_geometry(v:&Vga)->Option<(usize,usize,usize)>{
+    let (gc,c)=(&v.idle.gc,v.crtc());
+    if gc[6]&1==0||v.attr[16]&0x40==0||gc[5]&0x60!=0x40{return None;}
+    // Byte addressing, normal address count, no legacy CGA row substitution.
+    if c[0x14]&0x60!=0||c[0x17]&0x4b!=0x43{return None;}
+    let width=(usize::from(c[1])+1)*4;
+    let lines=(usize::from(c[0x12])|(usize::from(c[7])&2)<<7|(usize::from(c[7])&0x40)<<3)+1;
+    let repeat=(usize::from(c[9]&0x1f)+1)*if c[9]&0x80!=0{2}else{1};
+    let height=lines/repeat;
+    let stride=2*usize::from(c[0x13]);
+    if height==0{return None;}
+    Some((width,height,stride))
+}
+
+/// Whether byte-addressed 256-colour scanout doubles pixels horizontally to
+/// preserve the standard VGA aspect ratio when vertical scan doubling is off.
+pub fn unchained_256_double_x(v:&Vga)->bool{
+    if unchained_256_geometry(v).is_none(){return false;}
+    let c=v.crtc();
+    let repeat=(usize::from(c[9]&0x1f)+1)*if c[9]&0x80!=0{2}else{1};
+    repeat==1
 }
 
 /// The display the registers describe (see the module comment).
@@ -116,9 +155,15 @@ pub fn classify(v:&Vga)->Display{
         return if chained&&columns*4==320&&height==200{Display{mode:0x13,columns:40,rows:25}}else{unknown};
     }
     let planar=seq[4]&0x0c==0x04&&gc[5]&0x60==0;
-    let width=columns*8/if seq[1]&0x08!=0{2}else{1};
+    // Horizontal Display End already counts the visible character clocks.
+    // Halving the dot clock changes their duration, not their pixel count.
+    let width=columns*8;
     let mode=match(planar,width,height){
-        (true,320,200)=>0x0d,(true,640,200)=>0x0e,(true,640,350)=>0x10,(true,640,480)=>0x12,
+        (true,320,200)=>0x0d,(true,640,200)=>0x0e,(true,640,350)=>0x10,
+        // The monochrome BIOS mode shares 12h timing but displays only
+        // plane zero through the black and white palette entries.
+        (true,640,480) if v.attr[18]&15==1&&v.attr[0]==0&&v.attr[1]==0x3f=>0x11,
+        (true,640,480)=>0x12,
         _=>return unknown,
     };
     let cell=match height{480=>16,350=>14,_=>8};

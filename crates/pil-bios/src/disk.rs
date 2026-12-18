@@ -6,8 +6,7 @@
 //!
 //! Function numbers, register use, status codes and the 11-byte parameter
 //! table follow the IBM PC AT BIOS technical reference and RBIL INT 13h.
-//! Diskette writes change the image held in memory only; a fixed disk read
-//! from a file writes each changed sector back to that file.
+//! File-backed disks persist writes, while memory images change only in RAM.
 use super::*;
 use pil_pc::disks::Disk;
 
@@ -24,14 +23,36 @@ const DPT_OFFSET:u16=0xefc7;
 /// and pointed to by INT 1Eh.
 pub fn install_table<F>(p:&mut Machine<F>)->Result<(),String>{
     let sectors=p.disks.floppy[0].as_ref().map_or(18,|d|d.sectors) as u8;
+    refresh_table(&mut p.ram,sectors)?;
+    p.ram.store(0x1e*4,MemWidth::Dword,u32::from(DPT_SEGMENT)<<16|u32::from(DPT_OFFSET)).map_err(|e|format!("INT 1Eh vector: {e:?}"))?;
+    Ok(())
+}
+fn refresh_table(ram:&mut Ram,sectors:u8)->Result<(),String>{
     // The table is BIOS ROM contents: written while the bytes are
     // writable, then ROM again, so a guest store there is dropped.
     let table=[0xdf,0x02,0x25,0x02,sectors,0x1b,0xff,0x54,0xf6,0x0f,0x08];
     let rom=|e|format!("diskette parameter table: {e:?}");
-    p.ram.unrom(DPT,table.len()).map_err(rom)?;
-    p.ram.write_bytes(DPT,&table).map_err(rom)?;
-    p.ram.rom(DPT,table.len()).map_err(rom)?;
-    p.ram.store(0x1e*4,MemWidth::Dword,u32::from(DPT_SEGMENT)<<16|u32::from(DPT_OFFSET)).map_err(|e|format!("INT 1Eh vector: {e:?}"))?;
+    ram.unrom(DPT,table.len()).map_err(rom)?;
+    ram.write_bytes(DPT,&table).map_err(rom)?;
+    ram.rom(DPT,table.len()).map_err(rom)?;
+    Ok(())
+}
+
+/// Host drive reconfiguration. Preserve guest hooks and use physical addresses
+/// even if the running OS has paged out low memory.
+pub fn set_floppy<F>(p:&mut Machine<F>,drive:u8,disk:Option<Disk>)->Result<(),String>{
+    let slot=usize::from(drive);
+    if slot>=2{return Err("invalid floppy drive".into());}
+    let count=u16::from(disk.is_some())+u16::from(p.disks.floppy[1-slot].is_some());
+    p.ram.physical(|ram|{
+        let err=|e|format!("BIOS floppy equipment: {e:?}");
+        let equipment=ram.load(0x410,MemWidth::Word).map_err(err)?;
+        let bits=if count==0{0}else{1|(u32::from(count-1)<<6)};
+        if drive==0{refresh_table(ram,disk.as_ref().map_or(18,|d|d.sectors as u8))?;}
+        ram.store(0x410,MemWidth::Word,(equipment&!0xc1)|bits).map_err(err)
+    })?;
+    p.disks.floppy[slot]=disk;
+    p.disks.changed[slot]=true;
     Ok(())
 }
 
@@ -69,6 +90,18 @@ fn finish<F>(p:&mut Machine<F>,drive:u8,status:u8)->Result<(),String>{
     Ok(())
 }
 
+/// A virtual-8086 monitor can chain to the original ROM INT 13h entry.
+/// Keep the existing disk service and its carry result, sharing firmware
+/// identity and frame handling with the video BIOS.
+pub fn vm86_entry<F>(p:&mut Machine<F>)->Result<bool,String>{
+    let Some(frame)=super::vectors::vm86_callback_frame(p,0x13)? else{return Ok(false);};
+    let status=if p.cpu.regs[2]&0x80==0{0x441}else{0x474};
+    p.ram.check_write(status,MemWidth::Byte).map_err(|e|format!("V86 BIOS disk status write: {e:?}"))?;
+    int13(p)?;
+    super::vectors::finish_vm86_callback(p,frame,1)?;
+    Ok(true)
+}
+
 /// INT 13h with BIOS drives attached.
 pub fn int13<F>(p:&mut Machine<F>)->Result<Option<u8>,String>{
     let ah=(p.cpu.regs[0]>>8)as u8;let al=p.cpu.regs[0]as u8;
@@ -87,6 +120,7 @@ pub fn int13<F>(p:&mut Machine<F>)->Result<Option<u8>,String>{
         },
         0x02|0x03|0x04=>{
             if !present{finish(p,drive,missing)?;return Ok(None);}
+            if drive==0xe0&&ah==3{finish(p,drive,0x03)?;return Ok(None);}
             let cylinder=u32::from(cx>>8)|u32::from(cx&0xc0)<<2;
             let sector=u32::from(cx&0x3f);let head=u32::from(dx>>8);let count=u32::from(al);
             let disk=p.disks.get(drive).unwrap();
@@ -100,9 +134,17 @@ pub fn int13<F>(p:&mut Machine<F>)->Result<Option<u8>,String>{
             if drive&0x80==0&&ah!=0x04&&(buffer&0xffff)+count*512>0x10000{
                 p.cpu.regs[0]&=!0xff;finish(p,drive,0x09)?;return Ok(None);
             }
-            let range=first as usize*512..(first+count) as usize*512;
             match ah{
-                0x02=>{let bytes=disk.data[range].to_vec();p.ram.write_bytes(buffer,&bytes).map_err(|e|format!("INT 13h read into {buffer:05x}h: {e:?}"))?;},
+                0x02=>{
+                    // Legacy CHS transfers are 512-byte units even when the
+                    // El Torito CD's native EDD sector is 2048 bytes.
+                    let bytes=if disk.sector_size==512{disk.read(first,count)?}else{
+                        let at=first as usize*512;let end=(first+count) as usize*512;
+                        disk.data.get(at..end).ok_or("CHS sector outside the CD image")?.to_vec()
+                    };
+                    p.ram.write_bytes(buffer,&bytes).map_err(|e|format!("INT 13h read into {buffer:05x}h: {e:?}"))?;
+                    p.disks.get_mut(drive).unwrap().bytes_read+=bytes.len() as u64;
+                },
                 0x03=>{
                     let bytes:Vec<u8>=(0..count*512).map(|i|p.ram.load(buffer+i,MemWidth::Byte).map(|b|b as u8)).collect::<Result<_,_>>().map_err(|e|format!("INT 13h write from {buffer:05x}h: {e:?}"))?;
                     p.disks.get_mut(drive).unwrap().write(first,&bytes)?;
@@ -112,7 +154,7 @@ pub fn int13<F>(p:&mut Machine<F>)->Result<Option<u8>,String>{
             p.cpu.regs[0]=(p.cpu.regs[0]&!0xff)|count;finish(p,drive,0)?;
         },
         0x08=>{
-            let Some(disk)=p.disks.get(drive).cloned()else{finish(p,drive,missing)?;return Ok(None)};
+            let Some(disk)=p.disks.get(drive)else{finish(p,drive,missing)?;return Ok(None)};
             let (cylinders,heads,sectors)=disk.bios_geometry();
             let max_cylinder=cylinders-1;
             let cl=(sectors&0x3f)|(max_cylinder>>2&0xc0);
@@ -176,13 +218,13 @@ pub fn int13<F>(p:&mut Machine<F>)->Result<Option<u8>,String>{
             let buffer=(rd(p,6,MemWidth::Word)?<<4)+rd(p,4,MemWidth::Word)?;
             let first=u64::from(rd(p,8,MemWidth::Dword)?)|u64::from(rd(p,12,MemWidth::Dword)?)<<32;
             let disk=p.disks.get(drive).unwrap();
-            let sec=disk.sector_size as usize;
             let total=u64::from(disk.total());
-            if count==0||first+u64::from(count)>total{finish(p,drive,0x04)?;return Ok(None);}
+            if count==0||first.checked_add(u64::from(count)).is_none_or(|end|end>total){finish(p,drive,0x04)?;return Ok(None);}
             let first=first as u32;let count=u32::from(count);
             if ah==0x42{
-                let bytes=disk.data[first as usize*sec..(first+count) as usize*sec].to_vec();
+                let bytes=disk.read(first,count)?;
                 p.ram.write_bytes(buffer,&bytes).map_err(|e|format!("INT 13h read into {buffer:05x}h: {e:?}"))?;
+                p.disks.get_mut(drive).unwrap().bytes_read+=bytes.len() as u64;
             }else{
                 let bytes:Vec<u8>=(0..count*512).map(|i|p.ram.load(buffer+i,MemWidth::Byte).map(|b|b as u8)).collect::<Result<_,_>>().map_err(|e|format!("INT 13h write from {buffer:05x}h: {e:?}"))?;
                 p.disks.get_mut(drive).unwrap().write(first,&bytes)?;
@@ -251,7 +293,7 @@ pub fn load_boot_sector<F>(p:&mut Machine<F>,drive:u8)->Result<(),String>{
         p.cpu.eflags=0x202;p.cpu.undefined_flags=0;
         return Ok(());
     }
-    let sector=p.disks.sector(drive,0).ok_or("boot drive has no sector 0")?.to_vec();
+    let sector=p.disks.read_sector(drive,0)?;
     p.ram.write_bytes(0x7c00,&sector).map_err(|e|format!("boot sector: {e:?}"))?;
     for i in 0..6{p.selectors[i]=0;p.image.selectors[i]=0;p.image.segments[i]=SegmentCache::real_mode(0);}
     p.cpu.regs=[0;8];p.cpu.regs[2]=u32::from(drive);p.cpu.regs[4]=0x7c00;
@@ -262,7 +304,9 @@ pub fn load_boot_sector<F>(p:&mut Machine<F>,drive:u8)->Result<(),String>{
 /// to the loop like any other, which steps over the two bytes of an INT
 /// instruction, so CS:IP is left two bytes before 0000:7C00.
 pub fn bootstrap<F>(p:&mut Machine<F>)->Result<Option<u8>,String>{
-    let drive=if p.disks.get(0xe0).is_some(){0xe0}else if p.disks.get(0).is_some(){0}else{0x80};
+    // Only an active El Torito boot takes priority over the boot disk.
+    let drive=if p.disks.cdrom.as_ref().is_some_and(|cd|cd.el_torito.is_some()){0xe0}
+        else if p.disks.has_floppy(0){0}else{0x80};
     load_boot_sector(p,drive)?;
     p.cpu.eip=p.cpu.eip.wrapping_sub(2);
     Ok(None)

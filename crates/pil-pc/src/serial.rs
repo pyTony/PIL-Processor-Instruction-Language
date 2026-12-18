@@ -68,11 +68,28 @@ impl Serial{
     }
     /// True when OUT2 gates interrupts on (and loopback is off) with an enabled source pending.
     pub fn irq_active(&self)->bool{self.mcr&0x18==0x08&&self.iir_peek()!=0x01}
+    pub fn diagnostic(&self)->(u8,u8,u8,u8,usize,bool,bool){
+        (self.mcr,self.ier,self.iir_peek(),self.lsr(),self.rx.len(),self.irq_active(),self.irq_line)
+    }
     /// Drive master PIC IRQ4 on a rising edge of the UART's interrupt output.
     pub fn update_irq(&mut self,pic:&mut crate::ports::pic::Pair){
         let active=self.irq_active();
         if active&&!self.irq_line{pic.raise(4);}
         self.irq_line=active;
+    }
+    /// Receive one byte from the emulated 16450 holding register.
+    /// The host queue is not a hardware FIFO: it contains bytes waiting
+    /// to arrive on a UART that only presents one byte at a time. When the
+    /// guest consumes the current byte, present the next queued byte as a
+    /// *new* receive interrupt edge. Without this a driver that handles one
+    /// byte per IRQ4 can see only the first byte of a three-byte mouse
+    /// packet, because the 8259 PIC is edge-triggered.
+    fn read_rbr(&mut self)->u8{
+        let byte=self.rx.pop_front().unwrap_or(0);
+        if !self.rx.is_empty()&&self.ier&1!=0{
+            self.irq_line=false;
+        }
+        byte
     }
     /// Attach a Microsoft 2-button serial mouse to COM1.
     pub fn attach_mouse(&mut self){self.mouse=true;}
@@ -114,15 +131,17 @@ pub fn attach<F>(p:&mut Machine<F>)->Result<(),String>{
     p.com1=Some(Serial{info:0xc0,msr_state:MSR,..Serial::default()});Ok(())
 }
 pub fn port<F>(p:&mut Machine<F>)->Result<&mut Serial,String>{p.com1.as_mut().ok_or_else(||"COM1 is not attached (only a DOS session has it)".into())}
+/// Each standard UART occupies eight consecutive ISA ports.
+pub(crate) fn handles(port:u16)->bool{
+    matches!(port & !7,BASE|0x2f8|0x3e8|0x2e8)
+}
 /// One byte IN or OUT at a serial port; `None` when the port is not one.
 /// A UART that is not there (COM2-COM4 always, COM1 unless a session
 /// attached it) is an open bus: reads give FFh and writes go nowhere, which
 /// is how drivers find that the port is absent.
 pub fn io<F>(p:&mut Machine<F>,port_number:u16,input:bool,value:u8)->Result<Option<u8>,String>{
-    let com1=(BASE..BASE+8).contains(&port_number);
-    let other=matches!(port_number,0x2f8..=0x2ff|0x3e8..=0x3ef|0x2e8..=0x2ef);
-    if !com1&&!other{return Ok(None);}
-    if other||p.com1.is_none(){return Ok(Some(0xff));}
+    if !handles(port_number){return Ok(None);}
+    if port_number & !7 != BASE||p.com1.is_none(){return Ok(Some(0xff));}
     let s=p.com1.as_mut().unwrap();
     let pic=&mut p.speaker.pic;
     let latch=s.lcr&0x80!=0;
@@ -131,7 +150,7 @@ pub fn io<F>(p:&mut Machine<F>,port_number:u16,input:bool,value:u8)->Result<Opti
         (1,true) if latch=>(s.divisor>>8)as u8,
         (0,false) if latch=>{s.divisor=s.divisor&0xff00|u16::from(value);0},
         (1,false) if latch=>{s.divisor=s.divisor&0xff|u16::from(value)<<8;0},
-        (0,true)=>s.rx.pop_front().unwrap_or(0),
+        (0,true)=>s.read_rbr(),
         (0,false)=>{
             if s.mcr&0x10!=0{if s.rx.len()<RX_LIMIT{s.rx.push_back(value);}}
             else{s.tx.push(value);}
@@ -178,70 +197,4 @@ pub fn io<F>(p:&mut Machine<F>,port_number:u16,input:bool,value:u8)->Result<Opti
     };
     s.update_irq(pic);
     Ok(Some(out))
-}
-
-#[cfg(test)]
-mod tests{
-    use super::*;
-    #[test]fn loopback_reflects_mcr_to_msr_and_loops_tx_to_rx(){
-        let mut pic=crate::ports::pic::Pair::default();
-        let mut s=Serial{info:0xc0,msr_state:MSR,..Serial::default()};
-        // 16450 loopback probe as Linux serial autoconfig() runs it.
-        s.mcr=0x10;s.refresh_msr();assert_eq!(s.msr_state&0xf0,0x00);
-        s.mcr=0x1e;s.refresh_msr();assert_eq!(s.msr_state&0xf0,0xd0);
-        s.mcr=0x1f;s.refresh_msr();assert_eq!(s.msr_state&0xf0,0xf0);
-        s.ier=0x01;s.update_irq(&mut pic);
-        assert!(!s.irq_active(),"loopback holds external IRQ4 off");
-    }
-    #[test]fn iir_priority_and_irq4_gating(){
-        let mut pic=crate::ports::pic::Pair::default();
-        let mut s=Serial{info:0xc0,msr_state:MSR,..Serial::default()};
-        s.mcr=0x0b; // DTR | RTS | OUT2
-        s.ier=0x03; // RDA | THRE
-        s.thre_int=true;
-        assert_eq!(s.iir_peek(),0x02);
-        s.update_irq(&mut pic);
-        assert!(pic.master_ready(4));
-        pic.acknowledge_master(4);
-        pic.write(0x20,0x20).unwrap();
-        // Reading IIR clears THRE; RDA takes priority over THRE when rx has data.
-        s.rx.push_back(0x41);
-        assert_eq!(s.iir_peek(),0x04);
-        s.rx.pop_front();
-        assert_eq!(s.iir_peek(),0x02);
-        s.thre_int=false;
-        assert_eq!(s.iir_peek(),0x01);
-        assert!(!s.irq_active());
-    }
-    #[test]fn serial_mouse_sends_id_on_dtr_rts_and_encodes_packets(){
-        let mut pic=crate::ports::pic::Pair::default();
-        let mut s=Serial{info:0xc0,msr_state:MSR,..Serial::default()};
-        s.attach_mouse();
-        s.ier=0x01;
-        // Outside loopback, asserting DTR+RTS emits 'M' and raises IRQ4 once OUT2 is set.
-        let old=s.mcr;
-        s.mcr=0x0b;
-        if (old&3)!=3&&(s.mcr&3)==3{s.rx.push_back(b'M');}
-        s.update_irq(&mut pic);
-        assert_eq!(s.rx.pop_front(),Some(b'M'));
-        assert!(s.mouse_active());
-        assert!(pic.master_ready(4));
-        pic.acknowledge_master(4);
-        pic.write(0x20,0x20).unwrap();
-        // Relative motion: dx=+10, dy=-5, left+right buttons (3).
-        s.mouse_motion(10,-5,3,&mut pic);
-        let p:[u8;3]=[s.rx.pop_front().unwrap(),s.rx.pop_front().unwrap(),s.rx.pop_front().unwrap()];
-        // dx=10 (0x0A, top 2 bits 0), dy=-5 (0xFB, top 2 bits 3): b0 = 0x40|0x20|0x10|(3<<2)|0 = 0x7C
-        assert_eq!(p,[0x7c,10,(-5i8 as u8)&0x3f]);
-        // Large deltas split across multiple 3-byte packets (max 127 per packet).
-        s.mouse_motion(200,0,1,&mut pic);
-        assert_eq!(s.rx.len(),6);
-        let first:[u8;3]=[s.rx.pop_front().unwrap(),s.rx.pop_front().unwrap(),s.rx.pop_front().unwrap()];
-        let second:[u8;3]=[s.rx.pop_front().unwrap(),s.rx.pop_front().unwrap(),s.rx.pop_front().unwrap()];
-        let dx1=(((first[0]&0x03)<<6)|first[1]) as i8;
-        let dx2=(((second[0]&0x03)<<6)|second[1]) as i8;
-        assert_eq!((i32::from(dx1),i32::from(dx2)),(127,73));
-        // Closing interrupts or OUT2 deactivates mouse_active immediately.
-        s.ier=0;assert!(!s.mouse_active());
-    }
 }

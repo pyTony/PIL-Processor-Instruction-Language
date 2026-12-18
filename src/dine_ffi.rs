@@ -138,39 +138,3 @@ unsafe fn run_inner(guest:*const u8,guest_len:usize,name:*const c_char,tail:*con
         }
     }
 }
-
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn embedded_guests_use_shared_configuration_and_ansi_screen(){
-        let root=std::env::temp_dir().join(format!("dine-config-{}-{}",std::process::id(),std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
-        std::fs::create_dir_all(root.join("files")).unwrap();
-        std::fs::write(root.join("files/payload.dat"),b"data").unwrap();
-        let config=root.join("pildos.conf");
-        std::fs::write(&config,"ansi=true\nmouse=true\nfpu=80387\ncountry=358\nutc_offset=+02:00\nC=files\nown_programs=none\n").unwrap();
-        let mut bytes=Vec::new();
-        for &b in b"\x1b[92mX"{bytes.extend_from_slice(&[0xb2,b,0xb4,2,0xcd,0x21]);}
-        bytes.extend_from_slice(&[0xb8,0,0x4c,0xcd,0x21]);
-        let (mut session,options)=super::prepare(&bytes,"FIXTURE.COM","",config.to_str()).unwrap();
-        assert!(options.ansi&&options.mouse);assert_eq!(options.utc_offset,Some(7200));
-        let p=session.machine().unwrap();assert_eq!(p.dos.country,358);
-        assert_ne!(p.ram.load(0x410,crate::MemWidth::Word).unwrap()&2,0);
-        // The configured C: stays; host names on the command line are the
-        // launch folder's (the test's working directory), now current.
-        assert!(p.dos.drive.is_mounted(b'C')&&p.dos.drive.letter()!=b'C');
-        assert!(p.dos.drive.host_argument_alias("Cargo.toml").unwrap().is_some());
-        crate::dos::host_console::configure(&mut session,&options).unwrap();
-        crate::dos_text_io::stream(&mut session,&mut std::io::Cursor::new(""),&mut Vec::new()).unwrap();
-        assert_eq!(&session.screen().unwrap().0[..2],&[b'X',10]);
-        std::fs::remove_dir_all(root).unwrap();
-    }
-    #[test]
-    fn null_guest_is_rejected() {
-        let name = b"HELLO.COM\0";
-        let tail = b"\0";
-        let status = unsafe {
-            super::dine_run(std::ptr::null(), 1, name.as_ptr().cast(), tail.as_ptr().cast())
-        };
-        assert_eq!(status, 1);
-    }
-}

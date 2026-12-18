@@ -33,12 +33,3 @@ impl Output for CaptureOutput {
     }
 }
 // Keep the existing literal service fixtures against a simple bounded sink.
-#[cfg(test)]
-impl Output for Vec<u8> {
-    fn bytes(&self)->&[u8]{self}
-    fn capacity(&self)->usize{DOS_OUTPUT_LIMIT}
-    fn write_atomic(&mut self,bytes:&[u8])->Result<(),OutputError>{
-        if bytes.len()>self.remaining(){return Err(OutputError::Full);}
-        self.extend_from_slice(bytes);Ok(())
-    }
-}

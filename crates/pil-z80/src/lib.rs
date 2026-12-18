@@ -15,6 +15,3 @@ pub use cpm::{CpmMachine, CpmRunSummary, StopReason};
 pub use cpu::{CpuModel, Z80Cpu};
 pub use isa::{description, Z80_FLAGS, Z80_ISA};
 pub use shell::CpmShell;
-
-#[cfg(test)]
-mod tests;

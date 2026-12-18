@@ -11,6 +11,7 @@ pub mod rtc;
 pub mod fdc;
 pub mod ata;
 pub mod disks;
+pub mod storage;
 pub mod vga;
 pub mod vga_font;
 pub mod vga_regs;
@@ -36,7 +37,7 @@ pub struct Machine<F>{
     pub timer_tick_adjust:i64,
     /// The PC speaker behind ports 42h, 43h and 61h.
     pub speaker:ports::Speaker,
-    /// ISA Sound Blaster 2.0 DSP, DMA1 and PCM queue.
+    /// ISA Sound Blaster 16 DSP, CT1745 mixer, DMA1/5 and PCM queue.
     pub sb:soundblaster::SoundBlaster,
     /// The host's local time, as seconds east of UTC, for the clock (INT 1Ah
     /// AH00, AH2A, AH2C); None keeps the deterministic clock from midnight
@@ -61,6 +62,8 @@ pub struct Machine<F>{
     pub history:history::History,
     /// Opt-in BIOS and DOS service call trace, independent of instruction history.
     pub services_trace:history::ServiceTrace,
+    /// Zero-overhead fixed ring of recent mode switches, IRQs, exceptions and far CS changes.
+    pub transitions:history::TransitionRing,
     /// Disk images the BIOS reads as sector devices (INT 13h), for a boot.
     pub disks:disks::Disks,
     /// A disk was booted: no DOS runs on this machine, only the BIOS answers
@@ -82,7 +85,7 @@ impl<F:Clone> Clone for Machine<F>{
         timer_ticks:self.timer_ticks,timer_tick_adjust:self.timer_tick_adjust,
         speaker:self.speaker.clone(),sb:self.sb.clone(),clock_offset:self.clock_offset,
         cmos_index:self.cmos_index,cmos_shutdown:self.cmos_shutdown,rtc:self.rtc.clone(),com1:self.com1.clone(),
-        cache:crate::cache::DecodeCache::default(),rom_mode:self.rom_mode,fpu:self.fpu.clone(),vga:self.vga.clone(),blocks:Default::default(),history:self.history.clone(),services_trace:self.services_trace.clone(),disks:self.disks.clone(),booted:self.booted,fdc:self.fdc.clone(),ata:self.ata.clone(),halted:self.halted,nic:self.nic.clone()}}
+        cache:crate::cache::DecodeCache::default(),rom_mode:self.rom_mode,fpu:self.fpu.clone(),vga:self.vga.clone(),blocks:Default::default(),history:self.history.clone(),services_trace:self.services_trace.clone(),transitions:self.transitions.clone(),disks:self.disks.clone(),booted:self.booted,fdc:self.fdc.clone(),ata:self.ata.clone(),halted:self.halted,nic:self.nic.clone()}}
 }
 impl<F> std::fmt::Debug for Machine<F>{
     fn fmt(&self,f:&mut std::fmt::Formatter<'_>)->std::fmt::Result{f.write_str("Loaded{..}")}

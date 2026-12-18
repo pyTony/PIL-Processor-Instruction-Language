@@ -142,6 +142,25 @@ in a host terminal that reports their modifiers. They never type a guest key.
 The Python/Tk terminal offers the same disk-set operations under its Drives
 menu, available with Shift+right-click or Ctrl+Shift+M.
 
+## Create a blank floppy
+
+Open **Ctrl+Shift+M → Drive A: or B: → New blank floppy** when the guest
+is ready for a disk change. On Windows choose the capacity under **Save as
+type** (default 1440 KiB), enter a new filename such as `startup.img`, and
+click **Save**. On X11 first copy the capacity and filename together, for
+example `1440 images/startup.img`, then choose the menu item.
+
+PIL creates an empty, nonbootable FAT12 image and immediately inserts it.
+The supported capacities in KiB are 160, 180, 320, 360, 720, 1200, 1440
+and 2880. Use a new `.img` or `.ima` file in an existing folder. Canceling
+or choosing an existing file leaves the current disk in place.
+
+* In a booted PC, guest sector writes go to the new file. Wait for writes
+  to finish before choosing **Unmount**. Some systems only detect drives
+  at startup and may miss a newly added drive.
+* In a direct Dine DOS session, images mount read-only. Choose **Mount
+  folder** for writable file access.
+
 ## Define a disk set
 
 Create a UTF-8 manifest, for example `media/compiler/install.lst`:
@@ -190,7 +209,7 @@ installer reach its disk prompt before swapping.
 
 ## Scope
 
-This is file-level FAT12/FAT16 media access. It does not boot DOS, swap raw
+Direct DOS mounting uses file-level FAT12/FAT16 media access. It does not boot DOS, swap raw
 BIOS sectors, emulate copy protection, or provide missing CPU/DOS services.
 Some installers need additional runtime services before they can complete.
 Read-only images cannot accept installer writes; use a host-folder copy if

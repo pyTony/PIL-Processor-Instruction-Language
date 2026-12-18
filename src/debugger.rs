@@ -1,8 +1,7 @@
-//! Host REPL for PIL demos and a small executable 386 monitor profile.
-use std::collections::{BTreeMap, BTreeSet};
+//! Host REPL for the executable 386 monitor.
+use std::collections::BTreeSet;
 use std::io::{self, BufRead, Write};
-use super::{compile, description, execute_flow, instantiate, number, Cpu, Program, View};
-use super::flow::{ExecError, FlowContext};
+use super::{number, Cpu, flow::ExecError};
 use super::memory::Ram;
 use super::serial::{MockSerial, SerialTransport};
 
@@ -15,16 +14,6 @@ const DEFAULT_RUN: usize = 100;
 const MAX_TIMED:usize=1_000_000;
 const REGS: [&str;8] = ["eax","ecx","edx","ebx","esp","ebp","esi","edi"];
 
-#[derive(Clone, Debug)]
-enum Action {
-    Cpu { program: Program, dst: View, src: View, context: FlowContext },
-    CpuMemory {program:Program,dst:View,src:View,context:FlowContext,address:u32},
-    MockRx { next: u32 },
-    MockTx { next: u32 },
-    HarnessHalt,
-}
-#[derive(Clone, Debug)]
-struct Instruction { label: &'static str, action: Action }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Stop {
@@ -44,7 +33,6 @@ struct Debugger {
     initial: Cpu,
     ram:Ram,
     initial_ram:Ram,
-    instructions: BTreeMap<u32, Instruction>,
     breakpoints: BTreeSet<u32>,
     stopped_at_break: Option<u32>,
     serial: MockSerial,
@@ -59,65 +47,20 @@ struct Debugger {
 }
 
 impl Debugger {
-    fn new(demo: &str) -> Result<Self,String> {
-        let mut d=Self {
+    fn empty() -> Self {
+        Self {
             cpu: Cpu::default(), initial: Cpu::default(),
             ram:Ram::new(256),initial_ram:Ram::new(256),
-            instructions: BTreeMap::new(), breakpoints: BTreeSet::new(),
-            stopped_at_break: None, serial: MockSerial::new(256,256), demo: String::new(),image:None,initial_image:None,tx_events:Vec::new(),cache:super::cache::DecodeCache::default(),
+            breakpoints: BTreeSet::new(),
+            stopped_at_break: None, serial: MockSerial::new(256,256), demo: "No program loaded".into(),image:None,initial_image:None,tx_events:Vec::new(),cache:super::cache::DecodeCache::default(),
             last_step_access:None,last_data_access:None,pil_cursor:None,
-        };
-        d.load_demo(demo)?; Ok(d)
-    }
-    fn load_demo(&mut self, name: &str) -> Result<(),String> {
-        if name=="extensions" {return self.load_image(&super::guest::extension_bytes(),"extensions");}
-        if name=="mandelbrot" {return self.load_image(&super::mandelbrot::guest_bytes(8,16)?,"mandelbrot");}
-        if name=="factorials" {return self.load_image(&super::guest::factorial_bytes()?,"factorials");}
-        if name=="loop" {return self.load_image(&super::guest::loop_bytes(super::guest::LOOP_ITERATIONS)?,"loop");}
-        if name=="hello" {return self.load_image(&super::guest::hello_bytes()?,"hello");}
-        if name=="selftest" {return self.load_image(&super::guest::selftest_bytes()?,"selftest");}
-        // Construct first; a failed selection must not destroy the current state.
-        let mut code=BTreeMap::new();let mut cpu=Cpu::default();cpu.eflags=0x202;
-        match name {
-            "counter" => {
-                cpu.eip=0x100;cpu.regs[0]=3;cpu.regs[3]=1;
-                let dst=View{register:0,low:0,width:32};let src=View{register:3,low:0,width:32};
-                code.insert(0x100,Instruction{label:"SUB EAX,EBX",action:Action::Cpu{
-                    program:compile(&instantiate(description("sub")?,32),32)?,dst,src,
-                    context:FlowContext{next_eip:0x102,displacement:0,displacement_bits:32,code_limit:u32::MAX}}});
-                code.insert(0x102,Instruction{label:"JNE 0x100",action:Action::Cpu{
-                    program:compile(&instantiate(description("jne")?,32),32)?,dst,src,
-                    context:FlowContext{next_eip:0x108,displacement:-8,displacement_bits:32,code_limit:u32::MAX}}});
-                code.insert(0x108,Instruction{label:"HARNESS_HALT",action:Action::HarnessHalt});
-            }
-            "echo" => {
-                cpu.eip=0x200;
-                code.insert(0x200,Instruction{label:"MOCK_RX AL",action:Action::MockRx{next:0x201}});
-                code.insert(0x201,Instruction{label:"MOCK_TX AL",action:Action::MockTx{next:0x202}});
-                code.insert(0x202,Instruction{label:"HARNESS_HALT",action:Action::HarnessHalt});
-            }
-            "memory"=>{
-                cpu.eip=0x300;cpu.regs[1]=0x1234_5678;
-                let dst=View{register:0,low:0,width:32};let src=View{register:1,low:0,width:32};
-                for (ip,next,name,label) in [(0x300,0x302,"store_ram","STORE_RAM [0x10],ECX"),(0x302,0x304,"load_ram","LOAD_RAM EAX,[0x10]")] {
-                    code.insert(ip,Instruction{label,action:Action::CpuMemory{
-                        program:compile(&instantiate(description(name)?,32),32)?,dst,src,address:0x10,
-                        context:FlowContext{next_eip:next,displacement:0,displacement_bits:32,code_limit:u32::MAX}}});
-                }
-                code.insert(0x304,Instruction{label:"HARNESS_HALT",action:Action::HarnessHalt});
-            }
-            _ => return Err("demo must be counter, echo, memory, selftest, hello, factorials, loop, mandelbrot or extensions".into()),
         }
-        self.cache.clear();self.image=None;self.initial_image=None;self.instructions=code;self.cpu=cpu.clone();self.initial=cpu;
-        self.ram=Ram::new(256);self.initial_ram=self.ram.clone();
-        self.breakpoints.clear();self.stopped_at_break=None;self.serial.clear();self.tx_events.clear();self.last_step_access=None;self.last_data_access=None;self.pil_cursor=None;self.demo=name.into();
-        Ok(())
     }
     fn load_image(&mut self,bytes:&[u8],name:&str)->Result<(),String> {
         let (image,ram)=super::guest::Image::load(bytes)?;
         let mut cpu=Cpu::default();cpu.eip=super::guest::ENTRY;cpu.eflags=0x202;
         self.initial=cpu.clone();self.cpu=cpu;self.initial_ram=ram.clone();self.ram=ram;
-        self.cache.clear();self.initial_image=Some(image.clone());self.image=Some(image);self.instructions.clear();self.breakpoints.clear();
+        self.cache.clear();self.initial_image=Some(image.clone());self.image=Some(image);self.breakpoints.clear();
         self.stopped_at_break=None;self.serial.clear();self.tx_events.clear();self.last_step_access=None;self.last_data_access=None;self.pil_cursor=None;self.demo=name.into();Ok(())
     }
     fn step_image(&mut self)->Stop {
@@ -166,44 +109,13 @@ impl Debugger {
         self.image=self.initial_image.clone();
         self.cpu=self.initial.clone();self.ram=self.initial_ram.clone();self.serial.clear();self.tx_events.clear();self.stopped_at_break=None;
         self.last_step_access=None;self.last_data_access=None;self.pil_cursor=None;
-        // Keep breakpoints while resetting the currently loaded demo.
+        // Keep breakpoints while resetting the currently loaded program.
     }
     fn step(&mut self) -> Stop {
         self.stopped_at_break=None;
         self.pil_cursor=None;
         if self.image.is_some(){return self.step_image();}
-        let instruction=match self.instructions.get(&self.cpu.eip) {
-            Some(i)=>i, None=>return Stop::MissingInstruction(self.cpu.eip),
-        };
-        match &instruction.action {
-            Action::Cpu{program,dst,src,context} => match execute_flow(program,&mut self.cpu,*dst,*src,*context) {
-                Ok(())=>{self.last_step_access=None;Stop::Advanced},Err(e)=>Stop::Fault(e),
-            },
-            Action::CpuMemory{program,dst,src,context,address}=>{
-                match super::execute_memory_probed(program,&mut self.cpu,*dst,*src,*context,&mut self.ram,*address) {
-                    Ok(probed)=>{
-                        self.last_step_access=probed;
-                        if let Some(a)=probed{if !a.is_stack{self.last_data_access=Some(a);}}
-                        Stop::Advanced
-                    }
-                    Err(e)=>Stop::Fault(e),
-                }
-            }
-            Action::MockRx{next} => {
-                let byte=match self.serial.try_read() {Some(b)=>b,None=>return Stop::WaitingRx(self.cpu.eip)};
-                self.cpu.regs[0]=(self.cpu.regs[0]&!255)|u32::from(byte);
-                self.cpu.eip = *next;if let Some(image)=self.image.as_mut(){image.retired();}
-                self.last_step_access=None;Stop::Advanced
-            }
-            Action::MockTx{next} => {
-                if self.serial.try_write(self.cpu.regs[0] as u8).is_err() {
-                    return Stop::TxBlocked(self.cpu.eip);
-                }
-                self.tx_events.push(self.cpu.regs[0] as u8);self.cpu.eip = *next;if let Some(image)=self.image.as_mut(){image.retired();}
-                self.last_step_access=None;Stop::Advanced
-            }
-            Action::HarnessHalt=>Stop::Halt(self.cpu.eip),
-        }
+        Stop::MissingInstruction(self.cpu.eip)
     }
     fn run(&mut self, budget:usize)->Result<(usize,Stop),String> {
         if budget==0 || budget>MAX_RUN {return Err(format!("run budget must be 1..{MAX_RUN}"));}
@@ -267,73 +179,15 @@ impl Debugger {
             Stop::WaitingRx(ip)=>format!("RX empty; waiting at EIP={ip:08x}"),
             Stop::TxBlocked(ip)=>format!("TX full; waiting at EIP={ip:08x}"),
             Stop::Halt(ip)=>format!("harness halted at EIP={ip:08x}"),
-            Stop::MissingInstruction(ip)=>format!("no predecoded instruction at EIP={ip:08x}"),
+            Stop::MissingInstruction(ip)=>format!("no instruction at EIP={ip:08x}, load a program first"),
             Stop::Fault(ExecError::StackSegment{eip,error_code})=>format!("#SS({error_code}) at EIP={eip:08x}; instruction not committed"),
             Stop::Fault(ExecError::GeneralProtection{eip,error_code})=>format!("#GP({error_code}) at EIP={eip:08x}; instruction not committed"),
             Stop::Fault(ExecError::MemoryAccess{eip,address,bytes,write})=>format!("RAM {} fault: address={address:08x} bytes={bytes} at EIP={eip:08x}; instruction not committed",if *write {"write"}else{"read"}),
             Stop::Fault(e)=>format!("execution error: {e:?}"),
         }
     }
-    fn check_selftest(&mut self)->Result<(),String> {
-        let expected=super::guest::selftest_bytes()?;
-        if self.image.is_none() || self.initial_ram.bytes().get(super::guest::ENTRY as usize..super::guest::ENTRY as usize+expected.len())!=Some(expected.as_slice()) {
-            return Err("no built-in check for this program; supported images: selftest, factorials, loop, mandelbrot, extensions".into());
-        }
-        if !matches!(self.step_preview(),Some(super::guest::Operation::Halt)) || self.cpu.regs[2]&0xffff!=0x600d {
-            return Err(format!("selftest has not passed: DX={:04x}",self.cpu.regs[2]&0xffff));
-        }
-        for (address,value) in [(0x500,0x12345679),(0x504,0x12345678),(0x600,0x12345678),(0x700,0x12345678)] {
-            if self.ram.load(address,super::memory::MemWidth::Dword)!=Ok(value){return Err(format!("selftest RAM mismatch at {address:08x}"));}
-        }
-        // Check successful output history, so draining serial tx does not invalidate it.
-        if self.tx_events!=[0x41] {return Err("selftest expects exactly TX=41; queue RX=41 before running".into());}
-        Ok(())
-    }
-    fn has_image(&self,bytes:&[u8])->bool {
-        self.image.as_ref().map_or(false,|i|i.end==super::guest::ENTRY+bytes.len() as u32)
-            && self.initial_ram.bytes().get(super::guest::ENTRY as usize..super::guest::ENTRY as usize+bytes.len())==Some(bytes)
-    }
-    fn check_factorials(&self)->Result<String,String> {
-        if !self.has_image(&super::guest::factorial_bytes()?){return Err("factorial check requires the supplied image".into());}
-        if !matches!(self.step_preview(),Some(super::guest::Operation::Halt)){return Err("factorial program has not halted".into());}
-        for (i,expected) in super::guest::FACTORIALS.iter().enumerate() {
-            if self.ram.load(0x500+(i as u32)*4,super::memory::MemWidth::Dword)!=Ok(*expected){return Err(format!("factorial {} result mismatch",i+1));}
-        }
-        if self.cpu.regs[0]!=479001600 || self.cpu.regs[6]!=13 || self.cpu.regs[1]!=0 || self.cpu.eflags&0x8d5!=0x44{return Err("factorial final registers mismatch".into());}
-        Ok("PASS: factorials 1!..12!; 12 RAM results verified; 12!=479001600".into())
-    }
-    fn check_loop(&self,iterations:u32)->Result<(),String> {
-        if !self.has_image(&super::guest::loop_bytes(iterations)?) {return Err("loop check requires the supplied counted-loop image".into());}
-        if !matches!(self.step_preview(),Some(super::guest::Operation::Halt)) || self.cpu.regs[0]!=iterations || self.cpu.regs[1]!=0 || self.cpu.eflags&0x8d5!=0x44 {
-            return Err("loop result/flags mismatch or program has not halted".into());
-        }
-        Ok(())
-    }
-    fn check_current(&mut self)->Result<String,String> {
-        if self.has_image(&super::guest::extension_bytes()){
-            if !matches!(self.step_preview(),Some(super::guest::Operation::Halt)){return Err("extension demo has not halted".into());}
-            if self.cpu.regs!=[0xffffff80,0xffffff80,0xffffffff,0x80,0xff80,0xff80,0x85,0xff80]
-                || self.cpu.eflags!=0x202 || self.cpu.undefined_flags!=0 || self.ram.load(0x180,super::memory::MemWidth::Word)!=Ok(0xff80){return Err("extension demo result/flags mismatch".into());}
-            return Ok("PASS: extensions; MOVZX/MOVSX, CBW/CWDE/CDQ, LEA, same-width aliases/memory and preserved flags".into());
-        }
-        if self.has_image(&super::mandelbrot::guest_bytes(8,16)?){
-            if !matches!(self.step_preview(),Some(super::guest::Operation::Halt)){return Err("Mandelbrot demo has not halted".into());}
-            if self.tx_events!=super::mandelbrot::reference(8,16)?{return Err("Mandelbrot pixels mismatch".into());}
-            return Ok("PASS: 8x8 Mandelbrot; all 64 serial pixels match Q12 reference".into());
-        }
-        if self.has_image(&super::guest::factorial_bytes()?){return self.check_factorials();}
-        // The loop image's only variable field is its initial ECX immediate.
-        if let Some(data)=self.initial_ram.bytes().get((super::guest::ENTRY+2) as usize..(super::guest::ENTRY+6) as usize) {
-            let iterations=u32::from_le_bytes(data.try_into().unwrap());
-            if let Ok(bytes)=super::guest::loop_bytes(iterations) {
-                if self.has_image(&bytes){self.check_loop(iterations)?;return Ok(format!("PASS: counted loop {iterations} iterations; EAX={iterations}, ECX=0 and flags verified"));}
-            }
-        }
-        self.check_selftest()?;Ok("PASS: selftest DX=600D, RAM signatures and mock TX=41".into())
-    }
-    fn step_preview(&self)->Option<super::guest::Operation> {
-        self.image.as_ref()?.decode(&self.ram,self.cpu.eip).ok().map(|d|d.operation)
-    }
+}
+impl Debugger {
     fn listing(&self,start:u32,count:u64)->Result<String,String>{
         if count==0||count>256{return Err("list count must be 1..256 instructions".into());}
         let mut lines=Vec::new();
@@ -353,8 +207,7 @@ impl Debugger {
                 }
             }
         }else{
-            if !self.instructions.contains_key(&start){return Err("no instruction at listing address".into());}
-            for (ip,instruction) in self.instructions.range(start..).take(count as usize){lines.push(format!("{} {ip:08x} {}",if *ip==self.cpu.eip{"*"}else{" "},instruction.label));}
+            return Err("load a program first".into());
         }
         Ok(lines.join("\n"))
     }
@@ -369,13 +222,7 @@ impl Debugger {
                 _=>None,
             }
         }else{
-            let instruction=self.instructions.get(&self.cpu.eip)?;
-            match &instruction.action{
-                Action::CpuMemory{program,dst,src,context,address}=>{
-                    super::probe_program_access(program,&self.cpu,*dst,*src,*context,&self.ram,*address,None,None,None)
-                }
-                _=>None,
-            }
+            None
         }
     }
     pub fn active_memory_effect(&self)->Option<(super::ProbedMemoryAccess,&'static str,&[u8])>{
@@ -434,18 +281,7 @@ impl Debugger {
                 _=>None,
             }
         }else{
-            let instruction=self.instructions.get(&self.cpu.eip)?;
-            match &instruction.action{
-                Action::Cpu{program,dst,src,context}=>{
-                    let (trace,early)=program.trace_disassemble(stepped,&self.cpu,*dst,*src,*context,&self.ram,0,None,None,None);
-                    Some((trace,program.tokens.len(),early))
-                }
-                Action::CpuMemory{program,dst,src,context,address}=>{
-                    let (trace,early)=program.trace_disassemble(stepped,&self.cpu,*dst,*src,*context,&self.ram,*address,None,None,None);
-                    Some((trace,program.tokens.len(),early))
-                }
-                _=>None,
-            }
+            None
         }
     }
     pub fn step_pil(&mut self)->(String,Stop){
@@ -489,22 +325,6 @@ impl Debugger {
                 },
                 Err(e) => format!("Decode error at EIP={:08x}: {e:?}{mem_line}", self.cpu.eip),
             }
-        } else if let Some(instruction) = self.instructions.get(&self.cpu.eip) {
-            match &instruction.action {
-                Action::Cpu { program, dst, src, .. } => {
-                    let dst_desc = super::guest::register_name(*dst);
-                    let src_desc = super::guest::register_name(*src);
-                    let body = trace_body.unwrap_or_else(|| program.disassemble());
-                    format!("Instruction: {}\nOperands: dst={}, src={}{mem_line}\nPIL ({}/{} stepped):\n{}", instruction.label, dst_desc, src_desc, stepped, program.tokens.len(), body)
-                }
-                Action::CpuMemory { program, dst, src, address, .. } => {
-                    let dst_desc = super::guest::register_name(*dst);
-                    let src_desc = super::guest::register_name(*src);
-                    let body = trace_body.unwrap_or_else(|| program.disassemble());
-                    format!("Instruction: {}\nOperands: dst={}, src={}, addr=0x{:x}{mem_line}\nPIL ({}/{} stepped):\n{}", instruction.label, dst_desc, src_desc, address, stepped, program.tokens.len(), body)
-                }
-                _ => format!("Instruction: {}{mem_line}", instruction.label),
-            }
         } else {
             format!("No instruction at EIP={:08x}{mem_line}", self.cpu.eip)
         }
@@ -536,27 +356,25 @@ impl Debugger {
         let response=match words.as_slice() {
             []=>String::new(),
             ["help"]=>concat!(
-                "help | demo counter|echo|memory|selftest|hello|factorials|loop|mandelbrot|extensions | load <binary> | check | list | step | run [1..10000] | continue [budget]\n",
+                "help | load <binary> | list | step | run [1..10000] | continue [budget]\n",
                 "list [count 1..256] | list <address> <count> (bytes, operands, branch targets; * marks EIP)\n",
                 "dosprobe <com|exe|img|zip path> [steps] (isolated DOS import/run/report; preserves current debugger)\n",
                 "cache [stats|on|off|clear] (binary monitor)\n",
-                "time [steps 1..1000000] | bench [iterations 1..100000] [samples 1..9] | stress [passes 1..1000]\n",
+                "time [steps 1..1000000]\n",
                 "regs | flags | eip | set <register|eip|eflags> <decimal|0xhex>\n",
                 "break <address> | delete <address> | breaks | reset | quit\n",
                 "serial status | serial rx <hex bytes...> | serial tx | serial clear\n",
                 "mem8|mem16|mem32 <address> [values 1..256] [hex|dec] (little-endian + printable ASCII)\n",
                 "mem <address> [count] | poke <address> <hex bytes...> | protect <address> <count>\n",
                 "Image profile: IN/OUT 0xe9 connect to mock serial; HLT is a monitor stop.\n",
-                "Counter, echo and memory use harness operations. Check selftest, factorials, loop, mandelbrot or extensions.").into(),
+            ).into(),
             ["quit"]|["exit"]=>return Ok(("bye".into(),true)),
-            ["demo",name]=>{self.load_demo(name)?;format!("loaded {} at EIP={:08x}",self.demo,self.cpu.eip)}
             ["load",path]=>{
                 let bytes=read_guest_image_file(path).map_err(|e|e.to_string())?;
                 self.load_image(&bytes,path)?;format!("loaded {} guest bytes at EIP=00000100",bytes.len())
             }
             ["dosprobe",path]=>super::dos::report(&[path.to_string()],10000)?,
             ["dosprobe",path,budget]=>super::dos::report(&[path.to_string()],usize::try_from(number(budget)?).map_err(|_|"budget out of range")?)?,
-            ["check"]=>self.check_current()?,
             ["pil"]=>self.current_pil(),
             ["list"]=>self.listing(self.cpu.eip,16)?,
             ["list",count]=>self.listing(self.cpu.eip,number(count)?)?,
@@ -583,11 +401,6 @@ impl Debugger {
             ["cache","clear"]=>{self.cache.clear();self.cache.summary()},
             ["time"]=>self.timed_run(MAX_RUN)?,
             ["time",budget]=>{let n=number(budget)?;if n==0||n>MAX_TIMED as u64{return Err(format!("timed budget must be 1..{MAX_TIMED}"));}self.timed_run(n as usize)?},
-            ["bench"]=>benchmark_mode(1000,3,self.cache.enabled())?,
-            ["bench",iterations]=>benchmark_mode(parse_count(iterations)?,3,self.cache.enabled())?,
-            ["bench",iterations,samples]=>benchmark_mode(parse_count(iterations)?,parse_count(samples)?,self.cache.enabled())?,
-            ["stress"]=>factorial_stress(25)?,
-            ["stress",passes]=>factorial_stress(parse_count(passes)?)?,
             [cmd,addr,rest @ ..] if matches!(*cmd,"mem8"|"mem16"|"mem32")=>{
                 if rest.len()>2{return Err("usage: mem8|mem16|mem32 ADDRESS [COUNT] [hex|dec]".into());}
                 let width=match *cmd{"mem8"=>super::memory::MemWidth::Byte,"mem16"=>super::memory::MemWidth::Word,_=>super::memory::MemWidth::Dword};
@@ -618,7 +431,7 @@ impl Debugger {
                 let count=number(count)?;
                 if count==0 || count>self.ram.bytes().len() as u64 {return Err("invalid protected range length".into());}
                 self.ram.protect(address,count as usize).map_err(|f|format!("RAM protection rejected: {f:?}"))?;
-                format!("protected {count} bytes at {address:08x}; reset restores demo RAM")
+                format!("protected {count} bytes at {address:08x}; reset restores initial RAM")
             }
             ["regs"]=>{
                 let mut lines=REGS.iter().enumerate().map(|(i,name)|format!("{}={:08x}",name.to_ascii_uppercase(),self.cpu.regs[i])).collect::<Vec<_>>();
@@ -640,7 +453,9 @@ impl Debugger {
                 let ip=u32::try_from(number(addr)?).map_err(|_|"address must fit 32 bits")?;
                 if let Some(image)=&self.image {
                     if !image.contains_offset(ip){return Err("breakpoint outside image".into());}
-                } else if !self.instructions.contains_key(&ip) {return Err("no instruction at breakpoint address".into());}
+                } else {
+                    return Err("load a program first".into());
+                }
                 self.breakpoints.insert(ip);format!("breakpoint at {ip:08x}")
             }
             ["delete",addr]=>{
@@ -710,17 +525,17 @@ pub(crate) fn read_guest_image_file(path:&str)->io::Result<Vec<u8>> {
     }
 }
 pub fn repl<R:BufRead,W:Write>(input:R,output:W)->io::Result<()> {
-    let debugger=Debugger::new("counter").map_err(|e|io::Error::new(io::ErrorKind::Other,e))?;
+    let debugger=Debugger::empty();
     repl_with(input,output,debugger)
 }
 pub fn repl_image<R:BufRead,W:Write>(input:R,output:W,path:&str)->io::Result<()> {
-    let mut debugger=Debugger::new("counter").map_err(|e|io::Error::new(io::ErrorKind::Other,e))?;
+    let mut debugger=Debugger::empty();
     let bytes=read_guest_image_file(path)?;
     debugger.load_image(&bytes,path).map_err(|e|io::Error::new(io::ErrorKind::Other,e))?;
     repl_with(input,output,debugger)
 }
 fn repl_with<R:BufRead,W:Write>(mut input:R,mut output:W,mut debugger:Debugger)->io::Result<()> {
-    writeln!(output,"PIL debugger: PIL demos and limited 386 binary monitor. Type help.")?;
+    writeln!(output,"PIL debugger: 386 binary monitor. Type help or load PATH.")?;
     let mut line=String::new();
     loop {
         write!(output,"pil> ")?;output.flush()?;line.clear();
@@ -737,104 +552,6 @@ fn repl_with<R:BufRead,W:Write>(mut input:R,mut output:W,mut debugger:Debugger)-
 }
 
 
-pub fn selftest()->Result<(),String> {
-    let mut d=Debugger::new("selftest")?;d.serial.inject_rx(&[0x41]).map_err(|_|"RX injection failed")?;
-    let (steps,stop)=d.run(MAX_RUN)?;
-    if !matches!(stop,Stop::Halt(_)){return Err(format!("selftest stopped: {}",Debugger::stop_text(&stop)));}
-    d.check_selftest()?;println!("PASS: selftest, {steps} completed steps; DX=600D; RAM signatures; mock TX=41");Ok(())
-}
 
-fn parse_count(text:&str)->Result<u32,String> {
-    u32::try_from(number(text)?).map_err(|_|"count must fit 32 bits".into())
-}
-pub fn benchmark(iterations:u32,samples:u32)->Result<String,String> {benchmark_mode(iterations,samples,true)}
-pub fn benchmark_mode(iterations:u32,samples:u32,cached:bool)->Result<String,String> {benchmark_details(iterations,samples,cached).map(|x|x.0)}
-pub fn benchmark_details(iterations:u32,samples:u32,cached:bool)->Result<(String,f64),String> {
-    let bytes=super::guest::loop_bytes(iterations)?;
-    if !(1..=9).contains(&samples){return Err("benchmark samples must be 1..9".into());}
-    let steps=3*iterations as usize+3;let mut timings=Vec::new();let mut stats=super::cache::Stats::default();
-    for sample in 0..=samples {
-        let mut d=Debugger::new("counter")?;d.load_image(&bytes,"benchmark")?;d.cache.set_enabled(cached);
-        let start=std::time::Instant::now();let (done,stop)=d.run_large(steps+1)?;let elapsed=start.elapsed();
-        if done!=steps || !matches!(stop,Stop::Halt(_)){return Err(format!("benchmark execution stopped: {}",Debugger::stop_text(&stop)));}
-        d.check_loop(iterations)?;
-        if sample!=0 {timings.push(elapsed.as_secs_f64());stats=d.cache.stats();}
-    }
-    let values=timings.iter().map(|s|format!("{:.3}",s*1000.0)).collect::<Vec<_>>().join(", ");
-    timings.sort_by(|a,b|a.partial_cmp(b).unwrap());let mid=timings.len()/2;
-    let median=if timings.len()%2==0{(timings[mid-1]+timings[mid])/2.0}else{timings[mid]};
-    let rate=if median==0.0{0.0}else{steps as f64/median};
-    Ok((format!("PASS: counted-loop benchmark; {iterations} iterations; {steps} completed instructions/sample\nsamples_ms=[{values}]; median={:.3} ms; {rate:.0} guest instructions/s\n{samples} measured samples, 1 excluded warmup; fresh CPU/RAM per sample.\nEngine=PIL-token-interpreter cache={} (cold per sample); last_sample_hits={} misses={} invalidations={}.\nHost wall time includes fetch validation, misses/compilation and interpreter dispatch; excludes image setup, checking and console output. Not 386 cycles. version={} host={}/{} profile={}",median*1000.0,if cached{"on"}else{"off"},stats.hits,stats.misses,stats.invalidations,env!("CARGO_PKG_VERSION"),std::env::consts::OS,std::env::consts::ARCH,if cfg!(debug_assertions){"debug"}else{"release"}),median))
-}
-pub fn factorial_stress(passes:u32)->Result<String,String> {
-    if !(1..=1000).contains(&passes){return Err("stress passes must be 1..1000".into());}
-    let start=std::time::Instant::now();let mut completed=0;
-    for _ in 0..passes {
-        let mut d=Debugger::new("factorials")?;let (steps,stop)=d.run(1000)?;
-        if steps!=336 || !matches!(stop,Stop::Halt(_)){return Err("factorial stress execution mismatch".into());}
-        d.check_factorials()?;completed+=steps;
-    }
-    Ok(format!("PASS: factorial stress; {passes} fresh runs; {} results verified; {completed} completed instructions\nelapsed={:.3} ms including setup and result verification; host wall time, not 386 cycles",12*passes,start.elapsed().as_secs_f64()*1000.0))
-}
-pub fn numeric_test()->Result<(),String> {
-    let mut d=Debugger::new("factorials")?;let (steps,stop)=d.run(1000)?;
-    if steps!=336 || !matches!(stop,Stop::Halt(_)){return Err("factorial execution mismatch".into());}
-    println!("{}",d.check_factorials()?);println!("{}",benchmark(16,2)?);println!("{}",factorial_stress(2)?);Ok(())
-}
 
 // Exact architectural/transport trace used to check emitted Rust execution.
-pub fn backend_trace(cases:&[super::native::Case])->Result<Vec<u8>,String> {
-    let mut out=Vec::new();
-    for (id,case) in cases.iter().enumerate() {
-        let mut d=Debugger::new("counter")?;d.load_image(&case.bytes,case.name)?;d.image=Some(case.image.clone());
-        d.cpu.regs=case.regs;d.cpu.eflags=case.flags;
-        if let Some((at,bytes))=&case.patch {d.ram.write_bytes(*at,bytes).map_err(|e|format!("{e:?}"))?;}
-        if let Some((at,len))=case.protect {d.ram.protect(at,len).map_err(|e|format!("{e:?}"))?;}
-        d.serial.inject_rx(&case.rx).map_err(|e|format!("{e:?}"))?;
-        for b in &case.tx {d.serial.try_write(*b).map_err(|e|format!("{e:?}"))?;}
-        let mut stopped=false;
-        for _ in 0..1000 {
-            let stop=d.step();let status=match stop {
-                Stop::Advanced=>[0,0,0,0,0],Stop::Halt(ip)=>[1,ip,0,0,0],
-                Stop::WaitingRx(ip)=>[2,ip,0,0,0],Stop::TxBlocked(ip)=>[3,ip,0,0,0],
-                Stop::Fault(e)=>super::trace::fault(d.cpu.eip,e),
-                Stop::Decode{eip,..}=>[7,eip,0,0,0],_=>return Err("unexpected verification stop".into()),
-            };
-            let (rx,tx)=d.serial.snapshot();
-            super::trace::record_machine(&mut out,id as u32,status,&d.cpu.regs,d.cpu.eflags,d.cpu.undefined_flags,d.cpu.eip,d.ram.bytes(),&rx,&tx,&d.image.as_ref().unwrap().segment_state());
-            if status[0]!=0 {stopped=true;break;}
-        }
-        if !stopped{return Err(format!("trace budget exhausted for {}",case.name));}
-    }
-    Ok(out)
-}
-
-pub fn render_mandelbrot(size:u32,iterations:u32)->Result<super::mandelbrot::Render,String>{
-    render_mandelbrot_checked(size,iterations,false)
-}
-pub fn render_mandelbrot_checked(size:u32,iterations:u32,capture:bool)->Result<super::mandelbrot::Render,String>{
-    let bytes=super::mandelbrot::guest_bytes(size,iterations)?;let mut d=Debugger::new("counter")?;d.load_image(&bytes,"mandelbrot render")?;
-    let expected_pixels=(size*size)as usize;let budget=u64::from(size)*u64::from(size)*(u64::from(iterations)*26+40);
-    let mut checkpoints=Vec::new();
-    let(mut pixels,mut steps,mut blocked)=(Vec::new(),0u64,0u32);let mut lazy=super::LazyFlags::None;let start=std::time::Instant::now();
-    loop{
-        if steps>budget{return Err("Mandelbrot instruction budget exhausted".into());}
-        let stop=d.step_image_lazy(&mut lazy);
-        if stop!=Stop::Advanced{lazy.flush(&mut d.cpu.eflags,&mut d.cpu.undefined_flags);}
-        if capture && matches!(stop,Stop::TxBlocked(_)|Stop::Halt(_)){
-            let (rx,tx)=d.serial.snapshot();let kind=if matches!(stop,Stop::Halt(_)){1}else{3};
-            super::trace::record_machine(&mut checkpoints,0,[kind,d.cpu.eip,0,0,0],&d.cpu.regs,d.cpu.eflags,d.cpu.undefined_flags,d.cpu.eip,d.ram.bytes(),&rx,&tx,&d.image.as_ref().unwrap().segment_state());
-        }
-        match stop{
-            Stop::Advanced=>steps+=1,
-            Stop::TxBlocked(_)=>{let chunk=d.serial.take_tx();if chunk.is_empty(){return Err("empty blocked TX queue".into());}pixels.extend(chunk);blocked+=1;},
-            Stop::Halt(_)=>{pixels.extend(d.serial.take_tx());break;},
-            stop=>return Err(format!("Mandelbrot stopped: {}",Debugger::stop_text(&stop))),
-        }
-        if d.tx_events.len()>expected_pixels{return Err("too many Mandelbrot pixels".into());}
-    }
-    let seconds=start.elapsed().as_secs_f64();
-    let reference=super::mandelbrot::reference(size,iterations)?;
-    if pixels!=reference{return Err(format!("Mandelbrot pixel mismatch: expected {}, received {}",reference.len(),pixels.len()));}
-    Ok(super::mandelbrot::Render{pixels,steps,seconds,blocked,cache:d.cache.summary(),checkpoints})
-}

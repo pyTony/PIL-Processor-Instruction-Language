@@ -1,6 +1,6 @@
 [package]
 name = "pil-cpu"
-version = "0.38.0-alpha.1"
+version = "0.51.0-alpha.1"
 edition = "2021"
 publish = false
 
@@ -21,6 +21,3 @@ compact-interpreter = []
 # Compile only the most frequently used real- and 32-bit protected-mode
 # instruction forms; rarer and privileged forms run in the generic interpreter.
 common-forms = []
-# Helpers that only tests use (execute_memory and the like), for the pil
-# crate's own unit tests. Never enabled in a normal build.
-test-support = []

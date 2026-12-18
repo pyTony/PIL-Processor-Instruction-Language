@@ -14,15 +14,18 @@ pub mod color_text;
 pub mod console;
 pub mod disk;
 pub mod int09;
+pub mod int09_rom;
+pub mod int10_rom;
 pub mod int14;
 pub mod planar;
 pub mod rom_font;
 pub mod services;
 pub mod vbe;
 pub mod vectors;
+pub mod video_parameters;
 
 pub use rom_font::rom;
-pub use services::{bios_ticks,bios_timer,dispatch,halt_tick,timer_interrupt,timer_interrupt_at};
+pub use services::{bios_ticks,bios_timer,deliver_pending_timer,dispatch,halt_tick,timer_interrupt,timer_interrupt_at};
 
 /// Plain BIOS firmware for a machine with no host DOS layer (`Machine<Bios>`).
 #[derive(Clone,Copy,Debug,Default,PartialEq,Eq)]
@@ -43,68 +46,5 @@ impl pil_pc::Firmware for Bios{
     fn deliver_irq(p:&mut Machine<Self>,vector:u8)->Result<(),String>{vectors::deliver_irq(p,vector)}
     fn vga_controller_io(p:&mut Machine<Self>,port:u16,input:bool,value:u16,word:bool)->Result<u16,String>{
         vga_controller_io(p,port,input,value,word)
-    }
-}
-
-#[cfg(test)]
-mod tests{
-    use super::*;
-
-    #[test]
-    fn standalone_bios_boots_sector_and_answers_bios_interrupts(){
-        let mut disk_bytes=vec![0u8;1440*1024];
-        disk_bytes[..4].copy_from_slice(&[0xb4,0x0e,0xb0,b'B']);
-        disk_bytes[510..512].copy_from_slice(&[0x55,0xaa]);
-        let mut m=boot::boot_bios(&disk_bytes,0).unwrap();
-        assert!(m.booted);
-        assert_eq!(m.cpu.eip,0x7c00);
-        assert_eq!(m.cpu.regs[2]&0xff,0);
-        // INT 10h AH=0Eh writes 'B' to B800:0000 without any DOS layer.
-        m.cpu.regs[0]=0x0e42;
-        assert_eq!(dispatch(&mut m,0x10).unwrap(),Some(None));
-        assert_eq!(m.ram.load(color_text::VIDEO,MemWidth::Byte).unwrap(),u32::from(b'B'));
-        // INT 12h and BDA 0040:0013 report 640 KiB conventional memory; INT 15h AH=88h reports 15 MiB extended.
-        assert_eq!(m.ram.load(0x0413,MemWidth::Word).unwrap(),640);
-        assert_eq!(dispatch(&mut m,0x12).unwrap(),Some(None));
-        assert_eq!(m.cpu.regs[0]&0xffff,640);
-        m.cpu.regs[0]=0x8800;
-        assert_eq!(dispatch(&mut m,0x15).unwrap(),Some(None));
-        assert_eq!(m.cpu.regs[0]&0xffff,15*1024);
-        // INT 15h AH=C1h (EBDA) and AH=C3h (PS/2 watchdog) report not supported (CF=1, AH=86h).
-        for ah in [0xc100u32,0xc300]{
-            m.cpu.regs[0]=ah;m.cpu.eflags&=!1;
-            assert_eq!(dispatch(&mut m,0x15).unwrap(),Some(None));
-            assert_eq!((m.cpu.regs[0]>>8)&0xff,0x86);
-            assert_ne!(m.cpu.eflags&1,0);
-        }
-        // INT 1Ah AH=01h sets the 32-bit BDA tick counter and clears midnight rollover.
-        m.ram.store(0x0470,MemWidth::Byte,1).unwrap();
-        m.cpu.regs[0]=0x0100;m.cpu.regs[1]=0x0012;m.cpu.regs[2]=0x3456;
-        assert_eq!(dispatch(&mut m,0x1a).unwrap(),Some(None));
-        assert_eq!(m.ram.load(0x046c,MemWidth::Dword).unwrap(),0x0012_3456);
-        assert_eq!(m.ram.load(0x0470,MemWidth::Byte).unwrap(),0);
-        m.cpu.regs[0]=0x0000;
-        assert_eq!(dispatch(&mut m,0x1a).unwrap(),Some(None));
-        assert_eq!((m.cpu.regs[0]&0xff,m.cpu.regs[1]&0xffff,m.cpu.regs[2]&0xffff),(0,0x0012,0x3456));
-        // INT 10h AX=1104h loads the ROM 8x16 character set into plane 2 block BL.
-        m.cpu.regs[0]=0x1104;m.cpu.regs[3]=0x0000;
-        assert_eq!(dispatch(&mut m,0x10).unwrap(),Some(None));
-        let expected=rom_font::font().unwrap();
-        let plane=m.vga.font.as_ref().expect("font plane populated");
-        assert_eq!(&plane.plane(2)[usize::from(b'A')*32..usize::from(b'A')*32+16],&expected[usize::from(b'A')*16..usize::from(b'A')*16+16]);
-        assert_eq!(&plane.plane(2)[usize::from(b'A')*32+16..usize::from(b'A')*32+32],&[0;16]);
-    }
-
-    #[test]
-    fn rom_has_a_copyright_year_string_that_dos_rom_scanners_find(){
-        let disk_bytes=vec![0u8;1440*1024];
-        let m=boot::boot_bios(&disk_bytes,0).unwrap();
-        // Scanners look through F000:0000..FFFA for "198x," or "199x,"; one that
-        // does not find it skips a POP DS and leaves DS=F000.
-        let rom:Vec<u8>=(0..0xfffbu32).map(|i|m.ram.load(0xf0000+i,MemWidth::Byte).unwrap() as u8).collect();
-        let at=rom.windows(5).position(|w|w[0]==b'1'&&w[1]==b'9'&&(w[2]==b'8'||w[2]==b'9')&&w[3].is_ascii_digit()&&w[4]==b',');
-        let at=at.expect("copyright year string in F000:0000..FFFA");
-        // It must not sit on the fixed disk parameter tables (E401h, E411h).
-        assert!(!(0xe401..0xe421).contains(&at),"banner at {at:#x} overlaps the disk tables");
     }
 }

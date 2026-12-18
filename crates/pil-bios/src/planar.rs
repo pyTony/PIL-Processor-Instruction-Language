@@ -47,6 +47,8 @@ pub fn set_mode<F>(p:&mut Machine<F>,mode:u32,keep:bool)->Result<(),String>{
     commit(p,&writes)?;
     let mut planar=Planar::new();
     if keep{if let Some(old)=p.ram.planar().or(p.vga.graphics_vram.as_ref()){for n in 0..4{for (i,b) in old.plane(n).iter().enumerate(){planar.poke(n,i,*b);}}}}
+    p.vga.graphics_registers(mode);
+    planar.seq=p.vga.idle.seq;planar.gc=p.vga.idle.gc;
     p.ram.set_planar(Some(planar));
     p.vga.font=None;
     p.vga.graphics_vram=None;
@@ -187,19 +189,19 @@ pub fn graphics_font(cell:u32)->u32{
 /// AX=1130h: font information. BH=0/1 return the INT 1Fh/43h vectors, BH=2
 /// the 8x14 font, BH=3 the 8x8 ROM font (00h-7Fh), BH=4 its upper half
 /// (80h-FFh) and BH=6 the 8x16 font; CX is the
-/// current character height and DL the last text row. Font loading (other
-/// AL) is not modelled.
+/// current character height and DL the last text row.
 fn load_rom_font<F>(p:&mut Machine<F>,al:u32)->Result<(),String>{
     let mode=p.ram.load(0x449,MemWidth::Byte).map_err(|e|format!("font mode: {e:?}"))?;
     let block=(p.cpu.regs[3]&255)as usize;
     if !matches!(mode,0..=3|7)||block>7{
         return Err(format!("INT 10h AX=11{al:02X}h requires text mode and font block 0..7"));
     }
-    let height:usize=match al{1=>14,2=>8,_=>16};
+    // The 11xx reload variants use the same ROM glyph data as 110xh.
+    let height:usize=match al&15{1=>14,2=>8,_=>16};
     let base=((block&3)<<14)|((block&4)<<11);
     let mut font=p.ram.planar().cloned().or_else(||p.vga.font.clone()).unwrap_or_else(Planar::new);
     for glyph in 0..256usize{
-        let src=match al{
+        let src=match al&15{
             1=>super::rom_font::linear(super::rom_font::ROM_FONT14)+(glyph*14)as u32,
             2 if glyph<128=>super::console::graphics_text::FONT+(glyph*8)as u32,
             2=>super::rom_font::linear(super::console::graphics_text::UPPER_FONT)+((glyph-128)*8)as u32,
@@ -210,13 +212,25 @@ fn load_rom_font<F>(p:&mut Machine<F>,al:u32)->Result<(),String>{
             font.poke(2,base+glyph*32+row,b);
         }
     }
+    if matches!(al,0x12|0x14){
+        // The modeled BIOS text modes have 400 visible scanlines. The
+        // reload variants change geometry as well as loading ROM glyphs:
+        // 8x8 gives 50 rows, 8x16 restores 25. Preserve text cell contents.
+        let columns=super::console::read(p,0x44a)?.clamp(1,80);
+        let rows=400/height as u32;
+        let page=(columns*rows*2).next_multiple_of(256);
+        let cursor=if height==8{0x0607}else{0x0d0e};
+        super::console::store(p,&[(0x485,MemWidth::Word,height as u32),(0x484,MemWidth::Byte,rows-1),
+            (0x44c,MemWidth::Word,page),(0x460,MemWidth::Word,cursor)])?;
+        p.vga.bios_text_height(height as u8,rows);
+    }
     if p.ram.planar().is_some(){p.ram.set_planar(Some(font));}else{p.vga.font=Some(font);}
     Ok(())
 }
 pub fn font<F>(p:&mut Machine<F>)->Result<(),String>{
     let al=p.cpu.regs[0]&255;
     if al==0{return pil_pc::vga_font::load_user_patterns(p);}
-    if matches!(al,1|2|4){return load_rom_font(p,al);}
+    if matches!(al,1|2|4|0x12|0x14){return load_rom_font(p,al);}
     if al==3{return pil_pc::vga_font::select_blocks(p);}
     if al!=0x30{return Err(format!("INT 10h AX=11{al:02X}h (font load) is not modelled"));}
     let bh=(p.cpu.regs[3]>>8)&255;
@@ -237,12 +251,29 @@ pub fn font<F>(p:&mut Machine<F>)->Result<(),String>{
     p.cpu.regs[2]=(p.cpu.regs[2]&0xffff_ff00)|rows;
     Ok(())
 }
-/// AH=12h BL=10h: EGA information of a colour VGA with 256 KiB. Other BL
-/// subfunctions return unchanged (AL stays, which callers read as failure).
+/// AH=12h BL=10h: EGA information of a colour VGA with 256 KiB.
+/// AH=12h BL=30h AL=00h/01h/02h: select 200/350/400-scanline text resolution
+/// (updates 40:89h flags and returns AL=12h).
+/// Other BL subfunctions return unchanged (AL stays, which callers read as failure).
 pub fn alternate<F>(p:&mut Machine<F>){
-    if p.cpu.regs[3]&255==0x10{
-        p.cpu.regs[3]=(p.cpu.regs[3]&0xffff0000)|0x0003;
-        p.cpu.regs[1]=(p.cpu.regs[1]&0xffff0000)|0x0009;
+    match p.cpu.regs[3]&255{
+        0x10=>{
+            p.cpu.regs[3]=(p.cpu.regs[3]&0xffff0000)|0x0003;
+            p.cpu.regs[1]=(p.cpu.regs[1]&0xffff0000)|0x0009;
+        },
+        0x30=>{
+            let bits=match p.cpu.regs[0]&255{
+                0x00=>0x80,
+                0x01=>0x00,
+                0x02=>0x10,
+                _=>return,
+            };
+            if let Ok(flags)=p.ram.load(0x489,MemWidth::Byte){
+                let _=p.ram.store(0x489,MemWidth::Byte,(flags&!0x90)|bits);
+            }
+            p.cpu.regs[0]=(p.cpu.regs[0]&0xffffff00)|0x12;
+        },
+        _=>{},
     }
 }
 /// AH=1Ah: AL=00h reads the display combination, colour VGA (08h) with no

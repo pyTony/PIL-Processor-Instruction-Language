@@ -1,4 +1,6 @@
 # Truncated signed IMUL: CF/OF tell whether the exact signed product fits.
+# SF follows the sign bit of the truncated result (matching Intel 386+
+# concrete behaviour); PF, AF and ZF stay undefined.
 require_width 16_or_32
 read a dst $W
 read b src $W
@@ -10,11 +12,12 @@ sext restored r $DOUBLE
 xor lost wide restored
 zero fits lost
 not overflow fits
+bit sf r $SIGN
 write dst r
 flag CF overflow
 flag OF overflow
+flag SF sf
 undef_flag PF
 undef_flag AF
 undef_flag ZF
-undef_flag SF
 retire

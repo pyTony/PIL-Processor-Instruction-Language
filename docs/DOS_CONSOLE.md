@@ -19,6 +19,10 @@ Focus-loss releases clear those bits through the same shared BIOS logic.
 Focus loss, window closure and opening the host menu release held guest keys.
 Copy/paste, Shift+Insert, Shift+F10, the context-menu key, Ctrl+Shift+Enter and
 Ctrl+Shift+F1..F4 keep their host functions. Paste remains a sequence of taps.
+In standalone PILdos, the Win32 frontend recognizes the paired synthetic
+left-Ctrl/right-Alt sequence of AltGr and filters those modifier edges, while
+retaining the translated character. Booted PC guests keep physical modifiers
+for their own layout drivers. Genuine unpaired Ctrl/Alt remain unchanged.
 Windows translation still supplies AltGr and dead-key text; physical identity
 does not change when a modifier is released first. Pause's E1 sequence and
 Print Screen's multi-code hardware sequence are outside this input increment.
@@ -26,6 +30,40 @@ Terminal input still uses taps where the terminal supplies no reliable releases.
 
 See the [Retro retest checklist](https://github.com/pyTony/PIL-Processor-Instruction-Language/blob/dev/docs/development/DOS_GAMES.md#native-windows-input-milestone-17-november-2026)
 for interactive validation and the next diagnostic milestone.
+
+### Guest shortcuts and mouse capture
+
+Press **Menu** (the context-menu key) to open the host controls. On Windows
+this also releases a captured mouse. Press **Esc** to dismiss the menu and
+leave the mouse free. Hold **Shift** and drag with the left button to
+select text while the mouse is free. Press **Ctrl+Shift+C** to copy it.
+A plain click inside the console recaptures the mouse. **Ctrl+Alt**
+remains available to the guest. On keyboards without Menu, use
+**Shift+right-click** or **Shift+F10**.
+
+In a booted PC window, **Menu > Send to guest** sends one complete key
+combination directly to the guest keyboard. No global keyboard lock is
+needed. The following overlaps matter when running Windows 95 on Windows.
+
+| Keys | Physical shortcut on the host | Send to guest action in Windows 95 |
+|---|---|---|
+| Alt+Tab, Alt+Shift+Tab, Alt+Esc | Switch guest applications while the booted PC window is focused (Windows host) | Switch guest applications |
+| Ctrl+Esc | Open host Start | Open guest Start |
+| Windows key | Open guest Start while the booted PC window is focused (Windows host) | Use Ctrl+Esc as fallback |
+| Ctrl+Tab | Forward to the guest | Not needed |
+| Alt+Space | May open the host window menu | Open the guest window menu |
+| Shift+F10 | Open Dine controls | Open the guest context menu |
+| Shift+Insert | Paste the host clipboard | Paste from the guest clipboard |
+| Alt+F4 | Sent to the guest in the interactive window | Close the active guest window |
+| Ctrl+Alt+Del | Open the host security screen | Show Close Program or restart the guest |
+
+Use **Ctrl+Alt+Del** with care. Its effect depends on the boot stage and a
+second press can restart the guest. On Windows, the focused booted PC
+console captures left/right Windows keys as enhanced PC keyboard edges,
+and Alt+Tab, Alt+Shift+Tab and Alt+Esc as ordinary physical key chords.
+The host retains Ctrl+Esc and Ctrl+Alt+Del, as well as normal shell shortcuts
+outside the active guest. If the host denies keyboard-hook installation,
+use **Send to guest** for switching and Start.
 
 ## Startup, shortcuts and redirected input
 
@@ -102,6 +140,7 @@ in [DOS_CONFIG.md](DOS_CONFIG.md).
 | Option | Effect |
 |---|---|
 | `--tty` | Use the host terminal. This is the default except on Windows. |
+| `--cdrom ISO` | Attach one read-only ISO 9660 CD to a hard disk (`--boot-hd DISK`) or floppy (`--boot IMAGE`) boot. See [booting with the installation CD](DOS_CONFIG.md#sharing-d-with-a-booted-guest). |
 | `--window` | Use a window: Win32 on Windows (the default there), or on Linux and Termux:X11 an X11 window, in a build made with `--features x11` ([below](#linux-and-termuxx11-window)). Without the feature it works only on Windows. |
 | `--mouse` | Install the INT 33h driver, like `mouse on` in a session. Without it no mouse is offered. |
 | `--host-pointer` | The host pointer over the window: `auto` (default) hides it while the program's INT 33h cursor is shown, `show` never hides it, `hide` always does. It changes at the pointer's next move. |
@@ -135,14 +174,26 @@ terminal session.
 | Front end | Ctrl+Break | Ending the console |
 |---|---|---|
 | Terminal | On Windows, Ctrl+Break. In a Unix terminal, Ctrl+C reaches DOS as 2E03h; there is no separate Break key. | Ctrl+] |
-| Window | Ctrl+Break | Close the window. Alt+F4 also closes it. |
+| Window | Ctrl+Break | Use the host title-bar Close button. Alt+F4 is sent to the interactive guest. |
 
 ## Screen
 
 | Front end | Text modes | Graphics modes |
 |---|---|---|
 | `--tty` | Each changed row is redrawn on the terminal's alternate screen, in the 16 CGA colours, with the IBM PC glyphs (CP437 and the symbols for 00h-1Fh). The cursor follows the BIOS cursor and hides when the BIOS cursor is off. | On Windows a window opens. It shows the same frames as `--window` and also takes keys. On Linux/Termux the existing CGA/EGA/VGA framebuffer is sampled into ANSI true-colour Unicode half-blocks (`▀`) in the terminal; keyboard input remains available there. This is a reduced-resolution preview; for the full picture in a window on Linux or Termux use `--window` ([X11 window](#linux-and-termuxx11-window)). |
-| `--window` | The page is drawn as a VGA shows it: 9x16 cells, 720x400 for 80 columns (40 columns are drawn 360 wide and doubled), with Dine's own 8x16 font (src/dos_font8x16.txt). The ninth column is the background, except that C0h-DFh repeat their eighth column so lines join. The window opens at the largest whole-number size that fits the desktop (1440x800 on a 1920x1080 screen); `DINE_WINDOW_SCALE=1`..`8` chooses it. A resized window keeps whole-number scaling with black borders, unless that would use less than 85% of the room; then the picture fills it with its proportions kept (a 640x480 graphics mode in a 1440x800 window is drawn 1066x800). The BIOS cursor blinks at its shape; the BIOS default 6-7 becomes lines 13-14, as the VGA BIOS scales it. | Drawn from the same scanout as the GDI preview: CGA 4/5/6, EGA/VGA 0Dh/0Eh/10h/12h and 13h. |
+| `--window` | The page is drawn as a VGA shows it: 9x16 cells, 720x400 for 80 columns (40 columns are drawn 360 wide and doubled), with Dine's own 8x16 font (src/dos_font8x16.txt). The ninth column is the background, except that C0h-DFh repeat their eighth column so lines join. The BIOS cursor blinks at its shape; the BIOS default 6-7 becomes lines 13-14, as the VGA BIOS scales it. | Drawn from the same scanout as the GDI preview: CGA 4/5/6, EGA/VGA 0Dh/0Eh/10h/12h and 13h. |
+
+The console opens at **2×** when it fits the work area, otherwise **1×**.
+It follows changes in guest resolution while the window stays at its
+automatic size. For example, on a desktop with enough room, switching from
+720×400 boot text to 640×480 graphics changes the picture from 1440×800
+to 1280×960. The guest video mode stays under guest control.
+Set `DINE_WINDOW_SCALE` to an integer from `1` through `8` to choose the
+initial and automatic scale.
+
+After manual resizing or maximizing, the picture uses the largest whole
+multiple that fits, centered with black borders. Only a client area smaller
+than the native picture triggers proportional downscaling.
 
 Mouse motion and the three buttons scale to the program's virtual
 coordinates over the picture.
@@ -184,6 +235,34 @@ Drive A:/B: disk swap and clipboard mount, Mouse pointer, Diagnostics/live
 snapshot; Windows-only Explorer file/folder picker dialogs are omitted). Sound
 is as with `--tty`.
 
+## Create a floppy image
+
+Use **Ctrl+Shift+M → Drive A: or B: → New blank floppy** to choose a
+capacity and filename. A booted PC writes directly to the new image.
+See [blank floppy formats and X11 input](DOS_INSTALL_MEDIA.md#create-a-blank-floppy).
+
+## Capture scrolling text
+
+In a VGA text console, open the host menu with **Menu** and choose
+**Diagnostics > Start text capture**. Run a command such as `dmesg`
+directly. Wait for the prompt to return, then choose **Diagnostics >
+Stop text capture**. **Ctrl+Shift+F11** toggles the same capture in a
+window or an interactive `--tty` terminal that forwards the shortcut.
+
+PIL creates a new UTF-8 file named `PILdos-text-PID-TIMESTAMP.txt` in
+its working directory. It saves rows as they scroll off the top and
+writes the remaining screen when you stop capture or close the session
+normally. The file can include earlier text from the starting screen.
+Run `clear` before starting if you want a clean transcript. Check the
+file for private information before sharing it.
+
+Capture samples VGA character cells using the same CP437 mapping as
+clipboard copy. It preserves screen wrapping, trims trailing spaces and
+skips graphics modes. Sampling can slow execution. Full-screen redraws,
+identical scrolling rows and output that disappears between samples can
+produce missing or repeated lines. For an exact byte stream, use guest
+file redirection if available.
+
 ## Copy and paste (window)
 
 In the window a left drag selects character cells in reading order, shown
@@ -191,11 +270,34 @@ inverted, and Ctrl+Shift+C copies the selection (the whole screen without
 one) to the Windows clipboard as Unicode text, lines ending in CR LF and
 without trailing blanks. Ctrl+Shift+V or Shift+Insert types the clipboard:
 line ends become Enter, characters outside code page 437 are left out.
-A key clears the selection. Plain Ctrl+C and Ctrl+V still reach DOS.
+A normal key press clears the selection. Modifier keys and key releases
+preserve it, so you can release Shift before copying. Plain Ctrl+C and
+Ctrl+V still reach DOS.
 Right-click opens the host menu when the guest mouse is inactive;
 Shift+right-click or Ctrl+Shift+M opens it even with a DOS mouse driver.
 The menu includes clipboard commands and drive/media controls; see
 [multi-disk installation media](DOS_INSTALL_MEDIA.md).
+
+### Boot stalls and the CPU profile
+
+Use the same CPU and memory settings for installation and hard disk startup.
+For example, if the installer ran with `--cpu 486dx --ram 256`, keep those
+options when changing from `--boot` to `--boot-hd`. Without a CPU selection
+on the command line or in the configuration, PIL uses the 386 profile.
+The CPU speed menu controls pacing only. Check `cpu_model` in the snapshot
+or stop log to confirm the instruction set in use.
+
+During a real-mode disk boot, an invalid opcode (`#UD`) with the original
+BIOS INT 06h return stub now stops at the faulting instruction. Returning
+through that stub would retry the same instruction forever. The stop log
+includes the instruction bytes, stack words and recent control transfers.
+Check how execution reached the address before concluding that a missing
+instruction caused the failure. Guest-installed handlers can still handle
+CPU probes.
+
+The host menu's Ctrl+Alt+Del sends guest keystrokes. When interrupts are
+disabled, the keyboard IRQ can remain queued. This shortcut cannot force
+a hardware reset.
 
 ### Live guest diagnostics (Windows host menu)
 
@@ -204,6 +306,79 @@ menu still opens, use **Diagnostics > Save live guest snapshot**. The menu is
 available with right-click when the guest mouse is inactive, or with
 Shift+right-click or Ctrl+Shift+M. It does not require the guest to exit or
 raise an exception.
+
+To watch disk activity, press **Ctrl+Shift+M** and choose **Diagnostics >
+Toggle live performance monitor (title + CSV)**. The title updates about
+once a second while the guest runs. For example, `HD0 W | CD R` means the
+first fixed disk received writes and the CD was read during the last
+interval. `HD1` is the second fixed disk. `RW` means both reads and writes,
+and `-` means no traffic was detected. Only attached drives appear.
+These indicators use the guest disk counters from live snapshots. An idle
+interval can occur during decompression or other work in memory.
+
+`Msteps/s avg` shows millions of machine steps per second over the last
+five completed intervals (about five seconds). It updates once per interval,
+using total steps divided by total wall time. It starts with the first
+available sample and resets after a pause, host menu, speed change or
+monitor restart. Disk indicators and percentages show the latest interval.
+At **CPU speed > Max (unlimited)**, `cap` should stay at zero. Compare
+several slow and fast samples during the same operation.
+
+| Title field | Share of the interval |
+| --- | --- |
+| `run` | Guest execution and device emulation, excluding timed disk file operations |
+| `file` | Synchronous reads and writes to host disk image files, including lock and seek time |
+| `draw` | Preparing and presenting the console frame on the emulation thread |
+| `cap` | Sleeping to enforce the configured speed limit |
+| `wait` | Waiting for input or a timer when the guest is idle |
+| `other` | Remaining time, including event processing, audio and text capture |
+
+These rounded percentages measure elapsed time, including host scheduling
+delays. A memory-backed CD can show `CD R` with `file 0%`. The separate
+`decode` figure is the decode cache hit rate. It does not measure time.
+Opening the host menu or pausing discards the partial interval.
+
+#### Save and graph a performance run
+
+Each time you enable the monitor, PIL creates
+`PILdos-perf-TIMESTAMP-PID.csv` in its **current working directory**.
+The window briefly shows the full path and PIL also prints it to stderr.
+The header appears immediately. Each completed sample adds one row, so
+you can read the file during Setup. Toggle the monitor off to close it.
+A write error leaves the title monitor running. Builds with the older
+“window title” menu item do not write CSV.
+
+From that directory, graph the newest log with Python 3 and open the SVG
+in a browser. In PowerShell, run
+
+```powershell
+$graph = python .\tools\plot_perf.py
+if ($LASTEXITCODE -eq 0) { Start-Process $graph }
+```
+
+You can also pass a specific CSV path. Rerunning the script replaces
+the SVG beside the CSV. The three plots show current and smoothed speed,
+elapsed time shares and disk throughput. Gaps mark unsampled time.
+The CSV also records the title's CPU statistics and CS:IP. Disk columns
+count bytes per interval. Empty cells indicate unavailable values.
+
+For Windows 95 or another **VGA mode 12h (640×480×16)** guest,
+**Diagnostics > Save raw VGA framebuffer BMP (no host cursor)** also writes
+`PILdos-frame-PID-TIMESTAMP.bmp` in the current working directory. This is
+the guest's exact RGB scanout, without the Windows host pointer or any
+host-side mouse overlay. Compare it with a screenshot of the emulator
+window: if the cursor is already malformed in the BMP, debug the guest VGA
+drawing/plane operations; if it appears only in the window, debug the
+host pointer and presentation path. BMP is intentionally opt-in because it
+may expose on-screen information (including registration keys).
+
+The regular live snapshot adds `mode12_memory` when VGA12 is active:
+the **active** planar controller registers, four per-plane visible-memory
+hashes, a 16-colour indexed pixel histogram, and the complete 16-colour
+RGB palette. These data make display corruption reproducible even when
+the whole-screen RGB hash changes for unrelated reasons. For booted Win95
+the `pointer` section can report `com1_stream_active: true` while
+`ps2_stream_active: false`; these are distinct drivers, not interchangeable.
 
 Each capture appends one single-line JSON object to
 `PILdos-snapshots.jsonl` **in the emulator's current working directory**
@@ -215,6 +390,14 @@ sequencer/graphics-controller registers, BIOS keyboard ring pointers, IRQ1
 keyboard queue, and host keystrokes awaiting delivery. The initial
 executable name may still be COMMAND.COM when it launched a DOS child;
 active path lookup is bounded and may report null if guest data is absent.
+
+For installation stalls, compare two snapshots from the same session
+taken 30 to 60 seconds apart. The `disk_io` object reports cumulative
+`bytes_read` and `bytes_written` for attached fixed disks (`80`, `81`)
+and the CD (`E0`). This includes BIOS transfers, ATA sector traffic and
+ATAPI disc data. Repeated reads and metadata writes count too. Increasing
+counters show device activity, while unchanged counters can also occur
+during decompression or other work in memory.
 
 The **first capture enables a 32-entry pre-dispatch history ring** if history
 was disabled. Give the DOS program a moment to run, then capture again.
@@ -287,37 +470,18 @@ setup screen's "Speaker volume") or `--speaker-volume` sets the level
 (0 starts no sound at all). The Tk terminal (`--python`) still plays one
 click per switch-on.
 
+The Rust console also plays Sound Blaster 2.0 PCM and OPL2 FM audio.
+Programs can read DSP status at `22Eh` as a byte or a word. Both reads
+acknowledge the DSP interrupt and leave any pending reply at `22Ah`.
+
 ## Not done yet
 
-- No Sound Blaster or AdLib (ports 220h-22Fh and 388h stop as not
-  modelled); PC speaker only.
 - No drive menu or key log.
 - A program's own text-mode font is not used: plane 2 and AX=1100h are
   ignored, and the console draws text modes with Dine's 8x16 font.
   Graphics modes draw what the program's INT 1Fh/43h tables hold.
 - The blink attribute bit is not shown as blinking.
 - Bytes the program sends to COM1 are dropped.
-
-## Checked
-
-Local Linux:
-
-- `pil --dos-console --tty` in a pseudo-terminal, with FreeCOM from
-  FD14LITE.img and programs/dos mounted as D:.
-  - Up recalled earlier commands, and Left and an insert edited one.
-  - MANDVGA switched to mode 12h, a key returned to the D:\> prompt, and
-    Ctrl+] ended the console.
-- tests/unit/host_console.rs has 7 tests:
-  - the BIOS word tables;
-  - terminal byte sequences;
-  - ANSI redraw;
-  - the font raster and cursor;
-  - INT 16h receiving console keys;
-  - an EXEC child's mode 12h frame (issue #177) and the parent's return to
-    text mode.
-
-The Windows front ends type-check for x86_64-pc-windows-gnu. Neither has
-been run on Windows yet.
 
 ## A fixed disk for a DOS program
 

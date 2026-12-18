@@ -53,8 +53,8 @@ pub static FORMS:[(u128,&[Option<u64>],super::FormFn);5369]=[
 (0x159b589fc2ff5fd519c45f1956d4eb8a,&[None],f46),
 (0xf236128e0b63115832de23f3f9d9bd11,&[Some(1)],f47),
 (0xd6977a25cb8dac35c9c5b337c290b3a6,&[],f48),
-(0x4b992ad793065cfceb6fdb44f55b5b45,&[],f49),
-(0x0f7a767a2cdaca4bb7fbd06de4ad63c2,&[None],f50),
+(0x635e19da127d2bf2fb33e1bdbac155e3,&[],f49),
+(0x33bd5bc8a755948b09024ea4636698aa,&[None],f50),
 (0xbf9f17c00c8bbce2845e009fe2ffee4b,&[None,Some(31),Some(1),Some(1),Some(0),Some(16),Some(32),Some(281470681743360),Some(1)],f51),
 (0x6528c80c486fa724eb1f232cab7437f3,&[Some(31),Some(1),Some(1),Some(0),Some(16),Some(32),Some(281470681743360),Some(1)],f52),
 (0x01a549a627c3f93457f48a2974db58a3,&[None,Some(31),Some(1),Some(1),Some(0),Some(32),Some(16),Some(65535),Some(48)],f53),
@@ -81,7 +81,7 @@ pub static FORMS:[(u128,&[Option<u64>],super::FormFn);5369]=[
 (0x3526c405922c8ab7f770548eb859bd00,&[None],f74),
 (0x52321810f4889af34dee777b2cedb4c4,&[None],f75),
 (0x6aa79ac2c8d9867549af7a1eee2a91d8,&[],f76),
-(0x7330a78c2f720a94e976b2f7423fe7c5,&[Some(16)],f77),
+(0x73fdfb6cf96ffb3ed1b83a3e257d581f,&[Some(16)],f77),
 (0xe5fa490c3b95500b066072cef9c191b8,&[Some(16),Some(16)],f78),
 (0x1cf94a68926b158fdaae590be40ffa54,&[Some(16),Some(0)],f79),
 (0x64a1dee9471aaea9d8ebea342cede250,&[Some(16)],f80),
@@ -199,7 +199,7 @@ pub static FORMS:[(u128,&[Option<u64>],super::FormFn);5369]=[
 (0xc81e9882e18aae0a4f8848486af6258b,&[],f192),
 (0xfc9c587358b9b07ee11e397b3412b82f,&[],f193),
 (0xd21ccc0c3710c24e3b2689945f9351bd,&[],f194),
-(0x51f5a02594c2697d2c45d8edeec88d2e,&[],f195),
+(0xdf8ac1dba2281b5077fb3f0055f0bf93,&[],f195),
 (0x1c1ac20d05be3a26f0c676edd989ddc3,&[Some(2),None,Some(1),Some(15)],f196),
 (0xe12d35df9ce31d02c5ea714ff8c970eb,&[],f197),
 (0x7bb3867ecaaa1bbd644cfd01f26a2640,&[],f198),
@@ -247,7 +247,7 @@ pub static FORMS:[(u128,&[Option<u64>],super::FormFn);5369]=[
 (0x3cc3d9dc6e179f612dceba295b3889f8,&[None],f240),
 (0x961d3c3eec33684fcec6dfc6a2269da4,&[Some(1)],f241),
 (0xb07eb4fc23210b0fcb3f64dde736fbe2,&[],f242),
-(0x08c9274daa29571c621a11417b5f685f,&[None],f243),
+(0xe9d4b1458b5199134810ad617b6ba784,&[None],f243),
 (0x1e39de25a9c8e22b7af7b5dcfb2f3b08,&[None,Some(31),Some(1),Some(1),Some(0),Some(16),Some(32),Some(281470681743360),Some(1)],f244),
 (0xeb075275a72e14a3767bf286c11bdc7e,&[Some(31),Some(1),Some(1),Some(0),Some(16),Some(32),Some(281470681743360),Some(1)],f245),
 (0x96872c2f2e48369686841c26da067d0b,&[None,Some(31),Some(1),Some(1),Some(0),Some(32),Some(16),Some(65535),Some(48)],f246),
@@ -275,7 +275,7 @@ pub static FORMS:[(u128,&[Option<u64>],super::FormFn);5369]=[
 (0x1399b02d53c098083b0974f53fc5d84d,&[Some(2)],f268),
 (0x358fccd4a82a3fb2b94be9992efa5555,&[Some(16),Some(0)],f269),
 (0xf84f66f2cbc33da452bb63c065cbbc95,&[Some(16)],f270),
-(0x49b4071b3bfda4dee97bac7c1d051355,&[Some(16)],f271),
+(0x5ad6194b522afc15750bfde4b6331b42,&[Some(16)],f271),
 (0x2bbfa114d6ad0475e9a3ce184b6d33be,&[Some(16),Some(16)],f272),
 (0xda01d3707803309566ef09d92b6f7d4a,&[Some(1)],f273),
 (0x67f84103249823a48c397ba5abead055,&[],f274),
@@ -2625,8 +2625,8 @@ pub static FORMS:[(u128,&[Option<u64>],super::FormFn);5369]=[
 (0x1ba8513d871388af40c6d3ce53e6e764,&[None],f2618),
 (0xd90a0da6dff25f8695eaec71ca43108f,&[Some(1)],f2619),
 (0x5b4d062eccd60b13613aebc31e72ea7c,&[],f2620),
-(0x3045731f4eb9fd40a52b25d42a98826d,&[],f2621),
-(0xacc2fd2a0e0a2e13e0aef3727a08c706,&[None],f2622),
+(0xce06a407f08c226af585f17685551cff,&[],f2621),
+(0x654388439206f3677193f2f1590771a2,&[None],f2622),
 (0xb7e0a5a862c634f403ae09ee657e4a39,&[None,Some(31),Some(1),Some(1),Some(0),Some(32),Some(32),Some(0),Some(1)],f2623),
 (0xcef4f4f17b8229127baf5ce387f25b91,&[Some(31),Some(1),Some(1),Some(0),Some(32),Some(32),Some(0),Some(1)],f2624),
 (0xc74372db8a9057ba97d0979fc2192f21,&[None,Some(31),Some(1),Some(1),Some(0),Some(32),Some(0),Some(0),Some(64)],f2625),
@@ -2636,7 +2636,7 @@ pub static FORMS:[(u128,&[Option<u64>],super::FormFn);5369]=[
 (0x69b79fc7010cc334a767f595fe3bfca1,&[None],f2629),
 (0x365670a4cd036abed5e17267323013db,&[],f2630),
 (0x07521db84125ae41741e0d709924c158,&[],f2631),
-(0x54d191efa3a869719084eb0328190520,&[Some(32)],f2632),
+(0x16080a9055ee91292f5e243eaa5d1cac,&[Some(32)],f2632),
 (0x744370737cd2e9c6c8d54af8e46c7145,&[Some(32),Some(32)],f2633),
 (0x0f1c362917aa4e4e732770a673cc3405,&[Some(32),Some(0)],f2634),
 (0x1f76921b4bc93269287857819b542d78,&[Some(32)],f2635),
@@ -2801,8 +2801,8 @@ pub static FORMS:[(u128,&[Option<u64>],super::FormFn);5369]=[
 (0x091405b7c2d35e6bc3dd2e0a73bfa46a,&[None],f2794),
 (0x48fb2c326ddc781d5b3a9debd4511282,&[Some(1)],f2795),
 (0xbdc90d72a851147d71dc17b9209b284c,&[],f2796),
-(0xa12a835eaa123437f27b4fc17017ab9e,&[],f2797),
-(0x621c13bfb781b96e5bd1da3a62568587,&[None],f2798),
+(0xa0c91c3762d180bc9efc57c151da2705,&[],f2797),
+(0x750e47b21e6c41fbb2726b5cfc39030a,&[None],f2798),
 (0x13a8016baf76b35f84057fa3ac1761f4,&[None,Some(31),Some(1),Some(1),Some(0),Some(32),Some(32),Some(0),Some(1)],f2799),
 (0x84625455be3fca736a4f749e08b08a6a,&[Some(31),Some(1),Some(1),Some(0),Some(32),Some(32),Some(0),Some(1)],f2800),
 (0x3c81abb7224bf77eec2befb8c0092547,&[None,Some(31),Some(1),Some(1),Some(0),Some(32),Some(0),Some(0),Some(64)],f2801),
@@ -2817,7 +2817,7 @@ pub static FORMS:[(u128,&[Option<u64>],super::FormFn);5369]=[
 (0x8bcb1391b7d7b0de29c95d3ae4b72565,&[],f2810),
 (0xf1b05d6970b09014eea38ed2fb66d3d1,&[Some(4)],f2811),
 (0x48a679d1e32f77c4e0ec05a48f837f79,&[Some(4)],f2812),
-(0x4eec79f87ea5c21b5c1dd22fd88c1e42,&[Some(32)],f2813),
+(0x3745596ea0461144ac081b7157dee219,&[Some(32)],f2813),
 (0x338931ebef80ca3e53afd1f357527a17,&[Some(32),Some(32)],f2814),
 (0xbb54817f84ae727f9f4da37022e867c2,&[Some(32),Some(0)],f2815),
 (0x74ce96c821597c044b148f6d66fc6c73,&[Some(32)],f2816),
@@ -5178,7 +5178,7 @@ pub static FORMS:[(u128,&[Option<u64>],super::FormFn);5369]=[
 (0x889ca1d4d0339bf18c6d822302dbd002,&[Some(0),Some(8)],f5171),
 (0x90f382bd5e67de7959c42385204cd288,&[Some(8)],f5172),
 (0x0fedb6f85808e081b3ea05200777a3d4,&[Some(8)],f5173),
-(0x38cb036a8199eacaadd4e668bf7a90a9,&[],f5174),
+(0x533d21dd1d4a5e71cdf74df666758804,&[],f5174),
 (0x03da8dad7ca9081006316a3ee8234e1d,&[Some(1),Some(0)],f5175),
 (0x09ee18dd044e3f1e40fa120acef2da13,&[Some(1),Some(0)],f5176),
 (0xf2cb00a4fef8136c701307ad07dc2051,&[Some(1),Some(0)],f5177),
@@ -5286,7 +5286,7 @@ pub static FORMS:[(u128,&[Option<u64>],super::FormFn);5369]=[
 (0x3f40bbc87250bdb0a80e0daf5382106b,&[Some(0),Some(8)],f5279),
 (0x2c173ca46cf1faa7f827b6e60f0b8c94,&[Some(8)],f5280),
 (0xbda0b4a2ba59c9c7f84652a5a8874ef4,&[Some(8)],f5281),
-(0x7362c70096c03632f892a910147fe9e5,&[],f5282),
+(0xba25a5c727d627b851988446d8f6b309,&[],f5282),
 (0xf23cfccfe877ced6732136cc0147f4b3,&[None,Some(0)],f5283),
 (0xc2a93bceca1415bd5bb5a1d0035717d6,&[Some(0)],f5284),
 (0xf8f1919001f575ada32f4edce4c63eb0,&[None],f5285),
@@ -7030,13 +7030,14 @@ let v6:u64=(if v5&32768u64!=0{v5|!65535u64}else{v5})&4294967295u64;
 let v7:u64=(v4^v6)&4294967295u64;
 let v8:u64=u64::from(v7==0);
 let v9:u64=(!v8)&1u64;
+let v10:u64=(v5>>15)&1;
 pending_dst=Some(v5);
 pending_undefined&=!1u32;pending_flags=(pending_flags&!1u32)|((v9 as u32)<<0);
 pending_undefined&=!2048u32;pending_flags=(pending_flags&!2048u32)|((v9 as u32)<<11);
+pending_undefined&=!128u32;pending_flags=(pending_flags&!128u32)|((v10 as u32)<<7);
 pending_flags&=!4u32;pending_undefined|=4u32;
 pending_flags&=!16u32;pending_undefined|=16u32;
 pending_flags&=!64u32;pending_undefined|=64u32;
-pending_flags&=!128u32;pending_undefined|=128u32;
 if let Some(value)=pending_dst{let m=65535u64<<dst.1;regs[dst.0]=(((regs[dst.0] as u64)&!m)|((value<<dst.1)&m)) as u32;}
 *flags=pending_flags;*undefined=pending_undefined;
 *eip=context.next_eip;
@@ -7059,13 +7060,14 @@ let v6:u64=(if v5&32768u64!=0{v5|!65535u64}else{v5})&4294967295u64;
 let v7:u64=(v4^v6)&4294967295u64;
 let v8:u64=u64::from(v7==0);
 let v9:u64=(!v8)&1u64;
+let v10:u64=(v5>>15)&1;
 pending_dst=Some(v5);
 pending_undefined&=!1u32;pending_flags=(pending_flags&!1u32)|((v9 as u32)<<0);
 pending_undefined&=!2048u32;pending_flags=(pending_flags&!2048u32)|((v9 as u32)<<11);
+pending_undefined&=!128u32;pending_flags=(pending_flags&!128u32)|((v10 as u32)<<7);
 pending_flags&=!4u32;pending_undefined|=4u32;
 pending_flags&=!16u32;pending_undefined|=16u32;
 pending_flags&=!64u32;pending_undefined|=64u32;
-pending_flags&=!128u32;pending_undefined|=128u32;
 if let Some(value)=pending_dst{let m=65535u64<<dst.1;regs[dst.0]=(((regs[dst.0] as u64)&!m)|((value<<dst.1)&m)) as u32;}
 *flags=pending_flags;*undefined=pending_undefined;
 *eip=context.next_eip;
@@ -7620,18 +7622,19 @@ let v6:u64=(if v5&32768u64!=0{v5|!65535u64}else{v5})&4294967295u64;
 let v7:u64=(v4^v6)&4294967295u64;
 let v8:u64=u64::from(v7==0);
 let v9:u64=(!v8)&1u64;
-let v10:u64=16u64;
-let v11:u64=(if v10>=32u64{0}else{v4>>v10})&4294967295u64;
-let v12:u64=v11&65535u64;
-let pending_register_13=v5;
-let pending_register_14=v12;
+let v10:u64=(v5>>15)&1;
+let v11:u64=16u64;
+let v12:u64=(if v11>=32u64{0}else{v4>>v11})&4294967295u64;
+let v13:u64=v12&65535u64;
+let pending_register_14=v5;
+let pending_register_15=v13;
 pending_undefined&=!1u32;pending_flags=(pending_flags&!1u32)|((v9 as u32)<<0);
 pending_undefined&=!2048u32;pending_flags=(pending_flags&!2048u32)|((v9 as u32)<<11);
-pending_flags&=!128u32;pending_undefined|=128u32;
+pending_undefined&=!128u32;pending_flags=(pending_flags&!128u32)|((v10 as u32)<<7);
 pending_flags&=!64u32;pending_undefined|=64u32;
 pending_flags&=!16u32;pending_undefined|=16u32;
 pending_flags&=!4u32;pending_undefined|=4u32;
-regs[0]=((regs[0] as u64 & !65535u64)|(pending_register_13&65535u64)) as u32;regs[2]=((regs[2] as u64 & !65535u64)|(pending_register_14&65535u64)) as u32;
+regs[0]=((regs[0] as u64 & !65535u64)|(pending_register_14&65535u64)) as u32;regs[2]=((regs[2] as u64 & !65535u64)|(pending_register_15&65535u64)) as u32;
 *flags=pending_flags;*undefined=pending_undefined;
 *eip=context.next_eip;
 machine.retired();Ok(())
@@ -10618,13 +10621,14 @@ let v7:u64=(if v6&32768u64!=0{v6|!65535u64}else{v6})&4294967295u64;
 let v8:u64=(v5^v7)&4294967295u64;
 let v9:u64=u64::from(v8==0);
 let v10:u64=(!v9)&1u64;
+let v11:u64=(v6>>15)&1;
 pending_dst=Some(v6);
 pending_undefined&=!1u32;pending_flags=(pending_flags&!1u32)|((v10 as u32)<<0);
 pending_undefined&=!2048u32;pending_flags=(pending_flags&!2048u32)|((v10 as u32)<<11);
+pending_undefined&=!128u32;pending_flags=(pending_flags&!128u32)|((v11 as u32)<<7);
 pending_flags&=!4u32;pending_undefined|=4u32;
 pending_flags&=!16u32;pending_undefined|=16u32;
 pending_flags&=!64u32;pending_undefined|=64u32;
-pending_flags&=!128u32;pending_undefined|=128u32;
 if let Some(value)=pending_dst{let m=65535u64<<dst.1;regs[dst.0]=(((regs[dst.0] as u64)&!m)|((value<<dst.1)&m)) as u32;}
 *flags=pending_flags;*undefined=pending_undefined;
 *eip=context.next_eip;
@@ -12195,13 +12199,14 @@ let v7:u64=(if v6&32768u64!=0{v6|!65535u64}else{v6})&4294967295u64;
 let v8:u64=(v5^v7)&4294967295u64;
 let v9:u64=u64::from(v8==0);
 let v10:u64=(!v9)&1u64;
+let v11:u64=(v6>>15)&1;
 pending_dst=Some(v6);
 pending_undefined&=!1u32;pending_flags=(pending_flags&!1u32)|((v10 as u32)<<0);
 pending_undefined&=!2048u32;pending_flags=(pending_flags&!2048u32)|((v10 as u32)<<11);
+pending_undefined&=!128u32;pending_flags=(pending_flags&!128u32)|((v11 as u32)<<7);
 pending_flags&=!4u32;pending_undefined|=4u32;
 pending_flags&=!16u32;pending_undefined|=16u32;
 pending_flags&=!64u32;pending_undefined|=64u32;
-pending_flags&=!128u32;pending_undefined|=128u32;
 if let Some(value)=pending_dst{let m=65535u64<<dst.1;regs[dst.0]=(((regs[dst.0] as u64)&!m)|((value<<dst.1)&m)) as u32;}
 *flags=pending_flags;*undefined=pending_undefined;
 *eip=context.next_eip;
@@ -12930,18 +12935,19 @@ let v7:u64=(if v6&32768u64!=0{v6|!65535u64}else{v6})&4294967295u64;
 let v8:u64=(v5^v7)&4294967295u64;
 let v9:u64=u64::from(v8==0);
 let v10:u64=(!v9)&1u64;
-let v11:u64=16u64;
-let v12:u64=(if v11>=32u64{0}else{v5>>v11})&4294967295u64;
-let v13:u64=v12&65535u64;
-let pending_register_14=v6;
-let pending_register_15=v13;
+let v11:u64=(v6>>15)&1;
+let v12:u64=16u64;
+let v13:u64=(if v12>=32u64{0}else{v5>>v12})&4294967295u64;
+let v14:u64=v13&65535u64;
+let pending_register_15=v6;
+let pending_register_16=v14;
 pending_undefined&=!1u32;pending_flags=(pending_flags&!1u32)|((v10 as u32)<<0);
 pending_undefined&=!2048u32;pending_flags=(pending_flags&!2048u32)|((v10 as u32)<<11);
-pending_flags&=!128u32;pending_undefined|=128u32;
+pending_undefined&=!128u32;pending_flags=(pending_flags&!128u32)|((v11 as u32)<<7);
 pending_flags&=!64u32;pending_undefined|=64u32;
 pending_flags&=!16u32;pending_undefined|=16u32;
 pending_flags&=!4u32;pending_undefined|=4u32;
-regs[0]=((regs[0] as u64 & !65535u64)|(pending_register_14&65535u64)) as u32;regs[2]=((regs[2] as u64 & !65535u64)|(pending_register_15&65535u64)) as u32;
+regs[0]=((regs[0] as u64 & !65535u64)|(pending_register_15&65535u64)) as u32;regs[2]=((regs[2] as u64 & !65535u64)|(pending_register_16&65535u64)) as u32;
 *flags=pending_flags;*undefined=pending_undefined;
 *eip=context.next_eip;
 machine.retired();Ok(())
@@ -74392,13 +74398,14 @@ let v6:u64=(if v5&2147483648u64!=0{v5|!4294967295u64}else{v5})&18446744073709551
 let v7:u64=(v4^v6)&18446744073709551615u64;
 let v8:u64=u64::from(v7==0);
 let v9:u64=(!v8)&1u64;
+let v10:u64=(v5>>31)&1;
 pending_dst=Some(v5);
 pending_undefined&=!1u32;pending_flags=(pending_flags&!1u32)|((v9 as u32)<<0);
 pending_undefined&=!2048u32;pending_flags=(pending_flags&!2048u32)|((v9 as u32)<<11);
+pending_undefined&=!128u32;pending_flags=(pending_flags&!128u32)|((v10 as u32)<<7);
 pending_flags&=!4u32;pending_undefined|=4u32;
 pending_flags&=!16u32;pending_undefined|=16u32;
 pending_flags&=!64u32;pending_undefined|=64u32;
-pending_flags&=!128u32;pending_undefined|=128u32;
 if let Some(value)=pending_dst{let m=4294967295u64<<dst.1;regs[dst.0]=(((regs[dst.0] as u64)&!m)|((value<<dst.1)&m)) as u32;}
 *flags=pending_flags;*undefined=pending_undefined;
 *eip=context.next_eip;
@@ -74421,13 +74428,14 @@ let v6:u64=(if v5&2147483648u64!=0{v5|!4294967295u64}else{v5})&18446744073709551
 let v7:u64=(v4^v6)&18446744073709551615u64;
 let v8:u64=u64::from(v7==0);
 let v9:u64=(!v8)&1u64;
+let v10:u64=(v5>>31)&1;
 pending_dst=Some(v5);
 pending_undefined&=!1u32;pending_flags=(pending_flags&!1u32)|((v9 as u32)<<0);
 pending_undefined&=!2048u32;pending_flags=(pending_flags&!2048u32)|((v9 as u32)<<11);
+pending_undefined&=!128u32;pending_flags=(pending_flags&!128u32)|((v10 as u32)<<7);
 pending_flags&=!4u32;pending_undefined|=4u32;
 pending_flags&=!16u32;pending_undefined|=16u32;
 pending_flags&=!64u32;pending_undefined|=64u32;
-pending_flags&=!128u32;pending_undefined|=128u32;
 if let Some(value)=pending_dst{let m=4294967295u64<<dst.1;regs[dst.0]=(((regs[dst.0] as u64)&!m)|((value<<dst.1)&m)) as u32;}
 *flags=pending_flags;*undefined=pending_undefined;
 *eip=context.next_eip;
@@ -74729,18 +74737,19 @@ let v6:u64=(if v5&2147483648u64!=0{v5|!4294967295u64}else{v5})&18446744073709551
 let v7:u64=(v4^v6)&18446744073709551615u64;
 let v8:u64=u64::from(v7==0);
 let v9:u64=(!v8)&1u64;
-let v10:u64=32u64;
-let v11:u64=(if v10>=64u64{0}else{v4>>v10})&18446744073709551615u64;
-let v12:u64=v11&4294967295u64;
-let pending_register_13=v5;
-let pending_register_14=v12;
+let v10:u64=(v5>>31)&1;
+let v11:u64=32u64;
+let v12:u64=(if v11>=64u64{0}else{v4>>v11})&18446744073709551615u64;
+let v13:u64=v12&4294967295u64;
+let pending_register_14=v5;
+let pending_register_15=v13;
 pending_undefined&=!1u32;pending_flags=(pending_flags&!1u32)|((v9 as u32)<<0);
 pending_undefined&=!2048u32;pending_flags=(pending_flags&!2048u32)|((v9 as u32)<<11);
-pending_flags&=!128u32;pending_undefined|=128u32;
+pending_undefined&=!128u32;pending_flags=(pending_flags&!128u32)|((v10 as u32)<<7);
 pending_flags&=!64u32;pending_undefined|=64u32;
 pending_flags&=!16u32;pending_undefined|=16u32;
 pending_flags&=!4u32;pending_undefined|=4u32;
-regs[0]=((regs[0] as u64 & !4294967295u64)|(pending_register_13&4294967295u64)) as u32;regs[2]=((regs[2] as u64 & !4294967295u64)|(pending_register_14&4294967295u64)) as u32;
+regs[0]=((regs[0] as u64 & !4294967295u64)|(pending_register_14&4294967295u64)) as u32;regs[2]=((regs[2] as u64 & !4294967295u64)|(pending_register_15&4294967295u64)) as u32;
 *flags=pending_flags;*undefined=pending_undefined;
 *eip=context.next_eip;
 machine.retired();Ok(())
@@ -79369,13 +79378,14 @@ let v7:u64=(if v6&2147483648u64!=0{v6|!4294967295u64}else{v6})&18446744073709551
 let v8:u64=(v5^v7)&18446744073709551615u64;
 let v9:u64=u64::from(v8==0);
 let v10:u64=(!v9)&1u64;
+let v11:u64=(v6>>31)&1;
 pending_dst=Some(v6);
 pending_undefined&=!1u32;pending_flags=(pending_flags&!1u32)|((v10 as u32)<<0);
 pending_undefined&=!2048u32;pending_flags=(pending_flags&!2048u32)|((v10 as u32)<<11);
+pending_undefined&=!128u32;pending_flags=(pending_flags&!128u32)|((v11 as u32)<<7);
 pending_flags&=!4u32;pending_undefined|=4u32;
 pending_flags&=!16u32;pending_undefined|=16u32;
 pending_flags&=!64u32;pending_undefined|=64u32;
-pending_flags&=!128u32;pending_undefined|=128u32;
 if let Some(value)=pending_dst{let m=4294967295u64<<dst.1;regs[dst.0]=(((regs[dst.0] as u64)&!m)|((value<<dst.1)&m)) as u32;}
 *flags=pending_flags;*undefined=pending_undefined;
 *eip=context.next_eip;
@@ -79399,13 +79409,14 @@ let v7:u64=(if v6&2147483648u64!=0{v6|!4294967295u64}else{v6})&18446744073709551
 let v8:u64=(v5^v7)&18446744073709551615u64;
 let v9:u64=u64::from(v8==0);
 let v10:u64=(!v9)&1u64;
+let v11:u64=(v6>>31)&1;
 pending_dst=Some(v6);
 pending_undefined&=!1u32;pending_flags=(pending_flags&!1u32)|((v10 as u32)<<0);
 pending_undefined&=!2048u32;pending_flags=(pending_flags&!2048u32)|((v10 as u32)<<11);
+pending_undefined&=!128u32;pending_flags=(pending_flags&!128u32)|((v11 as u32)<<7);
 pending_flags&=!4u32;pending_undefined|=4u32;
 pending_flags&=!16u32;pending_undefined|=16u32;
 pending_flags&=!64u32;pending_undefined|=64u32;
-pending_flags&=!128u32;pending_undefined|=128u32;
 if let Some(value)=pending_dst{let m=4294967295u64<<dst.1;regs[dst.0]=(((regs[dst.0] as u64)&!m)|((value<<dst.1)&m)) as u32;}
 *flags=pending_flags;*undefined=pending_undefined;
 *eip=context.next_eip;
@@ -79799,18 +79810,19 @@ let v7:u64=(if v6&2147483648u64!=0{v6|!4294967295u64}else{v6})&18446744073709551
 let v8:u64=(v5^v7)&18446744073709551615u64;
 let v9:u64=u64::from(v8==0);
 let v10:u64=(!v9)&1u64;
-let v11:u64=32u64;
-let v12:u64=(if v11>=64u64{0}else{v5>>v11})&18446744073709551615u64;
-let v13:u64=v12&4294967295u64;
-let pending_register_14=v6;
-let pending_register_15=v13;
+let v11:u64=(v6>>31)&1;
+let v12:u64=32u64;
+let v13:u64=(if v12>=64u64{0}else{v5>>v12})&18446744073709551615u64;
+let v14:u64=v13&4294967295u64;
+let pending_register_15=v6;
+let pending_register_16=v14;
 pending_undefined&=!1u32;pending_flags=(pending_flags&!1u32)|((v10 as u32)<<0);
 pending_undefined&=!2048u32;pending_flags=(pending_flags&!2048u32)|((v10 as u32)<<11);
-pending_flags&=!128u32;pending_undefined|=128u32;
+pending_undefined&=!128u32;pending_flags=(pending_flags&!128u32)|((v11 as u32)<<7);
 pending_flags&=!64u32;pending_undefined|=64u32;
 pending_flags&=!16u32;pending_undefined|=16u32;
 pending_flags&=!4u32;pending_undefined|=4u32;
-regs[0]=((regs[0] as u64 & !4294967295u64)|(pending_register_14&4294967295u64)) as u32;regs[2]=((regs[2] as u64 & !4294967295u64)|(pending_register_15&4294967295u64)) as u32;
+regs[0]=((regs[0] as u64 & !4294967295u64)|(pending_register_15&4294967295u64)) as u32;regs[2]=((regs[2] as u64 & !4294967295u64)|(pending_register_16&4294967295u64)) as u32;
 *flags=pending_flags;*undefined=pending_undefined;
 *eip=context.next_eip;
 machine.retired();Ok(())
@@ -141511,14 +141523,15 @@ let v6:u64=(if v5&128u64!=0{v5|!255u64}else{v5})&65535u64;
 let v7:u64=(v4^v6)&65535u64;
 let v8:u64=u64::from(v7==0);
 let v9:u64=(!v8)&1u64;
-let pending_register_10=v4;
+let v10:u64=(v5>>7)&1;
+let pending_register_11=v4;
 pending_undefined&=!1u32;pending_flags=(pending_flags&!1u32)|((v9 as u32)<<0);
 pending_undefined&=!2048u32;pending_flags=(pending_flags&!2048u32)|((v9 as u32)<<11);
-pending_flags&=!128u32;pending_undefined|=128u32;
+pending_undefined&=!128u32;pending_flags=(pending_flags&!128u32)|((v10 as u32)<<7);
 pending_flags&=!64u32;pending_undefined|=64u32;
 pending_flags&=!16u32;pending_undefined|=16u32;
 pending_flags&=!4u32;pending_undefined|=4u32;
-regs[0]=((regs[0] as u64 & !65535u64)|(pending_register_10&65535u64)) as u32;
+regs[0]=((regs[0] as u64 & !65535u64)|(pending_register_11&65535u64)) as u32;
 *flags=pending_flags;*undefined=pending_undefined;
 *eip=context.next_eip;
 machine.retired();Ok(())
@@ -144971,14 +144984,15 @@ let v7:u64=(if v6&128u64!=0{v6|!255u64}else{v6})&65535u64;
 let v8:u64=(v5^v7)&65535u64;
 let v9:u64=u64::from(v8==0);
 let v10:u64=(!v9)&1u64;
-let pending_register_11=v5;
+let v11:u64=(v6>>7)&1;
+let pending_register_12=v5;
 pending_undefined&=!1u32;pending_flags=(pending_flags&!1u32)|((v10 as u32)<<0);
 pending_undefined&=!2048u32;pending_flags=(pending_flags&!2048u32)|((v10 as u32)<<11);
-pending_flags&=!128u32;pending_undefined|=128u32;
+pending_undefined&=!128u32;pending_flags=(pending_flags&!128u32)|((v11 as u32)<<7);
 pending_flags&=!64u32;pending_undefined|=64u32;
 pending_flags&=!16u32;pending_undefined|=16u32;
 pending_flags&=!4u32;pending_undefined|=4u32;
-regs[0]=((regs[0] as u64 & !65535u64)|(pending_register_11&65535u64)) as u32;
+regs[0]=((regs[0] as u64 & !65535u64)|(pending_register_12&65535u64)) as u32;
 *flags=pending_flags;*undefined=pending_undefined;
 *eip=context.next_eip;
 machine.retired();Ok(())

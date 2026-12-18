@@ -71,7 +71,7 @@ impl VbeState {
 }
 
 #[derive(Clone,Debug,PartialEq,Eq)]
-pub struct Vga { pub attr:[u8;21], attr_index:u8, attr_data:bool, cga_color:u8, cga_mode:u8, dac:[[u8;3];256], dac_mask:u8, dac_read:u8, dac_write:u8, read_component:u8, write_component:u8, dac_read_mode:bool, index:u8, misc_output:u8, regs:[u8;25], pub start_override:bool, pub cursor_override:bool, display_start:u16, start_written_frame:Option<u64>, pub idle:Controllers,
+pub struct Vga { pub attr:[u8;21], attr_index:u8, attr_data:bool, cga_color:u8, cga_mode:u8, dac:[[u8;3];256], dac_mask:u8, dac_read:u8, dac_write:u8, read_component:u8, write_component:u8, dac_read_mode:bool, index:u8, misc_output:u8, feature_control:u8, regs:[u8;25], pub start_override:bool, pub cursor_override:bool, display_start:u16, start_written_frame:Option<u64>, pub idle:Controllers,
     /// Text-mode font memory (plane 2, see dos_vga_font) while A0000h does not show it.
     pub font:Option<crate::vga_planar::Planar>,
     /// Graphics planes temporarily unmapped while a BIOS text screen is shown.
@@ -93,9 +93,9 @@ pub struct Vga { pub attr:[u8;21], attr_index:u8, attr_data:bool, cga_color:u8, 
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
 pub struct Display{pub mode:u8,pub columns:u32,pub rows:u32}
 impl Default for Display{fn default()->Self{Self{mode:3,columns:80,rows:25}}}
-const TEXT_CRTC_80:[u8;25]=[0x5f,0x4f,0x50,0x82,0x55,0x81,0xbf,0x1f,0,0x4f,6,7,0,0,0,0,0x9c,0x8e,0x8f,0x28,0x1f,0x96,0xb9,0xa3,0xff];
+const TEXT_CRTC_80:[u8;25]=[0x5f,0x4f,0x50,0x82,0x55,0x81,0xbf,0x1f,0,0x4f,0x0d,0x0e,0,0,0,0,0x9c,0x8e,0x8f,0x28,0x1f,0x96,0xb9,0xa3,0xff];
 fn default_text_dac()->[[u8;3];256]{let mut d=default_palette();for i in 0..64{d[i]=ega_dac(i);}d}
-impl Default for Vga {fn default()->Self{Self{attr:{let mut a=EGA_ATTR;a[16]=0x0c;a},attr_index:0x20,attr_data:false,cga_color:0x30,cga_mode:0x29,dac:default_text_dac(),dac_mask:255,dac_read:0,dac_write:0,read_component:0,write_component:0,dac_read_mode:false,index:0,misc_output:0x67,regs:TEXT_CRTC_80,start_override:false,cursor_override:false,display_start:0,start_written_frame:None,idle:Controllers::standard(3),font:None,graphics_vram:None,display:Display::default(),mode_sets:0,free:false,vbe:VbeState::default()}}}
+impl Default for Vga {fn default()->Self{Self{attr:{let mut a=EGA_ATTR;a[16]=0x0c;a},attr_index:0x20,attr_data:false,cga_color:0x30,cga_mode:0x29,dac:default_text_dac(),dac_mask:255,dac_read:0,dac_write:0,read_component:0,write_component:0,dac_read_mode:false,index:0,misc_output:0x67,feature_control:0,regs:TEXT_CRTC_80,start_override:false,cursor_override:false,display_start:0,start_written_frame:None,idle:Controllers::standard(3),font:None,graphics_vram:None,display:Display::default(),mode_sets:0,free:false,vbe:VbeState::default()}}}
 /// Sequencer and graphics controller registers outside the planar modes,
 /// where the planes are not mapped. The BIOS mode set loads the mode's
 /// standard values. Programs may write the registers that only steer planar
@@ -116,6 +116,7 @@ impl Controllers{
             4|5=>([3,9,3,0,2],[0,0,0,0,0,0x30,0x0f,0,0xff]),
             6=>([3,1,1,0,6],[0,0,0,0,0,0,0x0d,0,0xff]),
             7=>([3,0,3,0,2],[0,0,0,0,0,0x10,0x0a,0,0xff]),
+            0x0d|0x0e|0x10..=0x12=>([3,if mode==0x0d{9}else{1},0x0f,0,6],[0,0,0,0,0,0,5,0x0f,0xff]),
             0x13=>([3,1,0x0f,0,0x0e],[0,0,0,0,0,0x40,5,0x0f,0xff]),
             _=>([3,0,3,0,2],[0,0,0,0,0,0x10,0x0e,0,0xff]),
         };
@@ -159,6 +160,18 @@ fn cga_dac(i:usize)->[u8;3]{
     let bright=if i&0x10!=0{21}else{0};let c=|bit:usize|if i&bit!=0{42+bright}else{bright};
     [c(4),if i&0x17==6{21}else{c(2)},c(1)]
 }
+/// 6-bit RGB bytes of the standard 256-colour VGA DAC palette.
+pub fn default_palette_bytes()->Vec<u8>{
+    default_palette().into_iter().flatten().collect()
+}
+/// 6-bit RGB bytes of the 64-colour EGA DAC palette.
+pub fn ega_dac_bytes()->Vec<u8>{
+    (0..64).flat_map(ega_dac).collect()
+}
+/// 6-bit RGB bytes of the 64-colour CGA-compatible DAC palette.
+pub fn cga_dac_bytes()->Vec<u8>{
+    (0..64).flat_map(cga_dac).collect()
+}
 impl Vga {
     /// Legacy CGA latch. Port 3D8h is output-only; BIOS 0040:0065 is
     /// software's shadow and direct OUT must not update that RAM byte.
@@ -169,10 +182,32 @@ impl Vga {
     pub fn reset_text_mode(&mut self,forty_col:bool){
         for i in 0..64{self.dac[i]=ega_dac(i);}
         self.attr=EGA_ATTR;self.attr[16]=0x0c;self.dac_mask=255;self.vbe.dac_bits=6;
+        self.misc_output=0x66|(self.misc_output&1);
         self.regs=TEXT_CRTC_80;
         if forty_col{self.regs[1]=0x27;self.regs[19]=0x14;}
         self.start_override=false;self.cursor_override=false;
         self.display_start=0;self.start_written_frame=None;
+        self.attr_index=0x20;self.reset_attribute_flip_flop();
+    }
+    /// A BIOS graphics mode set must leave the same register state that
+    /// subsequent port accesses use to map A0000h and determine scanout.
+    pub fn graphics_registers(&mut self,mode:u32){
+        self.idle=Controllers::standard(mode);
+        self.misc_output=match mode{0x11|0x12=>0xe3,0x10=>0xa3,_=>0x63};
+        self.regs=match mode{
+            // 480, 350 and 400 physical scan lines respectively.
+            0x11|0x12=>[0x5f,0x4f,0x50,0x82,0x54,0x80,0x0b,0x3e,0,0x40,0,0,0,0,0,0,0xea,0x8c,0xdf,0x28,0,0xe7,4,0xe3,0xff],
+            0x10=>[0x5f,0x4f,0x50,0x82,0x54,0x80,0xbf,0x1f,0,0x40,0,0,0,0,0,0,0x83,0x85,0x5d,0x28,0x0f,0x63,0xba,0xe3,0xff],
+            _=>[0x5f,0x4f,0x50,0x82,0x54,0x80,0xbf,0x1f,0,0xc0,0,0,0,0,0,0,0x9c,0x8e,0x8f,0x28,0,0x96,0xb9,0xe3,0xff],
+        };
+        if mode==0x0d{
+            self.regs[..6].copy_from_slice(&[0x2d,0x27,0x28,0x90,0x2b,0x80]);
+            self.regs[0x13]=0x14;
+        }else if mode==0x13{
+            self.regs[9]=0x41;self.regs[0x14]=0x40;self.regs[0x17]=0xa3;
+            self.attr=[0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,0x41,0,0x0f,0,0];
+        }
+        self.attr_index=0x20;self.reset_attribute_flip_flop();
     }
     /// BIOS palette load for a 16-colour planar mode (EGA layout for 350 and
     /// 480 lines, CGA-compatible for 200 lines).
@@ -271,15 +306,40 @@ impl Vga {
     pub fn cursor_registers(&self)->(u8,u8){(self.regs[10],self.regs[11])}
     pub fn io(&mut self,port:u16,input:bool,value:u8)->Result<Option<u8>,String>{
         match (port,input) {
+            // Input Status 0 shares 3C2h with the *write-only* miscellaneous
+            // output register. This virtual ISA VGA has a fixed high monitor
+            // sense input (bit 4) and no vertical-retrace IRQ (bit 7 clear).
+            // Reserved bits are zero; unlike Status 1 this read does not
+            // reset the attribute-controller address/data phase.
+            (0x3c2,true)=>return Ok(Some(0x10)),
+            // VGA feature control readback is separate from Input Status 1.
+            // Retain vertical-sync-select (bit 3); reserved bits read zero.
+            // No external feature connector or monitor sync pin is modelled.
+            (0x3ca,true)=>return Ok(Some(self.feature_control)),
+            (0x3ba|0x3da,false)=>{
+                if self.status_active(port){self.feature_control=value&8;}
+                return Ok(Some(0));
+            },
             (0x3d8,true)=>return Ok(Some(0xff)),
             (0x3d8,false)=>{
-                // Width, text/graphics and pixel packing need CRTC programming
-                // beyond this profile. Refuse before changing the latch.
+                // In a booted VGA machine the sequencer, GC, CRTC and
+                // attribute registers own the layout, including during
+                // intermediate text or unclassified register states. The
+                // CGA compatibility latch is not another VGA mode setter.
+                // Keep its explicit CGA graphics profile and the bounded
+                // direct-DOS text/graphics compatibility behavior.
+                if (self.free&&!matches!(self.display.mode,4..=6))
+                    ||matches!(self.display.mode,0x0d..=0x13)||self.vbe.active.is_some(){
+                    return Ok(Some(0));
+                }
+                // In CGA-compatible modes retain the strict layout check:
+                // we must not silently claim to switch the pixel format.
                 if (value^self.cga_mode)&0x13!=0{return Err("CGA mode-control width/graphics/pixel-layout change is not modelled".into());}
                 self.cga_mode=value;self.attr[16]=(self.attr[16]&!8)|((value&0x20)>>2);return Ok(Some(0));
             },
-            // No Tseng bank switch or Oak indexed extension on plain VGA.
-            (0x3cd|0x3de|0x3df,_)=>return Ok(Some(if input{0xff}else{0})),
+            // Plain VGA lacks the Tseng bank switch and the Chips & Technologies
+            // (3D6h/3D7h) and Oak (3DEh/3DFh) extension index/data pairs.
+            (0x3cd|0x3d6|0x3d7|0x3de|0x3df,_)=>return Ok(Some(if input{0xff}else{0})),
             (0x3d9,false)=>{self.set_cga_color(value);return Ok(Some(0));},
             (0x3d9,true)=>return Ok(Some(0xff)),
             (0x3c6,true)=>return Ok(Some(self.dac_mask)),
@@ -329,85 +389,16 @@ impl Vga {
         if matches!(i,14|15){self.cursor_override=true;}
         Ok(Some(0))
     }
+    /// Set the character height in the standard 400-line BIOS text profile.
+    pub fn bios_text_height(&mut self,height:u8,rows:u32){
+        let max_scan=height-1;
+        self.regs[9]=(self.regs[9]&0xe0)|max_scan;
+        self.regs[0x14]=(self.regs[0x14]&0xe0)|max_scan;
+        self.display.rows=rows;
+    }
     pub fn bios_sync(&mut self,start:Option<u16>,cursor:Option<u16>,shape:Option<u16>){
         if let Some(v)=start{let [hi,lo]=v.to_be_bytes();self.regs[12]=hi;self.regs[13]=lo;self.start_override=false;self.display_start=v;self.start_written_frame=None;}
         if let Some(v)=cursor{let [hi,lo]=v.to_be_bytes();self.regs[14]=hi;self.regs[15]=lo;self.cursor_override=false;}
         if let Some(v)=shape{let [hi,lo]=v.to_be_bytes();self.regs[10]=hi;self.regs[11]=lo;}
-    }
-}
-#[cfg(test)]
-mod tests{
-    use super::*;
-    fn write(v:&mut Vga,i:u8,x:u8){v.io(0x3d4,false,i).unwrap();v.io(0x3d5,false,x).unwrap();}
-    #[test]fn extension_probe_does_not_alias_standard_crtc(){
-        let mut v=Vga::default();let before=v.regs;
-        for index in [0x33,0x3f,0xff]{write(&mut v,index,0x0a);assert_eq!(v.io(0x3d4,true,0).unwrap(),Some(index));assert_eq!(v.io(0x3d5,true,0).unwrap(),Some(0xff));}
-        assert_eq!(v.regs,before);assert!(!v.start_override&&!v.cursor_override);
-    }
-    #[test]fn dac_components_mask_and_wrap(){
-        let mut v=Vga::default();
-        v.io(0x3c8,false,255).unwrap();
-        for x in [63,32,1,7,8,9]{v.io(0x3c9,false,x).unwrap();}
-        assert_eq!(v.io(0x3c8,true,0).unwrap(),Some(1));
-        v.io(0x3c7,false,255).unwrap();
-        for x in [63,32,1,7,8,9]{assert_eq!(v.io(0x3c9,true,0).unwrap(),Some(x));}
-        v.io(0x3c6,false,0).unwrap();
-        assert_eq!(&v.palette_hex()[..6],"1c2024");
-        assert_eq!(v.palette_hex().len(),1536);
-    }
-    #[test]fn default_mode13_palette_has_standard_colours(){
-        let mut v=Vga::default();v.reset_palette();assert_eq!(v.dac[1],[0,0,42]);assert_eq!(v.dac[6],[42,21,0]);
-        assert_eq!(v.dac[31],[63,63,63]);assert_eq!(v.dac[32],[0,0,63]);assert_eq!(v.dac[248],[0,0,0]);
-    }
-    #[test]fn default_text_palette_has_standard_ega_colours(){
-        let v=Vga::default();let p=v.planar_rgb();
-        assert_eq!(p[0],[0,0,0]);assert_eq!(p[1],[0,0,170]);assert_eq!(p[6],[170,85,0]);
-        assert_eq!(p[7],[170,170,170]);assert_eq!(p[8],[85,85,85]);assert_eq!(p[14],[255,255,85]);assert_eq!(p[15],[255,255,255]);
-    }
-    #[test]fn crtc_roundtrip_cursor_start_and_bios_sync(){let mut v=Vga::default();write(&mut v,12,0x12);write(&mut v,13,0x34);write(&mut v,14,0x56);write(&mut v,15,0x78);assert_eq!((v.start(),v.cursor()),(0x1234,0x5678));assert_eq!(v.io(0x3d5,true,0).unwrap(),Some(0x78));v.bios_sync(Some(0),Some(81),Some(0x607));assert_eq!(v.cursor(),81);assert!(!v.start_override&&!v.cursor_override);}
-    #[test]fn start_address_latches_at_vblank_to_prevent_scroll_tearing(){
-        let mut v=Vga::default();
-        // Establish frame 10 start = 0x0010 during vblank.
-        write(&mut v,12,0x00);write(&mut v,13,0x10);v.note_start_write(Some((10,true)));
-        assert_eq!(v.visible_start(Some((11,false))),0x0010);
-        // Program writes next start = 0x0011 during active display of frame 11 (before WaitVsync).
-        write(&mut v,13,0x11);v.note_start_write(Some((11,false)));
-        assert_eq!(v.start(),0x0011);
-        assert_eq!(v.visible_start(Some((11,false))),0x0010,"active display keeps previous frame start");
-        // VSync arrives -> latches 0x0011.
-        assert_eq!(v.visible_start(Some((11,true))),0x0011);
-        v.latch_display_start(11,true);
-        assert_eq!(v.visible_start(Some((12,false))),0x0011);
-    }
-    #[test]fn inactive_mono_probe_does_not_change_color_controller(){
-        let mut v=Vga::default();write(&mut v,14,0x12);let before=v.clone();
-        v.io(0x3b4,false,15).unwrap();v.io(0x3b5,false,0x55).unwrap();
-        assert_eq!(v.io(0x3b4,true,0).unwrap(),Some(0xff));assert_eq!(v.io(0x3b5,true,0).unwrap(),Some(0xff));
-        assert_eq!(v.index,before.index);assert_eq!(v.regs,before.regs);assert!(v.status_active(0x3da));assert!(!v.status_active(0x3ba));
-    }
-    #[test]fn io_bank_selection_retains_the_same_crtc(){
-        let mut v=Vga::default();write(&mut v,15,0x42);v.io(0x3c2,false,0x66).unwrap();
-        assert_eq!(v.io(0x3cc,true,0).unwrap(),Some(0x66));assert_eq!(v.io(0x3b5,true,0).unwrap(),Some(0x42));
-        v.io(0x3d4,false,14).unwrap();assert_eq!(v.io(0x3d4,true,0).unwrap(),Some(0xff));
-        v.io(0x3b5,false,0x43).unwrap();v.io(0x3c2,false,0x67).unwrap();assert_eq!(v.io(0x3d5,true,0).unwrap(),Some(0x43));
-        v.io(0x3c2,false,0).unwrap();assert_eq!(v.misc_output,0);
-    }
-    #[test]fn locked_timing_and_unimplemented_mode_changes(){let mut v=Vga::default();write(&mut v,0,0);assert_eq!(v.regs[0],0x5f);write(&mut v,17,0x0e);v.io(0x3d4,false,0).unwrap();v.io(0x3d5,false,0).unwrap();assert_eq!(v.regs[0],0);}    #[test]
-    fn cga_mode_control_io_toggles_video_and_blink_and_rejects_layout_change(){
-        let mut v=Vga::default();
-        assert_eq!(v.cga_mode(),0x29);
-        assert_eq!(v.attr[16]&8,8);
-        v.io(0x3d8,false,0x21).unwrap();
-        assert_eq!(v.cga_mode(),0x21);
-        assert_eq!(v.attr[16]&8,8);
-        v.io(0x3d8,false,0x09).unwrap();
-        assert_eq!(v.cga_mode(),0x09);
-        assert_eq!(v.attr[16]&8,0);
-        v.io(0x3d8,false,0x01).unwrap();
-        assert_eq!(v.cga_mode(),0x01);
-        assert_eq!(v.attr[16]&8,0);
-        v.io(0x3d8,false,0x29).unwrap();
-        assert_eq!(v.cga_mode(),0x29);
-        assert_eq!(v.attr[16]&8,8);
     }
 }

@@ -7,18 +7,59 @@ on:
 permissions:
   contents: read
 jobs:
+  contents:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          path: runtime
+          persist-credentials: false
+      - name: Read the pinned source revision
+        id: source
+        shell: python
+        run: |
+          import json, os, re
+          from pathlib import Path
+          revision = json.loads(Path("runtime/DELIVERY.json").read_text())["source_commit"]
+          if not re.fullmatch("[0-9a-f]{40}", revision):
+              raise SystemExit("Expected a complete source commit SHA")
+          with open(os.environ["GITHUB_OUTPUT"], "a") as out:
+              print(f"sha={revision}", file=out)
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ steps.source.outputs.sha }}
+          path: source
+          persist-credentials: false
+      - name: Compare all tracked runtime files with a fresh export
+        shell: python
+        run: |
+          import json, subprocess, sys
+          from pathlib import Path
+          metadata = json.loads(Path("runtime/DELIVERY.json").read_text())
+          subprocess.run([sys.executable, "source/tools/export_runtime.py", "expected",
+                          "--source-branch", metadata["source_branch"],
+                          "--check-tree", "runtime"], check=True)
   runtime:
+    needs: contents
     strategy:
       matrix:
         os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v5
-      - run: cargo test --locked
+        with:
+          persist-credentials: false
       - run: cargo build --release --locked
-      - run: cargo run --release --locked -- --selftest
-      - run: cargo run --release --locked -- --write-dos-hello com target/console-hello.com
-      - run: cargo run --release --locked -- --dos-text --plain target/console-hello.com
-      - run: cargo run --release --locked -- --verify-backends
+      - run: cargo run --release --locked -- --help
       - run: python tools/dos_terminal.py --help
       - run: python tools/pil_debugger.py --help
+      - name: Start the debugger without a built-in program
+        shell: python
+        run: |
+          import json, os, subprocess
+          from pathlib import Path
+          exe = Path("target/release") / ("pil.exe" if os.name == "nt" else "pil")
+          result = subprocess.run([exe, "--debug-service"], input="quit\n", text=True,
+                                  capture_output=True, check=True, timeout=30)
+          ready, bye = map(json.loads, result.stdout.splitlines())
+          assert ready["ok"] and bye["quit"]

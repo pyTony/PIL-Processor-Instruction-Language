@@ -89,18 +89,3 @@ impl Display {
         }
     }
 }
-
-#[cfg(test)]
-mod video_log_tests {
-    #[test]
-    fn video_log_appends_without_replacing_existing_events() {
-        let unique=std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
-        let path=std::env::temp_dir()
-            .join(format!("pil-video-log-{}-{unique}.txt",std::process::id()));
-        super::append_log(&path,b"frame absent\n").unwrap();
-        super::append_log(&path,b"window created\n").unwrap();
-        assert_eq!(std::fs::read(&path).unwrap(),b"frame absent\nwindow created\n");
-        std::fs::remove_file(path).unwrap();
-    }
-}

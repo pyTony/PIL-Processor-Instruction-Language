@@ -7,6 +7,7 @@ use crate::dine_window::Input;
 #[derive(Default)]
 pub(super) struct WindowKeys{
     held:Vec<(u8,bool)>,
+    capture_key_down:bool,
     delivered:Vec<(u8,bool)>,
     // TranslateMessage follows a printable down with Text or DeadKey. Wait
     // for that translation so a chained BIOS handler receives the right word.
@@ -16,9 +17,9 @@ pub(super) struct WindowKeys{
     // repeat characters are tagged as repeats without misclassifying distinct
     // multi-character fallbacks (such as an uncomposed dead key).
     last_text:Option<((u8,bool),char)>,
-    // Native Alt+letter BIOS words must not depend on receiving WM_SYSCHAR.
-    // When Windows also translates the keystroke, suppress that duplicate.
-    alt_letters:Vec<(u8,bool)>,
+    // Alt+letters, modified Tab and Alt+Esc must not depend on translated text.
+    // Suppress any subsequent WM_CHAR/WM_SYSCHAR for those physical presses.
+    physical_text_keys:Vec<(u8,bool)>,
 }
 fn edge(scan:u8,extended:bool,down:bool,repeat:bool,key:Option<(Key,Mods)>)->Event{
     Event::NativeKey{scan,extended,down,repeat,key}
@@ -36,12 +37,16 @@ impl WindowKeys{
                 // whereas PC/AT Set 1 NumLock is non-extended 45h/C5h.
                 let extended=extended&&vk!=0x90;
                 let id=(scan,extended);
+                if vk==0x7a&&!down{self.capture_key_down=false;}
                 if !down{
-                    self.alt_letters.retain(|k|*k!=id);
+                    self.physical_text_keys.retain(|k|*k!=id);
                     if self.last_text.is_some_and(|(last_id,_)|last_id==id){self.last_text=None;}
                     if let Some(at)=self.held.iter().position(|k|*k==id){
                         self.held.remove(at);out.push(edge(scan,extended,false,false,None));
                     }
+                }else if vk==0x7a&&(self.capture_key_down||ctrl&&shift&&!alt)&&!self.held.contains(&id){
+                    if !self.capture_key_down{out.push(Event::Key(Key::F(11),Mods{shift,ctrl,alt}));}
+                    self.capture_key_down=true;
                 }else if scan!=0{
                     let m=Mods{shift,ctrl,alt};
                     // Host shortcuts never acquire a guest-held key. Their
@@ -58,17 +63,24 @@ impl WindowKeys{
                         self.held.retain(|k|*k!=id);
                         out.push(event);
                     }else{
-                        // Alt+F4 belongs to the host. Windows keys and Pause's E1
-                        // sequence have no set-1 edge representation in this path.
-                        if !((alt&&vk==0x73)||matches!(vk,0x5b|0x5c|0x13)){
+                        // Alt+F4 is a guest chord, like other Alt+function keys.
+                        // Pause's E1 sequence is not represented here. The
+                        // enhanced Windows keys use ordinary E0 make/break.
+                        if vk!=0x13{
                             let already_held=self.held.contains(&id);
                             if !already_held{self.held.push(id);}
-                            if alt&&!ctrl&&(0x41..=0x5a).contains(&vk){
+                            if matches!(vk,0x5b|0x5c){
+                                out.push(edge(scan,extended,true,already_held,None));
+                            }else if vk==0x09&&(ctrl||alt)||vk==0x1b&&alt&&!ctrl{
+                                if !self.physical_text_keys.contains(&id){self.physical_text_keys.push(id);}
+                                let key=if vk==0x09{Key::Tab}else{Key::Escape};
+                                for i in 0..repeat.max(1){out.push(edge(scan,extended,true,already_held||i>0,Some((key,m))));}
+                            }else if alt&&!ctrl&&(0x41..=0x5a).contains(&vk){
                                 // BIOS Alt+letter is scan:00h; in particular Alt+F
                                 // must reach the guest even when WM_SYSCHAR is consumed
                                 // by Windows system-menu processing. WM_SYSCHAR,
                                 // if received, must not produce another make.
-                                if !self.alt_letters.contains(&id){self.alt_letters.push(id);}
+                                if !self.physical_text_keys.contains(&id){self.physical_text_keys.push(id);}
                                 let key=(Key::Char(char::from(vk as u8)),m);
                                 for i in 0..repeat.max(1){out.push(edge(scan,extended,true,already_held||i>0,Some(key)));}
                             }else if let Some(Event::Key(k,_))=windows_key(vk){
@@ -89,7 +101,7 @@ impl WindowKeys{
                     self.last_text==Some((id,ch))
                 };
                 // Ignore queued text after focus loss; it must not re-press a key.
-                if self.held.contains(&id)&&!self.alt_letters.contains(&id){
+                if self.held.contains(&id)&&!self.physical_text_keys.contains(&id){
                     match window_event(Input::Char{ch,shift,ctrl,alt}){
                         Some(Event::Key(k,m))=>{
                             self.last_text=Some((id,ch));
@@ -108,8 +120,9 @@ impl WindowKeys{
                 }
             },
             Input::FocusLost=>{
+                self.capture_key_down=false;
                 self.flush(&mut out);
-                self.alt_letters.clear();
+                self.physical_text_keys.clear();
                 self.last_text=None;
                 for (scan,extended) in self.held.drain(..){out.push(edge(scan,extended,false,false,None));}
             },

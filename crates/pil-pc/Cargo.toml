@@ -1,6 +1,6 @@
 [package]
 name = "pil-pc"
-version = "0.38.0-alpha.1"
+version = "0.51.0-alpha.1"
 edition = "2021"
 publish = false
 
@@ -17,6 +17,3 @@ path = "src/lib.rs"
 pil-cpu = { path = "../pil-cpu" }
 
 [features]
-# Helpers that only tests use, for the pil crate's own unit tests. Never
-# enabled in a normal build.
-test-support = []

@@ -477,6 +477,19 @@ impl Ram {
         let range=self.range(at,4,false).map_err(|_|AccessFault::bus(linear,1,write))?;
         Ok(range.fold((0u32,0u32),|(v,i),index|(v|(u32::from(self.byte(index))<<(8*i)),i+1)).0)
     }
+    /// Inspect the current 386-style page tables without a translation,
+    /// TLB fill, device access or accessed/dirty update. These are table
+    /// contents, not a claim about a cached translation's permissions.
+    pub fn diagnostic_page_entries(&self,linear:u32)->(Option<u32>,Option<u32>){
+        let Some(paging)=self.paging.get() else{return (None,None);};
+        let pde_at=(paging.directory&!0xfff).wrapping_add((linear>>22)*4);
+        let pde=self.entry(pde_at,linear,false).ok();
+        let pte=pde.filter(|entry|entry&1!=0).and_then(|entry|{
+            let at=(entry&!0xfff).wrapping_add(((linear>>12)&0x3ff)*4);
+            self.entry(at,linear,false).ok()
+        });
+        (pde,pte)
+    }
     /// The bus address of linear byte `linear` (before the A20 gate). With
     /// paging on: the PDE at CR3 + bits 31-22 * 4, then the PTE at its frame +
     /// bits 21-12 * 4. A missing entry is #PF with error bit 0 clear; a user
@@ -529,6 +542,46 @@ impl Ram {
             tlb.bits[slot]=(both&6) as u8|if write||pte&0x40!=0{0x40}else{0};tlb.used=true;
         }
         Ok((pte&!0xfff)|(linear&0xfff))
+    }
+    /// Observe a linear RAM byte for diagnostics, without changing guest
+    /// A/D bits, filling the TLB, or touching device read latches.
+    /// Cached mappings take precedence, as in an architectural read.
+    pub fn diagnostic_ram_byte(&self,linear:u32)->Option<u8>{
+        self.diagnostic_ram_byte_in(self.paging.get(),linear)
+    }
+    /// Passive linear RAM read under an explicit `paging` context, without
+    /// changing `self.paging`, guest A/D bits, TLB state, or device read latches.
+    pub fn diagnostic_ram_byte_in(&self,paging:Option<Paging>,linear:u32)->Option<u8>{
+        let physical=if let Some(paging)=paging{
+            let page=linear>>12;
+            let cached=if let Some(m)=self.micro_tlb.get(page).filter(|m|m.directory==paging.directory&&m.page==page){
+                Some((m.frame,m.bits))
+            }else{
+                let tlb=self.tlb.borrow();
+                let slot=(page&255)as usize;
+                if tlb.directory==Some(paging.directory)&&tlb.tags[slot]==(page<<1|1){
+                    Some((tlb.frames[slot],tlb.bits[slot]))
+                }else{None}
+            };
+            let (frame,bits)=if let Some(cached)=cached{cached}else{
+                let pde_at=(paging.directory&!0xfff).wrapping_add((linear>>22)*4);
+                let pde=self.entry(pde_at,linear,false).ok()?;
+                if pde&1==0{return None;}
+                let pte_at=(pde&!0xfff).wrapping_add(((linear>>12)&0x3ff)*4);
+                let pte=self.entry(pte_at,linear,false).ok()?;
+                if pte&1==0{return None;}
+                (pte&!0xfff,(pde&pte&6) as u8)
+            };
+            if paging.user&&bits&4==0{return None;}
+            frame|(linear&0xfff)
+        }else{linear};
+        let bus=self.physical_address(physical);
+        let index=bus as usize;
+        if self.svga_lfb(bus).is_some()||self.window(index).is_some()||self.svga_window(index).is_some(){
+            return None;
+        }
+        self.data.get(index)?;
+        Some(self.byte(index))
     }
     /// The physical byte (A20 applied) behind a linear byte.
     pub fn bus_address(&self,linear:u32,write:bool)->Result<u32,AccessFault>{self.locate(linear,write)}
@@ -640,6 +693,25 @@ impl Ram {
     fn alias(&self,address:u32,bytes:usize)->Option<usize>{
         let offset=address.checked_sub(PLANE_ALIAS)? as usize;
         (self.planar.as_deref().is_some_and(|p|offset+bytes<=4*p.plane_size())).then_some(offset)
+    }
+    /// Verify a host-only `PLANE_ALIAS` write span while planar memory is mapped.
+    pub fn check_plane_alias(&self,address:u32,width:MemWidth)->Result<(),AccessFault>{
+        let bytes=width.bytes()as usize;
+        self.alias(address,bytes).map(|_|()).ok_or_else(||AccessFault::bus(address,bytes,true))
+    }
+    /// Commit a host-only `PLANE_ALIAS` write directly into mapped VGA planes.
+    pub fn store_plane_alias(&mut self,address:u32,width:MemWidth,value:u32)->Result<(),AccessFault>{
+        let bytes=width.bytes()as usize;
+        let offset=self.alias(address,bytes).ok_or_else(||AccessFault::bus(address,bytes,true))?;
+        self.write_plane_alias(offset,bytes,value);
+        Ok(())
+    }
+    fn write_plane_alias(&mut self,offset:usize,bytes:usize,value:u32){
+        if self.video_watch.is_some(){
+            for shift in 0..bytes{self.note_video_write(0xa0000+(offset+shift)%super::vga_planar::PLANE,None);}
+        }
+        let p=self.planar.as_deref_mut().unwrap();let ps=p.plane_size();
+        for shift in 0..bytes{let at=offset+shift;p.poke(at/ps,at%ps,(value>>(shift*8))as u8);}
     }
     pub fn set_a20_enabled(&mut self,enabled:bool){self.a20_enabled=enabled;}
     pub fn physical_address(&self,address:u32)->u32{if self.a20_enabled{address}else{address&!0x10_0000}}
@@ -765,6 +837,17 @@ impl Ram {
             self.table_write(index);
         }
     }
+    /// Read one byte for a bus master (DMA), bypassing CPU page translation.
+    /// Keep the existing physical bus/A20 policy, including device windows,
+    /// without changing the CPU paging context or invalidating its TLB.
+    /// Pending hardware page-table accessed/dirty marks remain visible.
+    pub fn load_physical_byte(&self,address:u32)->Result<u8,AccessFault>{
+        let bus=self.physical_address(address);
+        if self.svga_lfb(bus).is_none(){
+            self.range(bus,1,false).map_err(|_|AccessFault::bus(address,1,false))?;
+        }
+        Ok(self.load_bus_byte(bus,true))
+    }
     pub fn load(&self,address:u32,width:MemWidth)->Result<u32,AccessFault> {
         let bytes=width.bytes()as usize;
         if self.paging.get().is_some(){
@@ -888,9 +971,7 @@ impl Ram {
         }
         self.check_bus(address,bytes,true)?;
         if let Some(offset)=self.alias(address,bytes){
-            if self.video_watch.is_some(){for shift in 0..bytes{self.note_video_write(0xa0000+(offset+shift)%super::vga_planar::PLANE,None);}}
-            let p=self.planar.as_deref_mut().unwrap();let ps=p.plane_size();
-            for shift in 0..bytes{let at=offset+shift;p.poke(at/ps,at%ps,(value>>(shift*8))as u8);}
+            self.write_plane_alias(offset,bytes,value);
             return Ok(());
         }
         for shift in 0..bytes {
@@ -1027,144 +1108,5 @@ impl Ram {
             done+=chunk;
         }
         Ok(())
-    }
-}
-
-
-#[cfg(test)]
-mod micro_tlb_tests {
-    use super::*;
-
-    #[test]
-    fn micro_tlb_caches_translation_and_invalidates_on_paging_and_table_write() {
-        let mut ram = Ram::new(0x10000);
-        // Page directory at 0x1000, PDE[0] -> page table at 0x2000 (present + writable + accessed)
-        let pde0: u32 = 0x2023;
-        ram.data[0x1000..0x1004].copy_from_slice(&pde0.to_le_bytes());
-        // PTE[2] (linear 0x2000) -> identity frame 0x2000 so stores into the page table succeed
-        let pte2: u32 = 0x2023;
-        ram.data[0x2008..0x200C].copy_from_slice(&pte2.to_le_bytes());
-        // PTE[4] (linear 0x4000) -> physical frame 0x5000 (present + writable + accessed)
-        let pte4_initial: u32 = 0x5023;
-        ram.data[0x2010..0x2014].copy_from_slice(&pte4_initial.to_le_bytes());
-
-        ram.set_paging(Some(Paging { directory: 0x1000, user: false, wp: false }));
-        // First walk populates Tlb; second access on same page hits Tlb and populates MicroTlb; third hits MicroTlb.
-        assert_eq!(ram.translate(0x4123, false).unwrap(), 0x5123);
-        assert_eq!(ram.translate(0x4456, false).unwrap(), 0x5456);
-        assert!(ram.micro_tlb.get(4).is_some());
-        assert_eq!(ram.translate(0x4789, false).unwrap(), 0x5789);
-
-        // Changing page directory flushes MicroTlb
-        ram.set_paging(Some(Paging { directory: 0x1800, user: false, wp: false }));
-        assert!(ram.micro_tlb.get(4).is_none());
-
-        // Re-enable paging on 0x1000, populate MicroTlb, then overwrite PTE[4] -> frame 0x6000
-        ram.set_paging(Some(Paging { directory: 0x1000, user: false, wp: false }));
-        assert_eq!(ram.translate(0x4010, false).unwrap(), 0x5010);
-        assert_eq!(ram.translate(0x4020, false).unwrap(), 0x5020);
-        assert!(ram.micro_tlb.get(4).is_some());
-
-        let pte4_updated: u32 = 0x6023;
-        ram.store(0x2010, MemWidth::Dword, pte4_updated).unwrap();
-        assert!(ram.micro_tlb.get(4).is_none());
-        assert_eq!(ram.translate(0x4010, false).unwrap(), 0x6010);
-    }
-
-    #[test]
-    fn fast_conventional_limit_clamps_below_readonly_rom_and_paging() {
-        let mut ram = Ram::new(1024 * 1024);
-        assert_eq!(ram.fast_conventional_limit(), 0xa0000);
-        let (_, _, lim) = ram.fast_conventional_mut();
-        assert_eq!(lim, 0xa0000);
-
-        ram.protect(0x50000, 0x1000).unwrap();
-        assert_eq!(ram.fast_conventional_limit(), 0x50000);
-
-        ram.rom(0x20000, 0x100).unwrap();
-        assert_eq!(ram.fast_conventional_limit(), 0x20000);
-
-        ram.set_paging(Some(Paging { directory: 0x1000, user: false, wp: false }));
-        assert_eq!(ram.fast_conventional_limit(), 0);
-    }
-
-    #[test]
-    fn tlb_tracks_and_flushes_page_tables_above_16_mib_and_resize_checks_bounds() {
-        let mut ram = Ram::new(32 << 20);
-        assert!(ram.resize(64 << 20).is_ok());
-        assert_eq!(ram.bytes().len(), 64 << 20);
-        // Put page directory and page table above 16 MiB (at 20 MiB and 20 MiB + 4 KiB).
-        let pd = 0x0140_0000u32;
-        let pt = 0x0140_1000u32;
-        ram.store(pd, MemWidth::Dword, pt | 0x23).unwrap();
-        ram.store(pd + (pt >> 22) * 4, MemWidth::Dword, pt | 0x23).unwrap();
-        // Identity map the page table itself and map linear 0x4000 -> physical 0x0150_0000.
-        ram.store(pt + ((pt >> 12) & 0x3ff) * 4, MemWidth::Dword, pt | 0x23).unwrap();
-        ram.store(pt + 4 * 4, MemWidth::Dword, 0x0150_0023).unwrap();
-
-        ram.set_paging(Some(Paging { directory: pd, user: false, wp: false }));
-        assert_eq!(ram.translate(0x4123, false).unwrap(), 0x0150_0123);
-        assert!(ram.tlb_contains(0x4123), "TLB should track tables above 16 MiB");
-
-        // Writing into the page-table frame at 20 MiB must flush the TLB.
-        ram.store(pt + 4 * 4, MemWidth::Dword, 0x0160_0023).unwrap();
-        assert!(!ram.tlb_contains(0x4123), "TLB should flush when table above 16 MiB changes");
-        assert_eq!(ram.translate(0x4123, false).unwrap(), 0x0160_0123);
-
-        // Resizing below a ROM range is refused.
-        ram.set_paging(None);
-        ram.rom(0x0200_0000, 0x1000).unwrap();
-        assert!(ram.resize(16 << 20).is_err());
-    }
-
-    #[test]
-    fn unchanged_active_paging_settles_marks_and_preserves_tlb() {
-        let mut ram = Ram::new(0x10000);
-        ram.store(0x1000, MemWidth::Dword, 0x2007).unwrap();
-        ram.store(0x200c, MemWidth::Dword, 0x3007).unwrap();
-        let paging = Some(Paging { directory: 0x1000, user: false, wp: false });
-        ram.set_paging(paging);
-        assert_eq!(ram.translate(0x3000, true).unwrap(), 0x3000);
-        assert!(ram.has_marks.get());
-        let epoch = ram.micro_tlb.epoch.get();
-        ram.set_paging(paging);
-        assert!(!ram.has_marks.get());
-        assert_eq!(ram.micro_tlb.epoch.get(), epoch);
-        ram.host_access();
-        assert_eq!(ram.load(0x1000, MemWidth::Dword).unwrap() & 0x20, 0x20);
-        assert_eq!(ram.load(0x200c, MemWidth::Dword).unwrap() & 0x60, 0x60);
-        ram.set_paging(None);
-        assert_ne!(ram.micro_tlb.epoch.get(), epoch);
-    }
-
-    #[test]
-    fn code_unchanged_sync_and_stamp_intact_and_same_page_readonly_boundary() {
-        let mut ram = Ram::new(0x1_0000);
-        ram.store(0x1000, MemWidth::Dword, 0x2027).unwrap();
-        ram.store(0x2000 + 3 * 4, MemWidth::Dword, 0x3027).unwrap();
-        ram.store(0x2000 + 4 * 4, MemWidth::Dword, 0x4027).unwrap();
-        // Watch a non-paged code line, then trigger an epoch bump via set_paging.
-        let unpaged = ram.watch_code(0x5000, 4).unwrap();
-        ram.set_paging(Some(Paging { directory: 0x1000, user: false, wp: false }));
-        let mut paged = ram.watch_code(0x3000, 4).unwrap();
-        assert!(ram.stamp_intact(unpaged));
-        assert!(ram.stamp_intact(paged));
-
-        // Bumping CR3 invalidates paged stamp_intact until code_unchanged_sync verifies and refreshes epoch.
-        ram.set_paging(Some(Paging { directory: 0x1800, user: false, wp: false }));
-        ram.set_paging(Some(Paging { directory: 0x1000, user: false, wp: false }));
-        assert!(!ram.stamp_intact(paged));
-        assert!(ram.code_unchanged_sync(&mut paged, 0x3000, 4));
-        assert!(ram.stamp_intact(paged));
-
-        // Same-line code store invalidates stamp_intact immediately.
-        ram.store(0x3008, MemWidth::Byte, 0x90).unwrap();
-        assert!(!ram.stamp_intact(paged));
-
-        // Protecting a single interior byte inside a 4-byte dword span still causes check_write to fail.
-        ram.protect(0x4002, 1).unwrap();
-        let err = ram.check_write(0x4000, MemWidth::Dword).unwrap_err();
-        assert!(err.write);
-        assert!(ram.check_write(0x4004, MemWidth::Dword).is_ok());
     }
 }

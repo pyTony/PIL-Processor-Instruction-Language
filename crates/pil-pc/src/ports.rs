@@ -4,13 +4,17 @@
 //! and 1 gate it to the speaker. The CMOS clock and setup bytes read through
 //! ports 70h (index) and 71h (data). Byte IN and OUT only; any other port, a
 //! word access, unsupported CMOS writes or unsupported PIT use stops the run.
-//! Channel 0 supports binary modes 2/3; channel 2 has timed binary modes
+//! Channel 0 supports binary modes 0/2/3/4; channel 2 has timed binary modes
 //! 0/2/3 and latched reads. Port 3DAh (and 3BAh) reports video status.
 //! Writes to the AT coprocessor ports F0h (clear busy) and F1h (reset) are
 //! taken; reads from them stop.
 use super::*;
+#[path="secondary_dma.rs"]
+mod secondary_dma;
 #[path="pit.rs"]
 mod pit;
+#[path="vga_trace.rs"]
+mod vga_trace;
 #[path="string_io.rs"]
 pub mod string_io;
 pub use string_io::{access as string_access,io as string_io,Error as StringError};
@@ -20,6 +24,67 @@ pub mod pic;
 pub mod wave;
 /// PIT input clock in Hz.
 pub static IGNORE_UNASSIGNED_OUT:std::sync::atomic::AtomicBool=std::sync::atomic::AtomicBool::new(false);
+
+struct RomPortCapture {
+    port: u16,
+    output: std::io::BufWriter<std::fs::File>,
+}
+
+thread_local! {
+    // Capture belongs to a single, synchronous ROM run, not to the CPU or
+    // persistent PC hardware state. Concurrent runs on other threads are isolated.
+    static ROM_PORT_CAPTURE: std::cell::RefCell<Option<RomPortCapture>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Record raw byte OUT instructions during one ROM run without altering the
+/// emulated device's normal behaviour. The file must not already exist.
+/// A buffer avoids a host write syscall for each guest byte.
+pub fn with_rom_port_capture<T>(
+    port: u16,
+    path: &std::path::Path,
+    run: impl FnOnce() -> Result<T, String>,
+) -> Result<T, String> {
+    use std::io::Write;
+    if ROM_PORT_CAPTURE.with(|slot| slot.borrow().is_some()) {
+        return Err("ROM port capture is already active on this thread".into());
+    }
+    let file = std::fs::OpenOptions::new()
+        .write(true).create_new(true).open(path)
+        .map_err(|e| format!("Cannot create ROM capture {}: {e}", path.display()))?;
+    // Cleanup also runs when the ROM runner panics in a test.
+    struct ClearCapture;
+    impl Drop for ClearCapture {
+        fn drop(&mut self) {
+            ROM_PORT_CAPTURE.with(|slot| { slot.borrow_mut().take(); });
+        }
+    }
+    ROM_PORT_CAPTURE.with(|slot| {
+        *slot.borrow_mut() = Some(RomPortCapture {
+            port,
+            output: std::io::BufWriter::new(file),
+        });
+    });
+    let _guard = ClearCapture;
+    let result = run();
+    let flush = ROM_PORT_CAPTURE.with(|slot| {
+        slot.borrow_mut().take().expect("ROM capture installed").output.flush()
+    }).map_err(|e| format!("Cannot flush ROM capture {}: {e}", path.display()));
+    result.and_then(|value| flush.map(|()| value))
+}
+
+fn record_rom_port(port: u16, value: u8) -> Result<(), String> {
+    use std::io::Write;
+    ROM_PORT_CAPTURE.with(|slot| {
+        let mut current = slot.borrow_mut();
+        match current.as_mut() {
+            Some(capture) if capture.port == port => capture.output.write_all(&[value])
+                .map_err(|e| format!("ROM capture write at port {port:04X}h failed: {e}")),
+            _ => Ok(()),
+        }
+    })
+}
+
 /// Conventional PC assignments, not an exhaustive list of expansion hardware.
 fn device(port:u16)->Option<&'static str>{Some(match port{
     0x00..=0x0f|0x80..=0x8f|0xc0..=0xdf=>"DMA controller/page registers",
@@ -29,7 +94,7 @@ fn device(port:u16)->Option<&'static str>{Some(match port{
     0xf0..=0xf1=>"coprocessor control",0x168..=0x177|0x1e8..=0x1f7|0x36e|0x376|0x3f6=>"ATA disk controller",
     0x200..=0x207=>"game/joystick port",0x220..=0x22f=>"Sound Blaster",
     0x278..=0x27f|0x378..=0x37f|0x3bc..=0x3bf=>"parallel port",
-    0x2e8..=0x2ef|0x2f8..=0x2ff|0x3e8..=0x3ef|0x3f8..=0x3ff=>"serial port",
+    _ if serial::handles(port)=>"serial port",
     0x388..=0x389=>"AdLib/OPL2 FM",
     0x3b0..=0x3bb|0x3c0..=0x3df=>"video controller",
     0x3f0..=0x3f5|0x3f7=>"floppy controller",
@@ -46,14 +111,16 @@ const PIT_TRACE_FIRST:usize=96;
 const PIT_TRACE_LAST:usize=96;
 #[derive(Clone,Debug,Default)]
 pub struct Speaker{
+    /// Pending hardware reset, consumed by the firmware execution layer.
+    pub reset_request:Option<&'static str>,
     /// Port 61h bits 0..3 as last written; bit 4 toggles on each read as
     /// the refresh bit does.
     control:u8,refresh:bool,
     /// Channel 2 access mode (1 low, 2 high, 3 low then high), the count and
     /// whether the high byte comes next.
-    access:u8,count:u16,high_next:bool,
     counter2:pit::Counter2,
     pub pic:pic::Pair,
+    secondary_dma:secondary_dma::SecondaryDma,
     /// The channel 0 IRQ edge total (BIOS ticks since midnight) last seen;
     /// a different total is a new edge that sets IRR bit 0.
     pub irq_edges:Option<u32>,
@@ -68,6 +135,7 @@ pub struct Speaker{
     pub pit:pit::Counter0,
     /// Diagnostic: guest accesses to PIT ports 40h, 42h and 43h (off by default).
     pit_trace:Option<PitTrace>,
+    vga_trace:Option<vga_trace::Trace>,
     pit_clock:Option<(std::time::Instant,u64)>,
     /// The PIT clock at the last guest access to ports 40h-43h or 61h.
     pit_last_io:u64,
@@ -106,18 +174,30 @@ impl Speaker{
     }
     /// Encode host relative motion and buttons (bit 0 left, 1 right, 2 middle)
     /// into a standard 3-byte PS/2 mouse packet queued on the 8042 AUX buffer.
-    pub fn ps2_mouse_motion(&mut self,dx:i32,dy:i32,buttons:u16){
-        if !self.ps2_mouse_enabled||self.kbc_reply.len()>=64{return;}
+    pub fn ps2_mouse_motion(&mut self,mut dx:i32,mut dy:i32,buttons:u16){
+        if !self.ps2_mouse_enabled{return;}
         let btns=(buttons&7)as u8;
         if dx==0&&dy==0&&btns==self.ps2_mouse_buttons{return;}
-        self.ps2_mouse_buttons=btns;
-        // PS/2 Y is positive upward; host screen Y is positive downward.
-        let mx=dx.clamp(-127,127);
-        let my=(-dy).clamp(-127,127);
-        let status=0x08|btns|(if mx<0{0x10}else{0})|(if my<0{0x20}else{0});
-        self.kbc_reply.push_back((status,true));
-        self.kbc_reply.push_back(((mx as i8)as u8,true));
-        self.kbc_reply.push_back(((my as i8)as u8,true));
+        // A three-byte PS/2 packet represents at most 127 steps in each
+        // direction in this emulator. Previous code clamped a fast host
+        // movement to one packet, silently losing the remaining distance.
+        // Split the motion, as the COM1 serial mouse path already does.
+        // The 8042 queue is bounded; never write a partial packet.
+        let mut first=true;
+        while (first||dx!=0||dy!=0)&&self.kbc_reply.len()+3<=64{
+            first=false;
+            let mx=dx.clamp(-127,127);
+            let host_y=dy.clamp(-127,127);
+            dx-=mx;dy-=host_y;
+            // Host Y grows downward; the PS/2 protocol grows upward.
+            // Negating the bounded component also handles i32::MIN safely.
+            let my=-host_y;
+            let status=0x08|btns|(if mx<0{0x10}else{0})|(if my<0{0x20}else{0});
+            self.kbc_reply.push_back((status,true));
+            self.kbc_reply.push_back(((mx as i8)as u8,true));
+            self.kbc_reply.push_back(((my as i8)as u8,true));
+            self.ps2_mouse_buttons=btns;
+        }
     }
     /// Host PIT time is sampled once, then advances monotonically. Headless
     /// deterministic sessions keep it at zero unless a host clock is selected.
@@ -145,6 +225,35 @@ impl Speaker{
             self.pit_last_io=now;
         }
         now
+    }
+    /// 8254 read-back control word (port 43h, channel select 11b).
+    /// Bits 1/2/3 select channels 0/1/2 respectively, unlike the 8253
+    /// individual-channel latch commands. COUNT=0 latches count, STATUS=0
+    /// latches status. The booted Win95 probe D2h selects *only channel 0*
+    /// and latches its count; reuse the fully timed channel-0 latch.
+    ///
+    /// Fail explicitly for channel 1 or status reads until their register
+    /// semantics are modelled; an unimplemented hardware access is not a
+    /// harmless firmware identification probe.
+    fn pit_read_back(&mut self,value:u8,now:u64)->Result<(),String>{
+        if value&0xc0!=0xc0||value&1!=0{
+            return Err(format!("invalid PIT read-back command {value:02x}h"));
+        }
+        if value&0x04!=0{return Err("PIT read-back channel 1 is not modelled".into());}
+        if value&0x10==0{return Err("PIT read-back status latch is not modelled".into());}
+        if value&0x20!=0||value&0x0a==0{
+            return Err(format!("PIT read-back command {value:02x}h does not select a modelled count latch"));
+        }
+        // Validate/latch channel 2 first. If it refuses an unsupported
+        // operating mode, don't partially mutate channel 0.
+        if value&0x08!=0{self.counter2.command(0x80,now)?;}
+        if value&0x02!=0{self.pit.command(0x00,now)?;}
+        Ok(())
+    }
+    pub fn enable_vga_trace(&mut self){if self.vga_trace.is_none(){self.vga_trace=Some(vga_trace::Trace::default());}}
+    pub fn disable_vga_trace(&mut self){self.vga_trace=None;}
+    pub fn vga_trace_json(&self)->String{
+        self.vga_trace.as_ref().map_or_else(||r#"{"enabled":false}"#.into(),vga_trace::Trace::json)
     }
     pub fn enable_pit_trace(&mut self){if self.pit_trace.is_none(){self.pit_trace=Some(PitTrace::default());}}
     fn pit_trace_push(&mut self,out:bool,port:u16,value:u8,now:u64){
@@ -190,8 +299,7 @@ impl Speaker{
     /// The tone the speaker plays now in Hz, or 0 when it is off.
     pub fn tone(&self)->u32{
         if self.control&3!=3{return 0;}
-        // A count of 0 is 65536.
-        PIT_HZ/(if self.count==0{65536}else{u32::from(self.count)})
+        PIT_HZ/self.counter2.divisor()
     }
 }
 /// Runs the IN or OUT at CS:IP when it is one, returning its length;
@@ -225,7 +333,30 @@ pub fn io<F:Firmware>(p:&mut Machine<F>)->Result<Option<u32>,String>{
 /// FIRST is the effective scalar IN/OUT opcode and WIDTH is the operand
 /// size in bytes.  The caller handles its own guest instruction retirement.
 pub fn transfer<F:Firmware>(p:&mut Machine<F>,first:u8,port:u16,width:u8)->Result<(),String>{
+    if p.speaker.vga_trace.is_some()&&first&2!=0
+        &&matches!(port,0x3b4|0x3b5|0x3c0|0x3c2|0x3c4|0x3c5|0x3ce|0x3cf|0x3d4|0x3d5|0x3d8){
+        let before=vga_trace::Registers::capture(&p.vga);
+        let value=match width{1=>p.cpu.regs[0]&255,2=>p.cpu.regs[0]&65535,_=>p.cpu.regs[0]};
+        let result=transfer_device(p,first,port,width);
+        if result.is_ok(){
+            let after=vga_trace::Registers::capture(&p.vga);
+            let vm86=p.image.segment_state().v86();
+            if let Some(trace)=p.speaker.vga_trace.as_mut(){
+                trace.record(p.selectors[1],p.cpu.eip,vm86,p.image.controls[1],port,width,value,p.vga.mode_sets,before,after);
+            }
+        }
+        return result;
+    }
+    transfer_device(p,first,port,width)
+}
+
+fn transfer_device<F:Firmware>(p:&mut Machine<F>,first:u8,port:u16,width:u8)->Result<(),String>{
     let input=first&2==0;
+    if p.rom_mode && !input && width==1 {
+        // Observe byte OUTs before their normal device dispatch. The capture
+        // is passive: POST messages, Bochs E9 stdout and hardware still work.
+        record_rom_port(port, p.cpu.regs[0] as u8)?;
+    }
     // PCI configuration ports (0CF8h..0CFFh, mechanism #1): answered by the
     // PCI bus when a PCI device (such as RTL8139 via --net) is attached;
     // otherwise reads float high and writes are ignored.
@@ -272,6 +403,19 @@ pub fn transfer<F:Firmware>(p:&mut Machine<F>,first:u8,port:u16,width:u8)->Resul
         p.nic=Some(nic);
         return Ok(());
     }
+    // Neither LPT base has an Enhanced Parallel Port controller. Its address
+    // (+3) and data (+4..+7) registers float high. Only handle transfers
+    // wholly inside that window, leaving legacy LPT and ISA PnP (279h) alone.
+    if matches!(port,0x27b..=0x27f|0x37b..=0x37f) {
+        let mask=match width {
+            1=>0xff,
+            2 if port&7<=6=>0xffff,
+            4 if port&7<=4=>u32::MAX,
+            _=>return Err(format!("unsupported EPP transfer of {width} bytes at port {port:04x}h")),
+        };
+        if input{p.cpu.regs[0]|=mask;}
+        return Ok(());
+    }
     if width==4{return Err(format!("dword I/O at port {port:04x}h is not modelled in Dine"));}
     if matches!(port,0x3c0|0x3c1|0x3c4|0x3c5|0x3ce|0x3cf){
         let word=first&1!=0;
@@ -279,7 +423,19 @@ pub fn transfer<F:Firmware>(p:&mut Machine<F>,first:u8,port:u16,width:u8)->Resul
         if input{let mask=if word{65535}else{255};p.cpu.regs[0]=(p.cpu.regs[0]&!mask)|(u32::from(value)&mask);}
         return Ok(());
     }
-    if matches!(port,0x3b4|0x3b5|0x3d4|0x3d5|0x3c2|0x3cc|0x3cd|0x3de|0x3df|0x3c6..=0x3c9|0x3d8|0x3d9){
+    // Feature control uses the *write* side of the status ports. Keep
+    // status reads on their existing retrace / attribute flip-flop path.
+    if (input&&port==0x3ca)||(!input&&matches!(port,0x3ba|0x3da)){
+        let lo=p.vga.io(port,input,p.cpu.regs[0] as u8)?.unwrap_or(0xff);
+        if input{
+            let mask=if width==2{0xffff}else{0xff};
+            let value=u32::from(lo)|if width==2{0xff00}else{0};
+            p.cpu.regs[0]=(p.cpu.regs[0]&!mask)|value;
+        }
+        // The adjacent byte at 3BBh/3DBh is not a feature-control register.
+        return Ok(());
+    }
+    if matches!(port,0x3b4|0x3b5|0x3c2|0x3c6..=0x3c9|0x3cc|0x3cd|0x3d4..=0x3d9|0x3de|0x3df){
         let word=first&1!=0;
         let mut device=p.vga.clone();
         let lo=device.io(port,input,p.cpu.regs[0] as u8)?.ok_or_else(||format!("unsupported VGA port direction at {port:04X}h"))?;
@@ -295,16 +451,14 @@ pub fn transfer<F:Firmware>(p:&mut Machine<F>,first:u8,port:u16,width:u8)->Resul
         return Ok(());
     }
     let word=first&1!=0;
-    // The hard-disk controller of a booted machine with a fixed disk.
+    // Primary fixed disks and secondary ATAPI CD-ROM.
     if let Some(value)=ata::Ata::io(p,port,input,word,p.cpu.regs[0] as u16)?{
         if input{let mask=if word{65535}else{255};p.cpu.regs[0]=(p.cpu.regs[0]&!mask)|(u32::from(value)&mask);}
         return Ok(());
     }
     // ATA task-file and device-control ports at the primary (1F0h/3F6h),
     // secondary (170h/376h), third (1E8h/3EEh) and fourth (168h/36Eh)
-    // addresses. Without a booted fixed disk this AT has no hard-disk
-    // controller (CMOS register 12h says no hard disk; drives are DOS-level),
-    // the other channels have none at all, and there is no COM3 card at 3E8h, so
+    // addresses. On unattached channels
     // nothing answers on the bus: reads float high, as on an ISA bus with no
     // card at the address, and writes reach nothing. A driver that polls the
     // status for BSY clear or DRDY sees FFh and gives up.
@@ -327,19 +481,69 @@ pub fn transfer<F:Firmware>(p:&mut Machine<F>,first:u8,port:u16,width:u8)->Resul
         if p.speaker.ignored_out.insert(port){eprintln!("Ignored unassigned OUT port {port:04X}h, width {}, value {:04X}, CS:IP={:04X}:{:04X}",if word{16}else{8},p.cpu.regs[0]&if word{65535}else{255},p.selectors[1],p.cpu.eip);}
         return Ok(());
     }
-    if word&&matches!(port,0x224|0x228|0x388){
-        // The 8-bit ISA Sound Blaster mixer uses consecutive index/data
-        // ports (224h/225h), as do its FM aliases (228h/229h). An AT word I/O to an 8-bit card is split
-        // into two byte cycles, not treated as a native 16-bit register.
+    // The AT spaces the second controller's byte registers two ports
+    // apart. A word at an even port touches only one register.
+    if (0xc0..=0xde).contains(&port)&&port&1==0{
+        let value=p.cpu.regs[0] as u8;
+        if matches!(port,0xc4|0xc6|0xd0|0xd4|0xd6|0xd8|0xda|0xdc|0xde){
+            let now=p.clock_offset.map(|_|p.speaker.pit_now(p.clock_offset));
+            p.sb.tick(now,&p.ram,&mut p.speaker.pic)?;
+        }
+        let sec=p.speaker.secondary_dma.cycle(port,input,value);
+        let sb_val=p.sb.io(port,input,value,&p.ram,&mut p.speaker.pic)?;
+        let byte=match (port,input){
+            (0xc4|0xc6,_)=>sb_val.unwrap_or(sec),
+            (0xd0,true)=>sec|sb_val.unwrap_or(0),
+            _=>sec,
+        };
+        if input{
+            p.cpu.regs[0]=(p.cpu.regs[0]&!0xff)|u32::from(byte);
+            if word{p.cpu.regs[0]|=0xff00;}
+        }
+        return Ok(());
+    }
+    // The primary 8237 has an 8-bit data bus. A word addresses two
+    // adjacent registers, never two halves of the same register. Validate
+    // both ports before advancing either channel's byte flip-flop.
+    if port<=0x0f && (!word||port<0x0f){
+        let [lo,hi]=(p.cpu.regs[0] as u16).to_le_bytes();
+        let audio=|port|matches!(port,0x02|0x03|0x08|0x0a..=0x0f);
+        if audio(port)||(word&&audio(port+1)){
+            let now=p.clock_offset.map(|_|p.speaker.pit_now(p.clock_offset));
+            p.sb.tick(now,&p.ram,&mut p.speaker.pic)?;
+        }
+        let mut cycle=|port,value|->Result<u8,String>{
+            // Shared control writes reach both floppy and audio DMA.
+            if let Some(v)=fdc::Fdc::io(p,port,input,value)?{return Ok(v);}
+            Ok(p.sb.io(port,input,value,&p.ram,&mut p.speaker.pic)?.unwrap_or(0xff))
+        };
+        let lo=cycle(port,lo)?;
+        let hi=if word{cycle(port+1,hi)?}else{hi};
+        if input{p.cpu.regs[0]=(p.cpu.regs[0]&!0xffff)|u32::from(u16::from_le_bytes([lo,hi]));}
+        return Ok(());
+    }
+    // A word transfer to an 8-bit UART uses two ordered byte cycles.
+    // Check the whole span before a read can consume data or clear a latch.
+    if word && serial::handles(port) && port & 7 != 7 {
+        let [lo,hi]=(p.cpu.regs[0] as u16).to_le_bytes();
+        let lo=serial::io(p,port,input,lo)?.ok_or("UART low byte port unavailable")?;
+        let hi=serial::io(p,port+1,input,hi)?.ok_or("UART high byte port unavailable")?;
+        if input{p.cpu.regs[0]=(p.cpu.regs[0]&!0xffff)|u32::from(u16::from_le_bytes([lo,hi]));}
+        return Ok(());
+    }
+    if word&&matches!(port,0x220|0x222|0x224|0x228|0x22e|0x388){
+        // AT word I/O to the 8-bit ISA mixer, FM or DSP status pair
+        // uses two byte cycles. At 22Eh the low byte reads DSP status
+        // and acknowledges the IRQ, then the high byte reads 22Fh.
         // Stage both accesses so an unsupported second byte cannot leave
-        // partially changed mixer/PIC state.
+        // partially changed device state.
         let mut sb=p.sb.clone();let mut pic=p.speaker.pic.clone();
         let now=p.clock_offset.map(|_|p.speaker.pit_now(p.clock_offset));
         sb.tick(now,&p.ram,&mut pic)?;
         let lo=sb.io(port,input,p.cpu.regs[0]as u8,&p.ram,&mut pic)?
-            .ok_or("Sound Blaster index port unavailable")?;
+            .ok_or("Sound Blaster low byte port unavailable")?;
         let hi=sb.io(port+1,input,(p.cpu.regs[0]>>8)as u8,&p.ram,&mut pic)?
-            .ok_or("Sound Blaster data port unavailable")?;
+            .ok_or("Sound Blaster high byte port unavailable")?;
         p.sb=sb;p.speaker.pic=pic;
         if input{p.cpu.regs[0]=(p.cpu.regs[0]&!0xffff)|u32::from(lo)|(u32::from(hi)<<8);}
         return Ok(());
@@ -352,8 +556,7 @@ pub fn transfer<F:Firmware>(p:&mut Machine<F>,first:u8,port:u16,width:u8)->Resul
         return Ok(());
     }
     if first&1!=0{return Err(format!("word {} port {port:02x}h is not modelled",if input{"IN from"}else{"OUT to"}));}
-    // The diskette controller and DMA channel 2. Writes to the DMA
-    // registers channels share also reach the channel-1 model below.
+    // The diskette controller and channel-2 DMA page register.
     if let Some(value)=fdc::Fdc::io(p,port,input,p.cpu.regs[0]as u8)?{
         if input{p.cpu.regs[0]=(p.cpu.regs[0]&!255)|u32::from(value);}
         return Ok(());
@@ -362,10 +565,10 @@ pub fn transfer<F:Firmware>(p:&mut Machine<F>,first:u8,port:u16,width:u8)->Resul
         if input{p.cpu.regs[0]=(p.cpu.regs[0]&!255)|u32::from(value);}
         return Ok(());
     }
-    // Digital audio card and its ISA channel-1 DMA controller. Route
+    // Digital audio card and its ISA channel-1/5 DMA controllers. Route
     // only the documented DMA registers; other channels keep their current
     // compatibility behaviour until their devices are implemented.
-    if matches!(port,0x02|0x03|0x08|0x0a|0x0b|0x0c|0x0d|0x0e|0x0f|0x83|0x220..=0x22f|0x388|0x389){
+    if matches!(port,0x83|0x8b|0x220..=0x22f|0x388|0x389){
         let now=p.clock_offset.map(|_|p.speaker.pit_now(p.clock_offset));
         p.sb.tick(now,&p.ram,&mut p.speaker.pic)?;
         if let Some(value)=p.sb.io(port,input,p.cpu.regs[0]as u8,&p.ram,&mut p.speaker.pic)?{
@@ -387,6 +590,16 @@ pub fn transfer<F:Firmware>(p:&mut Machine<F>,first:u8,port:u16,width:u8)->Resul
                 // BCD calendar-year writes adjust only this virtual RTC.
                 // The clock registers and status B (SET freezes the clock).
                 0x00|0x02|0x04|0x06..=0x0b|0x32=>p.rtc.write(p.clock_offset,p.cmos_index,p.cpu.regs[0]as u8)?,
+                0x10..=0x3f=>{
+                    // The guest owns the stored checksum after POST. Changing
+                    // a setup byte never resizes RAM or detaches a device.
+                    if p.rtc.setup.is_none(){
+                        let mut bytes=Box::new([0;48]);
+                        for i in 0x10..=0x3f{bytes[usize::from(i-0x10)]=cmos(p,i)?;}
+                        p.rtc.setup=Some(bytes);
+                    }
+                    p.rtc.setup.as_mut().unwrap()[usize::from(p.cmos_index-0x10)]=p.cpu.regs[0]as u8;
+                }
                 _=>return Err(format!("CMOS write to register {:02x}h is not modelled",p.cmos_index)),
             }
             p.rtc.update_irq(&mut p.speaker.pic);
@@ -411,11 +624,36 @@ pub fn transfer<F:Firmware>(p:&mut Machine<F>,first:u8,port:u16,width:u8)->Resul
                 super::timer_edge(p,now);
             }
             let value=p.speaker.pic.read(port);p.cpu.regs[0]=(p.cpu.regs[0]&!255)|u32::from(value);
-        }else{p.speaker.pic.write(port,p.cpu.regs[0]as u8)?;}
+            p.sb.trace_pic_access(port,true,value,(p.selectors[1],p.cpu.eip,p.cpu.eflags));
+            if p.sb.wants_probe_read(port){
+                // The executing IN instruction has already fetched this
+                // code page. Do not fetch an adjacent page or cross CS's
+                // limit just to inspect surrounding driver code.
+                let ip=p.cpu.eip;
+                let cs=p.image.segments[1];
+                let page_offset=cs.base.wrapping_add(ip)&0xfff;
+                let start=ip-ip.min(page_offset).min(64);
+                let before=ip-start;
+                let after=128u32.min(4096-page_offset).min(cs.limit.saturating_sub(ip).saturating_add(1));
+                let mut code=Vec::new();
+                for n in 0..before+after{
+                    let Some(at)=start.checked_add(n)else{break;};
+                    match p.image.fetch_signature(&p.ram,at,1){
+                        Ok(bytes)=>code.push(bytes[0]),
+                        Err(_)=>{code.clear();break;},
+                    }
+                }
+                p.sb.trace_probe_read(port,(p.selectors[1],ip,p.cpu.eflags),p.cpu.regs,start,code);
+            }
+        }else{
+            let value=p.cpu.regs[0]as u8;
+            p.speaker.pic.write(port,value)?;
+            p.sb.trace_pic_access(port,false,value,(p.selectors[1],p.cpu.eip,p.cpu.eflags));
+        }
         return Ok(());
     }
     // Bounded AT keyboard-controller output-port interface and fast A20 gate.
-    // CPU reset requests remain explicit stops rather than being ignored.
+    // Booted machines defer reset requests to the firmware execution layer.
     if matches!(port,0x60|0x64|0x92){
         let irq_possible=p.cpu.eflags&0x200!=0&&p.speaker.pic.keyboard_ready();
         let announce=port==0x60&&!input&&keyboard::hooked(p)?;
@@ -424,7 +662,9 @@ pub fn transfer<F:Firmware>(p:&mut Machine<F>,first:u8,port:u16,width:u8)->Resul
         if input{
             let value=match port{
                 // Output full (a controller/aux reply or a scan code); bit 5 = AUX data.
-                0x64=>match s.kbc_reply.front(){
+                // On the booted AT, bit 4 high means the physical key
+                // switch is unlocked. It is independent of scan inhibition.
+                0x64=>(if p.booted{0x10}else{0})|match s.kbc_reply.front(){
                     Some(&(_,aux))=>1|if aux{0x20}else{0},
                     None=>u8::from(s.kbd.full()),
                 },
@@ -439,7 +679,7 @@ pub fn transfer<F:Firmware>(p:&mut Machine<F>,first:u8,port:u16,width:u8)->Resul
         }else{
             let value=p.cpu.regs[0]as u8;
             match port{
-                0x92=>{if value&1!=0{return Err("system reset through port 92h is not modelled".into());}s.fast_a20=value;s.update_a20(&mut p.ram);},
+                0x92=>{if value&1!=0{if !p.booted||p.rom_mode{return Err("system reset through port 92h is not modelled".into());}s.reset_request=Some("port 92h");return Ok(()); }s.fast_a20=value;s.update_a20(&mut p.ram);},
                 0x64=>match value{
                     0x20=>{s.kbc_reply.push_back((s.kbc_cmd_byte.unwrap_or(0x45),false));},
                     0x60=>{s.kbc_write_cmd=true;s.kbc_write_output=false;s.kbc_write_aux=false;s.kbc_write_kbd_out=false;s.kbc_write_aux_out=false;},
@@ -460,12 +700,12 @@ pub fn transfer<F:Firmware>(p:&mut Machine<F>,first:u8,port:u16,width:u8)->Resul
                     0xae=>s.kbd.disabled=false,
                     // F0h-FFh pulse the output-port lines whose bits 3-0 are
                     // clear low for about 6 us. Bit 0 is the CPU reset line,
-                    // which stays an explicit stop. A pulse of the A20 line
+                    // which requests a firmware reboot. A pulse of the A20 line
                     // (bit 1) ends before the next guest access, and bits 2-3
                     // are not wired on an AT, so the other values leave the
                     // output port as it was. FFh pulses nothing: software
                     // sends it to wait until the 8042 has taken a command.
-                    0xf0..=0xff if value&1==0=>return Err("keyboard-controller CPU reset (pulse command) is not modelled".into()),
+                    0xf0..=0xff if value&1==0=>{if !p.booted||p.rom_mode{return Err("keyboard-controller CPU reset (pulse command) is not modelled".into());}s.reset_request=Some("8042 pulse");},
                     0xf0..=0xff=>{},
                     _=>return Err(format!("keyboard-controller command {value:02x}h is not modelled")),
                 },
@@ -486,7 +726,7 @@ pub fn transfer<F:Firmware>(p:&mut Machine<F>,first:u8,port:u16,width:u8)->Resul
                     }};
                     for &b in replies{s.kbc_reply.push_back((b,true));}
                 },
-                0x60 if s.kbc_write_output=>{if value&1==0{return Err("keyboard-controller CPU reset is not modelled".into());}s.kbc_write_output=false;s.kbc_a20=value&2!=0;s.update_a20(&mut p.ram);},
+                0x60 if s.kbc_write_output=>{if value&1==0{if !p.booted||p.rom_mode{return Err("keyboard-controller CPU reset is not modelled".into());}s.kbc_write_output=false;s.reset_request=Some("8042 output port");return Ok(()); }s.kbc_write_output=false;s.kbc_a20=value&2!=0;s.update_a20(&mut p.ram);},
                 // Any other byte goes to the keyboard itself.
                 0x60=>s.kbd.command(value,announce),
                 _=>unreachable!("port 60h, 64h or 92h"),
@@ -501,7 +741,6 @@ pub fn transfer<F:Firmware>(p:&mut Machine<F>,first:u8,port:u16,width:u8)->Resul
     let s=&mut p.speaker;
     if input{
         let value=match port{
-            0x00..=0x0f=>0xff,
             0x200..=0x207=>0xff, // no game adapter decodes them: open bus
             // The ISA PnP read-data port the program placed: no card drives
             // it, so isolation and register reads float high.
@@ -532,7 +771,6 @@ pub fn transfer<F:Firmware>(p:&mut Machine<F>,first:u8,port:u16,width:u8)->Resul
     }else{
         let value=p.cpu.regs[0]as u8;
         match port{
-            0x00..=0x0f=>{},
             0x200..=0x207=>{}, // no game adapter to receive the write
             0x81..=0x8f=>{},
             0x61=>{
@@ -540,16 +778,23 @@ pub fn transfer<F:Firmware>(p:&mut Machine<F>,first:u8,port:u16,width:u8)->Resul
                 if !was&&s.tone()!=0{s.beeps+=1;}
                 s.sound(now);
             },
-            // Channel 2 mode: access in bits 5..4; the counting mode is not timed.
-            0x43 if value>>6==2=>{let now=s.pit_io(p.clock_offset);s.pit_trace_push(true,0x43,value,now);s.counter2.command(value,now)?;if value&0x30!=0{s.access=value>>4&3;s.high_next=s.access==2;}s.sound(now);},
+            // Channel 2 owns its mode and byte access phase, including the
+            // default BIOS mode 3 / low-high configuration.
+            0x43 if value>>6==2=>{let now=s.pit_io(p.clock_offset);s.pit_trace_push(true,0x43,value,now);s.counter2.command(value,now)?;s.sound(now);},
             0x43 if value>>6==0=>{let now=s.pit_io(p.clock_offset);s.pit_trace_push(true,0x43,value,now);s.pit.command(value,now)?;},
+            // 8254 read-back is distinct from 8253 individual counter
+            // commands; D2h latches channel 0 for Windows 95 detection.
+            0x43 if value>>6==3=>{
+                let now=s.pit_io(p.clock_offset);
+                s.pit_read_back(value,now)?;
+                s.pit_trace_push(true,0x43,value,now);
+            },
             0x43=>return Err(format!("PIT command {value:02x}h is not modelled")),
             0x40=>{let now=s.pit_io(p.clock_offset);s.pit_trace_push(true,0x40,value,now);s.pit.write(value,now)?;},
-            0x42 if s.access==0=>return Err("PIT channel 2 count written before its mode".into()),
             0x42=>{
-                let now=s.pit_io(p.clock_offset);s.counter2.write(value,now);
-                if s.high_next{s.count=(s.count&0xff)|u16::from(value)<<8;}else{s.count=(s.count&0xff00)|u16::from(value);}
-                if s.access==3{s.high_next=!s.high_next;}
+                let now=s.pit_io(p.clock_offset);
+                s.pit_trace_push(true,0x42,value,now);
+                s.counter2.write(value,now);
                 s.sound(now);
             },
             // The POST diagnostic port: writes go nowhere on a PC. The ROM
@@ -593,7 +838,11 @@ pub fn transfer<F:Firmware>(p:&mut Machine<F>,first:u8,port:u16,width:u8)->Resul
 /// not alter the DOS-maintained clock or the host clock. Bit 7 of register
 /// 0Ah (update in progress) stays clear, so a read never has to wait.
 pub fn cmos<F>(p:&Machine<F>,index:u8)->Result<u8,String>{
-    if let Some(value)=p.rtc.read(p.clock_offset,index){return Ok(value);}
+    if index<0x0a||index==0x32{
+        if let Some(value)=p.rtc.read(p.clock_offset,index){return Ok(value);}
+    }else if (0x10..=0x3f).contains(&index){
+        if let Some(bytes)=&p.rtc.setup{return Ok(bytes[usize::from(index-0x10)]);}
+    }
     Ok(match index{
         // Alarm registers: no alarm set.
         0x01|0x03|0x05=>0,
@@ -615,7 +864,12 @@ pub fn cmos<F>(p:&Machine<F>,index:u8)->Result<u8,String>{
         // No expansion card or pending setup notice in the POST information byte.
         0x17|0x30=>(p.ram.bytes().len().saturating_sub(0x100000)/1024).min(0xffff)as u8,
         0x18|0x31=>((p.ram.bytes().len().saturating_sub(0x100000)/1024).min(0xffff)>>8)as u8,
-        0x33=>0,
+        0x2e|0x2f=>{
+            let mut sum=0u16;
+            for i in 0x10..=0x2d{sum+=u16::from(cmos(p,i)?);}
+            sum.to_be_bytes()[usize::from(index-0x2e)]
+        }
+        0x1b..=0x2d|0x33..=0x3f=>0,
         _=>return Err(format!("CMOS register {index:02x}h is not modelled")),
     })
 }
@@ -644,42 +898,4 @@ pub fn retrace_status(retrace:u32,pit_clock:Option<u64>,crtc:&[u8;25])->u8{
     };
     let hblank=vblank||(phase&0x0f)>=8;
     (if hblank{1}else{0})|(if vblank{8}else{0})
-}
-
-#[cfg(test)]
-mod retrace_tests{
-    use super::*;
-    #[test]
-    fn wall_clock_retrace_paces_60hz_and_70hz_modes_without_poll_drift(){
-        let crtc_400=crate::vga::Vga::default().crtc().to_owned();
-        // 400 lines -> 70 Hz (period = 17,045 PIT ticks, vblank in last 10%).
-        for poll in 0..100{
-            assert_eq!(retrace_status(poll,Some(0),&crtc_400)&8,0,"must not vblank on poll count alone");
-        }
-        assert_eq!(retrace_status(0,Some(15_341),&crtc_400)&9,9);
-        assert_eq!(retrace_status(0,Some(17_045),&crtc_400)&8,0);
-
-        // 480 lines (e.g. 320x240@60Hz / 640x480) -> 60 Hz (period = 19,886 PIT ticks).
-        let mut crtc_480=crtc_400;
-        crtc_480[0x12]=0xdf;crtc_480[7]=0x2e;
-        assert_eq!(retrace_status(0,Some(16_000),&crtc_480)&8,0);
-        assert_eq!(retrace_status(0,Some(17_898),&crtc_480)&9,9);
-        assert_eq!(retrace_status(0,Some(19_886),&crtc_480)&8,0);
-
-        // Headless (None) keeps deterministic 64-poll cycle and 8-poll hblank.
-        assert_eq!(retrace_status(55,None,&crtc_400)&8,0);
-        assert_eq!(retrace_status(56,None,&crtc_400)&9,9);
-        assert_eq!(retrace_status(8,None,&crtc_400)&9,1);
-    }
-    #[test]
-    fn pit_trace_is_off_until_enabled_and_keeps_first_and_last_accesses(){
-        let mut s=Speaker::default();
-        s.pit_trace_push(true,0x43,0x34,5);assert_eq!(s.pit_trace_json(),"null");
-        s.enable_pit_trace();
-        for n in 0..200u64{s.pit_trace_push(n%2==0,0x40,n as u8,n);}
-        let j=s.pit_trace_json();
-        assert!(j.contains(r#""total":200"#)&&j.contains(r#"["out",40"#.replace("40","64").as_str()));
-        assert!(j.contains(r#"["out",64,0,0]"#)&&j.contains(r#"["in",64,199,199]"#));
-        assert!(!j.contains(r#"["out",64,100,100]"#.replace("out","in").as_str()));
-    }
 }

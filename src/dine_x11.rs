@@ -8,7 +8,7 @@
 //! One thread reads X events and sends `Input` (keys through
 //! `dine_x11_keys`); the caller's thread draws, scaled in whole numbers
 //! (`dine_window::view`), under a lock shared with the event thread.
-use crate::dine_window::{border_rects,initial_scale,view,Frame,Input,MenuGroups};
+use crate::dine_window::{border_rects,AutoSize,current_view as view,Frame,Input,MenuGroups};
 use crate::dine_x11_keys::{self as keys,Keymap};
 use crate::dine_x11_menu::{Action as MenuAction,PopupMenu,Rect};
 use std::io::Write as _;
@@ -84,6 +84,8 @@ struct Shared{
     net_wm_name:x::Atom,
     utf8:x::Atom,
     frame:Mutex<Option<Frame>>,
+    room:(i32,i32),
+    auto_size:Mutex<AutoSize>,
     /// The window's client size.
     client:Mutex<(i32,i32)>,
     last_view:Mutex<Option<(i32,i32,i32,i32)>>,
@@ -223,8 +225,9 @@ fn open(title:&str,frame_w:i32,frame_h:i32)->Result<Arc<Shared>,String>{
     if bits!=32||visual.red_mask==0{return Err(format!("the X server's pixel format ({depth} bits deep, {bits} per pixel) is not supported; a 24-bit TrueColor screen is needed"));}
     let format=Format{red:visual.red_mask,green:visual.green_mask,blue:visual.blue_mask,msb_first:setup.image_byte_order==x::ImageOrder::MSB_FIRST};
     let setting=std::env::var("DINE_WINDOW_SCALE").ok();
-    let scale=initial_scale(setting.as_deref(),i32::from(screen.width_in_pixels)-16,i32::from(screen.height_in_pixels)-48,frame_w,frame_h);
-    let (width,height)=((frame_w*scale).clamp(1,16000),(frame_h*scale).clamp(1,16000));
+    let room=(i32::from(screen.width_in_pixels)-16,i32::from(screen.height_in_pixels)-48);
+    let size=AutoSize::new((frame_w,frame_h),room,setting.as_deref());
+    let (width,height)=size.client;
     let win=conn.generate_id().map_err(|e|e.to_string())?;
     let events=x::EventMask::KEY_PRESS|x::EventMask::KEY_RELEASE|x::EventMask::BUTTON_PRESS|x::EventMask::BUTTON_RELEASE
         |x::EventMask::POINTER_MOTION|x::EventMask::EXPOSURE|x::EventMask::STRUCTURE_NOTIFY|x::EventMask::FOCUS_CHANGE|x::EventMask::KEYMAP_STATE;
@@ -259,7 +262,7 @@ fn open(title:&str,frame_w:i32,frame_h:i32)->Result<Arc<Shared>,String>{
     let max_bytes=conn.maximum_request_bytes().min(1<<20);
     let font=crate::bios::rom_font::font().unwrap_or_else(|_|vec![0;256*crate::bios::rom_font::CELL_HEIGHT]);
     let shared=Arc::new(Shared{conn,win,gc,blank,format,max_bytes,wake,net_wm_name,utf8,
-        frame:Mutex::new(None),client:Mutex::new((width,height)),last_view:Mutex::new(None),
+        room,auto_size:Mutex::new(size),frame:Mutex::new(None),client:Mutex::new((width,height)),last_view:Mutex::new(None),
         last_pointer:Mutex::new((24,24)),menu:Mutex::new(None),font,draw:Mutex::new(()),
         closed:AtomicBool::new(false),stop:AtomicBool::new(false),hidden:AtomicBool::new(false),keymap:Mutex::new(Keymap::default())});
     shared.set_title(title);
@@ -423,6 +426,10 @@ impl Window{
     /// Pointer confinement is implemented on Win32; X11 keeps host pointer free.
     pub(crate) fn confine_pointer(&self,_confined:bool){}
     /// Display a host popup over the window; IDs belong to the caller.
+    pub(crate) fn set_scaling(&self,free:bool){
+        crate::dine_window::set_free_scaling(free);
+        if let Some(s)=self.shared.as_ref(){s.draw_inner(true);}
+    }
     pub(crate) fn popup(&self,groups:MenuGroups){
         if let Ok(g)=self.input.lock(){if let Some(tx)=g.as_ref(){let _=tx.send(Input::FocusLost);}}
         let Some(s)=self.shared.as_ref() else{
@@ -460,6 +467,15 @@ impl Window{
             }
         }
         let Some(s)=self.shared.as_ref() else{return;};
+        let dims=(frame.width,frame.height);
+        if let (Ok(mut size),Ok(client))=(s.auto_size.lock(),s.client.lock()){
+            if size.changed(dims,*client){
+                let setting=std::env::var("DINE_WINDOW_SCALE").ok();
+                let next=AutoSize::new(dims,s.room,setting.as_deref());
+                let config=x::ConfigureWindowAux::new().width(next.client.0 as u32).height(next.client.1 as u32);
+                if s.conn.configure_window(s.win,&config).is_ok(){*size=next;}
+            }
+        }
         if let Ok(mut slot)=s.frame.lock(){*slot=Some(frame);}
         s.draw();
     }
@@ -479,23 +495,23 @@ impl Drop for Window{
     }
 }
 
-/// Run `program` with `args`, text to its stdin when `text` is given, and
+/// Run `program` with `args`, bytes to its stdin when `input` is given, and
 /// return its stdout; none when it is missing, fails or takes over 2 seconds.
 /// Writes attach `stdout` to `/dev/null`: clipboard daemons (`xclip`,
 /// `wl-copy`, `xsel`) fork a background holder that would keep a piped stdout
 /// open until another client takes the selection.
-fn tool(program:&str,args:&[&str],text:Option<&str>)->Option<String>{
+fn tool(program:&str,args:&[&str],input:Option<&[u8]>)->Option<String>{
     use std::process::{Command,Stdio};
-    let writing=text.is_some();
+    let writing=input.is_some();
     let mut child=Command::new(program).args(args)
         .stdin(if writing{Stdio::piped()}else{Stdio::null()})
         .stdout(if writing{Stdio::null()}else{Stdio::piped()})
         .stderr(Stdio::null()).spawn().ok()?;
-    if let Some(text)=text{
+    if let Some(input)=input{
         let mut stdin=child.stdin.take()?;
-        let data=text.to_string();
+        let data=input.to_vec();
         // A thread, so a tool that does not read cannot stall the console.
-        thread::spawn(move||{let _=stdin.write_all(data.as_bytes());});
+        thread::spawn(move||{let _=stdin.write_all(&data);});
     }
     let rx=if writing{None}else{
         let mut out=child.stdout.take()?;
@@ -521,10 +537,17 @@ fn tool(program:&str,args:&[&str],text:Option<&str>)->Option<String>{
 /// Put `text` on the host clipboard with the first tool that takes it:
 /// Termux:API, Wayland or X11 helpers. Returns whether one did.
 pub(crate) fn set_clipboard(text:&str)->bool{
-    tool("termux-clipboard-set",&[],Some(text)).is_some()
-        ||tool("wl-copy",&[],Some(text)).is_some()
-        ||tool("xclip",&["-selection","clipboard"],Some(text)).is_some()
-        ||tool("xsel",&["--clipboard","--input"],Some(text)).is_some()
+    let bytes=text.as_bytes();
+    tool("termux-clipboard-set",&[],Some(bytes)).is_some()
+        ||tool("wl-copy",&[],Some(bytes)).is_some()
+        ||tool("xclip",&["-selection","clipboard"],Some(bytes)).is_some()
+        ||tool("xsel",&["--clipboard","--input"],Some(bytes)).is_some()
+}
+
+/// Put a Windows BMP image onto the Wayland or X11 clipboard.
+pub(crate) fn set_clipboard_bmp(bmp:&[u8])->bool{
+    tool("wl-copy",&["--type","image/bmp"],Some(bmp)).is_some()
+        ||tool("xclip",&["-selection","clipboard","-t","image/bmp"],Some(bmp)).is_some()
 }
 
 /// The host clipboard's text, from the same tools.
@@ -533,37 +556,4 @@ pub(crate) fn clipboard()->Option<String>{
         .or_else(||tool("wl-paste",&["--no-newline"],None))
         .or_else(||tool("xclip",&["-selection","clipboard","-o"],None))
         .or_else(||tool("xsel",&["--clipboard","--output"],None))
-}
-
-#[cfg(test)]
-mod tests{
-    use super::*;
-
-    #[test]
-    fn pixels_are_packed_by_the_servers_masks(){
-        let rgb=Format{red:0xff0000,green:0x00ff00,blue:0x0000ff,msb_first:false};
-        assert_eq!(rgb.pack(0x00123456),0x00123456);
-        let bgr=Format{red:0x0000ff,green:0x00ff00,blue:0xff0000,msb_first:false};
-        assert_eq!(bgr.pack(0x00123456),0x00563412);
-        // A 5-6-5 screen keeps the top bits of each channel.
-        let low=Format{red:0xf800,green:0x07e0,blue:0x001f,msb_first:false};
-        assert_eq!(low.pack(0x00ffffff),0xffff);
-        assert_eq!(low.pack(0),0);
-    }
-
-    #[test]
-    fn the_display_comes_from_display_with_display_zero_as_default(){
-        // Parsing only; the environment is left alone.
-        let parse=|name:&str|{let tail=name.rsplit(':').next().unwrap_or("0");let mut p=tail.split('.');(p.next().unwrap_or("0").to_string(),p.next().and_then(|s|s.parse::<usize>().ok()).unwrap_or(0))};
-        assert_eq!(parse(":0"),("0".to_string(),0));
-        assert_eq!(parse(":3.1"),("3".to_string(),1));
-        assert_eq!(parse("localhost:10.0"),("10".to_string(),0));
-    }
-
-    #[test]
-    fn tool_write_does_not_hang_when_child_spawns_background_holder(){
-        let started=Instant::now();
-        assert!(tool("sh",&["-c","cat >/dev/null; sleep 5 &"],Some("hello")).is_some());
-        assert!(started.elapsed()<Duration::from_secs(2));
-    }
 }

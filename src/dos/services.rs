@@ -260,7 +260,7 @@ fn dispatch_inner(p:&mut Loaded,vector:u8,out:&mut impl Output)->Result<Option<u
             let code=if files::system_file(p,(p.cpu.regs[3]&0xffff)as u16)?.is_some(){1}else{6};
             p.cpu.regs[0]=(p.cpu.regs[0]&0xffff0000)|code;p.cpu.eflags|=1;p.cpu.undefined_flags&=!1;Ok(None)
         },
-        (0x21,0x44) if matches!(p.cpu.regs[0]as u8,0|6|7|9|0x0d|0x0e)=>{files::service(p,0x44)?;Ok(None)},
+        (0x21,0x44) if matches!(p.cpu.regs[0]as u8,0|1|6|7|8|9|0x0d|0x0e)=>{files::service(p,0x44)?;Ok(None)},
         (0x21,0x44) if p.cpu.regs[0]as u8>0x11=>{
             // IOCTL subfunctions end at 11h in DOS 6.22 and FreeDOS
             // (ioctl.c default case): others fail with CF=1, AX=0001h
@@ -269,7 +269,7 @@ fn dispatch_inner(p:&mut Loaded,vector:u8,out:&mut impl Output)->Result<Option<u
             p.cpu.regs[0]=(p.cpu.regs[0]&0xffff0000)|1;p.cpu.eflags|=1;p.cpu.undefined_flags&=!1;
             Ok(None)
         },
-        (0x21,ah @ (0x0e|0x19|0x29|0x36|0x45|0x46|0x39|0x3a|0x3b|0x3c|0x3d|0x3e|0x3f|0x41|0x42|0x43|0x47|0x4e|0x4f|0x56|0x57|0x5a|0x5b|0x60|0x69|0x73))=>{files::service(p,ah)?;Ok(None)},
+        (0x21,ah @ (0x0e|0x19|0x1b|0x1c|0x29|0x36|0x45|0x46|0x39|0x3a|0x3b|0x3c|0x3d|0x3e|0x3f|0x41|0x42|0x43|0x47|0x4e|0x4f|0x56|0x57|0x5a|0x5b|0x60|0x69|0x73))=>{files::service(p,ah)?;Ok(None)},
         (0x21,0x50)=>{
             // Set the current PSP to BX (DOS 2+, no checks in DOS or FreeDOS).
             // Dine reads the handle table and exit vectors through it, so only
@@ -477,8 +477,6 @@ fn dispatch_inner(p:&mut Loaded,vector:u8,out:&mut impl Output)->Result<Option<u
     }
 }
 pub(super) use crate::bios::{bios_timer,timer_interrupt};
-#[cfg(test)]
-pub(super) use crate::bios::timer_interrupt_at;
 #[allow(unused_imports)]
 pub(super) use crate::pc::{sampled_ticks,timer_edge};
 /// AH40 on the CON handles 0..2 writes CX bytes from DS:DX like AH09, without

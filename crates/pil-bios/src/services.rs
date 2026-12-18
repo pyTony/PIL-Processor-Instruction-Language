@@ -26,15 +26,15 @@ pub fn dispatch<F>(p:&mut Machine<F>,vector:u8)->Result<Option<Option<u8>>,Strin
         (0x10,0x6f) if p.cpu.regs[0]&0xffff==0x6f00=>None,
         (0x10,0x5f) if p.cpu.regs[0]&0xffff==0x5f00&&p.cpu.regs[3]&0xffff==0=>None,
         (0x10,ah @ (0x00|0x05|0x06|0x07|0x0b|0x0c|0x0d|0x0e|0x0f))=>{console::display(p,ah)?;None},
-        (0x10,0x01)=>{
-            p.ram.store(0x460,MemWidth::Word,p.cpu.regs[1]&0xffff).map_err(|e|format!("BIOS cursor shape write: {e:?}"))?;
-            None
-        },
+        // AH=01h/02h go through the console commit so the CRTC cursor start/end
+        // (0Ah/0Bh) and location (0Eh/0Fh) registers follow, as the VGA BIOS
+        // programs them; a booted machine's display draws the cursor from them.
+        (0x10,0x01)=>{console::store(p,&[(0x460,MemWidth::Word,p.cpu.regs[1]&0xffff)])?;None},
         (0x10,0x02)=>{
             let page=(p.cpu.regs[3]>>8)&255;
             if page>=8{return Err("BIOS cursor page must be 0..7".into());}
             let pos=p.cpu.regs[2]&0xffff;
-            p.ram.store(0x450+page*2,MemWidth::Word,pos).map_err(|e|format!("BIOS cursor position write: {e:?}"))?;
+            console::store(p,&[(0x450+page*2,MemWidth::Word,pos)])?;
             None
         },
         (0x10,0x03)=>{
@@ -51,12 +51,16 @@ pub fn dispatch<F>(p:&mut Machine<F>,vector:u8)->Result<Option<Option<u8>>,Strin
         (0x10,0x1a)=>{planar::combination(p)?;None},
         (0x10,0x4f)=>{vbe::service(p)?;None},
         (0x10,0x1b|0x1c|0xfe|0xff)=>None,
-        (0x11,_)=>{
-            p.cpu.regs[0]=(p.cpu.regs[0]&0xffff0000)|u32::from(p.fpu.equipment(0x0025));
-            None
-        },
-        (0x12,_)=>{
-            p.cpu.regs[0]=(p.cpu.regs[0]&0xffff0000)|0x0280;
+        (0x11|0x12,_)=>{
+            // On a booted PC, POST and the guest own the BIOS data area.
+            // Report its current values, including changes to conventional
+            // memory size and the installed equipment, not fixed defaults.
+            let value=if p.booted{
+                let at=if vector==0x11{0x410}else{0x413};
+                p.ram.load(at,MemWidth::Word).map_err(|e|format!("BIOS system information read: {e:?}"))?
+            }else if vector==0x11{u32::from(p.fpu.equipment(0x0025))}
+            else{0x0280};
+            p.cpu.regs[0]=(p.cpu.regs[0]&0xffff0000)|value;
             None
         },
         (0x16,ah)=>{console::keyboard(p,ah)?;None},
@@ -90,6 +94,13 @@ pub fn dispatch<F>(p:&mut Machine<F>,vector:u8)->Result<Option<Option<u8>>,Strin
             p.cpu.regs[0]=(p.cpu.regs[0]&0xffff00ff)|0x8600;
             p.cpu.eflags|=1;p.cpu.undefined_flags&=!1;None
         },
+        // Device busy / interrupt complete hooks. No task dispatcher is
+        // installed, so the caller performs its own wait (CF clear).
+        (0x15,0x90|0x91)=>{p.cpu.eflags&=!1;p.cpu.undefined_flags&=!1;None},
+        // Keyboard intercept hook (IBM PC/AT BIOS): with no intercept
+        // installed, preserve AL (and all other registers) and return with
+        // CF set so the caller continues processing the scan code.
+        (0x15,0x4f)=>{p.cpu.eflags|=1;p.cpu.undefined_flags&=!1;None},
         // Optional external-event wait (Convertible/PS/2): this AT BIOS
         // does not advertise it through AH=C0h. Report unsupported without
         // accessing the caller's ES:DI byte or DX port and without waiting.
@@ -104,8 +115,27 @@ pub fn dispatch<F>(p:&mut Machine<F>,vector:u8)->Result<Option<Option<u8>>,Strin
             if op==3{p.cpu.regs[3]=(p.cpu.regs[3]&0xffff0000)|3;}
             p.cpu.regs[0]&=!0xff00;p.cpu.eflags&=!1;p.cpu.undefined_flags&=!1;None
         },
-        (0x15,0xbf) if matches!(p.cpu.regs[0]&0xffff,0xbf00..=0xbf02|0xbfdc|0xbfde)=>{
+        // Optional firmware interfaces, including SpeedStep (E980h) and
+        // the long-mode hint (EC00h), are absent. Leave other calls alone.
+        (0x15,_) if matches!(p.cpu.regs[0]&0xffff,0xbf00..=0xbf02|0xbfdc|0xbfde|0xe980|0xec00)=>{
             p.cpu.regs[0]=(p.cpu.regs[0]&0xffff00ff)|0x8600;
+            p.cpu.eflags|=1;p.cpu.undefined_flags&=!1;None
+        },
+        // Windows 95 hardware detection probes HP palmtop/OmniBook firmware
+        // via AX=4DD4h. On this ordinary PC/AT, no HP firmware is installed.
+        // Return a conventional unsupported BIOS service result instead of
+        // stopping the entire guest. In particular do not fake the "HP" BX
+        // signature; preserve AL, all unrelated registers, and other flags.
+        (0x15,0x4d) if p.cpu.regs[0]as u8==0xd4=>{
+            p.cpu.regs[0]=(p.cpu.regs[0]&!0xff00)|0x8600;
+            p.cpu.eflags|=1;p.cpu.undefined_flags&=!1;None
+        },
+        // AH=F9h is not part of this AT BIOS's advertised interface.
+        // Firmware-specific probes must receive a conventional unsupported
+        // result, not a fatal DOS service stop. Preserve AL, all unrelated
+        // registers and flags (apart from the defined carry bit).
+        (0x15,0xf9)=>{
+            p.cpu.regs[0]=(p.cpu.regs[0]&!0xff00)|0x8600;
             p.cpu.eflags|=1;p.cpu.undefined_flags&=!1;None
         },
         // APM (53h), system configuration (C0h), EBDA segment (C1h), PS/2 mouse (C2h),
@@ -158,6 +188,10 @@ pub fn dispatch<F>(p:&mut Machine<F>,vector:u8)->Result<Option<Option<u8>>,Strin
             }else{p.rtc.set_bios_date(p.clock_offset,ch,cl,dh,dl)?;}
             p.cpu.eflags&=!1;p.cpu.undefined_flags&=!1;None
         },
+        // ROM compression interface installation check (MRCI). With no
+        // ROM server, leave the input signature and ES:DI untouched.
+        (0x1a,0xb0) if p.cpu.regs[0]as u16==0xb001
+            &&p.cpu.regs[1]as u16==0x4d52&&p.cpu.regs[2]as u16==0x4349=>None,
         (0x1a,0xb1)=>{
             if (p.cpu.regs[0]&0xff)==0x01&&p.nic.is_some(){
                 // PCI BIOS Present (INT 1Ah AX=B101h): Mechanism #1, PCI 2.10, last bus 0.
@@ -185,6 +219,98 @@ pub fn dispatch<F>(p:&mut Machine<F>,vector:u8)->Result<Option<Option<u8>>,Strin
     Ok(Some(handled))
 }
 
+/// Reflected INT 11h/12h are read-only system-information queries.
+pub fn vm86_information_entry<F>(p:&mut Machine<F>,vector:u8)->Result<bool,String>{
+    if !matches!(vector,0x11|0x12){return Ok(false);}
+    let Some(frame)=vectors::vm86_callback_frame(p,vector)? else{return Ok(false);};
+    match dispatch(p,vector)?{
+        Some(None)=>{},
+        _=>return Err(format!("unimplemented V86 BIOS information service {vector:02x}h")),
+    }
+    // Neither function defines arithmetic flags.
+    vectors::finish_vm86_callback(p,frame,0)?;
+    Ok(true)
+}
+
+/// Distinguish an architectural page fault in a restartable BIOS operation
+/// from an unsupported service or a host-side model error.
+#[derive(Debug)]
+pub enum Vm86CallbackError{
+    Service(String),
+    PageFault(pil_cpu::memory::AccessFault),
+}
+impl From<String> for Vm86CallbackError{
+    fn from(message:String)->Self{Self::Service(message)}
+}
+
+/// A V86 monitor may chain to the original INT 10h ROM service. Use the
+/// existing video BIOS dispatch with guest memory mappings, then return
+/// through the CPU's ordinary IRET. No Dine DOS services are eligible.
+pub fn vm86_video_entry<F>(p:&mut Machine<F>)->Result<bool,Vm86CallbackError>{
+    let Some(frame)=vectors::vm86_callback_frame_at(p,0x10,0xf0000+u32::from(vectors::VIDEO_CALLBACK_OFFSET))? else{return Ok(false);};
+    let ah=(p.cpu.regs[0]>>8)as u8;
+    // Reflect guest page faults before changing mode or text-page state so the
+    // monitor can map VRAM and retry atomically.
+    console::preflight_vm86_video(p).map_err(|fault|if fault.page.is_some(){
+        Vm86CallbackError::PageFault(fault)
+    }else{Vm86CallbackError::Service(format!("BIOS console write: {fault:?}"))})?;
+    match dispatch(p,0x10)?{
+        Some(None)=>{},
+        _=>return Err(format!("unimplemented V86 BIOS video service AH={ah:02x}h").into()),
+    }
+    // Same status-flag convention as the real-mode BIOS callback return.
+    vectors::finish_vm86_callback(p,frame,0x08d5)?;
+    Ok(true)
+}
+
+/// Keyboard BIOS chains from a virtual-8086 monitor.
+/// Status calls publish ZF in the saved interrupt frame and leave the
+/// keyboard queue intact. Blocking reads run a guest STI/HLT poll loop in ROM
+/// until a key arrives, then enter this callback with the queue non-empty.
+pub fn vm86_keyboard_entry<F>(p:&mut Machine<F>)->Result<bool,String>{
+    let Some(frame)=vectors::vm86_callback_frame_at(p,0x16,0xf0000+u32::from(vectors::KEYBOARD_BIOS_CALLBACK_OFFSET))? else{return Ok(false);};
+    let ah=(p.cpu.regs[0]>>8)as u8;
+    if matches!(ah,0|0x10)&&console::waiting(p,0x16)?{
+        return Err("V86 BIOS keyboard blocking read requires guest IRQ/wait integration".into());
+    }
+    console::keyboard(p,ah)?;
+    vectors::finish_vm86_callback(p,frame,if matches!(ah,1|0x11){0x40}else{0})?;
+    Ok(true)
+}
+
+/// A virtual-8086 monitor can chain RTC calendar/time calls to the BIOS.
+/// These four operations access the session-local RTC, not the host clock
+/// or the BDA/PIT tick counter. Leave other INT 1Ah functions to their
+/// existing paths until their VM86 semantics are implemented.
+pub fn vm86_rtc_entry<F>(p:&mut Machine<F>)->Result<bool,String>{
+    if !matches!((p.cpu.regs[0]>>8)&255,0x02..=0x05){return Ok(false);}
+    let Some(frame)=vectors::vm86_callback_frame(p,0x1a)? else{return Ok(false);};
+    match dispatch(p,0x1a)?{
+        Some(None)=>{},
+        _=>return Err("unimplemented V86 BIOS RTC service".into()),
+    }
+    vectors::finish_vm86_callback(p,frame,1)?;
+    Ok(true)
+}
+
+/// Optional INT 15h keyboard intercept (4Fh), device busy/complete (90h/91h),
+/// system configuration (C0h), PS/2 pointing-device BIOS (C2h) and OEM (F9h)
+/// services when chained from a virtual-8086 monitor.
+/// A V86 caller must receive the same result as in real mode, not execute the
+/// ROM marker. C2h is the BIOS interface, independent of whether the guest can
+/// drive an attached PS/2 device directly via the 8042.
+/// Other system-service callbacks require their own semantics and tests.
+pub fn vm86_system_probe_entry<F>(p:&mut Machine<F>)->Result<bool,String>{
+    if !matches!((p.cpu.regs[0]>>8)&255,0x4f|0x90|0x91|0xc0|0xc2|0xf9){return Ok(false);}
+    let Some(frame)=vectors::vm86_callback_frame(p,0x15)? else{return Ok(false);};
+    match dispatch(p,0x15)?{
+        Some(None)=>{},
+        _=>return Err("unimplemented V86 BIOS system probe".into()),
+    }
+    vectors::finish_vm86_callback(p,frame,1)?;
+    Ok(true)
+}
+
 /// The timer interrupt's effect while time runs on the host clock.
 pub fn timer_interrupt<F>(p:&mut Machine<F>)->Result<(),String>{
     if p.clock_offset.is_none(){return Ok(());}
@@ -195,22 +321,33 @@ pub fn timer_interrupt<F>(p:&mut Machine<F>)->Result<(),String>{
 /// Commit a sampled PIT IRQ edge total through the PIC and INT 08h.
 pub fn timer_interrupt_at<F>(p:&mut Machine<F>,now:u32)->Result<(),String>{
     timer_edge(p,now);
+    timer_pending(p,now)?;
+    Ok(())
+}
+
+/// Deliver a PIT IRQ0 already latched in the PIC without re-sampling the host
+/// clock. Requires an active host clock or a latched `irq_edges` sample so
+/// deterministic port-I/O tests that raise IRR before executing `CLI` keep
+/// their un-delivered IRR bit.
+pub fn deliver_pending_timer<F>(p:&mut Machine<F>)->Result<bool,String>{
+    if p.clock_offset.is_none()&&p.speaker.irq_edges.is_none(){return Ok(false);}
+    let now=p.speaker.irq_edges.unwrap_or(p.timer_ticks);
     timer_pending(p,now)
 }
 
-fn timer_pending<F>(p:&mut Machine<F>,now:u32)->Result<(),String>{
-    if p.cpu.eflags&0x200==0||p.image.sti_shadow!=0||p.image.ss_shadow!=0{return Ok(());}
-    if !p.speaker.pic.timer_ready(){return Ok(());}
+fn timer_pending<F>(p:&mut Machine<F>,now:u32)->Result<bool,String>{
+    if p.cpu.eflags&0x200==0||p.image.sti_shadow!=0||p.image.ss_shadow!=0{return Ok(false);}
+    if !p.speaker.pic.timer_ready(){return Ok(false);}
     let vector=p.speaker.pic.timer_vector();
     if !p.image.real_mode{
         vectors::deliver_irq(p,vector)?;
         p.speaker.pic.acknowledge_timer();
-        return Ok(());
+        return Ok(true);
     }
     if !vectors::answered(p,vector)?{
         vectors::deliver_irq(p,vector)?;
         p.speaker.pic.acknowledge_timer();
-        return Ok(());
+        return Ok(true);
     }
     if vector!=0x08{return Err(format!("IRQ0 through INT {vector:02X}h (PIC base moved), which has no program handler, is not modelled"));}
     let hook=!vectors::answered(p,0x1c)?;
@@ -222,13 +359,14 @@ fn timer_pending<F>(p:&mut Machine<F>,now:u32)->Result<(),String>{
     p.ram.store(0x046c,MemWidth::Dword,now).map_err(|e|format!("BIOS timer BDA write: {e:?}"))?;
     if now<p.timer_ticks{p.ram.store(0x0470,MemWidth::Byte,1).map_err(|e|format!("BIOS timer rollover write: {e:?}"))?;}
     p.timer_ticks=now;
-    Ok(())
+    Ok(true)
 }
 
 /// HLT with IF=1 under the host clock while a program owns INT 08h.
 pub fn halt_tick<F>(p:&mut Machine<F>)->Result<(),String>{
     p.speaker.pic.raise_timer();
-    timer_pending(p,p.timer_ticks)
+    timer_pending(p,p.timer_ticks)?;
+    Ok(())
 }
 
 /// The BIOS INT 08h handler, reached by INT 08h at its entry.

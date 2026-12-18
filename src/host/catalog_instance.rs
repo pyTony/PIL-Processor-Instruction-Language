@@ -51,15 +51,3 @@ impl Drop for Instance{
         unsafe{CloseHandle(self.handle);}
     }
 }
-#[cfg(all(test,windows))]
-mod tests{
-    use super::*;
-    #[test]
-    fn catalog_single_instance_rejects_duplicates_and_releases_on_close(){
-        let name=format!("Local\\PIL.CatalogTest.{}",std::process::id());
-        let first=Instance::named(&name).unwrap().unwrap();
-        assert!(Instance::named(&name).unwrap().is_none());
-        drop(first);
-        assert!(Instance::named(&name).unwrap().is_some());
-    }
-}

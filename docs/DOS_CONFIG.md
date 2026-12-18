@@ -8,6 +8,83 @@ The Python-free Rust route is `pil --dos-text` (Windows:
 `sh tools/PILdos.sh --rust-text`. It reads the same startup and drive configuration.
 See [Rust DOS console](DOS_CONSOLE.md) for options and redirected I/O behavior.
 
+## Separate disk boot profiles
+
+Start the supplied Windows 95 profile `win95.conf` from the project directory.
+
+```powershell
+.\target\release\pil.exe --dos-console --window --config .\win95.conf
+```
+
+This leaves `pildos.conf` and the DOS startup command alone. The profile
+boots the writable `images/win95-install-ready.img` and attaches
+`images/Win95 OSR2.ISO` read-only. Comment out `cdrom=` if the ISO is
+unavailable. The profile selects the 686 CPU, unlimited speed, a COM1
+serial mouse, automatic host pointer visibility and Finnish paste mapping.
+RAM and the RTC retain the emulator defaults.
+
+If `driveD` exists it becomes a second hard disk. Use it for existing DOS
+programs. New and changed files copy back on exit. The CD drive letter
+may change when a second disk is present. The guest controls drive letters.
+The profile does not execute the shared AUTOEXEC.BAT or replace COMMAND.COM.
+If installed, 4DOS can be started manually in a DOS window.
+
+For another guest, copy the file and adjust the paths relative to its
+directory. The Rust console reads `boot_hd` and `cdrom` only from an explicit
+`--config`. An explicit program or `--boot` bypasses both media defaults.
+`--boot-hd` and `--cdrom` override the corresponding paths. Use `boot_hd`
+without `program` or `args`. Use `guest_keymap=us`, `uk` or `fi` to match
+the keyboard layout installed in the guest.
+
+## Sharing D with a booted guest
+
+With one fixed disk, pass `--config` explicitly to attach the configuration's
+`D=` folder as a second FAT16 disk. Its path is relative to the config file.
+
+```powershell
+pil --dos-console --window --config pildos.conf --boot images/setup.iso --hd-image images/system.img
+```
+
+For later boots from the installed disk, keep the same configuration and
+attach the ISO with `--cdrom`. The CD does not use either fixed disk slot.
+
+```powershell
+pil --dos-console --window --config pildos.conf --boot-hd images/system.img --cdrom images/setup.iso
+```
+
+For a repeatable machine profile, put `cpu=686` in a separate file such as
+`pc686.conf`. Add `ram=64` only if you intend to use 64 MiB. Keep the same
+RAM size as the original run when comparing boot paths. A machine profile
+can omit `program` when you give the boot image on the command line.
+
+```powershell
+pil --dos-console --window --config pc686.conf --boot-hd images/system.img
+```
+
+Use `--rtc-year` and `--guest-keymap` on the command line if needed. The
+interrupt controllers use the same hardware model for every guest.
+
+If the installed disk fails to boot, close PIL and run
+`pil --check-hd images/system.img` for a read-only report. A boot sector
+that immediately calls INT 18h signals boot failure. Adding a CD with
+`--cdrom` still starts the guest from the hard disk. To start from the
+installation CD, use the first command above on a backup copy.
+
+The guest assigns drive letters. With a formatted primary partition on the
+first disk, DOS normally assigns C to that partition and D to the folder.
+The CD appears as a read-only secondary IDE master, accessible
+through a guest ATAPI driver. The DOS startup program, arguments and other
+DOS drive mappings do not run inside a booted system.
+
+`--hd-folder DIR` overrides the D folder. Automatic configuration discovery
+alone does not enable sharing. The same explicit configuration works with
+`--boot-probe` for CPU, FPU, RAM and D. Command-line options take precedence.
+
+**Save your work before changing disks.** In the window, use Ctrl+Shift+M
+or Shift+right-click to mount or unmount the second folder disk and restart
+the guest. On restart or exit, new and changed files on that disk are copied
+back to the host folder. Host files are never deleted by this operation.
+
 ## Build once, start without parameters
 
 From the repository directory:
@@ -93,6 +170,16 @@ Without a file or a program the setup screen opens directly.
 | F10 | Save and start the program; a key after it ends returns to the start page (or this screen, when there is none) |
 | Esc | Back to the start page, or quit when there is none (twice when there are unsaved changes; the second Esc drops them) |
 
+In the windowed setup editor, Ctrl+C (or Ctrl+Shift+C) copies the complete
+selected text field and Ctrl+V (or Ctrl+Shift+V / Shift+Insert) pastes host
+clipboard text. Paste on a selected field replaces its value; paste while
+editing inserts at the caret. Quoted paths copied from Explorer are unquoted.
+Enter accepts the edit, Esc cancels it, and F2 saves the configuration.
+On Windows, F3 opens a native file picker for program, drive and engine paths;
+F4 opens a folder picker for drive A-E. Selecting a path prepares an edit
+without mounting media or saving the configuration. Paths can also be typed
+on every platform. The host clipboard shortcuts require a window backend.
+
 Saving keeps the file as written: comments, blank lines, the order of the
 settings, how each key is spelled (`D:`, `#@program=`, `utc-offset`), the
 spacing around `=`, the line ends and a leading BOM. A changed value
@@ -129,8 +216,9 @@ country=358
 | `args` | DOS command tail. `/K D:\AUTOEXEC.BAT` runs that batch file in FreeCOM and keeps the shell open. Optional. |
 | `A` through `E` | Mount a host folder or FAT IMG/IMA image. A colon is allowed in the key, such as `D:`. |
 | `country` | `1` for USA or `358` for Finland. Optional; the engine defaults to USA. |
-| `fpu` | `none` (default) or `80387` to enable the optional 80387 FPU backend. |
-| `mouse` | Boolean (`true`/`false` or `1`/`0`). Enables the experimental INT 33h mouse driver. |
+| `cpu` | `386` (default), `486dx`, `586` or `686`. The latter three enable the FPU. |
+| `fpu` | `none` (default on `386`) or `80387` to enable the optional 80387 FPU backend. |
+| `mouse` | Boolean (`true`/`false` or `1`/`0`). Enables a COM1 serial mouse for disk boots or the experimental INT 33h mouse driver for DOS programs. |
 | `ansi` | Boolean (`true`/`false` or `1`/`0`). Loads an ANSI.SYS-style console driver. |
 | `headless` | Boolean (`true`/`false` or `1`/`0`). Runs the frontend without a window, interacting through the terminal (opens a window only when graphics output is active). |
 | `rust_graphics` / `rust-graphics` | Boolean (`true`/`false` or `1`/`0`). Enables native Windows CGA/VGA graphics with `headless` and terminal BIOS keys. |
@@ -188,8 +276,8 @@ The default DOS session has **no numerical coprocessor**. To opt into the
 partial 80387 implementation, use one of these startup switches:
 
 ```powershell
-python tools/dos_terminal.py --fpu 80387 programs/dos/HELLO.COM
-target/release/pil.exe --dos-session --fpu 80387 programs/dos/HELLO.COM
+python tools/dos_terminal.py --fpu 80387 driveD/PROGRAM.COM
+target/release/pil.exe --dos-session --fpu 80387 driveD/PROGRAM.COM
 ```
 
 The session protocol also accepts `fpu 80387` or `fpu none` **before its first
