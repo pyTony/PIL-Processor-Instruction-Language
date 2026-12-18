@@ -1231,8 +1231,11 @@ fn vbe_screen_text_copy_fails_cleanly_with_stale_text_bda(){
     p.cpu.regs[0]=0x4f02;
     p.cpu.regs[3]=0x4122;
     crate::bios::vbe::service(&mut p).unwrap();
-    // Simulate a windowed text prompt inside a VBE desktop where BDA mode stays 03h.
+    // Simulate a windowed text prompt inside a VBE desktop with blank B8000h VRAM.
     p.ram.store(0x449,MemWidth::Byte,0x03).unwrap();
+    p.ram.store(0x44a,MemWidth::Word,80).unwrap();
+    p.ram.store(0x44c,MemWidth::Word,0x1000).unwrap();
+    p.ram.store(0x484,MemWidth::Byte,24).unwrap();
     assert!(p.vga.vbe.active.is_some());
     let session=Session::new(p);
     let err=select::screen_text(&session).unwrap_err();
@@ -1242,4 +1245,55 @@ fn vbe_screen_text_copy_fails_cleanly_with_stale_text_bda(){
     let err=select::copy_selection(&mut selecting,&session).unwrap_err();
     assert!(err.contains("VBE graphics mode"),"{err}");
     assert!(selecting.selection.is_none());
+
+    // Framebuffer fallback builds a valid 24-bit DIB payload for clipboard copy.
+    let p=session.machine().unwrap();
+    let (width,height,pixels)=crate::dos::desktop_vga_raw(p).unwrap();
+    let bmp=guest_frame_bmp(width,height,&pixels).unwrap();
+    assert!(bmp.len()>54);
+    assert_eq!(&bmp[0..2],b"BM");
+    assert_eq!(u32::from_le_bytes(bmp[14..18].try_into().unwrap()),40);
+}
+
+#[test]
+fn vbe_copy_reads_mapped_text_buffer_passively_and_falls_back_in_gui_mode(){
+    let mut disk=vec![0u8;1_474_560];
+    disk[510]=0x55;disk[511]=0xaa;
+    let mut p=crate::dos::boot::boot(&disk,0).unwrap();
+    p.cpu.regs[0]=0x4f02;
+    p.cpu.regs[3]=0x4122;
+    crate::bios::vbe::service(&mut p).unwrap();
+    // Map linear 0xB8000 -> physical 0x50000 with Accessed/Dirty bits clear.
+    p.ram.store(0x1000,MemWidth::Dword,0x2007).unwrap();
+    for i in 0..1024u32{p.ram.store(0x2000+4*i,MemWidth::Dword,(i<<12)|7).unwrap();}
+    p.ram.store(0x2000+4*0xb8,MemWidth::Dword,0x50007).unwrap();
+    p.ram.store(0x449,MemWidth::Byte,0x03).unwrap();
+    p.ram.store(0x44a,MemWidth::Word,80).unwrap();
+    p.ram.store(0x44c,MemWidth::Word,0x1000).unwrap();
+    p.ram.store(0x484,MemWidth::Byte,24).unwrap();
+    for i in 0..25*80u32{p.ram.store(0x50000+i*2,MemWidth::Word,0x0720).unwrap();}
+    for (i,&ch) in b"C:\\WINDOWS>".iter().enumerate(){
+        p.ram.store(0x50000+i as u32*2,MemWidth::Byte,u32::from(ch)).unwrap();
+    }
+    p.image.paging=true;
+    p.image.controls[1]=0x1000;
+    p.ram.set_paging(p.image.segment_state().ram_paging());
+    let session=Session::new(p);
+
+    let (cols,rows,_)=select::screen_text(&session).unwrap();
+    assert_eq!((cols,rows),(80,25));
+    let mut selecting=select::Selecting::default();
+    assert_eq!(select::copy_selection(&mut selecting,&session).unwrap(),"C:\\WINDOWS>");
+    // Passive diagnostic read must not set Accessed/Dirty bits in the PTE.
+    let mut p=session.machine().unwrap().clone();
+    assert_eq!(p.ram.load(0x2000+4*0xb8,MemWidth::Dword).unwrap(),0x50007);
+
+    // Non-text BDA mode (e.g. VBE GUI mode 6Fh) falls back cleanly to DIB image copy.
+    p.ram.store(0x449,MemWidth::Byte,0x6f).unwrap();
+    let gui_session=Session::new(p);
+    assert!(select::screen_text(&gui_session).is_err());
+    let machine=gui_session.machine().unwrap();
+    let (width,height,pixels)=crate::dos::desktop_vga_raw(machine).unwrap();
+    let bmp=guest_frame_bmp(width,height,&pixels).unwrap();
+    assert_eq!(u32::from_le_bytes(bmp[14..18].try_into().unwrap()),40);
 }

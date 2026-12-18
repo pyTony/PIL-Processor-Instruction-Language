@@ -28,10 +28,34 @@ pub(crate) fn cell_at(x:i32,y:i32,width:i32,height:i32,columns:u32,rows:u32)->(u
     (along(y,height,rows),along(x,width,columns))
 }
 
+fn vbe_text_buffer(p:&Loaded)->Option<(u32,u32,Vec<u8>)>{
+    let byte=|at|p.ram.diagnostic_ram_byte(at).map(u32::from);
+    let word=|at|Some(byte(at)?|(byte(at+1)?<<8));
+    let mode=byte(0x449)?&0x7f;
+    if !matches!(mode,0..=3|7){return None;}
+    let cols=word(0x44a)?;
+    let rows=byte(0x484)?+1;
+    let page=byte(0x462)?;
+    let stride=word(0x44c)?;
+    if page>=8||!(1..=80).contains(&cols)||rows>60||stride<rows*cols*2
+        ||stride%2!=0||page*stride+rows*cols*2>0x8000{
+        return None;
+    }
+    let base=if word(0x463)==Some(0x3b4){0xb0000}else{0xb8000}+page*stride;
+    let mut text=Vec::with_capacity((rows*cols) as usize);
+    for cell in 0..rows*cols{
+        text.push(p.ram.diagnostic_ram_byte(base+cell*2)?);
+    }
+    if copy_text(&text,cols,None).is_empty(){return None;}
+    Some((cols,rows,text))
+}
+
 /// The text grid shown now: (columns, rows, one CP437 byte a cell).
 pub(crate) fn screen_text(session:&Session)->Result<(u32,u32,Vec<u8>),String>{
     let p=session.machine().ok_or("session state lost")?;
-    if p.vga.vbe.active.is_some(){return Err("Text copy is unavailable in VBE graphics mode".into());}
+    if p.vga.vbe.active.is_some(){
+        return vbe_text_buffer(p).ok_or_else(||"Text copy is unavailable in VBE graphics mode".into());
+    }
     if graphics_mode(p){return super::super::console::graphics_text::screen_text(p);}
     let(cells,columns,_)=session.screen()?;
     let text:Vec<u8>=cells.chunks(2).map(|c|c[0]).collect();

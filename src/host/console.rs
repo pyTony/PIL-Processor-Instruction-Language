@@ -718,12 +718,12 @@ fn drive(session:&mut Session,front:&mut Front,rx:&mpsc::Receiver<Event>,sound:&
                     }
                 },
                 Event::HostNumLock(on)=>numlock_sync.note_host(on),
-                Event::Copy=>if let Err(e)=front.copy(session){note=Some(e);},
+                Event::Copy=>match front.copy(session){Ok(msg)=>note=msg,Err(e)=>note=Some(e)},
                 Event::Paste=>pending.extend(pasted(session,front.paste())),
                 Event::HostMenu=>{host_menu_open=front.media_menu(session,capture.is_some());},
                 Event::HostCommand(id)=>{
                     host_menu_open=false;
-                    if id==1{if let Err(e)=front.copy(session){note=Some(e);}}
+                    if id==1{match front.copy(session){Ok(msg)=>note=msg,Err(e)=>note=Some(e)}}
                     else if id==2{pending.extend(pasted(session,front.paste()));}
                     else if id==3{note=Some(save_live_snapshot(session,pending.len()).unwrap_or_else(|e|e));}
                     else if id==4{note=Some(session.disable_live_trace().map(|_|"Dispatch history disabled".to_string()).unwrap_or_else(|e|e));}
@@ -800,7 +800,7 @@ fn drive(session:&mut Session,front:&mut Front,rx:&mpsc::Receiver<Event>,sound:&
                     if pressed&&(shift||!active){front.selecting.hold(buttons);last_serial_mouse=None;host_menu_open=front.media_menu(session,capture.is_some());continue;}
                     if front.selects(active,shift){
                         match front.select(session,x,y,width,height,buttons){
-                            Ok(select::Gesture::Copy)=>if let Err(e)=front.copy(session){note=Some(e);},
+                            Ok(select::Gesture::Copy)=>match front.copy(session){Ok(msg)=>note=msg,Err(e)=>note=Some(e)},
                             Ok(select::Gesture::Paste)=>pending.extend(pasted(session,front.paste())),
                             Ok(select::Gesture::None)=>{},
                             Err(e)=>{front.clear_selection();note=Some(e);},
@@ -1044,7 +1044,7 @@ fn trace_snapshot_at_end(session:&mut Session){
 /// with no Windows host pointer or DOS software-cursor overlay. Comparing this
 /// with a screenshot of the host window distinguishes VGA corruption from
 /// accidental cursor composition. Only invoked by an explicit host menu click.
-fn guest_frame_bmp(width:usize,height:usize,pixels:&[u32])->Result<Vec<u8>,String>{
+pub(crate) fn guest_frame_bmp(width:usize,height:usize,pixels:&[u32])->Result<Vec<u8>,String>{
     let count=width.checked_mul(height).ok_or("BMP dimensions overflow")?;
     if width==0||height==0||count!=pixels.len()
         ||width>8192||height>8192{return Err("invalid VGA framebuffer dimensions".into());}
@@ -1389,12 +1389,31 @@ impl Front{
     }
     fn clear_selection(&mut self){self.selecting.clear();}
     /// Copy the selection, or the whole screen, to the host clipboard.
-    fn copy(&mut self,session:&Session)->Result<(),String>{
-        let chosen=select::copy_selection(&mut self.selecting,session)?;
-        #[cfg(any(windows,all(unix,feature="x11")))]
-        if self.window.is_some(){crate::dine_window::set_clipboard(&chosen);}
-        let _=chosen;
-        Ok(())
+    /// Falls back to copying the raw guest framebuffer bitmap in VBE mode.
+    fn copy(&mut self,session:&Session)->Result<Option<String>,String>{
+        match select::copy_selection(&mut self.selecting,session){
+            Ok(chosen)=>{
+                #[cfg(any(windows,all(unix,feature="x11")))]
+                if self.window.is_some()&&!crate::dine_window::set_clipboard(&chosen){
+                    return Err("Host clipboard unavailable".into());
+                }
+                let _=chosen;
+                Ok(Some("Copied text to clipboard".into()))
+            }
+            Err(text_err)=>{
+                let machine=session.machine().ok_or("session state lost")?;
+                if let Some((width,height,pixels))=crate::dos::desktop_vga_raw(machine){
+                    let bmp=guest_frame_bmp(width,height,&pixels)?;
+                    #[cfg(any(windows,all(unix,feature="x11")))]
+                    if self.window.is_some()&&!crate::dine_window::set_clipboard_bmp(&bmp){
+                        return Err("Host clipboard unavailable".into());
+                    }
+                    let _=bmp;
+                    return Ok(Some(format!("Copied screen image ({width}x{height}) to clipboard")));
+                }
+                Err(text_err)
+            }
+        }
     }
     /// Copy host UI text without sending it through a DOS session.
     pub(crate) fn copy_host_text(&self,text:&str)->bool{
