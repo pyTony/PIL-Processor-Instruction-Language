@@ -1,4 +1,4 @@
-# PIL / Dine runtime 0.50.0-alpha.1
+# PIL / Dine runtime 0.51.0-alpha.1
 
 For useful software downloads, run `python tools/download_software.py --list`.
 The [software guide](docs/SOFTWARE_DOWNLOADS.md) covers DOS, CP/M, KolibriOS,
@@ -105,6 +105,12 @@ selects its host I/O behavior.
 `DELIVERY.json` records the exact source revision and version; `SHA256SUMS`
 records exported file contents. Development, fixtures and CI stay on dev;
 main receives only this runtime export through a separate reviewed PR.
+
+## Windows 95 OSR2 MS-DOS Prompt (18 December 2026)
+
+A local test opened a windowed MS-DOS Prompt, ran commands and returned
+to the desktop. See the [release notes](docs/RELEASE_NOTES.md) for the scope of
+this test.
 
 ## Windows 95 OSR2 milestone (15 December 2026)
 

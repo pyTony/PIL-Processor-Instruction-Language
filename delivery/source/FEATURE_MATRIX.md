@@ -1,4 +1,4 @@
-# PIL / Dine 0.50.0-alpha.1 feature matrix
+# PIL / Dine 0.51.0-alpha.1 feature matrix
 
 This runtime is a bounded DOS compatibility environment and CPU-language proof,
 not a complete PC emulator or DOS kernel. Supported subsets retain explicit
@@ -28,6 +28,13 @@ faults/stops for behavior outside their implemented scope.
 
 See [Rust DOS console](DOS_CONSOLE.md), [configuration](DOS_CONFIG.md),
 [release notes](RELEASE_NOTES.md) and [debugger](DEBUGGER.md) for details.
+
+## Windows 95 OSR2 MS-DOS Prompt (18 December 2026)
+
+| Scenario | Local result |
+|---|---|
+| Windowed MS-DOS Prompt | `echo test` printed `test`, `ver` reported 4.00.1111 and `exit` returned to the desktop |
+| Full-screen DOS session | Untested in this run |
 
 ## Windows 95 OSR2 milestone (15 December 2026)
 
