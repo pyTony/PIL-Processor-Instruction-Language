@@ -13,6 +13,13 @@ and `crates/pil-bios`), independent of any guest program.
   shape, cursor address, and display start (32 KiB wrap) are writable; locked
   CRTC timing registers `0..7` ignore writes (overflow bit 4 writable), and
   unsupported timing/misc changes stop explicitly.
+- **Input Status 0 (`3C2h` read):** distinct from miscellaneous-output
+  writes at the same port. The virtual ISA VGA reports a fixed high switch
+  sense (bit 4), no pending vertical-retrace IRQ (bit 7 clear), and zero
+  reserved bits. The read does not change the attribute controller's
+  index/data flip-flop or the selected CRTC bank. Analog monitor sensing and
+  vertical-retrace IRQ generation are not modelled; Input Status 1 timing
+  and flip-flop behavior at `3BAh`/`3DAh` are unchanged.
 - **CGA & Mode 13h:**
   - Modes `04h` (`320x200` 4-colour), `05h` (BW-bit palette variant), and `06h`
     (`640x200` 2-colour) use the CGA interleaved framebuffer at `B800:0000`
