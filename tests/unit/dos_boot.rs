@@ -2245,3 +2245,19 @@ fn real_mode_tf_after_popf_saves_next_ip_even_for_halt(){
         assert_ne!(p.image.debug[4]&0x4000,0);
     }
 }
+
+#[test]
+fn primary_ata_diagnostics_keep_failed_probe_across_reset(){
+    let mut disk=vec![0;16*63*512];
+    disk[510..512].copy_from_slice(&[0x55,0xaa]);
+    let mut p=boot(&disk,0x80).unwrap();
+    port_io(&mut p,0xee,0x1f7,0xa1); // IDENTIFY PACKET on fixed disk
+    port_io(&mut p,0xee,0x3f6,4);
+    port_io(&mut p,0xee,0x3f6,0);
+    port_io(&mut p,0xee,0x1f7,0xec);
+    let [master,slave]=p.ata.activity();
+    assert_eq!((master.commands,master.identifies,master.failures),(2,1,1));
+    assert_eq!(master.last_command,Some(0xec));
+    assert_eq!(master.last_failure,Some((0xa1,4)));
+    assert_eq!(slave.commands,0);
+}

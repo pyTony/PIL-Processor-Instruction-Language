@@ -143,7 +143,13 @@ fn stack_json(p:&Loaded)->String{
 
 fn devices_json(p:&Loaded)->String{
     let ((status,error,control,head,transfer),atapi)=p.ata.diagnostic();
-    let ata_json=format!(r#"{{"status":{status},"error":{error},"control":{control},"head":{head},"transfer":"{transfer}"}}"#);
+    let units=p.ata.activity().iter().map(|u|{
+        let last=u.last_command.map_or_else(||"null".to_string(),|cmd|cmd.to_string());
+        let failure=u.last_failure.map_or_else(||"null".to_string(),|(cmd,error)|format!(r#"{{"command":{cmd},"error":{error}}}"#));
+        format!(r#"{{"commands":{},"identifies":{},"reads":{},"writes":{},"failures":{},"last_command":{last},"last_failure":{failure}}}"#,
+            u.commands,u.identifies,u.reads,u.writes,u.failures)
+    }).collect::<Vec<_>>().join(",");
+    let ata_json=format!(r#"{{"status":{status},"error":{error},"control":{control},"head":{head},"transfer":"{transfer}","units":[{units}]}}"#);
     let atapi_json=atapi.map_or_else(||"null".into(),|(status,error,reason,control,head,irq_pending,phase)|
         format!(r#"{{"status":{status},"error":{error},"reason":{reason},"control":{control},"head":{head},"irq_pending":{irq_pending},"phase":"{phase}"}}"#));
     let (dor,cmd_len,res_len,sense_len)=p.fdc.diagnostic();
