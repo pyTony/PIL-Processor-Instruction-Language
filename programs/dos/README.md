@@ -104,8 +104,10 @@ VGA/VBE reference emulator when possible. Windows 95 inside PIL shares the
 same underlying emulated hardware and is not an independent hardware oracle.
 
 - `VGATEST.COM` without arguments opens a selection menu. `/A` runs the
-  combined unattended CRTC, standard VGA and advertised VBE checks; redirect
-  this mode for a permanent report. Mode numbers are hexadecimal but
+  combined unattended CRTC, standard VGA and advertised VBE checks. All runs
+  append a transcript to VGATEST.LOG in the current DOS directory; on
+  read-only media or a failed write the utility warns and retains console
+  output. Redirect output to separate files to compare environments. Mode numbers are hexadecimal but
   dimensions, colour count/depth and pitch are decimal. Each mode is announced
   before the BIOS call and again with the result, including the failed stage.
   `/C` isolates the CRTC index/data, colour/monochrome decode and absent-adapter
@@ -120,7 +122,11 @@ same underlying emulated hardware and is not an independent hardware oracle.
 - `/V` enumerates the actual advertised VBE mode list, validates banked and
   advertised linear mode selection, pitch rejection/readback, zero display
   start, planar aperture access and packed-pixel signatures at both ends
-  of every reported 64 KiB bank (up to 128 MiB). Other bank layouts are
+  of every reported 64 KiB bank (up to 128 MiB). After verifying the
+  signatures it erases only those test bytes and checks the entire visible
+  framebuffer for zero bytes (every plane in planar modes). Unexpected
+  contents are retained for visual inspection, not erased to hide corruption.
+  The report records Blank framebuffer PASS/FAIL independently. Other bank layouts are
   reported as incomplete; direct physical LFB access is not attempted
   from real mode.
 - Every covered manual VGA/VBE mode draws its own mode number, resolution,
@@ -138,7 +144,9 @@ same underlying emulated hardware and is not an independent hardware oracle.
   Guest readback does not establish host scanout correctness; inspect the
   patterns and compare host framebuffer captures separately. The demo CI
   verifier checks the mode-12h guest framebuffer's exact border, 16 samples
-  and title glyphs, and verifies that a visual rejection returns nonzero.
+  and title glyphs, and verifies that a visual rejection returns nonzero and is appended to
+  the persistent log. It also checks the first advertised packed and planar
+  VBE modes for a successful blank-framebuffer check after bank tests.
 - `DOSPROBE.COM` records DOS version, invalid-handle close and immediate
   extended error, memory allocation limit, one-paragraph allocation/free,
   and the Windows enhanced-mode multiplex query. AX/BX/CX/DX/FLAGS are
