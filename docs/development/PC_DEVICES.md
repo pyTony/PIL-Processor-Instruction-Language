@@ -471,3 +471,13 @@ The booted PC reports a legacy µPD765A through VERSION. Its optional
 tape drive register is absent. Byte reads return `FFh` and writes are
 ignored, preserving the selected drive and pending commands. This port
 is separate from the secondary IDE channel at `170h` and `376h`.
+
+## Real-mode single stepping
+
+CheckIt stopped on HLT with TF set and IF clear. The DOS execution loop
+samples TF before an instruction and delivers INT 1 after successful
+execution of ordinary CPU instructions, including HLT. The saved IP
+points past HLT. The handler starts with TF and IF cleared and DR6.BS set.
+With TF and IF both clear, HLT retains the monitor stop. This change
+covers real mode only. Protected-mode debugging, VM86 debugging and
+hardware breakpoints are separate work.
