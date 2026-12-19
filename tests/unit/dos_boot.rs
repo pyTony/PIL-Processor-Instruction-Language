@@ -204,12 +204,17 @@ fn vga_extension_index_and_data_float_high_without_changing_the_display(){
     let vga=p.vga.clone();
     let ram=p.ram.clone();
     let flags=p.cpu.eflags;
-    for port in [0x3d6,0x3d7]{
+    // The plain VGA does not decode original 6845 mirrors or absent
+    // chipset extension pairs. In particular Win95 probes 03D1h.
+    for port in [0x3b0,0x3b1,0x3b2,0x3b3,0x3b6,0x3b7,0x3b8,0x3b9,
+                 0x3d0,0x3d1,0x3d2,0x3d3,0x3d6,0x3d7,0x3de,0x3df]{
         port_io(&mut p,0xee,port,0x5a);
-        assert_eq!(port_io(&mut p,0xec,port,0x1234_5600),0x1234_56ff);
+        assert_eq!(port_io(&mut p,0xec,port,0x1234_5600),0x1234_56ff,"{port:04x}");
     }
-    port_io(&mut p,0xef,0x3d6,0x550f);
-    assert_eq!(port_io(&mut p,0xed,0x3d6,0x1234_0000),0x1234_ffff);
+    for port in [0x3b0,0x3b2,0x3b6,0x3b8,0x3d0,0x3d2,0x3d6,0x3de]{
+        port_io(&mut p,0xef,port,0x550f);
+        assert_eq!(port_io(&mut p,0xed,port,0x1234_0000),0x1234_ffff,"{port:04x}");
+    }
     assert_eq!(p.cpu.eflags,flags);
     assert_eq!(p.vga,vga);
     assert!(p.ram==ram);
