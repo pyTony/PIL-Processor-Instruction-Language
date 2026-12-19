@@ -1709,6 +1709,22 @@ fn run_with_backend_inner(mut p:Loaded,budget:usize,output:&mut impl crate::host
             }
         }}
         } // DOS-only services and synthetic interrupt entries
+        // Sample TF before execution. POPF/IRET that first set TF must
+        // allow the following instruction to execute before trapping.
+        let stepping=p.image.real_mode&&p.cpu.eflags&0x100!=0;
+        macro_rules! debug_after_step {
+            () => {
+                if stepping&&p.image.real_mode&&p.image.ss_shadow==0 {
+                    lazy.flush(&mut p.cpu.eflags,&mut p.cpu.undefined_flags);
+                    let next=p.cpu.eip;
+                    if let Err(message)=vectors::deliver_fault(&mut p,1,next){
+                        break Stop::Fault(message);
+                    }
+                    p.image.debug[4]|=1<<14; // DR6.BS
+                    *instructions.entry("INT 01h (single step)".into()).or_insert(0)+=1;
+                }
+            };
+        }
         // Protected mode above IOPL: the TSS I/O bitmap decides, before Dine answers.
         if !p.image.real_mode{if let Some((port,bytes))=ports::access(&p){
             let machine=p.image.segment_state();let eip=p.cpu.eip;let ram=&p.ram;
@@ -1745,6 +1761,7 @@ fn run_with_backend_inner(mut p:Loaded,budget:usize,output:&mut impl crate::host
                 p.cpu.eip=p.cpu.eip.wrapping_add(length)&wrap;
                 if !partial{p.image.retired();completed+=1;}
                 execution_steps+=1;
+                debug_after_step!();
                 *instructions.entry(if partial{"string I/O elements".into()}else{"INS/OUTS".into()}).or_insert(0)+=1;
                 continue;
             },
@@ -1785,12 +1802,13 @@ fn run_with_backend_inner(mut p:Loaded,budget:usize,output:&mut impl crate::host
                 }
                 let wrap=if p.image.segments[1].default_32(){u32::MAX}else{0xffff};
                 p.cpu.eip=p.cpu.eip.wrapping_add(length)&wrap;p.image.retired();completed+=1;execution_steps+=1;
+                debug_after_step!();
                 *instructions.entry(if length==1{"IN/OUT DX".into()}else{"IN/OUT imm8".into()}).or_insert(0)+=1;continue;
             },
             Ok(None)=>{},
             Err(message)=>break Stop::Service(message),
         }
-        if !history_enabled&&!watched{
+        if !stepping&&!history_enabled&&!watched{
             let mut machine=p.image.segment_state();
             if machine.ss_shadow==0&&machine.sti_shadow==0{
                 // Never step over a multiple of 256 steps: the timer check
@@ -1865,6 +1883,7 @@ fn run_with_backend_inner(mut p:Loaded,budget:usize,output:&mut impl crate::host
                         let mask=if p.image.segments[SegmentRegister::Cs.index()].default_32(){u32::MAX}else{0xffff};
                         p.cpu.eip=p.cpu.eip.wrapping_add(instruction.length)&mask;
                         p.image.retired();completed+=1;execution_steps+=1;
+                        debug_after_step!();
                         *instructions.entry(p.fpu.name().into()).or_insert(0)+=1;
                         continue;
                     },
@@ -1875,6 +1894,7 @@ fn run_with_backend_inner(mut p:Loaded,budget:usize,output:&mut impl crate::host
                         let mask=if p.image.segments[SegmentRegister::Cs.index()].default_32(){u32::MAX}else{0xffff};
                         p.cpu.eip=p.cpu.eip.wrapping_add(instruction.length)&mask;
                         p.image.retired();completed+=1;execution_steps+=1;
+                        debug_after_step!();
                         *instructions.entry(p.fpu.name().into()).or_insert(0)+=1;
                         continue;
                     },
@@ -1977,6 +1997,7 @@ fn run_with_backend_inner(mut p:Loaded,budget:usize,output:&mut impl crate::host
                                 let mask=if p.image.segments[SegmentRegister::Cs.index()].default_32(){u32::MAX}else{0xffff};
                                 p.cpu.eip=p.cpu.eip.wrapping_add(ins.length)&mask;
                                 p.image.retired();completed+=1;execution_steps+=1;
+                                debug_after_step!();
                                 *instructions.entry("MMX".into()).or_insert(0)+=1;
                                 continue;
                             },
@@ -2068,7 +2089,7 @@ fn run_with_backend_inner(mut p:Loaded,budget:usize,output:&mut impl crate::host
                 // budget, so interrupts and host events are still seen at
                 // the same step counts. A string element raises no event
                 // the loop looks at; a fault ends the batch where it was.
-                if program.partial&&result.is_ok()&&p.cpu.eip==old_ip&&!shadowed&&!p.rom_mode&&!history_enabled&&!watched{
+                if !stepping&&program.partial&&result.is_ok()&&p.cpu.eip==old_ip&&!shadowed&&!p.rom_mode&&!history_enabled&&!watched{
                     let limit=(budget-execution_steps-1).min(255-execution_steps%256);
                     if backend.is_none()&&mode==crate::precompiled::Mode::On&&p.cpu.eflags&0x400==0
                         &&matches!(program.tokens.first(),Some(crate::Token::ReadGpr(_,1,32)))
@@ -2124,6 +2145,14 @@ fn run_with_backend_inner(mut p:Loaded,budget:usize,output:&mut impl crate::host
                     }
                 }
                 p.image.set_segment_state(machine);p.selectors=machine.selectors;note_step_transition(&mut p,before);result
+            },
+            Operation::Halt if stepping=>{
+                // The pending #DB wakes HLT even when maskable IRQs are off.
+                p.cpu.eip=p.cpu.eip.wrapping_add(decoded.length)&0xffff;
+                p.image.retired();
+                completed+=1;execution_steps+=1;
+                debug_after_step!();
+                continue;
             },
             Operation::Halt if p.cpu.eflags&0x200!=0=>{
                 // With IF=1 the timer or another hardware interrupt ends HLT.
@@ -2184,6 +2213,7 @@ fn run_with_backend_inner(mut p:Loaded,budget:usize,output:&mut impl crate::host
                     _=>{p.cpu.regs[0]=0;p.cpu.regs[3]=0;p.cpu.regs[1]=0;p.cpu.regs[2]=0;},
                 }
                 p.cpu.eip=next;p.image.retired();completed+=1;execution_steps+=1;
+                debug_after_step!();
                 *instructions.entry("CPUID".into()).or_insert(0)+=1;continue;
             },
             Operation::Rdtsc{next}=>{
@@ -2197,6 +2227,7 @@ fn run_with_backend_inner(mut p:Loaded,budget:usize,output:&mut impl crate::host
                 p.speaker.tsc=tsc;
                 p.cpu.regs[0]=tsc as u32;p.cpu.regs[2]=(tsc>>32)as u32;
                 p.cpu.eip=next;p.image.retired();completed+=1;execution_steps+=1;
+                debug_after_step!();
                 *instructions.entry("RDTSC".into()).or_insert(0)+=1;continue;
             },
             Operation::Rdmsr{next}=>{
@@ -2223,6 +2254,7 @@ fn run_with_backend_inner(mut p:Loaded,budget:usize,output:&mut impl crate::host
                         Ok((lo,hi))=>{
                             p.cpu.regs[0]=lo;p.cpu.regs[2]=hi;
                             p.cpu.eip=next;p.image.retired();completed+=1;execution_steps+=1;
+                            debug_after_step!();
                             *instructions.entry("RDMSR".into()).or_insert(0)+=1;continue;
                         },
                         Err(e)=>Err(e),
@@ -2246,6 +2278,7 @@ fn run_with_backend_inner(mut p:Loaded,budget:usize,output:&mut impl crate::host
                     match res{
                         Ok(())=>{
                             p.cpu.eip=next;p.image.retired();completed+=1;execution_steps+=1;
+                            debug_after_step!();
                             *instructions.entry("WRMSR".into()).or_insert(0)+=1;continue;
                         },
                         Err(e)=>Err(e),
@@ -2263,6 +2296,7 @@ fn run_with_backend_inner(mut p:Loaded,budget:usize,output:&mut impl crate::host
                 None=>break Stop::Fault(format!("{e:?}")),
             }
         }
+        debug_after_step!();
         execution_steps+=1;pil_steps+=1;
         let repeated=matches!(&decoded.operation,Operation::Pil{program,..}if program.partial);
         let partial=repeated&&p.cpu.eip==old_ip;
