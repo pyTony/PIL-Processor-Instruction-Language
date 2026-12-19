@@ -48,6 +48,13 @@ pub struct CommandActivity{
     pub failures:u64,pub last_command:Option<u8>,pub last_failure:Option<(u8,u8)>,
 }
 impl Ata{
+    /// Can firmware program a BIOS CHS address without interrupting a
+    /// transfer or using a different drive geometry?
+    pub fn accepts_chs(&self,unit:usize,heads:u32,sectors:u32)->bool{
+        self.status&(BUSY|DRQ)==0 && heads<=16
+            && self.geometry.get(unit).is_some_and(|g|g.is_none_or(|v|v==(heads,sectors)))
+    }
+
     pub fn activity(&self)->&[CommandActivity;2]{&self.activity}
 
     /// Port I/O for the controller; None for other ports or without a disk.

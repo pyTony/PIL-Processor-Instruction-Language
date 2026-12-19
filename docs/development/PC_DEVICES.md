@@ -484,6 +484,22 @@ hardware breakpoints are separate work.
 
 ## Investigating compatibility-mode disk access
 
+When a virtual-8086 monitor chains to INT 13h for a fixed disk CHS
+read, write or verify, the BIOS ROM programs ports 1F2h through 1F6h
+and reads status at 1F7h. These guest instructions let the monitor
+trap I/O and compare the selected drive and sector with the BIOS request.
+The BIOS callback still performs the transfer once. The setup itself
+issues no ATA command and generates no IRQ14. Translated geometry,
+a different programmed geometry, busy or data-requesting devices and
+EDD requests retain the direct BIOS path.
+
+On a Windows 95 installation, bypassing port I/O produced
+`ESDI trap handler not called` in IOS.LOG. Selecting only the drive
+produced `ESDI sector mismatch`. With the CHS registers populated,
+a boot with two fixed disks and a secondary CD showed IDENTIFY and
+READ SECTORS on both primary units and only units 00 and 01 listed
+as using real-mode drivers.
+
 Compare live snapshots after startup and after reading an uncached file.
 `devices.ata.units` lists primary master then slave. Counters track direct
 ATA commands issued, including failed attempts. BIOS sector calls also

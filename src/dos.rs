@@ -1557,7 +1557,7 @@ fn run_with_backend_inner(mut p:Loaded,budget:usize,output:&mut impl crate::host
                 },
                 Some(0x33)=>Some((crate::bios::services::vm86_information_entry(&mut p,0x11).map_err(crate::bios::services::Vm86CallbackError::from),"V86 BIOS INT 11h ROM callback")),
                 Some(0x36)=>Some((crate::bios::services::vm86_information_entry(&mut p,0x12).map_err(crate::bios::services::Vm86CallbackError::from),"V86 BIOS INT 12h ROM callback")),
-                Some(0x39)=>Some((crate::bios::disk::vm86_entry(&mut p).map_err(crate::bios::services::Vm86CallbackError::from),"V86 BIOS INT 13h ROM callback")),
+                Some(off) if off==0x39||off==u32::from(vectors::DISK_CALLBACK_OFFSET-0xf000)=>Some((crate::bios::disk::vm86_entry(&mut p).map_err(crate::bios::services::Vm86CallbackError::from),"V86 BIOS INT 13h ROM callback")),
                 Some(0x3f)=>Some((crate::bios::services::vm86_system_probe_entry(&mut p).map_err(crate::bios::services::Vm86CallbackError::from),"V86 BIOS INT 15h ROM callback")),
                 Some(off) if off==u32::from(vectors::KEYBOARD_BIOS_CALLBACK_OFFSET-0xf000)=>Some((crate::bios::services::vm86_keyboard_entry(&mut p).map_err(crate::bios::services::Vm86CallbackError::from),"V86 BIOS INT 16h ROM callback")),
                 Some(0x4e)=>Some((crate::bios::services::vm86_rtc_entry(&mut p).map_err(crate::bios::services::Vm86CallbackError::from),"V86 BIOS INT 1Ah ROM callback")),
