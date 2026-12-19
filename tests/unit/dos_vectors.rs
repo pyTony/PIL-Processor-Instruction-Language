@@ -57,7 +57,7 @@ fn a_hooked_int21_runs_the_handler_which_chains_to_dine_with_the_service_flags()
 #[test]
 fn a_handler_that_answers_itself_returns_with_iret_and_entry_frames_are_exact(){
     // Hook INT 2Fh with MOV AX,44DDh; IRET; then INT 2Fh AX=D44Dh.
-    let code=code_at(&[(0,&[0xba,0x30,0x01,0xb8,0x2f,0x25,0xcd,0x21,0xb8,0x4d,0xd4,0xcd,0x2f,0xfa,0xf4]),(0x30,&[0xb8,0xdd,0x44,0xcf])]);
+    let code=code_at(&[(0,&[0xba,0x30,0x01,0xb8,0x2f,0x25,0xcd,0x21,0xb8,0x4d,0xd4,0xcd,0x2f,0xfa,0xf4]),(0x30,&[0xb8,0xdd,0x44,0xcf]),(0x4a,&[0xcf])]);
     let mut p=load(&code,"own.com").unwrap();p.cpu.eflags=0x202;
     let r=run(p,4).unwrap();assert!(matches!(r.stop,Stop::Budget));
     // After MOV DX, MOV AX, INT 21h (direct), MOV AX: the next step delivers.
@@ -66,7 +66,17 @@ fn a_handler_that_answers_itself_returns_with_iret_and_entry_frames_are_exact(){
     let ss=u32::from(PSP)*16;let word=|p:&Loaded,o:u32|p.ram.load(ss+((sp-o)&0xffff),MemWidth::Word).unwrap();
     assert_eq!((word(&p,2),word(&p,4),word(&p,6)),(flags,u32::from(PSP),0x10d));
     assert_eq!((p.cpu.regs[4]&0xffff,p.selectors[SegmentRegister::Cs.index()],p.cpu.eip,p.cpu.eflags&0x300),(sp-6,PSP,0x130,0));
-    let r=run(p,10).unwrap();assert!(matches!(r.stop,Stop::Monitor(_)));
+    // IRET restores TF. The next instruction (CLI) must trap even with
+    // IF clear. Record the saved IP and clear saved TF before resuming.
+    p.ram.store(4,MemWidth::Dword,u32::from(PSP)<<16|0x140).unwrap();
+    p.ram.write_bytes(ss+0x140,&[
+        0x89,0xe5,                   // mov bp,sp
+        0x8b,0x5e,0x00,              // mov bx,[bp]
+        0x81,0x66,0x04,0xff,0xfe,    // and word [bp+4],0xfeff
+        0xcf,                        // iret
+    ]).unwrap();
+    let r=run(p,16).unwrap();assert!(matches!(r.stop,Stop::Monitor(_)),"{:?}",r.stop);
+    assert_eq!(r.loaded.cpu.regs[3]&0xffff,0x10e);
     assert_eq!((r.loaded.cpu.regs[0]&0xffff,r.loaded.cpu.regs[4]&0xffff),(0x44dd,sp));
 }
 #[test]
