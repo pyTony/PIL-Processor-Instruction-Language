@@ -14,6 +14,9 @@ _start:
     push cs
     pop es
     cld
+    call log_open
+    mov dx,offset log_header
+    call puts
     mov si,0x81
 args:
     lodsb
@@ -42,6 +45,7 @@ args:
 usage:
     mov dx,offset help
     call puts
+    call log_close
     mov ax,0x4c02
     int 0x21
 menu:
@@ -107,6 +111,7 @@ finish:
     call decimal_output
     mov dx,offset summary_end
     call puts
+    call log_close
     mov al,[failures]
     mov ah,0x4c
     int 0x21
@@ -132,6 +137,7 @@ pause_key:
     call text_mode
     mov dx,offset aborted
     call puts
+    call log_close
     mov ax,0x4c02
     int 0x21
 visual_ok:
@@ -145,13 +151,95 @@ text_mode:
     mov ax,3
     int 0x10
     ret
-puts:
-    push ax
-    push dx
+/* Append a transcript in the current DOS directory. Never truncate an
+ * existing report. If the directory is read-only, console output (including
+ * redirection) still works. All writes happen in text mode, not the renderer. */
+log_open:
+    pushad
+    mov dx,offset log_name
+    mov ax,0x3d01
+    int 0x21
+    jnc log_seek
+    cmp ax,2
+    jne log_open_failed
+    mov dx,offset log_name
+    xor cx,cx
+    mov ah,0x3c
+    int 0x21
+    jc log_open_failed
+log_seek:
+    mov [log_handle],ax
+    mov bx,ax
+    mov ax,0x4202
+    xor cx,cx
+    xor dx,dx
+    int 0x21
+    jnc log_open_done
+    call log_close
+log_open_failed:
+    call log_warning
+log_open_done:
+    popad
+    ret
+log_close:
+    pushad
+    mov bx,[log_handle]
+    cmp bx,0xffff
+    je log_close_done
+    mov word ptr [log_handle],0xffff
+    mov ah,0x3e
+    int 0x21
+    jnc log_close_done
+    call log_warning
+log_close_done:
+    popad
+    ret
+log_warning:
+    pushad
+    mov dx,offset log_unavailable
     mov ah,9
     int 0x21
-    pop dx
-    pop ax
+    popad
+    ret
+/* Write DS:DX, CX bytes, without disturbing the caller. */
+log_write:
+    pushad
+    mov bx,[log_handle]
+    cmp bx,0xffff
+    je log_write_done
+    test cx,cx
+    jz log_write_done
+    mov ah,0x40
+    int 0x21
+    jc log_write_failed
+    cmp ax,cx
+    je log_write_done
+log_write_failed:
+    call log_close
+    call log_warning
+log_write_done:
+    popad
+    ret
+puts:
+    pushad
+    mov ah,9
+    int 0x21
+    popad
+    pushad
+    cmp word ptr [log_handle],0xffff
+    je puts_done
+    mov si,dx
+    xor cx,cx
+puts_length:
+    cmp byte ptr [si],'$'
+    je puts_log
+    inc si
+    inc cx
+    jmp puts_length
+puts_log:
+    call log_write
+puts_done:
+    popad
     ret
 digit:
     and al,15
@@ -161,8 +249,14 @@ digit:
     add al,7
 digit_out:
     mov dl,al
+    mov [log_digit],al
     mov ah,2
     int 0x21
+    pushad
+    mov dx,offset log_digit
+    mov cx,1
+    call log_write
+    popad
     ret
 hexword:
     push ax
@@ -465,6 +559,7 @@ vbe_one:
     mov [display_mode],ax
     mov byte ptr [visual_kind],2
     mov byte ptr [visual_state],0
+    mov byte ptr [blank_state],0
     mov byte ptr [bad],0
     mov word ptr [frame_w],0
     mov word ptr [frame_h],0
@@ -643,6 +738,8 @@ bank_read:
     not ax
     cmp es:[0xfffe],ax
     jne bank_bad
+    mov word ptr es:[0],0
+    mov word ptr es:[0xfffe],0
     push ds
     pop es
     inc word ptr [bank]
@@ -652,56 +749,6 @@ bank_read:
     mov word ptr [bank],0
     call select_bank
     jc vbe_bad
-    cmp byte ptr [automatic],0
-    je vbe_visual
-    /* Draw eight spaced horizontal stripes, using VRAM offsets derived
-     * from the reported pitch and height. Split a stripe at bank boundaries.
-     * All-bits-set pixels are visible without assuming a direct-colour BIOS
-     * pixel service. The host can inspect scanout before advancing. */
-    mov word ptr [row],0
-stripe:
-    movzx eax,word ptr [row]
-    movzx ecx,word ptr [mode_info+0x10]
-    mul ecx
-    mov [linear_offset],eax
-    mov [remaining],cx
-stripe_piece:
-    mov eax,[linear_offset]
-    shr eax,16
-    mov [bank],ax
-    call select_bank
-    jc vbe_bad
-    mov es,[window_seg]
-    mov di,word ptr [linear_offset]
-    mov cx,[remaining]
-    /* Distance to next bank; zero means a full 64 KiB, larger than CX. */
-    mov ax,di
-    neg ax
-    jz stripe_size
-    cmp cx,ax
-    jbe stripe_size
-    mov cx,ax
-stripe_size:
-    movzx eax,cx
-    add [linear_offset],eax
-    sub [remaining],cx
-    mov al,0xff
-    cld
-    rep stosb
-    push ds
-    pop es
-    cmp word ptr [remaining],0
-    jne stripe_piece
-    mov ax,[mode_info+0x14]
-    shr ax,3
-    jnz stripe_step
-    inc ax
-stripe_step:
-    add [row],ax
-    jc vbe_visual
-    mov ax,[row]
-    cmp ax,[mode_info+0x14]
-    jb stripe
     jmp vbe_visual
 bank_bad:
     push ds
@@ -745,7 +792,13 @@ vbe_planar:
     mov ax,[mode_info+0x10]
     mul word ptr [mode_info+0x14]
     test dx,dx
-    jz vbe_visual
+    jnz vbe_planar_second
+    mov es,[window_seg]
+    mov byte ptr es:[0],0
+    push ds
+    pop es
+    jmp vbe_visual
+vbe_planar_second:
     mov word ptr [bank],1
     call select_bank
     jc vbe_bad
@@ -753,6 +806,7 @@ vbe_planar:
     mov byte ptr es:[0],0xaa
     cmp byte ptr es:[0],0xaa
     jne bank_bad
+    mov byte ptr es:[0],0
     push ds
     pop es
     mov word ptr [bank],0
@@ -761,6 +815,7 @@ vbe_planar:
     mov es,[window_seg]
     cmp byte ptr es:[0],0x55
     jne bank_bad
+    mov byte ptr es:[0],0
     push ds
     pop es
     jmp vbe_visual
@@ -770,13 +825,23 @@ vbe_skip_bank:
     call mark_bad
     mov byte ptr [skip_bank],1
 vbe_visual:
-    cmp byte ptr [automatic],0
-    jne vbe_report
     cmp byte ptr [skip_bank],0
     jne vbe_report
     mov word ptr [stage],offset stage_visual
     call prepare_vbe_visual
     jc vbe_bad
+    /* The mode set requested cleared memory. After removing only our test
+     * signatures verify the whole visible byte span (all four planes for
+     * planar). Do not clear unexpected content: it is valuable evidence. */
+    mov word ptr [stage],offset stage_clear
+    call check_blank
+    mov byte ptr [blank_state],1
+    jnc vbe_blank_ok
+    mov byte ptr [blank_state],2
+    call mark_bad
+vbe_blank_ok:
+    cmp byte ptr [automatic],0
+    jne vbe_report
     call visual_pattern
     jc vbe_bad
     call pause_frame
@@ -792,6 +857,15 @@ vbe_report:
     mov dx,offset skip_msg
     call puts
 vbe_result:
+    cmp byte ptr [blank_state],0
+    je vbe_result_checks
+    mov dx,offset blank_pass
+    cmp byte ptr [blank_state],1
+    je vbe_report_blank
+    mov dx,offset blank_fail
+vbe_report_blank:
+    call puts
+vbe_result_checks:
     call result
     call pause_error
     pop si
@@ -978,6 +1052,7 @@ abort_report:
     call text_mode
     mov dx,offset aborted
     call puts
+    call log_close
     mov ax,0x4c02
     int 0x21
 
@@ -1106,6 +1181,68 @@ visual_planar_setup:
     ret
 visual_setup_bad:
     stc
+    ret
+
+/* Scan all visible bytes in 32KiB chunks, keeping the bank address in
+ * EAX. REPE SCASB needs a 16-bit count smaller than 65536. For planar
+ * mode, select each of the four read planes, then restore read map zero.
+ * Return CF on nonzero bytes or unavailable bank; do not overwrite them. */
+check_blank:
+    pushad
+    push es
+    mov byte ptr [blank_plane],0
+blank_plane_start:
+    cmp byte ptr [visual_kind],1
+    jne blank_span
+    mov dx,0x3ce
+    mov al,4
+    mov ah,[blank_plane]
+    out dx,ax
+blank_span:
+    movzx eax,word ptr [frame_pitch]
+    movzx ecx,word ptr [frame_h]
+    mul ecx
+    mov ebp,eax
+    xor eax,eax
+blank_chunk:
+    mov ecx,ebp
+    cmp ecx,0x8000
+    jbe blank_count
+    mov ecx,0x8000
+blank_count:
+    mov ebx,ecx
+    call visual_map
+    jc blank_failed
+    push eax
+    xor al,al
+    cld
+    repe scasb
+    pop eax
+    jne blank_failed
+    add eax,ebx
+    sub ebp,ebx
+    jnz blank_chunk
+    cmp byte ptr [visual_kind],1
+    jne blank_passed
+    inc byte ptr [blank_plane]
+    cmp byte ptr [blank_plane],4
+    jb blank_plane_start
+blank_passed:
+    clc
+    jmp blank_done
+blank_failed:
+    stc
+blank_done:
+    pushf
+    cmp byte ptr [visual_kind],1
+    jne blank_restore
+    mov dx,0x3ce
+    mov ax,0x0004
+    out dx,ax
+blank_restore:
+    popf
+    pop es
+    popad
     ret
 
 /* EAX = byte offset in a banked framebuffer. Return ES:DI. Only call VBE
@@ -1535,6 +1672,7 @@ stage_banks: .ascii "bank selection or VRAM signature$"
 stage_bank_layout: .ascii "unsupported diagnostic bank layout$"
 stage_planar: .ascii "planar aperture or bank selection$"
 stage_visual: .ascii "visual renderer/window mapping$"
+stage_clear: .ascii "mode-set clear left nonzero VRAM after signature cleanup$"
 error_wait_msg: .ascii "Enter=next mode, Esc=abort\r\n$"
 aborted: .ascii "ABORT\r\n$"
 bad_list: .ascii "FAIL VBE mode list missing terminator (256 entry cap)\r\n$"
@@ -1548,6 +1686,15 @@ mode_list: .space 512
 passed_count: .word 0
 failed_count: .word 0
 visual_state: .byte 0
+blank_plane: .byte 0
+blank_state: .byte 0
+blank_pass: .ascii "Blank framebuffer: PASS\r\n$"
+blank_fail: .ascii "Blank framebuffer: FAIL\r\n$"
+log_handle: .word 0xffff
+log_digit: .byte 0
+log_name: .asciz "VGATEST.LOG"
+log_header: .ascii "\r\n--- VGATEST session (report: VGATEST.LOG) ---\r\n$"
+log_unavailable: .ascii "WARNING: cannot append VGATEST.LOG; use redirected output.\r\n$"
 stage: .word stage_mode
 display_mode: .word 0
 frame_w: .word 0

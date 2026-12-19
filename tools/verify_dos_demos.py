@@ -52,11 +52,11 @@ def check(engine, program, cases):
         assert frame['status'] == 'exit' and output == expected, (program.name, text, frame.get('detail'), output[:200])
 
 
-def check_vgatest_visual(engine):
+def check_vgatest_visual(engine, mount):
     """The visible mode-12h diagnostic must actually contain its labels,
     all sixteen palette indices and the full-screen border."""
     session = Session(engine, ROOT / 'programs/dos/VGATEST.COM',
-                      args='/H', stop_log='')
+                      args='/H', mount=mount, stop_log='')
     try:
         for _ in range(120):
             frame = session.send('run 1000000')
@@ -106,7 +106,46 @@ def check_vgatest_visual(engine):
         assert frame['status'] == 'exit' and frame['detail'] == 'exit code 1', frame.get('detail')
         assert 'graphics_planar' not in frame
         assert 'Visual inspection: rejected' in frame['output'], frame['output']
-        print('PASS: VGATEST mode 12h border, all 16 swatches, visible caption and visual rejection')
+        report = (mount / 'VGATEST.LOG').read_bytes()
+        assert report.startswith(b'earlier report\r\n'), report[:100]
+        assert b'VGA MODE 0012H 640X480 16 COLORS' in report
+        assert b'Visual inspection: rejected' in report
+        assert b'Passed: 0 Failed: 1' in report
+        print('PASS: VGATEST mode 12h border, 16 swatches, caption, visual rejection and appended log')
+    finally:
+        session.close()
+
+
+def check_vgatest_vbe(engine, mount):
+    """The bank signature test must not leave the visible framebuffer dirty."""
+    session = Session(engine, ROOT / 'programs/dos/VGATEST.COM',
+                      args='/V', mount=mount, stop_log='')
+    try:
+        # 100h and 101h are packed 8-bit; 102h is planar 4-bit.
+        for mode in ('0100H', '0101H', '0102H'):
+            for _ in range(120):
+                frame = session.send('run 1000000')
+                if frame['status'] != 'running':
+                    break
+            assert frame['status'] == 'waiting_input', (mode, frame.get('detail'))
+            session.send('key 13 28')
+        # Run through the next mode to its visual pause, then abort.
+        for _ in range(120):
+            frame = session.send('run 1000000')
+            if frame['status'] != 'running':
+                break
+        assert frame['status'] == 'waiting_input', frame.get('detail')
+        session.send('key 27 1')
+        frame = session.send('run 1000000')
+        assert frame['status'] == 'exit' and frame['detail'] == 'exit code 2', frame.get('detail')
+        report = (mount / 'VGATEST.LOG').read_text(encoding='ascii')
+        for mode in ('0100H', '0101H', '0102H'):
+            # Each mode is announced again immediately before its verdict.
+            section = report.rsplit('VBE MODE ' + mode, 1)[-1].split('VBE MODE ', 1)[0]
+            assert 'Blank framebuffer: PASS' in section, (mode, section)
+            assert 'Guest checks: PASS' in section, (mode, section)
+            assert 'Visual inspection: accepted' in section, (mode, section)
+        print('PASS: VGATEST packed and planar VBE signature cleanup and blank framebuffer scan')
     finally:
         session.close()
 
@@ -131,7 +170,11 @@ def main():
         check(engine, program, [(text, ('PIL MZ: ' + (' ' + text if text is not None else '') + '\r\n').encode('utf-8'))
                                 for text in [None, 'Hello from PIL', '   ']])
     print('PASS: FACTOR, RECURFIB and the MZ argument demo match their Python oracles in Dine')
-    check_vgatest_visual(engine)
+    with tempfile.TemporaryDirectory(prefix='vgatest-') as temp:
+        mount = Path(temp)
+        (mount / 'VGATEST.LOG').write_bytes(b'earlier report\r\n')
+        check_vgatest_visual(engine, mount)
+        check_vgatest_vbe(engine, mount)
 
 
 if __name__ == '__main__':
