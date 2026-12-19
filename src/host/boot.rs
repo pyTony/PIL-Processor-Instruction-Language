@@ -32,6 +32,10 @@ pub(crate) fn cdrom_arg<'a>(slot:&mut Option<&'a str>,value:Option<&'a String>)-
 /// Boot from the selected disk. An additional CD never occupies a fixed
 /// disk slot or supplies an El Torito boot image.
 pub(crate) fn boot_command(image:&str,drive:u8,hard_disk:Option<&str>,folder:Option<&std::path::Path>,cdrom:Option<&str>)->Result<Loaded,String>{
+    boot_with_overlay(image,drive,hard_disk,folder,cdrom,false)
+}
+
+pub(crate) fn boot_with_overlay(image:&str,drive:u8,hard_disk:Option<&str>,folder:Option<&std::path::Path>,cdrom:Option<&str>,cow:bool)->Result<Loaded,String>{
     let mut fixed:Vec<&std::path::Path>=Vec::new();
     if drive==0x80{fixed.push(std::path::Path::new(image));}
     if let Some(disk)=hard_disk{fixed.push(std::path::Path::new(disk));}
@@ -52,7 +56,7 @@ pub(crate) fn boot_command(image:&str,drive:u8,hard_disk:Option<&str>,folder:Opt
     let cd=if let Some(path)=cdrom{
         Some(disks::Disk::data_cdrom(read(path)?).map_err(|e|format!("--cdrom {path}: {e}"))?)
     }else{cd};
-    let fixed=fixed.into_iter().map(disks::Disk::fixed_file).collect::<Result<Vec<_>,_>>()?;
+    let fixed=fixed.into_iter().map(|path|disks::Disk::open_fixed(path,cow)).collect::<Result<Vec<_>,_>>()?;
     start(floppy,fixed,cd,drive)
 }
 fn start(floppy:Option<(u8,disks::Disk)>,fixed:Vec<disks::Disk>,cd:Option<disks::Disk>,drive:u8)->Result<Loaded,String>{
