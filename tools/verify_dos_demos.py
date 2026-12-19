@@ -52,6 +52,65 @@ def check(engine, program, cases):
         assert frame['status'] == 'exit' and output == expected, (program.name, text, frame.get('detail'), output[:200])
 
 
+def check_vgatest_visual(engine):
+    """The visible mode-12h diagnostic must actually contain its labels,
+    all sixteen palette indices and the full-screen border."""
+    session = Session(engine, ROOT / 'programs/dos/VGATEST.COM',
+                      args='/H', stop_log='')
+    try:
+        for _ in range(120):
+            frame = session.send('run 1000000')
+            if frame['status'] != 'running':
+                break
+        assert frame['status'] == 'waiting_input', frame.get('detail')
+        assert (frame['planar_mode'], frame['planar_width'],
+                frame['planar_height']) == (0x12, 640, 480)
+        data = bytes.fromhex(frame['graphics_planar'])
+        pitch, height = 80, 480
+        size = pitch * height
+        assert len(data) == 4 * size
+        planes = [data[i * size:(i + 1) * size] for i in range(4)]
+
+        def pixel(x, y):
+            return sum(((planes[i][y * pitch + x // 8] >> (7 - x % 8)) & 1) << i
+                       for i in range(4))
+
+        for x in range(640):
+            assert pixel(x, 0) == pixel(x, 479) == 15
+        for y in range(480):
+            assert pixel(0, y) == pixel(639, y) == 15
+        # The 48x32 swatches are centered in eight 78-pixel slots.
+        for color in range(16):
+            x = 23 + (color % 8) * 78
+            y = 224 + (color // 8) * 54
+            assert pixel(x, y) == 15
+            assert all(pixel(a, b) == color
+                       for b in range(y + 1, y + 31)
+                       for a in range(x + 1, x + 47)), color
+        # Compare rasterized title against the project's original font,
+        # not host text or the utility's own output strings.
+        lines = [line for line in (ROOT / 'crates/pil-bios/src/font8x8.txt')
+                 .read_text(encoding='utf-8').splitlines() if not line.startswith(';')]
+        for index, ch in enumerate(b'VGA MODE 0012H 640X480 16 COLORS'):
+            glyph = lines[ch * 9 + 1:ch * 9 + 9]
+            for row, bits in enumerate(glyph):
+                for col, bit in enumerate(bits):
+                    expected = 15 if bit == '#' else 0
+                    for dy in (0, 1):
+                        for dx in (0, 1):
+                            assert pixel(8 + index * 16 + col * 2 + dx,
+                                         8 + row * 2 + dy) == expected
+        # User rejection of a correct guest readback is still a failure.
+        session.send('key 102 33')  # f
+        frame = session.send('run 1000000')
+        assert frame['status'] == 'exit' and frame['detail'] == 'exit code 1', frame.get('detail')
+        assert 'graphics_planar' not in frame
+        assert 'Visual inspection: rejected' in frame['output'], frame['output']
+        print('PASS: VGATEST mode 12h border, all 16 swatches, visible caption and visual rejection')
+    finally:
+        session.close()
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--engine', type=Path, default=ROOT / 'target/debug' / ('pil.exe' if os.name == 'nt' else 'pil'))
@@ -72,6 +131,7 @@ def main():
         check(engine, program, [(text, ('PIL MZ: ' + (' ' + text if text is not None else '') + '\r\n').encode('utf-8'))
                                 for text in [None, 'Hello from PIL', '   ']])
     print('PASS: FACTOR, RECURFIB and the MZ argument demo match their Python oracles in Dine')
+    check_vgatest_visual(engine)
 
 
 if __name__ == '__main__':

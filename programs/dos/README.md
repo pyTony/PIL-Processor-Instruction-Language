@@ -103,29 +103,42 @@ In the Windows 95 DOS prompt use different filenames. Repeat on an independent
 VGA/VBE reference emulator when possible. Windows 95 inside PIL shares the
 same underlying emulated hardware and is not an independent hardware oracle.
 
-- `VGATEST.COM /A` (also the default): combined automatic CRTC, VGA, and
-  advertised VBE-mode tests. Each mode is announced before the BIOS call.
+- `VGATEST.COM` without arguments opens a selection menu. `/A` runs the
+  combined unattended CRTC, standard VGA and advertised VBE checks; redirect
+  this mode for a permanent report. Mode numbers are hexadecimal but
+  dimensions, colour count/depth and pitch are decimal. Each mode is announced
+  before the BIOS call and again with the result, including the failed stage.
   `/C` isolates the CRTC index/data, colour/monochrome decode and absent-adapter
   port probes, including 03D1h. Reserved-port values are observations, not an
   assertion that every reference adapter must behave like plain VGA.
-- `/G` checks standard VGA modes 04h–06h, 0Dh–0Eh, 10h–13h: BIOS mode
-  readback, pixel write/read and a visual diagonal. `/M` isolates legacy
-  EGA mode 0Fh, which is not yet implemented in PIL. This prevents a known
-  unsupported mode from masking subsequent tests.
-- `/V` enumerates the actual advertised VBE mode list, reports its geometry,
-  depth and pitch (hexadecimal), validates banked and advertised linear
-  mode selection, pitch rejection/readback, zero display start, planar
-  aperture access, and packed-pixel signatures at both ends of every
-  reported 64 KiB bank (up to 128 MiB). Packed modes draw horizontal
-  stripes at multiple vertical positions. This overwrites video memory
-  intentionally, not disk or ordinary system RAM. Other bank layouts are
-  reported as incomplete, and direct physical LFB access is not attempted
-  from real mode. `/G`, `/V` and `/M` pause for visual inspection; Esc aborts.
+- `/G` checks standard VGA modes 04h–06h, 0Dh–0Eh, 10h–13h. `/P` tests just
+  the four 16-colour planar modes (0Dh, 0Eh, 10h, 12h), and `/H` isolates
+  640x480 16-colour mode 12h, which is the Windows 95 VGA baseline. Each
+  standard mode tests every palette index by BIOS pixel write/read, including
+  all 256 indices in 13h. `/M` isolates legacy EGA mode 0Fh, which is not yet
+  implemented in PIL.
+- `/V` enumerates the actual advertised VBE mode list, validates banked and
+  advertised linear mode selection, pitch rejection/readback, zero display
+  start, planar aperture access and packed-pixel signatures at both ends
+  of every reported 64 KiB bank (up to 128 MiB). Other bank layouts are
+  reported as incomplete; direct physical LFB access is not attempted
+  from real mode.
+- Every covered manual VGA/VBE mode draws its own mode number, resolution,
+  colour count or depth, VBE pitch, guest-check status, full-screen border,
+  numbered RGBI sample swatches (two or four on monochrome/CGA), and key
+  instructions. Labels are drawn as graphics pixels so they remain visible
+  after the mode switch, including VBE packed-pixel modes. Press Enter to
+  accept the picture, F to record a visual failure, or Esc to abort. A visual
+  rejection fails the run independently of successful guest readback.
+  The automatic tests do not pause or require visual judgement. All video
+  tests overwrite VRAM intentionally, not ordinary system RAM or disk.
 - Exit codes: 0 = covered guest tests passed, 1 = at least one failure or
   incomplete bank test, 2 = abort or invalid option. Every normal exit
   restores mode 03h. A fatal guest/emulator stop cannot restore text mode.
   Guest readback does not establish host scanout correctness; inspect the
-  patterns and compare host framebuffer captures separately.
+  patterns and compare host framebuffer captures separately. The demo CI
+  verifier checks the mode-12h guest framebuffer's exact border, 16 samples
+  and title glyphs, and verifies that a visual rejection returns nonzero.
 - `DOSPROBE.COM` records DOS version, invalid-handle close and immediate
   extended error, memory allocation limit, one-paragraph allocation/free,
   and the Windows enhanced-mode multiplex query. AX/BX/CX/DX/FLAGS are
