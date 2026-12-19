@@ -147,7 +147,10 @@ impl Disk{
     /// because both share the same open backing file. An external writer must
     /// not change or resize the mounted image during emulation.
     pub fn fixed_file(path:&std::path::Path)->Result<Self,String>{
-        let backing=FileStorage::open(path,true).map_err(|e|format!("{}: {e}",path.display()))?;
+        Self::open_fixed(path,false)
+    }
+    pub fn open_fixed(path:&std::path::Path,cow:bool)->Result<Self,String>{
+        let backing=FileStorage::fixed(path,cow).map_err(|e|format!("cannot open or lock {}: {e}",path.display()))?;
         let len=backing.len();
         let cylinders=len/(16*63*512);
         if cylinders==0||cylinders>16383{
@@ -328,7 +331,21 @@ mod file_backed_tests {
         file.set_len(len).unwrap();
         file.seek(SeekFrom::Start(510)).unwrap();
         file.write_all(&[0x55,0xaa]).unwrap();drop(file);
+        let mut a=Disk::open_fixed(&path,true).unwrap();
+        let b=Disk::open_fixed(&path,true).unwrap();
+        assert!(Disk::fixed_file(&path).is_err());
+        a.write(1,&[42;1024]).unwrap();
+        a.write(2,&[17;512]).unwrap();
+        let mixed=a.clone().read(0,4).unwrap();
+        assert_eq!(&mixed[510..512],&[0x55,0xaa]);
+        assert_eq!(&mixed[512..1024],&[42;512]);
+        assert_eq!(&mixed[1024..1536],&[17;512]);
+        assert_eq!(&mixed[1536..],&[0;512]);
+        assert_eq!(b.read(1,2).unwrap(),vec![0;1024]);
+        drop(a);drop(b);
         let mut disk=Disk::fixed_file(&path).unwrap();
+        assert_eq!(disk.read(1,2).unwrap(),vec![0;1024]);
+        assert!(Disk::open_fixed(&path,true).is_err());
         assert!(disk.data.is_empty(),"the 504 MiB image must not be copied into RAM");
         assert_eq!(disk.total(),(len/512) as u32);
         assert_eq!(&disk.read(0,1).unwrap()[510..],[0x55,0xaa]);
