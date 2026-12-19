@@ -332,6 +332,9 @@ fn set_mode<F>(p:&mut Machine<F>)->Result<(),String>{
 }
 
 pub(crate) fn set_mode_num<F>(p:&mut Machine<F>,mode:u32,keep:bool)->Result<(),String>{
+    // Unknown vendor mode probes are ignored by this BIOS. Do so before
+    // touching VBE, VRAM or the device display state, not just the BDA.
+    if !matches!(mode,0..=7|0x0d..=0x13){return Ok(());}
     let al=mode|(if keep{0x80}else{0});
     if super::planar::geometry(mode).is_some(){
         let result=super::planar::set_mode(p,mode,keep);

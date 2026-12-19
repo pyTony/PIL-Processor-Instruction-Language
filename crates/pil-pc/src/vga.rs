@@ -304,6 +304,11 @@ impl Vga {
     pub fn cursor(&self)->u16{u16::from_be_bytes([self.regs[14],self.regs[15]])}
     /// CRTC cursor start (0Ah, bit 5 off) and end (0Bh) registers.
     pub fn cursor_registers(&self)->(u8,u8){(self.regs[10],self.regs[11])}
+    /// Ports not decoded by the plain VGA profile (not CRTC mirrors).
+    pub(crate) fn probe_port(port:u16)->bool{
+        matches!(port,0x3b0..=0x3b3|0x3b6..=0x3b9|0x3bb|
+            0x3cd|0x3d0..=0x3d3|0x3d6|0x3d7|0x3db..=0x3df)
+    }
     pub fn io(&mut self,port:u16,input:bool,value:u8)->Result<Option<u8>,String>{
         match (port,input) {
             // Input Status 0 shares 3C2h with the *write-only* miscellaneous
@@ -339,7 +344,11 @@ impl Vga {
             },
             // Plain VGA lacks the Tseng bank switch and the Chips & Technologies
             // (3D6h/3D7h) and Oak (3DEh/3DFh) extension index/data pairs.
-            (0x3cd|0x3d6|0x3d7|0x3de|0x3df,_)=>return Ok(Some(if input{0xff}else{0})),
+            // The configured adapter is VGA, not an original 6845 CGA/MDA
+            // or Hercules card. The 6845 mirror ports and absent extension
+            // registers must not answer as aliases of the VGA CRTC: a probe
+            // could otherwise detect an adapter that is not implemented.
+            (port,_) if Self::probe_port(port)=>return Ok(Some(if input{0xff}else{0})),
             (0x3d9,false)=>{self.set_cga_color(value);return Ok(Some(0));},
             (0x3d9,true)=>return Ok(Some(0xff)),
             (0x3c6,true)=>return Ok(Some(self.dac_mask)),
@@ -485,6 +494,21 @@ mod tests{
         assert_eq!(v.io(0x3b4,true,0).unwrap(),Some(0xff));assert_eq!(v.io(0x3b5,true,0).unwrap(),Some(0xff));
         assert_eq!(v.index,before.index);assert_eq!(v.regs,before.regs);assert!(v.status_active(0x3da));assert!(!v.status_active(0x3ba));
     }
+    #[test]
+    fn legacy_video_probe_ports_do_not_claim_an_absent_adapter(){
+        let mut v=Vga::default();
+        for misc in [0x67,0x66]{
+            v.io(0x3c2,false,misc).unwrap();
+            let before=v.clone();
+            for port in [0x3b0,0x3b1,0x3b2,0x3b3,0x3b6,0x3b7,0x3b8,0x3b9,0x3bb,
+                         0x3cd,0x3d0,0x3d1,0x3d2,0x3d3,0x3d6,0x3d7,0x3db,0x3dc,0x3dd,0x3de,0x3df]{
+                assert_eq!(v.io(port,true,0).unwrap(),Some(0xff),"{port:04x}");
+                assert_eq!(v.io(port,false,0x55).unwrap(),Some(0),"{port:04x}");
+                assert_eq!(v,before,"probe mutated VGA state at {port:04x}");
+            }
+        }
+    }
+
     #[test]fn io_bank_selection_retains_the_same_crtc(){
         let mut v=Vga::default();write(&mut v,15,0x42);v.io(0x3c2,false,0x66).unwrap();
         assert_eq!(v.io(0x3cc,true,0).unwrap(),Some(0x66));assert_eq!(v.io(0x3b5,true,0).unwrap(),Some(0x42));
