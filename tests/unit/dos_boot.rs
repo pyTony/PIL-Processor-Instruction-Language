@@ -2224,3 +2224,24 @@ fn cmos_alarm_bytes_round_trip_independently_across_set(){
     port_io(&mut p,0xee,0x70,3);
     assert_eq!(port_io(&mut p,0xec,0x71,0),0xff);
 }
+
+#[test]
+fn real_mode_tf_after_popf_saves_next_ip_even_for_halt(){
+    for opcode in [0x90,0xf4]{
+        let mut disk=image();
+        // CLI, PUSH 0102h, POPF, NOP or HLT, sentinel HLT
+        disk[..7].copy_from_slice(&[0xfa,0x68,2,1,0x9d,opcode,0xf4]);
+        let mut p=boot(&disk,0).unwrap();
+        p.ram.store(4,MemWidth::Dword,0x600).unwrap();
+        p.ram.store(0x600,MemWidth::Byte,0xf4).unwrap();
+        let r=run(p,32).unwrap();
+        assert!(matches!(r.stop,Stop::Monitor(_)),"{:?}",r.stop);
+        let p=r.loaded;
+        assert_eq!(p.cpu.eip,0x600);
+        assert_eq!(p.cpu.eflags&0x300,0);
+        let sp=p.cpu.regs[4]&0xffff;
+        assert_eq!(p.ram.load(sp,MemWidth::Word).unwrap(),0x7c06);
+        assert_eq!(p.ram.load(sp+4,MemWidth::Word).unwrap()&0x300,0x100);
+        assert_ne!(p.image.debug[4]&0x4000,0);
+    }
+}
