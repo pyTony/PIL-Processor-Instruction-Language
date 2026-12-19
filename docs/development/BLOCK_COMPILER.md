@@ -268,3 +268,19 @@ interpreter fallback without changing instruction semantics:
   native form. Session snapshots track retired counts via
   `native_block_instructions`, `native_single_instructions`,
   `interpreter_instructions`, and `native_total_instructions`.
+
+## Runtime forward jumps
+
+Straight-line fall-through already shares a runtime block. The planner can
+also follow one unprefixed EB or E9 jumping forward over 0–15 bytes within
+the starting page. The jump still executes and counts against the budget.
+Skipped bytes join the code guard but never execute. A separate entry at
+the target can still be planned independently. With chaining disabled the
+executor returns at the original jump. Back edges, conditional branches
+and context changes keep their existing boundaries.
+
+Compare equal gameplay intervals with history off and the same CPU speed.
+Record Msteps/s, instructions per block, blocks per run and drawing time.
+The earlier 90-second gameplay sample averaged 10.81 Msteps/s and 4.08
+instructions per block. Exclude shutdown loops. A reduction in dispatches
+alone does not demonstrate a throughput improvement.
