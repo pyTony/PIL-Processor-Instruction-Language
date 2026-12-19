@@ -334,7 +334,7 @@ pub fn io<F:Firmware>(p:&mut Machine<F>)->Result<Option<u32>,String>{
 /// size in bytes.  The caller handles its own guest instruction retirement.
 pub fn transfer<F:Firmware>(p:&mut Machine<F>,first:u8,port:u16,width:u8)->Result<(),String>{
     if p.speaker.vga_trace.is_some()&&first&2!=0
-        &&matches!(port,0x3b0..=0x3b9|0x3ba|0x3bb|0x3c0|0x3c2|0x3c4|0x3c5|0x3cd..=0x3cf|0x3d0..=0x3df){
+        &&matches!(port,0x3b0..=0x3ba|0x3c0|0x3c2|0x3c4|0x3c5|0x3cd..=0x3cf|0x3d0..=0x3da|0x3de|0x3df){
         let before=vga_trace::Registers::capture(&p.vga);
         let value=match width{1=>p.cpu.regs[0]&255,2=>p.cpu.regs[0]&65535,_=>p.cpu.regs[0]};
         let result=transfer_device(p,first,port,width);
@@ -442,7 +442,7 @@ fn transfer_device<F:Firmware>(p:&mut Machine<F>,first:u8,port:u16,width:u8)->Re
         if input{p.cpu.regs[0]|=if width==2{0xffff}else{0xff};}
         return Ok(());
     }
-    if matches!(port,0x3b0..=0x3b9|0x3bb|0x3c2|0x3c6..=0x3c9|0x3cc|0x3cd|0x3d0..=0x3d9|0x3db..=0x3df){
+    if matches!(port,0x3b0..=0x3b9|0x3c2|0x3c6..=0x3c9|0x3cc|0x3cd|0x3d0..=0x3d9|0x3de|0x3df){
         let word=first&1!=0;
         let mut device=p.vga.clone();
         let lo=device.io(port,input,p.cpu.regs[0] as u8)?.ok_or_else(||format!("unsupported VGA port direction at {port:04X}h"))?;

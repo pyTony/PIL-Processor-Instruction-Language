@@ -18,7 +18,9 @@ A plain VGA does not decode original CGA/MDA mirrored 6845 ports as
 actual CRTC indices. Preserve the existing VGA identity: absent mirror and
 vendor-extension probes return FFh/FFFFh, ignore writes, and do not alter
 active video state. Real CRTC 3B4/5 and 3D4/5 obey Miscellaneous Output bit
-zero. This is not a claim of Hercules or a historical vendor SVGA chipset.
+zero. Other unmodelled addresses, including 3BBh and 3DBh-3DDh, retain
+strict diagnostics (or the configured ISA PnP read-data handling). This is
+not a claim of Hercules or a historical vendor SVGA chipset.
 
 ## Regression preconditions
 
