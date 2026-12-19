@@ -989,6 +989,67 @@ fn vm86_disk_frame()->Loaded{
     p
 }
 
+fn trap_vm86_io(p:&mut Loaded){
+    // GDT + #GP gate (0x5000) + TSS (0x3000) whose I/O bitmap denies ports 0..3FFh.
+    p.image.tables=[(23,0x1000),(14*8+7,0x2000)];
+    for (n,d) in [0u64,0x00cf9a000000ffff,0x00cf92000000ffff].iter().enumerate(){
+        p.ram.write_bytes(0x1000+8*n as u32,&d.to_le_bytes()).unwrap();
+    }
+    p.ram.write_bytes(0x2000+13*8,&0x0000_8e00_0008_5000u64.to_le_bytes()).unwrap();
+    p.image.ldt_tr[1]=crate::address::SystemSegment{selector:0x18,base:0x3000,limit:0xf0,kind:0x0b};
+    p.ram.store(0x3004,MemWidth::Dword,0x7000).unwrap();
+    p.ram.store(0x3008,MemWidth::Word,0x10).unwrap();
+    p.ram.store(0x3066,MemWidth::Word,0x68).unwrap();
+    p.ram.write_bytes(0x3068,&[0xff;0x80]).unwrap();
+    p.ram.store(0x6000,MemWidth::Byte,0).unwrap();
+    // #GP handler: record trap at 0x6000 and halt.
+    p.ram.write_bytes(0x5000,&[
+        0x50,0x66,0xb8,0x10,0x00,0x8e,0xd8,
+        0xc6,0x05,0x00,0x60,0x00,0x00,0x01,
+        0x58,0x83,0xc4,0x04,0xfa,0xf4,
+    ]).unwrap();
+}
+
+#[test]
+fn vm86_fixed_disk_chs_reaches_the_task_file_and_transfers_once(){
+    use crate::pc::disks::Disk;
+    for unit in 0..=1u8{
+        let mut p=vm86_disk_frame();
+        for n in 0..=unit{
+            let mut data=vec![0;2*16*63*512];
+            data[((16+3)*63+4)*512]=0x70+n;
+            p.disks.attach(0x80+n,Disk::fixed(data).unwrap()).unwrap();
+        }
+        p.cpu.regs[..4].copy_from_slice(&[0x12340202,0x0105,0x0380+u32::from(unit),0x8000]);
+        let r=run(p,64).unwrap();
+        assert!(r.exceptions.is_empty(),"{:?}",r.exceptions);
+        let mut p=r.loaded;
+        assert_eq!((p.selectors[1],p.cpu.regs[4],p.cpu.eflags),(0,0x9006,0x23202));
+        assert_eq!(&p.cpu.regs[..4],&[0x12340002,0x0105,0x0380+u32::from(unit),0x8000]);
+        assert_eq!(p.ram.load(0x8000,MemWidth::Byte).unwrap(),0x70+u32::from(unit));
+        let regs:Vec<_>=(0x1f2..=0x1f6).map(|port|
+            crate::pc::ata::Ata::io(&mut p,port,true,false,0).unwrap().unwrap()).collect();
+        assert_eq!(regs,[2,5,1,0,0xa3+16*u16::from(unit)]);
+        assert_eq!(p.disks.fixed_unit(unit).unwrap().bytes_read,1024);
+        assert_eq!(p.ata.activity()[usize::from(unit)].commands,0);
+    }
+}
+
+#[test]
+fn vm86_fixed_disk_io_traps_before_bios_transfer(){
+    let mut p=vm86_disk_frame();
+    p.disks.attach(0x80,crate::pc::disks::Disk::fixed(vec![0;16*63*512]).unwrap()).unwrap();
+    trap_vm86_io(&mut p);
+    p.cpu.eflags=0x20002;
+    p.cpu.regs[..4].copy_from_slice(&[0x0301,1,0x80,0x8000]);
+    let r=run(p,64).unwrap();
+    assert!(matches!(r.stop,Stop::Monitor(_)),"{:?}",r.stop);
+    assert_eq!(r.exceptions.len(),1);
+    assert_eq!(r.exceptions[0].vector,13);
+    assert_eq!(r.loaded.cpu.regs[2]&0xffff,0x1f2);
+    assert_eq!(r.loaded.disks.fixed().unwrap().bytes_written,0);
+}
+
 #[test]
 fn vm86_disk_bios_missing_drive_returns_error_through_saved_flags(){
     let mut p=vm86_disk_frame();
@@ -1838,25 +1899,7 @@ fn vm86_int10_mode_set_traps_vga_ports_and_preserves_host_vbe(){
     assert!(p.vga.vbe.active.is_some());
     assert!(p.ram.svga().is_some());
 
-    // GDT + #GP gate (0x5000) + TSS (0x3000) whose I/O bitmap denies 3C0h..3DFh.
-    p.image.tables=[(23,0x1000),(14*8+7,0x2000)];
-    for (n,d) in [0u64,0x00cf9a000000ffff,0x00cf92000000ffff].iter().enumerate(){
-        p.ram.write_bytes(0x1000+8*n as u32,&d.to_le_bytes()).unwrap();
-    }
-    p.ram.write_bytes(0x2000+13*8,&0x0000_8e00_0008_5000u64.to_le_bytes()).unwrap();
-    p.image.ldt_tr[1]=crate::address::SystemSegment{selector:0x18,base:0x3000,limit:0xf0,kind:0x0b};
-    p.ram.store(0x3004,MemWidth::Dword,0x7000).unwrap();
-    p.ram.store(0x3008,MemWidth::Word,0x10).unwrap();
-    p.ram.store(0x3066,MemWidth::Word,0x68).unwrap();
-    p.ram.write_bytes(0x3068,&[0xff;0x80]).unwrap();
-    p.ram.store(0x6000,MemWidth::Byte,0).unwrap();
-    // #GP handler: record trap at 0x6000 and halt.
-    p.ram.write_bytes(0x5000,&[
-        0x50,0x66,0xb8,0x10,0x00,0x8e,0xd8,
-        0xc6,0x05,0x00,0x60,0x00,0x00,0x01,
-        0x58,0x83,0xc4,0x04,0xfa,0xf4,
-    ]).unwrap();
-
+    trap_vm86_io(&mut p);
     p.cpu.eip=0xf030;p.cpu.regs[0]=0x12340003;p.cpu.eflags=0x20002;
     let r=run(p,100).unwrap();
     assert!(matches!(r.stop,Stop::Monitor(_)),"{:?}",r.stop);
