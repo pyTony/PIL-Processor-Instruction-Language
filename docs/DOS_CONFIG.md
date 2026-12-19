@@ -23,9 +23,11 @@ unavailable. The profile selects the 686 CPU, unlimited speed, a COM1
 serial mouse, automatic host pointer visibility and Finnish paste mapping.
 RAM and the RTC retain the emulator defaults.
 
-If `driveD` exists it becomes a second hard disk. Use it for existing DOS
+If `drive95` exists it becomes a second hard disk. Use it for existing DOS
 programs. New and changed files copy back on exit. The CD drive letter
 may change when a second disk is present. The guest controls drive letters.
+The `E=` DOS mapping has no effect during Windows boot. To attach a disk
+image in place of the shared folder, pass `--hd-image` with a writable copy.
 The profile does not execute the shared AUTOEXEC.BAT or replace COMMAND.COM.
 If installed, 4DOS can be started manually in a DOS window.
 
@@ -47,7 +49,7 @@ In that case a real-mode ATAPI driver and MSCDEX can provide a drive letter.
 2. Obtain an ATAPI driver from your own media. The Oak driver used here was
    `CD1.SYS` on the installation CD's boot floppy image. Driver names and
    options vary. To transfer it via the supplied profile, put the file in
-   the host's `driveD` folder before booting, then run
+   the host's `drive95` folder before booting, then run
    `COPY D:\CD1.SYS C:\CD1.SYS` in the guest if the shared disk is D:.
 3. Check that `C:\WINDOWS\COMMAND\MSCDEX.EXE` exists and R: is free.
    Edit the startup files on the guest's C: drive, preserving other entries.

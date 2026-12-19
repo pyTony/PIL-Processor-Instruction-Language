@@ -194,7 +194,10 @@ fn boot_profile_is_separate_from_dos_startup(){
     assert_eq!(profile.guest_keymap,Some(dos::guest_keymap::Keymap::Fi));
     assert_eq!(profile.host_pointer,Some(HostPointer::Auto));
     assert!(profile.program.is_none()&&profile.args.is_none());
-    assert_eq!(profile.drives,vec![(b'D',Path::new("base").join("driveD"))]);
+    assert_eq!(profile.drives,vec![
+        (b'D',Path::new("base").join("drive95")),
+        (b'E',Path::new("base").join("images/FD14LITE.img")),
+    ]);
     assert_eq!(profile.boot_hd.as_deref(),Path::new("base").join("images/win95-install-ready.img").to_str());
     assert_eq!(profile.cdrom.as_deref(),Path::new("base").join("images/Win95 OSR2.ISO").to_str());
     for bad in ["boot-hd=","cdrom=","boot_hd=a\nboot-hd=b","cdrom=a\nCDROM=b",

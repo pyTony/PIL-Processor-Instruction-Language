@@ -17,6 +17,7 @@ __pycache__/
 # The project's own DOS programs live in programs/dos. See docs/DRIVE_D.md.
 /driveD/
 /DriveD/
+/drive95/
 /pildos.conf
 /programs/compiled/
 # Writable copies of imported DOS images.
