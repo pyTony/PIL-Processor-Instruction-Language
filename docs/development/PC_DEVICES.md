@@ -481,3 +481,18 @@ points past HLT. The handler starts with TF and IF cleared and DR6.BS set.
 With TF and IF both clear, HLT retains the monitor stop. This change
 covers real mode only. Protected-mode debugging, VM86 debugging and
 hardware breakpoints are separate work.
+
+## Investigating compatibility-mode disk access
+
+Compare live snapshots after startup and after reading an uncached file.
+`devices.ata.units` lists primary master then slave. Counters track direct
+ATA commands issued, including failed attempts. BIOS sector calls also
+contribute to `disk_io` without issuing ATA commands. Increasing disk bytes
+with unchanged ATA command counts is consistent with BIOS access.
+`last_failure` stores decimal command and error bytes across software resets.
+A rejected IDENTIFY PACKET (161) on a fixed disk can be normal probing.
+
+For a Windows 95 Code 10 report, record the affected controller's port
+range and IRQ. Compare C: alone with C: plus the shared D: disk on separate
+working copies, keeping the secondary CD attached. Check IOS.LOG and the
+Performance tab before attributing the fallback to a particular command.
