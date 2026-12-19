@@ -2296,10 +2296,10 @@ fn run_with_backend_inner(mut p:Loaded,budget:usize,output:&mut impl crate::host
                 None=>break Stop::Fault(format!("{e:?}")),
             }
         }
-        debug_after_step!();
         execution_steps+=1;pil_steps+=1;
         let repeated=matches!(&decoded.operation,Operation::Pil{program,..}if program.partial);
         let partial=repeated&&p.cpu.eip==old_ip;
+        debug_after_step!();
         if collect_mnemonic_mix&&repeated&&p.cpu.regs[1]!=old_count{*instructions.entry(format!("{} elements",decoded.label)).or_insert(0)+=1+repeated_elements;}
         if !partial{
             completed+=1;
