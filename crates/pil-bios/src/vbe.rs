@@ -743,6 +743,14 @@ mod capacity_tests {
             assert!(seen.insert(def.mode));
             for linear in [false, true] {
                 if linear && def.format == PixelFormat::Planar4 { continue; }
+                // A booted PC starts with A20 disabled. A linear framebuffer
+                // client must enable it before accessing addresses with bit 20
+                // set (e.g. the last byte of 1280x1024x8, mode 107h).
+                // Exercise the real fast-A20 port rather than bypassing RAM's
+                // address translation. Banked tests retain the boot-time gate.
+                p.cpu.regs[0] = if linear { 2 } else { 0 };
+                pil_pc::ports::transfer(&mut p, 0xee, 0x92, 1).unwrap();
+                assert_eq!(p.ram.a20_enabled(), linear);
                 let requested = def.mode | if linear { 0x4000 } else { 0 };
                 p.cpu.regs[3] = u32::from(requested);
                 set_mode(&mut p).unwrap();
@@ -762,12 +770,12 @@ mod capacity_tests {
                 assert_eq!(p.cpu.regs[0] & 0xffff, 0x004f);
                 let window = 0xa0000 + (last % PLANE) as u32;
                 p.ram.store(window, MemWidth::Byte, 0x5a).unwrap();
-                assert_eq!(p.ram.load(window, MemWidth::Byte).unwrap(), 0x5a);
+                assert_eq!(p.ram.load(window, MemWidth::Byte).unwrap(), 0x5a, "banked mode {requested:04x}, offset {last:06x}");
                 if linear {
                     let lfb = LFB_BASE + last as u32;
-                    assert_eq!(p.ram.load(lfb, MemWidth::Byte).unwrap(), 0x5a);
+                    assert_eq!(p.ram.load(lfb, MemWidth::Byte).unwrap(), 0x5a, "linear mode {requested:04x}, offset {last:06x}");
                     p.ram.store(lfb, MemWidth::Byte, 0xa5).unwrap();
-                    assert_eq!(p.ram.load(window, MemWidth::Byte).unwrap(), 0xa5);
+                    assert_eq!(p.ram.load(window, MemWidth::Byte).unwrap(), 0xa5, "linear-to-banked mode {requested:04x}, offset {last:06x}");
                 }
                 console::set_mode_num(&mut p, 3, false).unwrap();
                 assert!(p.vga.vbe.active.is_none());
