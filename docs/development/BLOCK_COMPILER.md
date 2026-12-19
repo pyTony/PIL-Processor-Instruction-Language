@@ -284,3 +284,17 @@ Record Msteps/s, instructions per block, blocks per run and drawing time.
 The earlier 90-second gameplay sample averaged 10.81 Msteps/s and 4.08
 instructions per block. Exclude shutdown loops. A reduction in dispatches
 alone does not demonstrate a throughput improvement.
+
+## Guarded memory loops
+
+When a branch returns to the start of its own block, the runtime can repeat
+the block without another cache lookup. Register-only loops retain their
+fast path. For a loop that accesses memory, the runtime also checks that
+the code stamp is present and the watched lines and paging epoch are
+unchanged. An early exit after a store forces a fresh lookup. Faults,
+disabled chaining, fall-through and the instruction budget still end reuse.
+
+Counters continue to count executed iterations. To measure the effect,
+compare Msteps/s over matching active gameplay intervals on dev and the
+candidate build using the same guest image, CPU profile and speed setting.
+Instructions per block may stay flat even when dispatch costs fall.
