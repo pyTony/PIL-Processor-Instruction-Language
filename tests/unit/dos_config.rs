@@ -197,7 +197,9 @@ fn boot_profile_is_separate_from_dos_startup(){
     assert_eq!(profile.drives,vec![(b'D',Path::new("base").join("driveD"))]);
     assert_eq!(profile.boot_hd.as_deref(),Path::new("base").join("images/win95-install-ready.img").to_str());
     assert_eq!(profile.cdrom.as_deref(),Path::new("base").join("images/Win95 OSR2.ISO").to_str());
-    for bad in ["boot-hd=","cdrom=","boot_hd=a\nboot-hd=b","cdrom=a\nCDROM=b",
+    assert_eq!(profile.cow,None);
+    assert_eq!(parse("boot_hd=test.img\ncow=true",Path::new("base")).unwrap().cow,Some(true));
+    for bad in ["cow=invalid","cow=true\ncow=false","boot-hd=","cdrom=","boot_hd=a\nboot-hd=b","cdrom=a\nCDROM=b",
         "program=x\nboot_hd=y","boot_hd=x\nargs=y","guest_keymap=invalid"]{
         assert!(parse(bad,Path::new("base")).is_err(),"{bad}");
     }

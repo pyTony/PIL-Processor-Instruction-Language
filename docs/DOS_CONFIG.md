@@ -74,6 +74,37 @@ If the driver finds no device, check the active profile and ISO path.
 If the driver succeeds but MSCDEX fails, check the executable path,
 matching `/D:` names and drive letter availability.
 
+## Disposable hard disk sessions
+
+Run this command twice for two independent sessions using one base image.
+
+```powershell
+.\target\release\pil.exe --dos-console --window --config win95.conf --cow
+```
+
+Alternatively put `cow=true` in an explicit console boot profile. Use
+`--dos-console` for this option. Normal launches retain persistent writes
+by default. Close existing writers before starting either session.
+
+* Each launch opens fixed images read-only with shared locks. Ordinary
+  writable fixed disk opens need an exclusive lock. Keep other tools and
+  older PIL builds from modifying the base while in use.
+* Changed sectors occupy RAM until the machine closes. Guest reads see
+  those changes. Closing the session discards them, including installs
+  and updates. There is no commit or resume command.
+* A folder-backed disk starts with a private FAT snapshot. Changes stay
+  private and the temporary disk is removed without copy-back. The host
+  folder restart menu is unavailable to prevent loss of the overlay.
+* Writable floppy images, logs and other host files remain outside this
+  isolation. Use separate files for each instance.
+
+For immediate host file access in direct PILdos, mount a host directory.
+FAT images imported as DOS file trees remain read-only. A booted OS owns
+its FAT filesystem and may cache directories, so editing its underlying
+sectors from the host while mounted can corrupt it. Use a network share
+with a configured guest network for live exchange, or use ordinary
+folder copy-back after closing a persistent session.
+
 ## Sharing D with a booted guest
 
 With one fixed disk, pass `--config` explicitly to attach the configuration's

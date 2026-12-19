@@ -103,7 +103,7 @@ DOS and ROM:
       --guest-keymap us|uk|fi is the booted system's keyboard layout for
       pasted text. In DOS mode --hd-image DISK gives the program a fixed
       disk for INT 13h and the AT controller (not a DOS drive).
-      With --config FILE, boot_hd and cdrom can select a hard disk and CD.
+      --cow keeps booted fixed disks and folder changes in RAM until exit.\n      With --config FILE, boot_hd and cdrom can select a hard disk and CD.
       Without a boot image or PROGRAM, the configuration's program and args start. Its
       fpu, mouse, ansi, utc_offset and host_pointer apply unless options
       are given. --host-pointer: the window's own arrow is hidden while the
@@ -312,6 +312,7 @@ pub fn run_cli() -> Result<(), String> {
         // folder disk's changes go back to the folder when the run ends.
         if script.is_some()&&(!keys.is_empty()||!typed.is_empty()||!changes.is_empty()){return Err("--script replaces --keys, --type and --change-floppy".into());}
         let defaults=if config.is_some(){dos_config::console_settings(config)?}else{Default::default()};
+        if defaults.cow{return Err("--boot-probe cannot use a cow profile; use --dos-console".into());}
         cpu=cpu.or(defaults.cpu);fpu=fpu.or(defaults.fpu);ram_mb=ram_mb.or(defaults.ram_mb);
         let folder=defaults.boot_folder(folder,drive,hard_disk.is_some());
         let folder=folder.map(|dir|dos::FolderDisk::create(&dir)).transpose()?;

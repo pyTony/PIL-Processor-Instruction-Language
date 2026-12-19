@@ -138,8 +138,12 @@ fn a_fixed_disk_file_gets_its_written_sectors(){
     let mut p=boot_with_hard_disk(Some(&floppy),&path,0).unwrap();
     out(&mut p,0x1f2,1);out(&mut p,0x1f3,7);out(&mut p,0x1f6,0xe0);out(&mut p,0x1f7,0x30);
     for _ in 0..256{Ata::io(&mut p,0x1f0,false,true,0x5a5a).unwrap();}
-    assert!(p.disks.fixed().unwrap().data.is_empty(),"fixed file must not have a RAM copy");
-    let file=std::fs::read(&path).unwrap();drop(p);std::fs::remove_file(&path).unwrap();
+    let fixed=p.disks.fixed().unwrap();
+    assert!(fixed.data.is_empty(),"fixed file must not have a RAM copy");
+    assert_eq!(fixed.read(7,1).unwrap(),vec![0x5a;512]);
+    // Windows blocks reads through other handles until the exclusive mount is released.
+    drop(p);
+    let file=std::fs::read(&path).unwrap();std::fs::remove_file(&path).unwrap();
     assert!(file[7*512..8*512].iter().all(|&b|b==0x5a));
     assert_eq!(&file[6*512..6*512+2],&6u16.to_le_bytes());
 }
