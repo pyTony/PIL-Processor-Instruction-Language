@@ -436,7 +436,7 @@ impl Blocks {
         links[0]=Some((eip,to,version));
     }
 
-    /// One block: its slot, retired instructions, retired PIL instructions,
+    /// One block and eligible self-loops: slot, retired instructions, retired PIL instructions,
     /// whether ERROR# was signalled, the PIL result, and whether the block
     /// ran to its end on an instruction after which another block may follow.
     fn enter(&mut self,cache:&mut DecodeCache,image:&Image,cpu:&mut Cpu,ram:&mut Ram,fpu:&mut crate::fpu::Fpu,machine:&mut SegmentState,budget:usize,from:Option<usize>,chain:bool,flags:&mut crate::LazyFlags)->Option<(usize,usize,usize,bool,Result<(),ExecError>,bool)>{
@@ -526,8 +526,13 @@ impl Blocks {
             total += n;
             pil_total += pil_n;
             let more = !error_signalled && !fpu_stop && (early_exit || (n == block.steps.len() && block.chains));
-            if failure.is_some() || error_signalled || fpu_stop || !more || !chain || !block.register_only
-                || cpu.eip != block.eip || total == budget {
+            // A taken back edge can stay in this dispatch even for memory
+            // loops. The entry guard established the RAM and code context.
+            // Recheck watched lines and the paging epoch before reusing it.
+            // A store that cut execution short must always re-enter find().
+            if failure.is_some() || !more || !chain || early_exit
+                || cpu.eip != block.eip || total == budget
+                || (!block.register_only && !b_stamp.is_some_and(|s|ram.stamp_intact(s))) {
                 self.native_instructions += native_total;
                 self.interpreted_instructions += interpreted_total;
                 self.compare_branches += compare_total;
@@ -564,6 +569,44 @@ fn count(block:&Block,mix:&mut BTreeMap<String,usize>){
 #[cfg(test)]
 mod mnemonic_policy_tests{
     use super::*;
+    #[test]
+    fn memory_back_edge_reuses_dispatch_until_exit_budget_or_code_write(){
+        // MOV [BX],AL / DEC CX / JNZ start / HLT. DS base is 0100h.
+        let bytes=[0x88,0x07,0x49,0x75,0xfb,0xf4];
+        let (mut image,_)=Image::load(&bytes).unwrap();
+        image.segments[1].base=0x1000;
+        image.system[0]=(0x1100,0x1106);
+        for (bx,chain,budget,steps,ip,cx) in [
+            (0x500,true,16,9,0x105,0), // two taken branches, then fall through
+            (0x500,true,4,4,0x102,2),  // stop inside the second iteration
+            (0x500,false,16,3,0x100,2),
+            (0x1000,true,16,1,0x102,3), // replace the first opcode with HLT
+        ]{
+            let mut ram=Ram::new(0x2000);
+            ram.write_bytes(0x1100,&bytes).unwrap();
+            let mut cpu=Cpu{eip:0x100,..Default::default()};
+            cpu.regs[0]=0xf4;
+            cpu.regs[1]=3;
+            cpu.regs[3]=bx;
+            let mut blocks=Blocks::default();
+            let mut cache=DecodeCache::default();
+            let mut fpu=crate::fpu::Fpu::default();
+            let mut machine=image.segment_state();
+            let mut flags=crate::LazyFlags::None;
+            let (_,n,_,_,result,_)=blocks.enter(&mut cache,&image,&mut cpu,&mut ram,
+                &mut fpu,&mut machine,budget,None,chain,&mut flags).unwrap();
+            result.unwrap();
+            assert_eq!((n,cpu.eip,cpu.regs[1]),(steps,ip,cx));
+            assert_eq!(blocks.instructions,steps as u64);
+            assert_eq!(ram.load(0x100+bx,crate::memory::MemWidth::Byte).unwrap(),0xf4);
+            if bx==0x1000{
+                assert!(blocks.run(&mut cache,&image,&mut cpu,&mut ram,&mut fpu,
+                    &mut machine,16,true).is_some());
+                assert_eq!((cpu.eip,cpu.regs[1]),(0x100,2));
+            }
+        }
+    }
+
     #[test]
     fn forward_jump_merges_only_when_allowed_and_guards_the_target(){
         // JMP over HLT to INC AX, then stop before the second HLT.
