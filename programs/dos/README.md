@@ -89,3 +89,56 @@ build:
 The VGA demo runs the same way (`MANDVGA` at the prompt, or
 `python tools/dos_terminal.py programs/dos/MANDVGA.COM`), and
 `python tools/verify_mandel_vga.py` checks its four planes pixel by pixel.
+
+## Graphics and DOS compatibility probes
+
+Run the same binaries in direct PILdos, booted FreeDOS, Windows 95 fullscreen
+and windowed DOS prompts, and Windows 95 restarted in MS-DOS mode. Redirect
+automatic reports to separate DOS files, e.g.:
+
+    VGATEST /A > VGA-PIL.TXT
+    DOSPROBE > DOS-PIL.TXT
+
+In the Windows 95 DOS prompt use different filenames. Repeat on an independent
+VGA/VBE reference emulator when possible. Windows 95 inside PIL shares the
+same underlying emulated hardware and is not an independent hardware oracle.
+
+- `VGATEST.COM /A` (also the default): combined automatic CRTC, VGA, and
+  advertised VBE-mode tests. Each mode is announced before the BIOS call.
+  `/C` isolates the CRTC index/data, colour/monochrome decode and absent-adapter
+  port probes, including 03D1h. Reserved-port values are observations, not an
+  assertion that every reference adapter must behave like plain VGA.
+- `/G` checks standard VGA modes 04h–06h, 0Dh–0Eh, 10h–13h: BIOS mode
+  readback, pixel write/read and a visual diagonal. `/M` isolates legacy
+  EGA mode 0Fh, which is not yet implemented in PIL. This prevents a known
+  unsupported mode from masking subsequent tests.
+- `/V` enumerates the actual advertised VBE mode list, reports its geometry,
+  depth and pitch (hexadecimal), validates banked and advertised linear
+  mode selection, pitch rejection/readback, zero display start, planar
+  aperture access, and packed-pixel signatures at both ends of every
+  reported 64 KiB bank (up to 128 MiB). Packed modes draw horizontal
+  stripes at multiple vertical positions. This overwrites video memory
+  intentionally, not disk or ordinary system RAM. Other bank layouts are
+  reported as incomplete, and direct physical LFB access is not attempted
+  from real mode. `/G`, `/V` and `/M` pause for visual inspection; Esc aborts.
+- Exit codes: 0 = covered guest tests passed, 1 = at least one failure or
+  incomplete bank test, 2 = abort or invalid option. Every normal exit
+  restores mode 03h. A fatal guest/emulator stop cannot restore text mode.
+  Guest readback does not establish host scanout correctness; inspect the
+  patterns and compare host framebuffer captures separately.
+- `DOSPROBE.COM` records DOS version, invalid-handle close and immediate
+  extended error, memory allocation limit, one-paragraph allocation/free,
+  and the Windows enhanced-mode multiplex query. AX/BX/CX/DX/FLAGS are
+  hexadecimal, carry is bit zero. Exit 1 indicates a failed DOS contract;
+  version, largest block, register details and Windows presence are
+  observations rather than expected identical values in all environments.
+
+Rebuild both original sources with GNU binutils (Linux/WSL):
+
+    as --32 programs/dos/vgatest.s -o vgatest.o
+    ld -m elf_i386 -Ttext 0x100 --oformat binary -o programs/dos/VGATEST.COM vgatest.o
+    as --32 programs/dos/dosprobe.s -o dosprobe.o
+    ld -m elf_i386 -Ttext 0x100 --oformat binary -o programs/dos/DOSPROBE.COM dosprobe.o
+
+See `docs/development/GRAPHICS_COMPATIBILITY.md` for the staged regression
+matrix and the criteria for expanding the adapter capabilities.

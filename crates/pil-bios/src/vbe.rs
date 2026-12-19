@@ -274,7 +274,11 @@ fn activate_vbe_mode<F>(
 
     p.vga.font = None;
     p.vga.graphics_vram = None;
-    p.vga.idle = pil_pc::vga::Controllers::standard(0x13);
+    // Keep the register model and RAM aperture in agreement. In particular,
+    // a later CRTC or DAC OUT on a booted PC must not copy chain-4 registers
+    // into the planar VBE framebuffer.
+    p.vga.idle = pil_pc::vga::Controllers::standard(
+        if def.format == PixelFormat::Planar4 { 0x12 } else { 0x13 });
 
     if def.format == PixelFormat::Planar4 {
         let plane_size = plane_size_for(def.height, def.bytes_per_scanline);
@@ -289,6 +293,10 @@ fn activate_vbe_mode<F>(
             Planar::with_plane_size(plane_size)
         };
         pl.set_bank(0);
+        pl.seq = p.vga.idle.seq;
+        pl.gc = p.vga.idle.gc;
+        pl.seq_index = 0;
+        pl.gc_index = 0;
         p.ram.set_planar(Some(pl));
         p.vga.planar_palette(false);
         p.vga.select_color();
@@ -347,7 +355,9 @@ fn set_mode<F>(p: &mut Machine<F>) -> Result<(), String> {
     let linear = bx & 0x4000 != 0;
     let no_clear = bx & 0x8000 != 0;
     if mode_num < 0x100 && mode_num != 0x6a {
-        if linear {
+        if linear || !matches!(mode_num, 0..=7 | 0x0d | 0x0e | 0x10..=0x13) {
+            // INT 10h AH=00h ignores unknown legacy modes, whereas 4F02h
+            // must report failure without clearing the current VBE state.
             set_ax(p, 0x014f);
             return Ok(());
         }
@@ -406,7 +416,7 @@ fn window_control<F>(p: &mut Machine<F>) -> Result<(), String> {
     let max_banks = if vbe.format == PixelFormat::Planar4 {
         p.ram.planar().map_or(1, |pl| (pl.plane_size() / PLANE) as u16)
     } else {
-        (VRAM_BYTES / PLANE) as u16
+        (active_capacity(p, vbe.format) / PLANE) as u16
     };
     if dx >= max_banks {
         set_ax(p, 0x014f);
@@ -446,6 +456,24 @@ fn pixels_for_scanline(format: PixelFormat, bytes: u16) -> u16 {
     }
 }
 
+/// Capacity of the actual mapped aperture, not a new allocation calculated
+/// from the requested pitch. For planar modes this is bytes per plane.
+fn active_capacity<F>(p: &Machine<F>, format: PixelFormat) -> usize {
+    if format == PixelFormat::Planar4 {
+        p.ram.planar().map_or(0, |pl| pl.plane_size())
+    } else {
+        p.ram.svga().map_or(0, |svga| svga.bytes().len())
+    }
+}
+
+fn viewport_fits(vbe: VbeMode, pitch: u16, x: u16, y: u16, capacity: usize) -> bool {
+    pitch != 0
+        && usize::from(x) + usize::from(vbe.width)
+            <= usize::from(pixels_for_scanline(vbe.format, pitch))
+        && (usize::from(y) + usize::from(vbe.height))
+            .checked_mul(usize::from(pitch)).is_some_and(|end| end <= capacity)
+}
+
 fn scanline_length<F>(p: &mut Machine<F>) -> Result<(), String> {
     let Some(mut vbe) = p.vga.vbe.active else {
         set_ax(p, 0x034f);
@@ -454,7 +482,7 @@ fn scanline_length<F>(p: &mut Machine<F>) -> Result<(), String> {
     let bl = (p.cpu.regs[0] >> 8) as u8;
     let _ = bl;
     let sub = (p.cpu.regs[3] & 0xff) as u8;
-    let avail = avail_bytes_for(vbe.format, vbe.height, vbe.bytes_per_scanline);
+    let avail = active_capacity(p, vbe.format);
     match sub {
         0x00 | 0x02 => {
             let cx = (p.cpu.regs[1] & 0xffff) as u16;
@@ -468,7 +496,8 @@ fn scanline_length<F>(p: &mut Machine<F>) -> Result<(), String> {
                 cx
             };
             let min_bytes = scanline_bytes_for_pixels(vbe.format, vbe.width).unwrap_or(1);
-            if requested == 0 || requested < min_bytes {
+            if requested < min_bytes || !viewport_fits(
+                vbe, requested, vbe.display_start_x, vbe.display_start_y, avail) {
                 set_ax(p, 0x014f);
                 return Ok(());
             }
@@ -521,10 +550,8 @@ fn display_start<F>(p: &mut Machine<F>) -> Result<(), String> {
             }
             let cx = (p.cpu.regs[1] & 0xffff) as u16;
             let dx = (p.cpu.regs[2] & 0xffff) as u16;
-            let max_x = pixels_for_scanline(vbe.format, vbe.bytes_per_scanline);
-            let avail = avail_bytes_for(vbe.format, vbe.height, vbe.bytes_per_scanline);
-            let needed = (usize::from(dx) + usize::from(vbe.height)) * usize::from(vbe.bytes_per_scanline);
-            if usize::from(cx) + usize::from(vbe.width) > usize::from(max_x) || needed > avail {
+            let avail = active_capacity(p, vbe.format);
+            if !viewport_fits(vbe, vbe.bytes_per_scanline, cx, dx, avail) {
                 set_ax(p, 0x014f);
                 return Ok(());
             }
@@ -682,5 +709,127 @@ pub fn service<F>(p: &mut Machine<F>) -> Result<(), String> {
             set_ax(p, 0x0100);
             Ok(())
         }
+    }
+}
+
+#[cfg(test)]
+mod capacity_tests {
+    use super::*;
+    #[test]
+    fn advertised_modes_fit_their_backing_store() {
+        for def in VBE_MODES {
+            let frame = usize::from(def.height) * usize::from(def.bytes_per_scanline);
+            let capacity = avail_bytes_for(def.format, def.height, def.bytes_per_scanline);
+            assert!(frame <= capacity, "mode {:03x}", def.mode);
+            if def.format == PixelFormat::Planar4 {
+                assert!(capacity * 4 <= VRAM_BYTES);
+            }
+            assert_eq!(find_mode(def.mode).unwrap().mode, def.mode);
+            assert_eq!(scanline_bytes_for_pixels(def.format, def.width), Some(def.bytes_per_scanline));
+        }
+    }
+
+    fn booted() -> Machine<crate::Bios> {
+        let mut disk = vec![0u8; 1440 * 1024];
+        disk[510..512].copy_from_slice(&[0x55, 0xaa]);
+        crate::boot::boot_bios(&disk, 0).unwrap()
+    }
+
+    #[test]
+    fn each_advertised_mode_can_be_set_and_has_a_backed_last_byte() {
+        let mut p = booted();
+        let mut seen = std::collections::BTreeSet::new();
+        for def in VBE_MODES {
+            assert!(seen.insert(def.mode));
+            for linear in [false, true] {
+                if linear && def.format == PixelFormat::Planar4 { continue; }
+                let requested = def.mode | if linear { 0x4000 } else { 0 };
+                p.cpu.regs[3] = u32::from(requested);
+                set_mode(&mut p).unwrap();
+                assert_eq!(p.cpu.regs[0] & 0xffff, 0x004f, "mode {requested:04x}");
+                let active = p.vga.vbe.active.unwrap();
+                assert_eq!((active.width, active.height, active.bpp, active.bytes_per_scanline),
+                           (def.width, def.height, def.bpp, def.bytes_per_scanline));
+                assert_eq!(active.linear, linear);
+                get_mode(&mut p).unwrap();
+                assert_eq!(p.cpu.regs[3] & 0xffff, u32::from(requested));
+                let last = usize::from(def.height) * usize::from(def.bytes_per_scanline) - 1;
+                assert!(last < active_capacity(&p, def.format));
+                let bank = (last / PLANE) as u16;
+                p.cpu.regs[3] = 0;
+                p.cpu.regs[2] = u32::from(bank);
+                window_control(&mut p).unwrap();
+                assert_eq!(p.cpu.regs[0] & 0xffff, 0x004f);
+                let window = 0xa0000 + (last % PLANE) as u32;
+                p.ram.store(window, MemWidth::Byte, 0x5a).unwrap();
+                assert_eq!(p.ram.load(window, MemWidth::Byte).unwrap(), 0x5a);
+                if linear {
+                    let lfb = LFB_BASE + last as u32;
+                    assert_eq!(p.ram.load(lfb, MemWidth::Byte).unwrap(), 0x5a);
+                    p.ram.store(lfb, MemWidth::Byte, 0xa5).unwrap();
+                    assert_eq!(p.ram.load(window, MemWidth::Byte).unwrap(), 0xa5);
+                }
+                console::set_mode_num(&mut p, 3, false).unwrap();
+                assert!(p.vga.vbe.active.is_none());
+            }
+        }
+    }
+
+    #[test]
+    fn vbe_planar_register_write_preserves_planar_aperture() {
+        let mut p = booted();
+        p.cpu.regs[3] = 0x104;
+        set_mode(&mut p).unwrap();
+        assert_eq!(p.cpu.regs[0] & 0xffff, 0x004f);
+        assert_eq!(p.vga.idle.seq[4], 6);
+        assert_eq!(p.vga.idle.gc[5], 0);
+        // Actual port dispatch, including the Win95 legacy probe.
+        p.cpu.regs[0] = 0x1234_5678;
+        pil_pc::ports::transfer(&mut p, 0xec, 0x3d1, 1).unwrap();
+        assert_eq!(p.cpu.regs[0], 0x1234_56ff);
+        pil_pc::ports::transfer(&mut p, 0xed, 0x3d0, 2).unwrap();
+        assert_eq!(p.cpu.regs[0], 0x1234_ffff);
+        p.cpu.regs[0] = 0x550f;
+        pil_pc::ports::transfer(&mut p, 0xef, 0x3d4, 2).unwrap();
+        assert_eq!(p.ram.planar().unwrap().seq[4], 6);
+        assert_eq!(p.ram.planar().unwrap().gc[5], 0);
+        assert_eq!(p.vga.vbe.active.unwrap().mode, 0x104);
+        p.ram.planar_mut().unwrap().set_bank(1);
+        p.ram.store(0xa0000, MemWidth::Byte, 0x5a).unwrap();
+        assert_eq!(p.ram.planar().unwrap().peek(0, PLANE), 0x5a);
+    }
+
+    #[test]
+    fn rejected_mode_probes_keep_active_framebuffer() {
+        let mut p = booted();
+        p.cpu.regs[3] = 0x111;
+        set_mode(&mut p).unwrap();
+        let before = p.vga.vbe.clone();
+        p.ram.svga_mut().unwrap().write_at(0, 0xa5);
+        for mode in [0x08, 0x0f, 0x77, 0x1ff, 0x4104] {
+            p.cpu.regs[3] = mode;
+            set_mode(&mut p).unwrap();
+            assert_eq!(p.cpu.regs[0] & 0xffff, 0x014f);
+            assert_eq!(p.vga.vbe, before);
+            assert_eq!(p.ram.svga().unwrap().read_at(0), 0xa5);
+        }
+        console::set_mode_num(&mut p, 0x77, false).unwrap();
+        assert_eq!(p.vga.vbe, before);
+        assert_eq!(p.ram.svga().unwrap().read_at(0), 0xa5);
+    }
+
+    #[test]
+    fn pitch_change_cannot_invalidate_the_current_viewport() {
+        let v = VbeMode {
+            mode: 0x102, width: 800, height: 600, bpp: 4, format: PixelFormat::Planar4,
+            bytes_per_scanline: 100, display_start_x: 0, display_start_y: 40,
+            linear: false, no_clear: false,
+        };
+        let capacity = PLANE;
+        assert!(viewport_fits(v, 100, 0, 40, capacity));
+        assert!(!viewport_fits(v, 109, 0, 40, capacity));
+        assert!(viewport_fits(v, 105, 0, 0, capacity));
+        assert!(!viewport_fits(v, 105, 41, 0, capacity));
+        assert!(!viewport_fits(v, 110, 0, 0, capacity));
     }
 }
