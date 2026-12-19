@@ -463,3 +463,11 @@ CheckIt stopped on a write of `11h` to CMOS register `01h`. Ports
 `01h`, `03h` and `05h`. All three start at zero and retain raw bytes,
 including wildcard bits, across calendar SET changes. Writes affect only
 the emulated RTC. Alarm matching and alarm interrupts remain unsupported.
+
+## Optional floppy tape register
+
+Windows 95 stopped on a byte read at `03F3h` during hardware probing.
+The booted PC reports a legacy µPD765A through VERSION. Its optional
+tape drive register is absent. Byte reads return `FFh` and writes are
+ignored, preserving the selected drive and pending commands. This port
+is separate from the secondary IDE channel at `170h` and `376h`.

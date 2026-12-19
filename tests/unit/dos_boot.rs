@@ -720,6 +720,20 @@ fn booted_com1_delivers_irq4_and_mouse_id_on_dtr_rts(){
 }
 
 #[test]
+fn absent_tape_register_preserves_primary_floppy_command(){
+    let mut p=boot(&image(),0).unwrap();
+    assert_eq!(port_io(&mut p,0xec,0x3f3,0x1234_5600),0x1234_56ff);
+    port_io(&mut p,0xee,0x3f2,4);
+    port_io(&mut p,0xee,0x3f5,4); // SENSE DRIVE STATUS awaits drive number
+    port_io(&mut p,0xee,0x3f3,0);
+    assert_eq!(port_io(&mut p,0xec,0x3f3,0),0xff);
+    assert_eq!(port_io(&mut p,0xec,0x3f2,0),4);
+    assert_eq!(port_io(&mut p,0xec,0x3f4,0),0x90);
+    port_io(&mut p,0xee,0x3f5,0);
+    assert_eq!(port_io(&mut p,0xec,0x3f5,0),0x38);
+}
+
+#[test]
 fn absent_secondary_floppy_probe_leaves_primary_fifo_alone(){
     let mut p=boot(&image(),0).unwrap();
     port_io(&mut p,0xee,0x3f2,4);
