@@ -323,3 +323,59 @@ fn vbe_32bit_lfb_to_standard_text_restores_registers_and_visible_glyphs(){
         assert!(pixels.iter().any(|&pixel|pixel==0xffffff));
     }
 }
+
+#[test]
+fn indexed_desktop_switch_preserves_linear_pixels_and_uses_all_dac_entries() {
+    let mut p = load_vbe_com();
+    p.ram.set_a20_enabled(true);
+    let seg = p.selectors[SegmentRegister::Ds.index()];
+    set_es_di(&mut p, seg, 0x3000);
+    let buffer = u32::from(seg) * 16 + 0x3000;
+    assert_eq!(call_int10(&mut p, 0x4f02, 0x4117, 0, 0), 0x004f);
+    let indices: Vec<u8> = (0..=255).collect();
+    let offset = 767 * 1024 + 768;
+    p.ram.write_bytes(LFB_BASE + offset, &indices).unwrap();
+    // Linear framebuffer, preserve memory, 1024x768 indexed.
+    assert_eq!(call_int10(&mut p, 0x4f02, 0xc105, 0, 0), 0x004f);
+    assert_eq!(call_int10(&mut p, 0x4f08, 0x0800, 0, 0), 0x004f);
+    for &i in &indices {
+        p.ram.write_bytes(buffer, &[255 - i, i ^ 0xaa, i, 0]).unwrap();
+        assert_eq!(call_int10(&mut p, 0x4f09, 0, 1, i.into()), 0x004f);
+    }
+    let (w, h, frame) = desktop_vga_frame(&p).unwrap();
+    assert_eq!((w, h), (1024, 768));
+    for &i in &indices {
+        assert_eq!(frame[offset as usize + usize::from(i)],
+                   u32::from_le_bytes([255 - i, i ^ 0xaa, i, 0]));
+    }
+}
+
+#[test]
+fn indexed_diagnostic_frame_is_clean_after_drawing() {
+    let mut p = load(include_bytes!("../../programs/dos/VGATEST.COM"), "VGATEST.COM").unwrap();
+    set_command_tail(&mut p, "/V").unwrap();
+    p.blocks.mode = Some(crate::precompiled::Mode::On);
+    let mut out = crate::host_io::CaptureOutput::new(crate::host_io::DOS_OUTPUT_LIMIT);
+    let mut result = run_with_backend_session(p, 1_000_000, &mut out, None).unwrap();
+    for _ in 1..20 {
+        if result.stop != Stop::Budget {
+            break;
+        }
+        result = run_with_backend_session(result.loaded, 1_000_000, &mut out, None).unwrap();
+    }
+    assert_eq!(result.stop, Stop::WaitingForInput);
+    let p = result.loaded;
+    let (w, h, frame) = desktop_vga_frame(&p).unwrap();
+    assert_eq!((w, h), (640, 400));
+    let bytes = p.ram.svga().unwrap().bytes();
+    // Inspect the final frame outside the swatches, including the header
+    // stripe and stray bank signatures formerly visible in the margins.
+    for y in (1..160).chain(300..h - 1) {
+        for x in 1..w - 1 {
+            let at = y * w + x;
+            assert!(matches!(bytes[at], 0 | 15), "unexpected colour at {x},{y}");
+            assert!(matches!(frame[at], 0 | 0xffffff), "unexpected RGB at {x},{y}");
+        }
+    }
+    assert!(frame[8 * w..24 * w].iter().filter(|&&c| c == 0xffffff).count() > 200);
+}

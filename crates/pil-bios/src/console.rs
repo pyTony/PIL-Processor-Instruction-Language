@@ -338,12 +338,12 @@ pub(crate) fn set_mode_num<F>(p:&mut Machine<F>,mode:u32,keep:bool)->Result<(),S
     let al=mode|(if keep{0x80}else{0});
     if super::planar::geometry(mode).is_some(){
         let result=super::planar::set_mode(p,mode,keep);
-        if result.is_ok(){p.ram.set_svga(None);p.vga.vbe.clear_active(mode as u16);p.vga.mode_sets=p.vga.mode_sets.wrapping_add(1);program_display(p);}
+        if result.is_ok(){pil_pc::vga_regs::leave_packed_mode(p);p.vga.vbe.clear_active(mode as u16);p.vga.mode_sets=p.vga.mode_sets.wrapping_add(1);program_display(p);}
         return result;
     }
     let result=set_other_mode(p,al);
     if result.is_ok(){
-        p.ram.set_svga(None);
+        pil_pc::vga_regs::leave_packed_mode(p);
         p.vga.vbe.clear_active(mode as u16);
         p.vga.mode_sets=p.vga.mode_sets.wrapping_add(1);program_display(p);
         p.vga.bios_cga_mode(mode);

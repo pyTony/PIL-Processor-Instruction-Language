@@ -119,6 +119,10 @@ same underlying emulated hardware and is not an independent hardware oracle.
   standard mode tests every palette index by BIOS pixel write/read, including
   all 256 indices in 13h. `/M` isolates legacy EGA mode 0Fh, which is not yet
   implemented in PIL.
+- If mode 100h shows a striped title or isolated dots despite a guest
+  pass, check the guest copy. The older 7,074-byte executable deliberately
+  drew a stripe and left bank signatures. Refresh `PIL\VGATEST.COM` on
+  the transfer drive from this directory before booting the guest.
 - `/V` enumerates the actual advertised VBE mode list, validates banked and
   advertised linear mode selection, pitch rejection/readback, zero display
   start, planar aperture access and packed-pixel signatures at both ends

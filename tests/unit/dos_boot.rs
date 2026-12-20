@@ -1391,7 +1391,7 @@ fn text_mode_set_fault_retry(vbe:bool){
     assert_eq!(p.ram.load(0x449,MemWidth::Byte).unwrap(),3);
     assert_eq!(p.ram.load(0xb8000,MemWidth::Word).unwrap(),0x0720);
     assert!(p.ram.planar().is_none());
-    assert!(p.ram.svga().is_none());
+    assert!(!p.ram.svga().unwrap().banked());
     assert!(p.vga.vbe.active.is_none());
     assert_eq!(p.vga.crtc()[1],0x4f);
     assert_eq!(p.vga.crtc()[9],0x4f);
@@ -1933,7 +1933,7 @@ fn vm86_int10_untrapped_mode_set_leaves_vbe_and_loads_font(){
     assert_eq!((p.selectors[1],p.cpu.eip,p.cpu.regs[4]),(0,0x7c00,0x9006));
     assert_eq!(p.cpu.regs[0],0x12340003);
     assert!(p.vga.vbe.active.is_none());
-    assert!(p.ram.svga().is_none());
+    assert!(!p.ram.svga().unwrap().banked());
     assert!(p.ram.planar().is_none());
     assert_eq!(p.vga.display,pil_pc::vga::Display{mode:3,columns:80,rows:25});
     assert_eq!(p.vga.crtc()[1],0x4f);

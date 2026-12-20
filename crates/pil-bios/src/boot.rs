@@ -70,6 +70,7 @@ pub fn setup_boot_with_cdrom<F>(p:&mut Machine<F>,floppy:Option<(u8,Disk)>,fixed
     }
     p.booted=true;
     p.vga.free=true;
+    pil_pc::vga_regs::leave_packed_mode(p);
     p.ram.write_bytes(0x500,&vec![0;0xa0000-0x500]).map_err(|e|format!("clearing conventional memory: {e:?}"))?;
     for n in 0..=255u8{
         // Keep the installed slave EOI handler until the CD driver hooks
@@ -105,6 +106,7 @@ pub fn reset<F>(p:&mut Machine<F>)->Result<(),String>{
     p.ram.set_planar(None);
     p.vga=pil_pc::vga::Vga::default();
     p.vga.free=true;
+    pil_pc::vga_regs::leave_packed_mode(p);
     p.ram.write_bytes(0x400,&vec![0;0xa0000-0x400]).map_err(|e|format!("clearing conventional memory: {e:?}"))?;
     console::initialize(&mut p.ram)?;
     p.ram.store(0x410,MemWidth::Word,0x0025).map_err(|e|format!("BIOS equipment init: {e:?}"))?;

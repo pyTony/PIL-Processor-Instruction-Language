@@ -57,7 +57,10 @@ and `crates/pil-bios`), independent of any guest program.
   no-clear bit 15, legacy `006Ah`), `4F05h` (Window A bank switch + far call),
   `4F06h`/`4F07h` (scanline length and display-start panning), and
   `4F08h`/`4F09h` (6/8-bit DAC width and palette). Host scanout renders all
-  4/8/15/16/24/32bpp VBE formats.
+  4/8/15/16/24/32bpp VBE formats. A booted PC maps the 4 MiB linear
+  framebuffer at POST so a driver can test memory before selecting a mode.
+  Returning to VGA disables the bank window while retaining this mapping.
+  See the [Windows 95 indexed desktop setup](../../programs/win95/README.md).
 
 ## PIT channel 0 and joystick absence
 

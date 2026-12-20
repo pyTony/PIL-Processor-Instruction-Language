@@ -282,7 +282,7 @@ fn activate_vbe_mode<F>(
 
     if def.format == PixelFormat::Planar4 {
         let plane_size = plane_size_for(def.height, def.bytes_per_scanline);
-        p.ram.set_svga(None);
+        pil_pc::vga_regs::leave_packed_mode(p);
         let mut pl = if no_clear {
             p.ram
                 .planar()
@@ -302,17 +302,15 @@ fn activate_vbe_mode<F>(
         p.vga.select_color();
     } else {
         p.ram.set_planar(None);
-        let mut svga = if no_clear {
-            p.ram.svga().cloned().unwrap_or_else(SvgaVram::new)
-        } else {
-            let mut s = p.ram.svga().cloned().unwrap_or_else(SvgaVram::new);
-            s.clear();
-            s
-        };
+        if p.ram.svga().is_none() {
+            p.ram.set_svga(Some(SvgaVram::new()));
+        } else if !no_clear {
+            p.ram.svga_mut().unwrap().clear();
+        }
+        let svga = p.ram.svga_mut().unwrap();
         svga.set_bank(0);
         svga.set_banked(true);
         svga.set_lfb(true);
-        p.ram.set_svga(Some(svga));
         p.vga.reset_palette();
         p.vga.select_color();
         p.vga.bios_sync(Some(0), None, None);
@@ -733,6 +731,30 @@ mod capacity_tests {
         let mut disk = vec![0u8; 1440 * 1024];
         disk[510..512].copy_from_slice(&[0x55, 0xaa]);
         crate::boot::boot_bios(&disk, 0).unwrap()
+    }
+
+    #[test]
+    fn physical_framebuffer_is_accessible_before_mode_set_without_banking_vga() {
+        let mut p = booted();
+        p.ram.set_a20_enabled(true);
+        let end = LFB_BASE + VRAM_BYTES as u32;
+        p.ram.store(0xa0000, MemWidth::Byte, 0x31).unwrap();
+        p.ram.store(LFB_BASE, MemWidth::Byte, 0x67).unwrap();
+        p.ram.store(end - 4, MemWidth::Dword, 0x12345678).unwrap();
+        assert!(p.ram.store(end, MemWidth::Byte, 1).is_err());
+        assert_eq!(p.ram.load(0xa0000, MemWidth::Byte).unwrap(), 0x31);
+        assert!(p.vga.vbe.active.is_none());
+
+        for (request, first, last) in [(0xc105, 0x67, 0x12345678), (0x4105, 0, 0)] {
+            p.cpu.regs[3] = request;
+            set_mode(&mut p).unwrap();
+            assert_eq!(p.cpu.regs[0] & 0xffff, 0x004f);
+            assert_eq!(p.ram.load(0xa0000, MemWidth::Byte).unwrap(), first);
+            assert_eq!(p.ram.load(end - 4, MemWidth::Dword).unwrap(), last);
+            console::set_mode_num(&mut p, 3, false).unwrap();
+            assert!(!p.ram.svga().unwrap().banked());
+            assert_eq!(p.ram.load(LFB_BASE, MemWidth::Byte).unwrap(), first);
+        }
     }
 
     #[test]
