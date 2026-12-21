@@ -725,6 +725,24 @@ fn booted_com1_delivers_irq4_and_mouse_id_on_dtr_rts(){
 }
 
 #[test]
+fn absent_floppy_status_ports_preserve_reset_and_pending_command(){
+    let mut p=boot(&image(),0).unwrap();
+    port_io(&mut p,0xee,0x3f2,0);
+    port_io(&mut p,0xee,0x3f0,0xdc);
+    assert_eq!(port_io(&mut p,0xec,0x3f2,0),0);
+    port_io(&mut p,0xee,0x3f2,4);
+    port_io(&mut p,0xee,0x3f5,4);
+    for port in [0x3f0,0x3f1]{
+        port_io(&mut p,0xee,port,0xdc);
+        assert_eq!(port_io(&mut p,0xec,port,0x1234_5600),0x1234_56ff);
+    }
+    assert_eq!(port_io(&mut p,0xec,0x3f2,0),4);
+    assert_eq!(port_io(&mut p,0xec,0x3f4,0),0x90);
+    port_io(&mut p,0xee,0x3f5,0);
+    assert_eq!(port_io(&mut p,0xec,0x3f5,0),0x38);
+}
+
+#[test]
 fn absent_tape_register_preserves_primary_floppy_command(){
     let mut p=boot(&image(),0).unwrap();
     assert_eq!(port_io(&mut p,0xec,0x3f3,0x1234_5600),0x1234_56ff);
