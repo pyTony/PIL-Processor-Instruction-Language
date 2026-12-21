@@ -686,6 +686,105 @@ pub fn pixel<F>(p: &mut Machine<F>, write: bool) -> Result<(), String> {
     }
 }
 
+fn preflight_es_di<F>(p: &Machine<F>, len: usize, write: bool) -> Result<(), pil_cpu::memory::AccessFault> {
+    let context = MemoryContext {
+        segment: SegmentRegister::Es,
+        cache: p.image.segments[SegmentRegister::Es.index()],
+    };
+    let di = p.cpu.regs[7] & 0xffff;
+    for i in 0..len as u32 {
+        let Ok(at) = context.translate((di + i) & 0xffff, MemWidth::Byte, write, p.cpu.eip) else {
+            return Ok(());
+        };
+        if write {
+            p.ram.check_write(at, MemWidth::Byte)?;
+        } else {
+            p.ram.load(at, MemWidth::Byte)?;
+        }
+    }
+    Ok(())
+}
+
+/// Preflight guest-memory and BDA accesses of VBE calls before any state changes
+/// so a VM86 monitor can reflect `#PF` and retry atomically.
+pub(crate) fn preflight_vm86<F>(p: &Machine<F>) -> Result<(), pil_cpu::memory::AccessFault> {
+    let al = (p.cpu.regs[0] & 0xff) as u8;
+    match al {
+        0x00 => {
+            preflight_es_di(p, 4, false)?;
+            let context = MemoryContext {
+                segment: SegmentRegister::Es,
+                cache: p.image.segments[SegmentRegister::Es.index()],
+            };
+            let di = p.cpu.regs[7] & 0xffff;
+            let mut sig = [0u8; 4];
+            for (i, dst) in sig.iter_mut().enumerate() {
+                let Ok(at) = context.translate((di + i as u32) & 0xffff, MemWidth::Byte, false, p.cpu.eip) else {
+                    return Ok(());
+                };
+                *dst = p.ram.load(at, MemWidth::Byte)? as u8;
+            }
+            let len = if sig == *b"VBE2" { 512 } else { 256 };
+            preflight_es_di(p, len, true)?;
+        }
+        0x01 => {
+            if find_mode((p.cpu.regs[1] & 0x3fff) as u16).is_some() {
+                preflight_es_di(p, 256, true)?;
+            }
+        }
+        0x02 => {
+            let bx = (p.cpu.regs[3] & 0xffff) as u16;
+            if bx & 0x3e00 != 0 {
+                return Ok(());
+            }
+            let mode_num = bx & 0x01ff;
+            let linear = bx & 0x4000 != 0;
+            if mode_num < 0x100 && mode_num != 0x6a {
+                return Ok(());
+            }
+            let Some(def) = find_mode(mode_num) else {
+                return Ok(());
+            };
+            if linear && def.format == PixelFormat::Planar4 {
+                return Ok(());
+            }
+            for (at, width) in [
+                (0x449, MemWidth::Byte),
+                (0x44a, MemWidth::Word),
+                (0x44c, MemWidth::Word),
+                (0x44e, MemWidth::Word),
+                (0x462, MemWidth::Byte),
+                (0x463, MemWidth::Word),
+                (0x484, MemWidth::Byte),
+                (0x485, MemWidth::Word),
+                (0x43 * 4, MemWidth::Dword),
+            ] {
+                p.ram.check_write(at, width)?;
+            }
+            for page in 0..8u32 {
+                p.ram.check_write(0x450 + page * 2, MemWidth::Word)?;
+            }
+        }
+        0x09 => {
+            if is_direct_color(p.vga.vbe.active) {
+                return Ok(());
+            }
+            let bl = (p.cpu.regs[3] & 0xff) as u8;
+            if !matches!(bl, 0x00 | 0x01 | 0x80) {
+                return Ok(());
+            }
+            let count = (p.cpu.regs[1] & 0xffff) as usize;
+            let first = (p.cpu.regs[2] & 0xffff) as usize;
+            if first + count > 256 {
+                return Ok(());
+            }
+            preflight_es_di(p, count * 4, bl == 0x01)?;
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
 /// Dispatch `INT 10h AH=4Fh` (VESA VBE 2.0).
 pub fn service<F>(p: &mut Machine<F>) -> Result<(), String> {
     let al = (p.cpu.regs[0] & 0xff) as u8;

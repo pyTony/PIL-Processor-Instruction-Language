@@ -447,6 +447,7 @@ pub(crate) fn preflight_text_mode<F>(p:&Machine<F>)->Result<(),pil_cpu::memory::
 pub(crate) fn preflight_vm86_video<F>(p:&Machine<F>)->Result<(),pil_cpu::memory::AccessFault>{
     preflight_text_mode(p)?;
     let ah=(p.cpu.regs[0]>>8)&255;
+    if ah==0x4f{return super::vbe::preflight_vm86(p);}
     if !matches!(ah,0x06|0x07|0x08|0x09|0x0a|0x0e|0x13){return Ok(());}
     let mode=p.ram.load(0x449,MemWidth::Byte)?;
     if graphics_text::is_graphics(mode){return Ok(());}

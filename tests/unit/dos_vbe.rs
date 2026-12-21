@@ -379,3 +379,52 @@ fn indexed_diagnostic_frame_is_clean_after_drawing() {
     }
     assert!(frame[8 * w..24 * w].iter().filter(|&&c| c == 0xffffff).count() > 200);
 }
+
+#[test]
+fn vbe_8bit_to_16bit_and_back_resets_dac_width_and_supports_8bit_port_palette() {
+    let mut p = load_vbe_com();
+    p.ram.set_a20_enabled(true);
+    let seg = p.selectors[SegmentRegister::Ds.index()];
+    set_es_di(&mut p, seg, 0x3000);
+    let buffer = u32::from(seg) * 16 + 0x3000;
+
+    // 1024x768x8 LFB (no clear), switch to 8-bit DAC, write & read back entry 42 via ports.
+    assert_eq!(call_int10(&mut p, 0x4f02, 0xc105, 0, 0), 0x004f);
+    assert_eq!(call_int10(&mut p, 0x4f08, 0x0800, 0, 0), 0x004f);
+    assert_eq!(p.vga.vbe.dac_bits, 8);
+    p.vga.io(0x3c8, false, 42).unwrap();
+    for c in [0x12, 0x9a, 0xf3] {
+        p.vga.io(0x3c9, false, c).unwrap();
+    }
+    p.vga.io(0x3c8, false, 42).unwrap();
+    let rb_ports = [0, 1, 2].map(|_| p.vga.io(0x3c9, true, 0).unwrap().unwrap());
+    assert_eq!(rb_ports, [0x12, 0x9a, 0xf3]);
+    assert_eq!(call_int10(&mut p, 0x4f09, 0x0001, 1, 42), 0x004f);
+    let rb_vbe = [0, 1, 2, 3].map(|i| p.ram.load(buffer + i, MemWidth::Byte).unwrap() as u8);
+    assert_eq!(rb_vbe, [0xf3, 0x9a, 0x12, 0]);
+    p.ram.store(LFB_BASE, MemWidth::Byte, 42).unwrap();
+    let (w, h, frame) = desktop_vga_frame(&p).unwrap();
+    assert_eq!((w, h), (1024, 768));
+    assert_eq!(frame[0], 0x0012_9af3);
+
+    // Switch to 1024x768x16 RGB565: DAC width resets to 6-bit, palette functions return 034Fh.
+    assert_eq!(call_int10(&mut p, 0x4f02, 0xc117, 0, 0), 0x004f);
+    assert_eq!(p.vga.vbe.dac_bits, 6);
+    assert_eq!(call_int10(&mut p, 0x4f08, 0x0800, 0, 0), 0x034f);
+    assert_eq!(call_int10(&mut p, 0x4f09, 0x0001, 1, 0), 0x034f);
+    let (w, h, _) = desktop_vga_frame(&p).unwrap();
+    assert_eq!((w, h), (1024, 768));
+
+    // Switch back to 800x600x8: DAC width starts at 6-bit, can re-enable 8-bit and draw.
+    assert_eq!(call_int10(&mut p, 0x4f02, 0xc103, 0, 0), 0x004f);
+    assert_eq!(p.vga.vbe.dac_bits, 6);
+    assert_eq!(call_int10(&mut p, 0x4f08, 0x0800, 0, 0), 0x004f);
+    p.vga.io(0x3c8, false, 7).unwrap();
+    for c in [0xe1, 0x44, 0x22] {
+        p.vga.io(0x3c9, false, c).unwrap();
+    }
+    p.ram.store(LFB_BASE, MemWidth::Byte, 7).unwrap();
+    let (w, h, frame) = desktop_vga_frame(&p).unwrap();
+    assert_eq!((w, h), (800, 600));
+    assert_eq!(frame[0], 0x00e1_4422);
+}
