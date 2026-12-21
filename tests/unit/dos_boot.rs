@@ -1297,6 +1297,44 @@ fn boot_and_vm86_information_queries_return_current_bda_and_preserve_flags(){
 }
 
 #[test]
+fn vm86_system_hp_probe_returns_unsupported_and_passes_through_other_4d_calls(){
+    let mut p=vm86_disk_frame();
+    p.cpu.eip=0xf03f;
+    p.cpu.regs[0]=0x23864dd5;
+    assert!(!crate::bios::services::vm86_system_probe_entry(&mut p).unwrap());
+    p.cpu.regs[0]=0x23864dd4;
+    p.cpu.regs[3]=0x4954;
+    p.ram.store(0x9004,MemWidth::Word,0x3242).unwrap();
+    let r=run(p,2).unwrap();
+    assert!(matches!(r.stop,Stop::Budget),"{:?}",r.stop);
+    assert!(r.exceptions.is_empty(),"{:?}",r.exceptions);
+    let p=r.loaded;
+    assert_eq!((p.selectors[1],p.cpu.eip,p.cpu.regs[4]),(0,0x7c00,0x9006));
+    assert_eq!(p.cpu.regs[0],0x238686d4);
+    assert_eq!(p.cpu.regs[3],0x4954);
+    assert_eq!(p.cpu.eflags,0x23243);
+}
+
+#[test]
+fn vm86_system_pos_probe_returns_unsupported_and_passes_through_other_c4_calls(){
+    let mut p=vm86_disk_frame();
+    p.cpu.eip=0xf03f;
+    p.cpu.regs[0]=0x219ec401;
+    assert!(!crate::bios::services::vm86_system_probe_entry(&mut p).unwrap());
+    p.cpu.regs[0]=0x219ec400;
+    p.cpu.regs[3]=0x4954;
+    p.ram.store(0x9004,MemWidth::Word,0x3242).unwrap();
+    let r=run(p,2).unwrap();
+    assert!(matches!(r.stop,Stop::Budget),"{:?}",r.stop);
+    assert!(r.exceptions.is_empty(),"{:?}",r.exceptions);
+    let p=r.loaded;
+    assert_eq!((p.selectors[1],p.cpu.eip,p.cpu.regs[4]),(0,0x7c00,0x9006));
+    assert_eq!(p.cpu.regs[0],0x219e8600);
+    assert_eq!(p.cpu.regs[3],0x4954);
+    assert_eq!(p.cpu.eflags,0x23243);
+}
+
+#[test]
 fn vm86_system_f9_probe_reports_unsupported_with_carry_and_preserves_flags(){
     let mut p=vm86_disk_frame();
     p.cpu.eip=0xf03f;p.cpu.regs[0]=0x1234f963;p.cpu.regs[3]=0x4954;

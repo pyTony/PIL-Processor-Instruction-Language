@@ -134,6 +134,11 @@ pub fn dispatch<F>(p:&mut Machine<F>,vector:u8)->Result<Option<Option<u8>>,Strin
             p.cpu.regs[0]=(p.cpu.regs[0]&!0xff00)|0x8600;
             p.cpu.eflags|=1;p.cpu.undefined_flags&=!1;None
         },
+        // AX=C400h requests PS/2 Programmable Option Select, absent on this AT.
+        (0x15,0xc4) if p.cpu.regs[0] as u8==0=>{
+            p.cpu.regs[0]=(p.cpu.regs[0]&!0xff00)|0x8600;
+            p.cpu.eflags|=1;p.cpu.undefined_flags&=!1;None
+        },
         // AH=F9h is not part of this AT BIOS's advertised interface.
         // Firmware-specific probes must receive a conventional unsupported
         // result, not a fatal DOS service stop. Preserve AL, all unrelated
@@ -305,7 +310,9 @@ pub fn vm86_rtc_entry<F>(p:&mut Machine<F>)->Result<bool,String>{
 /// drive an attached PS/2 device directly via the 8042.
 /// Other system-service callbacks require their own semantics and tests.
 pub fn vm86_system_probe_entry<F>(p:&mut Machine<F>)->Result<bool,String>{
-    if !matches!((p.cpu.regs[0]>>8)&255,0x4f|0x90|0x91|0xc0|0xc2|0xf9){return Ok(false);}
+    // Limit the HP and PS/2 POS probes to their exact subfunctions.
+    let ax=p.cpu.regs[0] as u16;
+    if !matches!(ax,0x4dd4|0xc400) && !matches!(ax>>8,0x4f|0x90|0x91|0xc0|0xc2|0xf9){return Ok(false);}
     let Some(frame)=vectors::vm86_callback_frame(p,0x15)? else{return Ok(false);};
     match dispatch(p,0x15)?{
         Some(None)=>{},
