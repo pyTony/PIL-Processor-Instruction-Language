@@ -284,12 +284,19 @@ pub fn combination<F>(p:&mut Machine<F>)->Result<(),String>{
         al=>Err(format!("INT 10h AX=1A{al:02X}h is not modelled")),
     }
 }
+/// Append two ASCII hex digits without allocating a temporary String for
+/// every byte of a video snapshot (which can contain over 150,000 bytes).
+fn push_snapshot_hex(out:&mut String,byte:u8){
+    const DIGITS:&[u8;16]=b"0123456789abcdef";
+    out.push(DIGITS[usize::from(byte>>4)] as char);
+    out.push(DIGITS[usize::from(byte&15)] as char);
+}
 /// Session view: the used part of each plane and the 16 pixel colours.
 pub fn snapshot<F>(p:&Machine<F>)->Option<(u32,Geometry,String,String)>{
     let mode=p.ram.load(0x449,MemWidth::Byte).ok()?;let g=geometry(mode)?;let planar=p.ram.planar()?;
     let mut hex=String::with_capacity(8*g.bytes());
     let start=usize::from(p.vga.start());
-    for n in 0..4{for i in 0..g.bytes(){let b=planar.peek(n,(start+i)&0xffff);hex.push_str(&format!("{b:02x}"));}}
+    for n in 0..4{for i in 0..g.bytes(){let b=planar.peek(n,(start+i)&0xffff);push_snapshot_hex(&mut hex,b);}}
     let rgb:String=p.vga.planar_rgb().iter().flatten().map(|c|format!("{c:02x}")).collect();
     Some((mode,g,hex,rgb))
 }
@@ -298,8 +305,23 @@ pub fn snapshot<F>(p:&Machine<F>)->Option<(u32,Geometry,String,String)>{
 /// pixel in successive planes, 80 bytes per scanline in each plane.
 pub fn mode13_snapshot<F>(p:&Machine<F>)->Option<String>{
  if p.ram.load(0x449,MemWidth::Byte).ok()!=Some(0x13){return None;}
- Some(if let Some(planes)=p.ram.planar(){
+ let mut hex=String::with_capacity(2*64000);
+ if let Some(planes)=p.ram.planar(){
   let start=usize::from(p.vga.start());
-  (0..64000).map(|i|format!("{:02x}",planes.peek(i&3,(start+(i>>2))&0xffff))).collect()
- }else{p.ram.bytes()[0xa0000..0xafa00].iter().map(|b|format!("{b:02x}")).collect()})
+  for i in 0..64000{push_snapshot_hex(&mut hex,planes.peek(i&3,(start+(i>>2))&0xffff));}
+ }else{
+  for &b in &p.ram.bytes()[0xa0000..0xafa00]{push_snapshot_hex(&mut hex,b);}
+ }
+ Some(hex)
+}
+
+#[cfg(test)]
+mod snapshot_tests{
+    #[test]
+    fn hex_matches_the_snapshot_protocol_for_all_byte_values(){
+        let mut actual=String::new();
+        for byte in 0..=u8::MAX{super::push_snapshot_hex(&mut actual,byte);}
+        let expected=(0..=u8::MAX).map(|byte|format!("{byte:02x}")).collect::<String>();
+        assert_eq!(actual,expected);
+    }
 }

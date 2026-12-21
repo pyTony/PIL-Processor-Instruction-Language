@@ -59,9 +59,10 @@ def find_dos_engine(explicit=None):
 
 MAX_REPLY = 8 * 1024 * 1024  # VGA frame plus escaped DOS and serial output
 SLICE = 20000
-# A tick keeps running slices for up to this many seconds before it redraws,
-# so that a busy program is not held up by drawing a frame every slice.
+# Guest execution/input ticks are independent of host presentation. Keep
+# returning to Tk frequently, but give the CPU time between frame snapshots.
 FRAME = 1 / 120
+TK_FRAME_INTERVAL = 1 / 60
 # Steps in each further slice of a tick, once the first has shown the
 # program is still busy.
 BURST = 100000
@@ -178,13 +179,22 @@ TYPED = {c: n for n, c in enumerate(GLYPHS) if n >= 0x80 or n in range(0x14, 0x1
 _NATIONAL = {'å': 0x1a, 'ä': 0x28, 'ö': 0x27, 'æ': 0x28, 'ø': 0x27, '§': 0x29, '½': 0x29}
 
 
+def indexed_rgb(indices, palette):
+    """Expand indexed pixels with C-level per-channel byte translations."""
+    result = bytearray(len(indices) * 3)
+    for channel in range(3):
+        table = palette[channel::3].ljust(256, b'\0')
+        result[channel::3] = indices.translate(table)
+    return bytes(result)
+
+
 def graphics_rgb(pixels, palette):
     """Resolve mode 13h indices through the 256-entry RGB palette."""
     indices = bytes.fromhex(pixels)
     colors = bytes.fromhex(palette)
     if len(indices) != 64000 or len(colors) != 768:
         raise ValueError('invalid mode 13h frame or palette')
-    return b''.join(colors[index * 3:index * 3 + 3] for index in indices)
+    return indexed_rgb(indices, colors)
 
 
 def cga_rgb(frame, mode, color):
@@ -206,6 +216,12 @@ def cga_rgb(frame, mode, color):
     return b''.join(lut[b] for offset in rows for b in data[offset:offset + 80])
 
 
+# The bit expansion is independent of the current frame and palette.
+_PLANAR_SPREAD = tuple(tuple(int.from_bytes(bytes((b >> (7 - i) & 1) << n
+                                                     for i in range(8)), 'big')
+                             for b in range(256)) for n in range(4))
+
+
 def planar_rgb(planes, width, height, colors):
     """Combine four EGA/VGA bit planes (plane 0 first, width/8 bytes a line)
     into RGB, through the 16 colours the attribute palette and DAC give."""
@@ -215,17 +231,11 @@ def planar_rgb(planes, width, height, colors):
     if width not in (320, 640) or len(data) != 4 * size or len(palette) != 48:
         raise ValueError('invalid planar frame or palette')
     # Each plane byte spreads into eight pixel bytes holding that plane's bit.
-    spread = [[int.from_bytes(bytes((b >> (7 - i) & 1) << n for i in range(8)), 'big') for b in range(256)] for n in range(4)]
+    spread = _PLANAR_SPREAD
     planes4 = [data[n * size:(n + 1) * size] for n in range(4)]
     indices = b''.join((spread[0][a] | spread[1][b] | spread[2][c] | spread[3][d]).to_bytes(8, 'big')
                        for a, b, c, d in zip(*planes4))
-    # Translate each channel in C rather than creating one Python object per
-    # pixel. Slice assignment interleaves the channels into the PPM buffer.
-    result = bytearray(len(indices) * 3)
-    for channel in range(3):
-        table = palette[channel::3] + bytes(240)
-        result[channel::3] = indices.translate(table)
-    return bytes(result)
+    return indexed_rgb(indices, palette)
 
 
 def graphics_photo(tk, rgb, width, height=200, master=None):
@@ -936,6 +946,27 @@ def refresh_frame(session, reply):
     return session.send('snapshot') if reply.get('frame_pending') is True else reply
 
 
+class TkFramePacer:
+    """Limit Tk snapshots and drawing, not emulation or input polling."""
+
+    def __init__(self, clock=None):
+        self.clock = clock if clock is not None else time.monotonic
+        self.next_frame = None
+
+    def present(self, session, reply, draw):
+        if self.next_frame is not None and self.clock() < self.next_frame:
+            return None
+        # The buffered reply carries current status/audio/COM1 but its video
+        # fields may be stale. Only request the latest pixels when due.
+        frame = refresh_frame(session, reply)
+        if frame['status'] != 'exit':
+            draw(frame)
+        # No catch-up bursts after a slow X11 transfer; give guest execution
+        # and input processing a chance before requesting another frame.
+        self.next_frame = self.clock() + TK_FRAME_INTERVAL
+        return frame
+
+
 class HeadlessGraphics:
     """Try to show a window only when graphics output is active."""
 
@@ -1347,9 +1378,9 @@ def make_app(root, engine, program, mount=None, utc_offset=None, args=None, coun
     frame = [None]
     drawn = [None, None, None]  # [screen_hex, cursor_tuple, rows_list]
     notice = ['']  # the last refused key, shown on the status line
+    presentation = TkFramePacer()
 
     def draw(reply):
-        speaker.observe(reply)
         pixels = reply.get('graphics13')
         cga = reply.get('graphics_cga')
         planes = reply.get('graphics_planar')
@@ -1359,15 +1390,16 @@ def make_app(root, engine, program, mount=None, utc_offset=None, args=None, coun
                 descriptor = ('vga', pixels, reply['palette'])
                 width = 320
             elif planes is not None:
-                descriptor = ('planar', planes, reply['planar_rgb'])
                 width, height = reply['planar_width'], reply['planar_height']
+                descriptor = ('planar', planes, reply['planar_rgb'], width, height)
             else:
                 descriptor = ('cga', cga, reply['cga_mode'], reply['cga_color'])
                 width = 640 if reply['cga_mode'] == 6 else 320
             mouse_draw = reply.get('mouse_active') and reply.get('mouse_visible')
             descriptor += (reply.get('video_enabled', True),
                            (reply.get('mouse_x'), reply.get('mouse_y'), reply.get('mouse_shape'),
-                            tuple(reply.get('mouse_hotspot', (0, 0)))) if mouse_draw else None,)
+                            tuple(reply.get('mouse_hotspot', (0, 0))),
+                            reply.get('mouse_max_x', 639), reply.get('mouse_max_y', 199)) if mouse_draw else None,)
             if frame[0] != descriptor:
                 if pixels is not None:
                     rgb = graphics_rgb(pixels, reply['palette'])
@@ -1602,20 +1634,28 @@ def make_app(root, engine, program, mount=None, utc_offset=None, args=None, coun
                     reply = run_slice(session, BURST)
             else:
                 idle = False
-            reply = refresh_frame(session, reply)
+            # Audio and serial output still follow every execution tick.
+            speaker.observe(reply)
+            fresh = None
+            if reply['status'] != 'exit':
+                fresh = presentation.present(session, reply, draw)
+                if fresh is not None:
+                    reply = fresh
             if com1 and session.com1_out:
                 com1.write(session.com1_out)
                 session.com1_out = b''
             if reply['status'] == 'exit':
                 close()
                 return
-            draw(reply)
-            graphics_active = any(reply.get(k) is not None for k in ('graphics13', 'graphics_cga', 'graphics_planar'))
-            if not graphics_active:
-                state['auto_key_sent'] = False
-            if auto_graphics_key and graphics_active and reply['status'] == 'waiting_input' and not state['auto_key_sent']:
-                result = session.send('key 13 28')
-                state['auto_key_sent'] = result.get('ok', False)
+            # Only use a current snapshot for graphics-mode transitions.
+            # A skipped presentation may still have the previous mode's data.
+            if fresh is not None:
+                graphics_active = any(reply.get(k) is not None for k in ('graphics13', 'graphics_cga', 'graphics_planar'))
+                if not graphics_active:
+                    state['auto_key_sent'] = False
+                if auto_graphics_key and graphics_active and reply['status'] == 'waiting_input' and not state['auto_key_sent']:
+                    result = session.send('key 13 28')
+                    state['auto_key_sent'] = result.get('ok', False)
         except (OSError, RuntimeError, ValueError) as error:
             status.configure(text=f'session error: {error}')
             return
@@ -1635,7 +1675,7 @@ def make_app(root, engine, program, mount=None, utc_offset=None, args=None, coun
         if chosen:
             reply = session.send(mount_command(letter, chosen))
             root.title(f"PIL DOS — {program} ({reply.get('text', '')})")
-            draw(reply)
+            presentation.present(session, reply, draw)
 
     def mount_folder(letter):
         from tkinter import filedialog
@@ -1643,12 +1683,12 @@ def make_app(root, engine, program, mount=None, utc_offset=None, args=None, coun
         if chosen:
             reply = session.send(mount_command(letter, chosen))
             root.title(f"PIL DOS — {program} ({reply.get('text', '')})")
-            draw(reply)
+            presentation.present(session, reply, draw)
 
     def unmount_drive(letter):
         reply = session.send(unmount_command(letter))
         root.title(f"PIL DOS — {program} ({reply.get('text', '')})")
-        draw(reply)
+        presentation.present(session, reply, draw)
 
     def disk_set(letter):
         from tkinter import filedialog
@@ -1659,12 +1699,12 @@ def make_app(root, engine, program, mount=None, utc_offset=None, args=None, coun
             command = mount_command(letter, chosen).replace('mount ', 'diskset ', 1)
             reply = session.send(command)
             root.title(f"PIL DOS - {reply.get('text', '')}")
-            draw(reply)
+            presentation.present(session, reply, draw)
 
     def select_disk(letter, selection=''):
         reply = session.send(f'disk {letter}' + (f' {selection}' if selection else ''))
         root.title(f"PIL DOS - {reply.get('text', '')}")
-        draw(reply)
+        presentation.present(session, reply, draw)
 
     root.bind('<Key>', on_key)
     root.bind('<KeyRelease>', on_release)
@@ -1709,7 +1749,7 @@ def make_app(root, engine, program, mount=None, utc_offset=None, args=None, coun
     for widget in (text, graphics, status):
         widget.bind('<Button-3>', right_click)
     root.protocol('WM_DELETE_WINDOW', close)
-    draw(session.last)
+    presentation.present(session, session.last, draw)
     root.after(10, tick)
     return session
 

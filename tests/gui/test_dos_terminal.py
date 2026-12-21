@@ -298,6 +298,94 @@ class DosTerminalTests(unittest.TestCase):
         self.assertEqual(term.next_tick_delay(False, 'running', False), 1)
 
 
+    def test_tk_frame_pacer_skips_snapshots_between_presentations(self):
+        now = [0.0]
+        pacer = term.TkFramePacer(clock=lambda: now[0])
+        session = MagicMock()
+        draw = MagicMock()
+        old = {'status': 'running', 'frame_pending': True, 'graphics13': 'old'}
+        first = {'status': 'running', 'graphics13': 'new'}
+        second = {'status': 'waiting_input', 'screen': '2007'}
+        session.send.side_effect = [first, second]
+        self.assertIs(pacer.present(session, old, draw), first)
+        # Input/execution can run many times while the host display is capped.
+        for tick in range(1, 17):
+            now[0] = tick / 1000
+            self.assertIsNone(pacer.present(session, old, draw))
+        session.send.assert_called_once_with('snapshot')
+        draw.assert_called_once_with(first)
+        now[0] = term.TK_FRAME_INTERVAL
+        self.assertIs(pacer.present(session, old, draw), second)
+        self.assertEqual(session.send.call_count, 2)
+        self.assertEqual(draw.call_count, 2)
+
+    def test_tk_frame_pacer_does_not_catch_up_after_slow_draw(self):
+        now = [0.0]
+        pacer = term.TkFramePacer(clock=lambda: now[0])
+        session = MagicMock()
+        reply = {'status': 'waiting_input', 'screen': '2007'}
+
+        def slow_draw(frame):
+            self.assertIs(frame, reply)
+            now[0] += 0.1
+
+        self.assertIs(pacer.present(session, reply, slow_draw), reply)
+        self.assertIsNone(pacer.present(session, reply, slow_draw))
+        now[0] = 0.1 + term.TK_FRAME_INTERVAL
+        self.assertIs(pacer.present(session, reply, slow_draw), reply)
+        session.send.assert_not_called()  # a full reply needs no snapshot
+
+    def test_indexed_rgb_uses_all_256_palette_entries(self):
+        indices = bytes(range(256)) * 250
+        palette = bytes((n * 13 + 19) % 256 for n in range(768))
+        expected = b''.join(palette[i * 3:i * 3 + 3] for i in indices)
+        self.assertEqual(term.graphics_rgb(indices.hex(), palette.hex()), expected)
+
+    def test_tk_ticks_continue_without_redrawing_between_frame_deadlines(self):
+        try:
+            import tkinter.font
+        except ImportError as exc:
+            self.skipTest(f'tkinter unavailable: {exc}')
+        text_reply = {'buffered_run': True, 'screen': '2007' * 80 * 25,
+                      'columns': 80, 'cursor': [0, 0], 'status': 'running',
+                      'detail': '', 'steps': 0, 'cs': 0, 'eip': 0}
+        video_reply = {'buffered_run': True, 'status': 'running', 'detail': '',
+                       'steps': 1, 'graphics13': '00' * 64000, 'palette': '00' * 768}
+        now = [0.0]
+        with patch('tkinter.Text'), patch('tkinter.Label'), patch('tkinter.Menu'), \
+             patch('tkinter.font.Font'), patch.object(term.time, 'monotonic', side_effect=lambda: now[0]), \
+             patch.object(term, 'Session') as session_class, patch.object(term, 'graphics_photo') as photo:
+            session = session_class.return_value
+            session.last = text_reply
+
+            def send(command):
+                if command.startswith('run '):
+                    session.last = dict(session.last, frame_pending=True, idle_hint=True)
+                elif command == 'snapshot':
+                    session.last = video_reply
+                return session.last
+
+            session.send.side_effect = send
+            root = MagicMock()
+            term.make_app(root, 'engine', 'program', utc_offset=0, speaker_level=0)
+            tick = root.after.call_args.args[1]
+            for ms in (1, 2, 3):
+                now[0] = ms / 1000
+                tick()
+            commands = [call.args[0] for call in session.send.call_args_list]
+            self.assertEqual(commands.count(f'run {term.SLICE} buffered'), 3)
+            self.assertNotIn('snapshot', commands)
+            photo.assert_not_called()
+            now[0] = 0.02
+            tick()
+            photo.assert_called_once()
+            now[0] = 0.04
+            tick()
+            photo.assert_called_once()  # unchanged pixels stay in the existing image
+            commands = [call.args[0] for call in session.send.call_args_list]
+            self.assertEqual(commands.count('snapshot'), 2)
+            self.assertEqual(commands.count(f'run {term.SLICE} buffered'), 5)
+
     def test_partial_80387_mode_is_explicit_and_reports_bios_equipment(self):
         engine = term.find_engine()
         with tempfile.TemporaryDirectory() as directory:
@@ -766,7 +854,9 @@ class DosTerminalTests(unittest.TestCase):
                    dict(base, graphics13='00' * 64000, palette='00' * 768),
                    text_reply]
         try:
-            with patch.object(term, 'Session') as session_class, patch.object(root, 'after') as after:
+            now = [0.0]
+            with patch.object(term, 'Session') as session_class, patch.object(root, 'after') as after, \
+                 patch.object(term.time, 'monotonic', side_effect=lambda: now[0]):
                 session = session_class.return_value
                 session.last = text_reply
                 term.make_app(root, 'engine', 'program', utc_offset=0, speaker_level=0)
@@ -774,6 +864,7 @@ class DosTerminalTests(unittest.TestCase):
                 text_widget = next(widget for widget in root.winfo_children() if isinstance(widget, tk.Text))
                 graphics = None
                 for index, reply in enumerate(replies):
+                    now[0] += 0.02  # advance one presentation interval
                     session.last = reply
                     tick()
                     if index < 3:
