@@ -12,7 +12,7 @@ fn supported_m80(value: Extended80) -> bool {
     let exp=value.sign_exponent&0x7fff;
     (exp==0&&value.significand==0) ||
     (exp>0&&exp<0x7fff&&value.significand&(1u64<<63)!=0) ||
-    (exp==0x7fff&&value.significand==1u64<<63)
+    (exp==0x7fff&&(value.significand==1u64<<63||value.significand&(3u64<<62)==(3u64<<62)))
 }
 
 
@@ -396,7 +396,15 @@ impl PresentFpu {
                 };
                 let computed = match math::fsqrt(x, self.state.control) {
                     Ok(c) => c,
-                    Err(math::MathError::InvalidOperation) => return self.invalid_operation(),
+                    Err(math::MathError::InvalidOperation) => {
+                        if self.state.control & 0x0001 != 0 {
+                            let masked = math::masked_invalid_nan(x, Extended80::default());
+                            self.state.store(0, masked);
+                            self.state.status = (self.state.status & !0x0200) | 0x0001;
+                            return Outcome::Completed;
+                        }
+                        return self.invalid_operation();
+                    }
                     Err(math::MathError::Denormal) => return self.denormal_operand(),
                     Err(_) => return Outcome::Unsupported,
                 };
@@ -740,8 +748,9 @@ impl PresentFpu {
     }
 
     /// Read an IEEE binary32 or binary64 memory operand, raising unmasked DE
-    /// on subnormals and IE on SNaNs (or any NaN for ordered comparisons).
-    fn read_ieee_memory(&mut self, bytes: u32, linear: u32, ordered_compare: bool,
+    /// on subnormals and IE on SNaNs. Quiet NaNs widen to extended precision so
+    /// loads/arithmetic propagate them and comparisons enforce their own rules.
+    fn read_ieee_memory(&mut self, bytes: u32, linear: u32,
                         ram: &Ram, eip: u32) -> Result<Extended80, Outcome> {
         let low = ram.load(linear, MemWidth::Dword).map_err(|e| Self::map_access_fault(e, eip))?;
         if bytes == 4 {
@@ -750,11 +759,8 @@ impl PresentFpu {
             if exp == 0 && frac != 0 && self.reports_errors() && self.state.control & 0x0002 == 0 {
                 return Err(self.denormal_operand());
             }
-            if exp == 0x7f80_0000 && frac != 0 {
-                if ordered_compare || frac & 0x0040_0000 == 0 {
-                    return Err(self.invalid_operation());
-                }
-                return Err(Outcome::Unsupported);
+            if exp == 0x7f80_0000 && frac != 0 && frac & 0x0040_0000 == 0 {
+                return Err(self.invalid_operation());
             }
             convert::from_f32_bits(low).map_err(|_| Outcome::Unsupported)
         } else {
@@ -766,11 +772,8 @@ impl PresentFpu {
             if exp == 0 && frac != 0 && self.reports_errors() && self.state.control & 0x0002 == 0 {
                 return Err(self.denormal_operand());
             }
-            if exp == 0x7ff0_0000_0000_0000 && frac != 0 {
-                if ordered_compare || frac & 0x0008_0000_0000_0000 == 0 {
-                    return Err(self.invalid_operation());
-                }
-                return Err(Outcome::Unsupported);
+            if exp == 0x7ff0_0000_0000_0000 && frac != 0 && frac & 0x0008_0000_0000_0000 == 0 {
+                return Err(self.invalid_operation());
             }
             convert::from_f64_bits(bits).map_err(|_| Outcome::Unsupported)
         }
@@ -789,7 +792,7 @@ impl PresentFpu {
             Ok(linear) => linear,
             Err(stop) => return stop,
         };
-        let rhs = match self.read_ieee_memory(bytes, linear, false, ram, cpu.eip) {
+        let rhs = match self.read_ieee_memory(bytes, linear, ram, cpu.eip) {
             Ok(v) => v,
             Err(stop) => return stop,
         };
@@ -854,7 +857,15 @@ impl PresentFpu {
                          rhs: Extended80, dst: usize, pop: bool) -> Outcome {
         let computed = match math::calculate(kind, lhs, rhs, self.state.control) {
             Ok(c) => c,
-            Err(math::MathError::InvalidOperation) => return self.invalid_operation(),
+            Err(math::MathError::InvalidOperation) => {
+                if self.state.control & 0x0001 != 0 {
+                    self.state.store(dst, math::masked_invalid_nan(lhs, rhs));
+                    if pop { self.state.pop().expect("checked arithmetic ST(0)"); }
+                    self.state.status = (self.state.status & !0x0200) | 0x0001;
+                    return Outcome::Completed;
+                }
+                return self.invalid_operation();
+            }
             Err(math::MathError::Denormal) => return self.denormal_operand(),
             Err(math::MathError::Overflow { value, inexact, rounded_up }) => {
                 if !self.reports_errors() || self.state.control & 0x0008 != 0 {
@@ -953,7 +964,18 @@ impl PresentFpu {
                       pops:u8) -> Outcome {
         let order = match math::compare(lhs, rhs) {
             Ok(o) => o,
-            Err(math::MathError::InvalidOperation) => return self.invalid_operation(),
+            Err(math::MathError::InvalidOperation) => {
+                if self.state.control & 0x0001 != 0
+                    && (math::is_qnan(lhs) || math::is_qnan(rhs) || math::is_snan(lhs) || math::is_snan(rhs))
+                {
+                    self.state.status = (self.state.status & !0x4700) | 0x4501;
+                    for _ in 0..pops {
+                        self.state.pop().expect("all comparison pops validated before commit");
+                    }
+                    return Outcome::Completed;
+                }
+                return self.invalid_operation();
+            }
             Err(math::MathError::Denormal) => return self.denormal_operand(),
             Err(_) => return Outcome::Unsupported,
         };
@@ -1011,7 +1033,7 @@ impl PresentFpu {
             Ok(linear)=>linear,
             Err(stop)=>return stop,
         };
-        let rhs=match self.read_ieee_memory(bytes,linear,true,ram,cpu.eip){
+        let rhs=match self.read_ieee_memory(bytes,linear,ram,cpu.eip){
             Ok(v)=>v,
             Err(stop)=>return stop,
         };
@@ -1152,7 +1174,7 @@ impl PresentFpu {
                     Err(err)=>self.stack_fault(err),
                 };
             }
-            let value=match self.read_ieee_memory(bytes,linear,false,ram,cpu.eip){
+            let value=match self.read_ieee_memory(bytes,linear,ram,cpu.eip){
                 Ok(v)=>v,
                 Err(stop)=>return stop,
             };

@@ -24,8 +24,13 @@ fn widen(bits: u64, fractional: u32, exponent_bits: u32, bias: i32)
     let fraction=bits&fraction_mask;
     let signbit=sign<<15;
     if exp==exponent_mask {
-        if fraction!=0 { return Err(ConversionError::UnsupportedSpecial); }
-        return Ok(Extended80::from_bits(1u64<<63,signbit|0x7fff));
+        if fraction==0 {
+            return Ok(Extended80::from_bits(1u64<<63,signbit|0x7fff));
+        }
+        if fraction&(1u64<<(fractional-1))!=0 {
+            return Ok(Extended80::from_bits((1u64<<63)|(fraction<<(63-fractional)),signbit|0x7fff));
+        }
+        return Err(ConversionError::UnsupportedSpecial);
     }
     if exp==0&&fraction==0 {return Ok(Extended80::from_bits(0,signbit));}
     let(mut significand,mut e)=if exp==0{
@@ -167,8 +172,14 @@ fn narrow(value:Extended80,fractional:u32,exponent_bits:u32,bias:i32,control:u16
         return Ok(Narrowed{bits:sign,inexact:false,underflow:false,overflow:false,rounded_up:false});
     }
     if exp==0x7fff {
-        if value.significand!=1u64<<63{return Err(ConversionError::UnsupportedSpecial);}
-        return Ok(Narrowed{bits:sign|(all_exp<<fractional),inexact:false,underflow:false,overflow:false,rounded_up:false});
+        if value.significand==1u64<<63 {
+            return Ok(Narrowed{bits:sign|(all_exp<<fractional),inexact:false,underflow:false,overflow:false,rounded_up:false});
+        }
+        if value.significand&(3u64<<62)==(3u64<<62) {
+            let frac=(value.significand>>(63-fractional))&((1u64<<fractional)-1);
+            return Ok(Narrowed{bits:sign|(all_exp<<fractional)|frac,inexact:false,underflow:false,overflow:false,rounded_up:false});
+        }
+        return Err(ConversionError::UnsupportedSpecial);
     }
     if exp==0||value.significand&(1u64<<63)==0{
         return Err(ConversionError::UnsupportedSpecial);
@@ -256,8 +267,23 @@ mod tests{
     }
     #[test]
     fn ieee_special_values_do_not_fabricate_nan_semantics(){
-        assert_eq!(from_f32_bits(0x7fc00000),Err(ConversionError::UnsupportedSpecial));
-        assert_eq!(to_f32_bits(Extended80::from_bits(0xC000000000000001,0x7fff),0x037f),
+        assert_eq!(from_f32_bits(0x7fc0_0000),
+                   Ok(Extended80::from_bits(0xc000_0000_0000_0000,0x7fff)));
+        assert_eq!(from_f32_bits(0xffc0_0000),
+                   Ok(Extended80::from_bits(0xc000_0000_0000_0000,0xffff)));
+        assert_eq!(from_f32_bits(0x7fc0_0001),
+                   Ok(Extended80::from_bits(0xc000_0100_0000_0000,0x7fff)));
+        assert_eq!(from_f64_bits(0xfff8_0000_0000_0000),
+                   Ok(Extended80::from_bits(0xc000_0000_0000_0000,0xffff)));
+        let qnan=to_f32_bits(Extended80::from_bits(0xc000_0000_0000_0001,0x7fff),0x037f).unwrap();
+        assert_eq!(qnan.bits,0x7fc0_0000);
+        assert!(!qnan.inexact&&!qnan.underflow&&!qnan.overflow&&!qnan.rounded_up);
+        let qnan64=to_f64_bits(Extended80::from_bits(0xc000_0000_0000_0000,0xffff),0x037f).unwrap();
+        assert_eq!(qnan64.bits,0xfff8_0000_0000_0000);
+        assert!(!qnan64.inexact&&!qnan64.underflow&&!qnan64.overflow&&!qnan64.rounded_up);
+        assert_eq!(from_f32_bits(0x7f80_0001),Err(ConversionError::UnsupportedSpecial));
+        assert_eq!(from_f64_bits(0x7ff0_0000_0000_0001),Err(ConversionError::UnsupportedSpecial));
+        assert_eq!(to_f32_bits(Extended80::from_bits(0x8000_0000_0000_0001,0x7fff),0x037f),
                    Err(ConversionError::UnsupportedSpecial));
         // Non-default rounding modes (down/up/toward-zero) narrow deterministically.
         let one_plus=Extended80::from_bits((1u64<<63)+1,0x3fff);
