@@ -226,6 +226,7 @@ pub struct Ram {
     a20_enabled:bool,
     planar:Option<Box<super::vga_planar::Planar>>,
     svga:Option<Box<super::svga_vram::SvgaVram>>,
+    lfb_base:Option<u32>,
     /// A Cell so that `as_level` can make one access supervisor-level (a
     /// descriptor or TSS read at CPL 3) through `&self`.
     paging:std::cell::Cell<Option<Paging>>,
@@ -249,7 +250,7 @@ pub struct Ram {
 /// mode guest addresses end at 10FFEFh, so guests cannot reach it.
 pub const PLANE_ALIAS:u32=0xf000_0000;
 impl Ram {
-    pub fn new(bytes:usize)->Self {Self{data:vec![0;bytes],readonly:Vec::new(),readonly_end:0,rom:Vec::new(),a20_enabled:true,planar:None,svga:None,paging:std::cell::Cell::new(None),micro_tlb:Default::default(),marks:Default::default(),has_marks:std::cell::Cell::new(false),tlb:std::cell::RefCell::new(Tlb::new(bytes)),code_watch:CodeWatch::new(bytes),text_watch:None,video_watch:None,planar_trace:None,code_origins:Default::default()}}
+    pub fn new(bytes:usize)->Self {Self{data:vec![0;bytes],readonly:Vec::new(),readonly_end:0,rom:Vec::new(),a20_enabled:true,planar:None,svga:None,lfb_base:Some(super::svga_vram::LFB_BASE),paging:std::cell::Cell::new(None),micro_tlb:Default::default(),marks:Default::default(),has_marks:std::cell::Cell::new(false),tlb:std::cell::RefCell::new(Tlb::new(bytes)),code_watch:CodeWatch::new(bytes),text_watch:None,video_watch:None,planar_trace:None,code_origins:Default::default()}}
     /// Resize physical RAM cleanly before execution (preserving existing contents
     /// below `bytes` and invalidating cached code/TLB state).
     pub fn resize(&mut self,bytes:usize)->Result<(),String>{
@@ -684,8 +685,17 @@ impl Ram {
     pub fn set_svga(&mut self,svga:Option<super::svga_vram::SvgaVram>){self.svga=svga.map(Box::new);}
     fn svga_banked(&self)->bool{self.svga.as_deref().is_some_and(|s|s.banked())}
     fn svga_window(&self,index:usize)->Option<usize>{self.svga.as_deref()?.window_offset(index)}
-    fn svga_lfb(&self,bus:u32)->Option<usize>{self.svga.as_deref()?.lfb_offset(bus)}
-    fn svga_lfb_span(&self,bus:u32,bytes:usize)->Option<usize>{self.svga.as_deref()?.lfb_span(bus,bytes)}
+    /// The PCI aperture can be disabled or moved independently of mode changes.
+    pub fn map_lfb(&mut self,base:Option<u32>){
+        self.lfb_base=base;
+    }
+    fn svga_lfb(&self,bus:u32)->Option<usize>{self.svga_lfb_span(bus,1)}
+    fn svga_lfb_span(&self,bus:u32,bytes:usize)->Option<usize>{
+        let svga=self.svga.as_deref()?;
+        let off=bus.checked_sub(self.lfb_base?)?;
+        let off=off as usize;
+        (svga.lfb() && off.checked_add(bytes)?<=svga.bytes().len()).then_some(off)
+    }
     /// Plane offset of a physical byte in the planar window, while one is mapped.
     fn window(&self,index:usize)->Option<usize>{
         self.planar.as_deref()?.aperture_offset(index)
@@ -855,7 +865,7 @@ impl Ram {
             if self.a20_enabled&&(address&0xfff)+bytes as u32<=0x1000{
                 let bus=self.locate(address,false)?;
                 let index=bus as usize;
-                if bus<super::svga_vram::LFB_BASE{
+                if index<self.data.len(){
                     if let Some(end)=index.checked_add(bytes){
                         if end<=self.data.len()
                             &&self.planar.is_none()
@@ -926,7 +936,7 @@ impl Ram {
             if self.a20_enabled&&(address&0xfff)+bytes as u32<=0x1000{
                 let bus=self.locate(address,true)?;
                 let index=bus as usize;
-                if bus<super::svga_vram::LFB_BASE{
+                if index<self.data.len(){
                     if let Some(end)=index.checked_add(bytes){
                         if end<=self.data.len()
                             &&self.planar.is_none()

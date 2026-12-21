@@ -111,6 +111,7 @@ const PIT_TRACE_FIRST:usize=96;
 const PIT_TRACE_LAST:usize=96;
 #[derive(Clone,Debug,Default)]
 pub struct Speaker{
+    pub pci:crate::pci::Bus,
     /// Pending hardware reset, consumed by the firmware execution layer.
     pub reset_request:Option<&'static str>,
     /// Port 61h bits 0..3 as last written; bit 4 toggles on each read as
@@ -358,27 +359,12 @@ fn transfer_device<F:Firmware>(p:&mut Machine<F>,first:u8,port:u16,width:u8)->Re
         // is passive: POST messages, Bochs E9 stdout and hardware still work.
         record_rom_port(port, p.cpu.regs[0] as u8)?;
     }
-    // PCI configuration ports (0CF8h..0CFFh, mechanism #1): answered by the
-    // PCI bus when a PCI device (such as RTL8139 via --net) is attached;
-    // otherwise reads float high and writes are ignored.
+    // Mechanism #1 is independent of the optional network device.
     if matches!(port,0x0cf8..=0x0cff){
-        if let Some(nic)=p.nic.as_mut(){
-            if input{
-                let v=nic.pci_read(port,width);
-                match width{
-                    1=>p.cpu.regs[0]=(p.cpu.regs[0]&!0xff)|(v&0xff),
-                    2=>p.cpu.regs[0]=(p.cpu.regs[0]&!0xffff)|(v&0xffff),
-                    _=>p.cpu.regs[0]=v,
-                }
-            }else{
-                nic.pci_write(port,width,p.cpu.regs[0]);
-            }
+        if p.booted||p.nic.is_some(){
+            crate::pci::transfer(p,port,width,input);
         }else if input{
-            match width{
-                1=>p.cpu.regs[0]|=0xff,
-                2=>p.cpu.regs[0]|=0xffff,
-                _=>p.cpu.regs[0]=0xffff_ffff,
-            }
+            p.cpu.regs[0]|=match width{1=>0xff,2=>0xffff,_=>u32::MAX};
         }
         return Ok(());
     }

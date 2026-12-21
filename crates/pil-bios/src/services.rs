@@ -202,17 +202,7 @@ pub fn dispatch<F>(p:&mut Machine<F>,vector:u8)->Result<Option<Option<u8>>,Strin
         (0x1a,0xb0) if p.cpu.regs[0]as u16==0xb001
             &&p.cpu.regs[1]as u16==0x4d52&&p.cpu.regs[2]as u16==0x4349=>None,
         (0x1a,0xb1)=>{
-            if (p.cpu.regs[0]&0xff)==0x01&&p.nic.is_some(){
-                // PCI BIOS Present (INT 1Ah AX=B101h): Mechanism #1, PCI 2.10, last bus 0.
-                p.cpu.regs[0]=(p.cpu.regs[0]&0xffff_0000)|0x0001;
-                p.cpu.regs[3]=(p.cpu.regs[3]&0xffff_0000)|0x0210;
-                p.cpu.regs[1]=p.cpu.regs[1]&0xffff_ff00;
-                p.cpu.regs[2]=0x2049_4350; // "PCI "
-                p.cpu.eflags&=!1;p.cpu.undefined_flags&=!1;
-            }else{
-                p.cpu.regs[0]=(p.cpu.regs[0]&0xffff00ff)|0x8600;
-                p.cpu.eflags|=1;p.cpu.undefined_flags&=!1;
-            }
+            super::pci::service(p);
             None
         },
         (0x1a,ah @ (0x02|0x04))=>{

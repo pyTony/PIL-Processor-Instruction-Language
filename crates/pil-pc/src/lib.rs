@@ -21,6 +21,7 @@ pub mod history;
 pub mod opl2;
 pub mod net_nat;
 pub mod rtl8139;
+pub mod pci;
 
 /// The machine, with `dos` holding the state of what runs on it: Dine's DOS
 /// (the pil crate's `dos::Loaded` is `Machine<Dos>`). Code in this module never looks

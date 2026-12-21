@@ -238,13 +238,17 @@ impl Rtl8139 {
         if !(0x0cfc..=0x0cff).contains(&port) || self.pci_addr & 0x8000_0000 == 0 {
             return;
         }
-        let bus = ((self.pci_addr >> 16) & 0xff) as u8;
-        let dev = ((self.pci_addr >> 11) & 0x1f) as u8;
-        let func = ((self.pci_addr >> 8) & 0x07) as u8;
+        self.write_config(self.pci_addr, port, width, value);
+    }
+
+    pub(crate) fn write_config(&mut self, address:u32, port:u16, width:u8, value:u32) {
+        let bus = ((address >> 16) & 0xff) as u8;
+        let dev = ((address >> 11) & 0x1f) as u8;
+        let func = ((address >> 8) & 0x07) as u8;
         if bus != 0 || dev != PCI_NIC_DEV || func != 0 {
             return;
         }
-        let reg = ((self.pci_addr & 0xfc) as u16 + (port - 0x0cfc)) as u8;
+        let reg = ((address & 0xfc) as u16 + (port - 0x0cfc)) as u8;
         match reg {
             0x04 => {
                 net_log(&format!("PCI cmd write {:04x}", value as u16));
@@ -269,19 +273,13 @@ impl Rtl8139 {
         }
     }
 
-    fn pci_config_read_dword(&self, bus: u8, dev: u8, func: u8, reg: u8) -> u32 {
+    pub(crate) fn pci_config_read_dword(&self, bus: u8, dev: u8, func: u8, reg: u8) -> u32 {
         if bus != 0 || func != 0 {
             return 0xffff_ffff;
         }
         match dev {
             // 00:00.0 Intel 440FX Host Bridge
-            0 => match reg {
-                0x00 => 0x1237_8086,
-                0x04 => 0x0000_0006,
-                0x08 => 0x0600_0002, // Host bridge
-                0x0c => 0x0000_0000, // Header type 0
-                _ => 0,
-            },
+            0 => crate::pci::bridge(reg),
             // 00:03.0 Realtek RTL8139D Ethernet NIC
             PCI_NIC_DEV => match reg {
                 0x00 => 0x8139_10ec,

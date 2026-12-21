@@ -1,7 +1,9 @@
 //! VESA VBE 2.0 SVGA BIOS services (`INT 10h AH=4Fh`), controller and mode
 //! tables in video ROM, and VBE pixel/mode-set helpers.
 use super::*;
-use pil_cpu::svga_vram::{LFB_BASE, SvgaVram, VRAM_BYTES};
+use pil_cpu::svga_vram::{SvgaVram, VRAM_BYTES};
+#[cfg(test)]
+use pil_cpu::svga_vram::LFB_BASE;
 use pil_cpu::vga_planar::{PLANE, Planar};
 use pil_pc::vga::{Display, PixelFormat, VbeMode};
 
@@ -229,7 +231,7 @@ fn mode_info<F>(p: &mut Machine<F>) -> Result<(), String> {
     buf[0x25] = am;
     buf[0x26] = ap;
     buf[0x27] = 0; // DirectColorModeInfo
-    buf[0x28..0x2c].copy_from_slice(&(if planar { 0u32 } else { LFB_BASE }).to_le_bytes());
+    buf[0x28..0x2c].copy_from_slice(&(if planar { 0u32 } else { p.speaker.pci.framebuffer() }).to_le_bytes());
 
     for (at, b) in addrs.into_iter().zip(buf) {
         p.ram.store(at, MemWidth::Byte, u32::from(b)).map_err(|e| format!("VBE write: {e:?}"))?;

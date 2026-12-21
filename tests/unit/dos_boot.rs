@@ -23,6 +23,28 @@ fn image()->Vec<u8>{
 }
 
 #[test]
+fn boot_sector_discovers_pci_vga_and_reads_monitor_without_net(){
+    let code:&[u8]=&[
+        0x31,0xc0,0x8e,0xc0,0x8e,0xd8, // ES=DS=0
+        0xba,0xf8,0x0c,0x66,0xb8,8,0x10,0,0x80,0x66,0xef, // CONFIG_ADDRESS
+        0xba,0xfc,0x0c,0x66,0xed,0x66,0xa3,0,0x90, // class/revision
+        0xb8,3,0xb1,0x66,0xb9,0,0,3,0,0x31,0xf6,0xcd,0x1a, // PCI find class
+        0x89,0x1e,4,0x90,
+        0xb8,0x15,0x4f,0xbb,1,0,0x31,0xc9,0x31,0xd2,0xbf,0,0x91,0xcd,0x10, // DDC
+        0xa3,6,0x90,0xfa,0xf4,
+    ];
+    let mut disk=image();
+    disk[..code.len()].copy_from_slice(code);
+    let r=run(boot(&disk,0).unwrap(),2000).unwrap();
+    assert!(matches!(r.stop,Stop::Monitor(_)),"{:?}",r.stop);
+    let ram=&r.loaded.ram;
+    assert_eq!(ram.load(0x9000,MemWidth::Dword).unwrap(),0x03000001);
+    assert_eq!(ram.load(0x9004,MemWidth::Word).unwrap(),0x10);
+    assert_eq!(ram.load(0x9006,MemWidth::Word).unwrap(),0x004f);
+    assert_eq!(ram.load(0x9108,MemWidth::Word).unwrap(),0x2c41);
+}
+
+#[test]
 fn a_boot_sector_runs_with_bios_disk_and_video_services(){
     let p=boot(&image(),0).unwrap();
     assert!(p.booted);
