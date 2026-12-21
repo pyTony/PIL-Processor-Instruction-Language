@@ -317,6 +317,9 @@ inverted, and Ctrl+Shift+C copies the selection (the whole screen without
 one) to the Windows clipboard as Unicode text, lines ending in CR LF and
 without trailing blanks. Ctrl+Shift+V or Shift+Insert types the clipboard:
 line ends become Enter, characters outside code page 437 are left out.
+For a booted guest, choose **Clipboard → Cancel paste** in the host menu
+to discard characters still waiting to be typed. A character already in
+progress finishes, including its key releases. Physical keys stay queued.
 A normal key press clears the selection. Modifier keys and key releases
 preserve it, so you can release Shift before copying. Plain Ctrl+C and
 Ctrl+V still reach DOS.

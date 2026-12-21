@@ -102,6 +102,21 @@ impl PendingKey{
     }
 }
 
+/// Finish a partially delivered character (including its key releases).
+/// Drop only unstarted clipboard characters, never physical key events.
+fn cancel_paste(pending:&mut std::collections::VecDeque<PendingKey>)->usize{
+    let mut leading=true;
+    let mut cancelled=0;
+    pending.retain(|key|match key{
+        PendingKey::Paste{start,..}=>{
+            if *start{leading=false;cancelled+=1;}
+            leading
+        }
+        _=>{leading=false;true}
+    });
+    cancelled
+}
+
 /// Clipboard typing is paced independently of physical keys and Dine's
 /// DOS clipboard. No catch-up bursts after a slow frame or paused guest.
 struct PastePacer{interval:Duration,next:Option<Instant>}
@@ -752,6 +767,10 @@ fn drive(session:&mut Session,front:&mut Front,rx:&mpsc::Receiver<Event>,sound:&
                     host_menu_open=false;
                     if id==1{match front.copy(session){Ok(msg)=>note=msg,Err(e)=>note=Some(e)}}
                     else if id==2{pending.extend(pasted(session,front.paste()));}
+                    else if id==18{
+                        let count=cancel_paste(&mut pending);
+                        note=Some(format!("Cancelled {count} queued paste characters"));
+                    }
                     else if id==3{note=Some(save_live_snapshot(session,pending.len()).unwrap_or_else(|e|e));}
                     else if id==4{note=Some(session.disable_live_trace().map(|_|"Dispatch history disabled".to_string()).unwrap_or_else(|e|e));}
                     else if id==5{
@@ -1227,6 +1246,7 @@ impl Front{
         if let Some(w)=self.window.as_ref(){
             let mut groups=vec![("Clipboard".into(),vec![(1,"Copy".into()),(2,"Paste".into())])];
             if session.machine().is_some_and(|p|p.booted){
+                groups[0].1.push((18,"Cancel paste".into()));
                 let items=GUEST_SHORTCUTS.iter().map(|&(id,label,_,_)|(id,label.into())).collect();
                 groups.push(("Send to guest".into(),items));
             }

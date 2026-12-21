@@ -233,9 +233,10 @@ pub(super) fn capture(p:&Loaded,steps:usize,host_pending:usize,status:&str,recen
     };
     let (irq_queued,controller_unread,controller_latch)=p.speaker.kbd.diagnostic();
     let keyboard=format!(
-        r#"{{"host_pending":{host_pending},"bios_head":{},"bios_tail":{},"bios_queued":{},"irq_queued":{irq_queued},"controller_unread":{controller_unread},"controller_latch":{}}}"#,
+        r#"{{"host_pending":{host_pending},"bios_head":{},"bios_tail":{},"bios_queued":{},"irq_queued":{irq_queued},"controller_unread":{controller_unread},"controller_latch":{},"irq1_announced":{},"keyboard_disabled":{},"aux_irq_pending":{}}}"#,
         number(head),number(tail),number(bios_queued),
-        number(controller_latch.map(u32::from))
+        number(controller_latch.map(u32::from)),controller_unread&&p.speaker.kbd.signalled,
+        p.speaker.kbd.disabled,p.speaker.ps2_mouse_irq_pending()
     );
     let disk_io=[0x80,0x81,0xe0].into_iter().filter_map(|drive|{
         let disk=p.disks.get(drive)?;

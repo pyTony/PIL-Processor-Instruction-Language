@@ -221,6 +221,24 @@ fn native_batched_repeats_and_changed_shortcuts_release_previously_delivered_key
     assert_eq!(keys.input(Input::FocusLost),[native(0x48,true,false,None)]);
 }
 #[test]
+fn cancel_paste_finishes_shifted_character_and_preserves_physical_input(){
+    let mut disk=vec![0u8;1_474_560];disk[510]=0x55;disk[511]=0xaa;
+    let session=Session::new(crate::dos::boot::boot(&disk,0).unwrap());
+    let first=pasted(&session,Some("A".into()));
+    let start=first.iter().position(|k|matches!(k,PendingKey::Paste{start:true,..})).unwrap();
+    let mut q:std::collections::VecDeque<_>=pasted(&session,Some("Abc".into())).into_iter().skip(start+1).collect();
+    let physical=PendingKey::Native{scan:0x1e,extended:false,down:false,word:None};
+    q.push_back(physical);
+    q.extend(pasted(&session,Some("de".into())));
+    assert_eq!(cancel_paste(&mut q),4);
+    let mut expected=first[start+1..].to_vec();
+    expected.push(physical);
+    assert_eq!(q,expected);
+    assert_eq!(cancel_paste(&mut q),0);
+    assert_eq!(q,expected);
+}
+
+#[test]
 fn boot_clipboard_keeps_complete_multiline_text_and_paces_character_starts(){
     let mut disk=vec![0u8;1_474_560];disk[510]=0x55;disk[511]=0xaa;
     let mut session=Session::new(crate::dos::boot::boot(&disk,0).unwrap());

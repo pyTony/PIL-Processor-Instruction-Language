@@ -54,6 +54,9 @@ impl Keyboard{
     /// handler owns IRQ1, as an OS keyboard driver does), else it waits there
     /// for a program polling port 64h. Further replies follow it.
     pub fn command(&mut self,value:u8,announce:bool){
+        self.command_with_output(value,announce,true);
+    }
+    pub(crate) fn command_with_output(&mut self,value:u8,announce:bool,available:bool){
         let replies:&[u8]=if let Some(cmd)=self.expect.take(){
             if cmd==0xed{self.leds=Some(value&7);}
             &[0xfa]
@@ -69,7 +72,7 @@ impl Keyboard{
             _=>&[0xfe],
         }};
         let mut rest=replies;
-        if !self.unread{
+        if available&&!self.unread{
             if let Some((&first,more))=replies.split_first(){
                 self.latch=Some(Code{raw:first,word:None});self.unread=true;self.signalled=!announce;rest=more;
             }
@@ -153,7 +156,10 @@ pub fn ctrl_break<F>(p:&mut Machine<F>)->Result<bool,String>{
 pub fn interrupt<F:Firmware>(p:&mut Machine<F>,force:bool)->Result<bool,String>{
     // A code a polling driver already brought into the output buffer is
     // announced as it stands; otherwise the next code enters it with IRQ1.
-    let filled=p.speaker.kbd.unread&&!p.speaker.kbd.signalled;
+    // An EOI alone does not consume port 60h. Never replace an unread
+    // byte, or raise IRQ1 for a scan hidden behind a controller reply.
+    let filled=p.speaker.kbd.unread;
+    if filled&&p.speaker.kbd.signalled||!filled&&p.speaker.controller_reply_pending(){return Ok(false);}
     if !filled&&(p.speaker.kbd.queue.is_empty()||p.speaker.kbd.disabled){return Ok(false);}
     if !force&&(p.cpu.eflags&0x200==0||p.image.sti_shadow!=0||p.image.ss_shadow!=0){return Ok(false);}
     if !p.speaker.pic.keyboard_ready(){return Ok(false);}
