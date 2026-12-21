@@ -53,6 +53,36 @@ impl Planar {
         }
         !differ
     }
+    /// STOSB never reads VRAM. All selected planes repeat the same result
+    /// because writes leave the four latches unchanged, even in XOR mode.
+    pub(crate) fn fill_bytes(&mut self, offset:usize, value:u8, len:usize)->bool{
+        let at=self.bank_offset+offset;
+        if self.seq[4]&8!=0 || at+len>self.plane_size{return false;}
+        self.write(offset,value);
+        for n in 0..4{
+            if self.seq[2]&(1<<n)==0{continue;}
+            let start=n*self.plane_size+at;
+            let byte=self.planes[start];
+            self.planes[start..start+len].fill(byte);
+        }
+        true
+    }
+
+    /// Write mode 1 MOVSB copies all enabled planes via the read latches.
+    /// A rightward overlapping forward copy propagates newly written bytes
+    /// and must use the element path. Wider elements have different latching.
+    pub(crate) fn copy_latched(&mut self,src:usize,dst:usize,len:usize)->bool{
+        if self.gc[5]&3!=1 || self.seq[4]&8!=0 || (src<dst && dst<src+len)
+            || self.bank_offset+src.max(dst)+len>self.plane_size{return false;}
+        self.read(src+len-1);
+        for n in 0..4{
+            if self.seq[2]&(1<<n)==0{continue;}
+            let base=n*self.plane_size+self.bank_offset;
+            self.planes.copy_within(base+src..base+src+len,base+dst);
+        }
+        true
+    }
+
     /// Guest write through write modes 0-3, the logical function and bit
     /// mask, into the planes the map mask enables.
     pub fn write(&mut self,offset:usize,value:u8){

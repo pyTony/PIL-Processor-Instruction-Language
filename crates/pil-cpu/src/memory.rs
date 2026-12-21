@@ -868,8 +868,7 @@ impl Ram {
                 if index<self.data.len(){
                     if let Some(end)=index.checked_add(bytes){
                         if end<=self.data.len()
-                            &&self.planar.is_none()
-                            &&!self.svga_banked()
+                            &&!(0xa0000..0xc0000).contains(&index)
                             &&!self.has_marks.get()
                         {
                             let s=&self.data[index..end];
@@ -939,8 +938,7 @@ impl Ram {
                 if index<self.data.len(){
                     if let Some(end)=index.checked_add(bytes){
                         if end<=self.data.len()
-                            &&self.planar.is_none()
-                            &&!self.svga_banked()
+                            &&!(0xa0000..0xc0000).contains(&index)
                             &&self.text_watch.is_none()
                             &&self.video_watch.is_none()
                             &&(index>=self.readonly_end||self.readonly.iter().all(|r|end<=r.start||index>=r.end))
@@ -990,11 +988,11 @@ impl Ram {
         }
         Ok(())
     }
-    /// Bulk forward `REP STOS` within a single 4 KiB page (ordinary RAM or SVGA LFB).
+    /// Bulk forward `REP STOS` within a single 4 KiB page (RAM, linear VRAM or planar STOSB).
     /// Returns the number of elements stored (0 if the caller should fall back to
     /// element-by-element execution for faults, watches, ROM/readonly, or page edges).
     pub fn bulk_stos(&mut self,dst_linear:u32,elem_bytes:usize,value:u32,max_count:usize)->usize{
-        if max_count==0||!self.a20_enabled||self.planar.is_some()||self.svga_banked()
+        if max_count==0||!self.a20_enabled||self.planar_trace.is_some()
             ||self.text_watch.is_some()||self.video_watch.is_some()
         {
             return 0;
@@ -1005,6 +1003,15 @@ impl Ram {
         let n_bytes=count*elem_bytes;
         if self.has_marks.get(){self.settle();}
         let Ok(bus)=self.locate(dst_linear,true) else{return 0;};
+        // Both apertures and bank boundaries are page aligned. Classify
+        // physical addresses after translation, even for paged aliases.
+        if let Some(off)=self.window(bus as usize){
+            if elem_bytes!=1 || self.range(bus,n_bytes,true).is_err(){return 0;}
+            let ok=self.planar.as_deref_mut().unwrap().fill_bytes(off,value as u8,n_bytes);
+            if ok&&self.has_marks.get(){self.settle();}
+            return if ok{count}else{0};
+        }
+        if self.svga_window(bus as usize).is_some(){return 0;}
         let fill=|slice:&mut [u8]|match elem_bytes{
             1=>slice.fill(value as u8),
             2=>{let b=(value as u16).to_le_bytes();for c in slice.chunks_exact_mut(2){c.copy_from_slice(&b);}},
@@ -1030,9 +1037,9 @@ impl Ram {
         count
     }
     /// Bulk forward `REP MOVS` within a single 4 KiB page on both source and destination
-    /// (ordinary RAM and/or SVGA LFB). Returns the number of elements copied (0 to fall back).
+    /// (RAM, linear VRAM, or planar latch MOVSB). Returns elements copied (0 to fall back).
     pub fn bulk_movs(&mut self,dst_linear:u32,src_linear:u32,elem_bytes:usize,max_count:usize)->usize{
-        if max_count==0||!self.a20_enabled||self.planar.is_some()||self.svga_banked()
+        if max_count==0||!self.a20_enabled||self.planar_trace.is_some()
             ||self.text_watch.is_some()||self.video_watch.is_some()
         {
             return 0;
@@ -1046,6 +1053,17 @@ impl Ram {
         let Ok(src_bus)=self.locate(src_linear,false) else{return 0;};
         let Ok(dst_bus)=self.locate(dst_linear,true) else{return 0;};
         if self.has_marks.get(){self.settle();}
+        let src=src_bus as usize;
+        let dst=dst_bus as usize;
+        match (self.window(src),self.window(dst)){
+            (Some(from),Some(to)) if elem_bytes==1 && self.range(src_bus,n_bytes,false).is_ok()
+                && self.range(dst_bus,n_bytes,true).is_ok()=>{
+                return if self.planar.as_deref_mut().unwrap().copy_latched(from,to,n_bytes){count}else{0};
+            }
+            (None,None)=>{},
+            _=>return 0,
+        }
+        if self.svga_window(src).is_some()||self.svga_window(dst).is_some(){return 0;}
         let src_lfb=self.svga_lfb_span(src_bus,n_bytes);
         let dst_lfb=self.svga_lfb_span(dst_bus,n_bytes);
         match (src_lfb,dst_lfb){
@@ -1305,5 +1323,113 @@ mod micro_tlb_tests {
         let err = ram.check_write(0x4000, MemWidth::Dword).unwrap_err();
         assert!(err.write);
         assert!(ram.check_write(0x4004, MemWidth::Dword).is_ok());
+    }
+}
+#[cfg(test)]
+mod planar_bulk_tests {
+    use super::*;
+    use crate::vga_planar::{Planar, WINDOW};
+    fn fixture()->Ram{
+        let mut r=Ram::new(0x100000);
+        let mut v=Planar::new();
+        for n in 0..4{
+            for i in 0..8192{v.poke(n,i,(i*7+n*53) as u8);}
+        }
+        v.read(51);
+        r.set_planar(Some(v));
+        r
+    }
+    #[test]
+    fn planar_blit_matches_each_byte_and_final_latches(){
+        for mask in [0,1,5,10,15]{
+            let mut r=fixture();
+            let v=r.planar_mut().unwrap();
+            v.gc[5]=9;v.seq[2]=mask;
+            let mut reference=v.clone();
+            for (src,dst) in [(7,500),(540,503),(100,100)]{
+                for i in 0..160{let b=reference.read(src+i);reference.write(dst+i,b);}
+                assert_eq!(r.bulk_movs(WINDOW+dst as u32,WINDOW+src as u32,1,160),160);
+                assert_eq!(r.planar().unwrap(),&reference);
+            }
+            assert_eq!(r.bulk_movs(WINDOW+1,WINDOW,1,100),0);
+            assert_eq!(r.bulk_movs(WINDOW+512,WINDOW,2,100),0);
+            assert_eq!(r.bulk_movs(WINDOW+512,0x500,1,100),0);
+            assert_eq!(r.planar().unwrap(),&reference);
+        }
+    }
+    #[test]
+    fn planar_fill_matches_masked_logical_modes_and_respects_page_end(){
+        for mode in 0..4{
+            let mut r=fixture();
+            let v=r.planar_mut().unwrap();
+            v.gc[5]=mode;v.gc[0]=5;v.gc[1]=7;v.gc[3]=0x1b;v.gc[8]=0x56;v.seq[2]=13;
+            let mut reference=v.clone();
+            for i in 3950..4096{reference.write(i,0x7d);}
+            assert_eq!(r.bulk_stos(WINDOW+3950,1,0x7d,500),146);
+            assert_eq!(r.planar().unwrap(),&reference);
+            r.start_planar_trace(vec![],(0,1));
+            assert_eq!(r.bulk_stos(WINDOW,1,0,100),0);
+            r.stop_planar_trace();
+            r.planar_mut().unwrap().seq[4]|=8;
+            assert_eq!(r.bulk_stos(WINDOW,1,0,100),0);
+        }
+    }
+    #[test]
+    fn paged_planar_aliases_protection_and_banked_lfb(){
+        let mut r=fixture();
+        r.planar_mut().unwrap().gc[5]=1;
+        r.store(0x1000,MemWidth::Dword,0x2003).unwrap();
+        r.store(0x2080,MemWidth::Dword,WINDOW|3).unwrap();
+        r.store(0x2084,MemWidth::Dword,(WINDOW+4096)|3).unwrap();
+        r.store(0x2088,MemWidth::Dword,0x8003).unwrap();
+        r.set_paging(Some(Paging{directory:0x1000,user:false,wp:true}));
+        assert_eq!(r.bulk_movs(0x21000,0x20003,1,80),80);
+        for n in 0..4{
+            let plane=r.planar().unwrap().plane(n);
+            assert_eq!(&plane[4096..4176],&plane[3..83]);
+        }
+        assert_eq!(r.bulk_stos(0x22000,4,0xaabbccdd,4),4);
+        assert_eq!(r.load(0x2200c,MemWidth::Dword).unwrap(),0xaabbccdd);
+        assert_eq!(r.bulk_movs(0x23000,0x20000,1,80),0);
+        r.set_paging(None);
+        r.protect(WINDOW+4096+30,1).unwrap();
+        assert_eq!(r.bulk_movs(WINDOW+4096,WINDOW,1,80),0);
+        assert_eq!(r.bulk_stos(WINDOW+4096,1,0,80),0);
+        r.set_planar(None);
+        r.set_svga(Some(Default::default()));
+        let base=super::super::svga_vram::LFB_BASE;
+        assert_eq!(r.bulk_stos(base,4,0x12345678,32),32);
+        assert_eq!(r.bulk_movs(base+256,base,4,32),32);
+        assert_eq!(r.load(WINDOW+256,MemWidth::Dword).unwrap(),0x12345678);
+    }
+    #[test]
+    fn banked_window_never_falls_through_to_ram(){
+        let mut r=Ram::new(0x100000);
+        r.set_svga(Some(Default::default()));
+        assert_eq!(r.bulk_stos(WINDOW,1,1,128),0);
+        assert_eq!(r.bulk_movs(4096,WINDOW,1,128),0);
+        assert_eq!(r.bulk_movs(WINDOW,4096,1,128),0);
+        assert_eq!(r.bulk_stos(4096,1,0x58,128),128);
+        assert_eq!(r.bulk_movs(8192,4096,1,128),128);
+        assert_eq!(r.load(8192,MemWidth::Byte).unwrap(),0x58);
+    }
+    #[test]
+    #[ignore="manual release microbenchmark"]
+    fn planar_blit_timing(){
+        let mut r=fixture();
+        r.planar_mut().unwrap().gc[5]=1;
+        for bulk in [false,true]{
+            let start=std::time::Instant::now();
+            for i in 0..50000 {
+                let src=WINDOW+(i%32)*80;
+                if bulk{assert_eq!(r.bulk_movs(WINDOW+4096,src,1,80),80);}
+                else{for j in 0..80{
+                    let b=r.load(src+j,MemWidth::Byte).unwrap();
+                    r.store(WINDOW+4096+j,MemWidth::Byte,b).unwrap();
+                }}
+                std::hint::black_box(&r);
+            }
+            eprintln!("50k VGA scanlines, bulk={bulk}: {:?}",start.elapsed());
+        }
     }
 }
