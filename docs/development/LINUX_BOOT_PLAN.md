@@ -199,6 +199,19 @@ switch independently of keyboard and auxiliary data availability.
 To collect another screen of `dmesg | more` on Windows, press Menu then
 Esc, Shift-drag the desired text and press Ctrl+Shift+C before paging.
 
+### VGA option ROM and Xvesa
+
+Tiny Core's Xvesa rejected the INT 10h vector at `F000:F030` before
+enumerating modes. Its VM86 monitor accepts interrupt targets in the
+linear range `C0000h..EFFFFh`. The BIOS now publishes `C000:6000` in a
+checksummed 32 KiB VGA ROM. The legacy entry remains callable. Both use
+the same generated handler and BIOS services.
+
+The VM86 regression reads the IVT, omits the system BIOS mapping and
+checks the VBE controller response and return frame. For a live check,
+boot a fresh guest, run `Xvesa -listmodes`, check for 1024×768 at 32 bpp,
+then run `startx`. Record mode listing and desktop startup separately.
+
 ### Hardware targets
 
 Once the 486DX + PC platform (`0.40`) is in place, Microcore and Tiny Core Linux

@@ -1535,16 +1535,16 @@ fn run_with_backend_inner(mut p:Loaded,budget:usize,output:&mut impl crate::host
         // hardware interrupt (PIT, keyboard, mouse, disk, audio) wakes the CPU.
         if p.halted{break Stop::WaitingForInput;}
         let linear=p.image.segments[SegmentRegister::Cs.index()].base.wrapping_add(p.cpu.eip);
-        if (vectors::ENTRIES..vectors::END).contains(&linear){lazy.flush(&mut p.cpu.eflags,&mut p.cpu.undefined_flags);}
+        if (vectors::ENTRIES..vectors::END).contains(&linear)||(vectors::VGA_ENTRY..=vectors::VGA_CALLBACK).contains(&linear){lazy.flush(&mut p.cpu.eflags,&mut p.cpu.undefined_flags);}
         // A V86 monitor may explicitly chain to the original video or disk
         // BIOS ROM entry. Firmware owns these callbacks, but not the guest's
         // INT n, IRET, HLT or port privilege checks.
         if p.booted&&!p.image.real_mode{
             let callback=match linear.checked_sub(vectors::ENTRIES){
-                Some(off) if off==u32::from(vectors::VIDEO_CALLBACK_OFFSET-0xf000)=>{
+                _ if linear==vectors::VGA_CALLBACK||linear==0xf0000+u32::from(vectors::VIDEO_CALLBACK_OFFSET)=>{
                     // A booted protected-mode guest reaches the BIOS through
                     // this callback, not the real-mode service trace below.
-                    let site=(p.selectors[1],0xf030);
+                    let site=(p.selectors[1],if linear==vectors::VGA_CALLBACK{vectors::VGA_VECTOR&0xffff}else{0xf030});
                     let before=[p.cpu.regs[0] as u16,p.cpu.regs[3] as u16,
                         p.cpu.regs[1] as u16,p.cpu.regs[2] as u16,p.selectors[3],p.selectors[0]];
                     let result=crate::bios::services::vm86_video_entry(&mut p);

@@ -7,10 +7,26 @@ fn code_at(bytes:&[(usize,&[u8])])->Vec<u8>{
     code
 }
 #[test]
+fn real_mode_video_rom_chain_returns_through_both_entries(){
+    for (seg,off) in [(0xc000u16,0x6000u16),(0xf000,0xf030)]{
+        // MOV AH,0Fh / PUSHF / CALL FAR BIOS / INT 20h
+        let [lo,hi]=off.to_le_bytes();
+        let [sl,sh]=seg.to_le_bytes();
+        let mut p=load(&[0xb4,0x0f,0x9c,0x9a,lo,hi,sl,sh,0xcd,0x20],"video.com").unwrap();
+        p.ram.store(0x40,MemWidth::Dword,0x1234_5678).unwrap();
+        let sp=p.cpu.regs[4];
+        let r=run(p,16).unwrap();
+        assert!(matches!(r.stop,Stop::Exit(_)),"{:?}",r.stop);
+        assert_eq!(r.loaded.cpu.regs[0]&0xffff,0x5003);
+        assert_eq!(r.loaded.cpu.regs[4],sp);
+    }
+}
+
+#[test]
 fn answered_vectors_start_at_read_only_entries_and_others_keep_their_values(){
     let mut p=load(&[0xcd,0x20],"v.com").unwrap();
     for n in ANSWERED{
-        assert_eq!(p.ram.load(u32::from(n)*4,MemWidth::Dword).unwrap(),0xf000_0000|(0xf000+3*u32::from(n)),"INT {n:02x}h");
+        assert_eq!(p.ram.load(u32::from(n)*4,MemWidth::Dword).unwrap(),if n==0x10{0xc000_6000}else{0xf000_0000|(0xf000+3*u32::from(n))},"INT {n:02x}h");
         assert!(answered(&p,n).unwrap());
     }
     for n in 0..=255u8{
