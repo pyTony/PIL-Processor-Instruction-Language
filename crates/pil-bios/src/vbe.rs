@@ -780,8 +780,50 @@ pub(crate) fn preflight_vm86<F>(p: &Machine<F>) -> Result<(), pil_cpu::memory::A
             }
             preflight_es_di(p, count * 4, bl == 0x01)?;
         }
+        0x15 if reads_edid(p) => preflight_es_di(p, 128, true)?,
         _ => {}
     }
+    Ok(())
+}
+
+/// DDC2 base block for the virtual analogue display. One detailed timing,
+/// 1024x768 at 60 Hz (65 MHz, negative H/V sync), and no extension blocks.
+fn edid() -> [u8; 128] {
+    let mut b = [0u8; 128];
+    b[..8].copy_from_slice(&[0,255,255,255,255,255,255,0]);
+    b[8..12].copy_from_slice(&[0x41,0x2c,1,0]); // PIL, product 0001
+    b[16..25].copy_from_slice(&[1,10,1,3,0x08,32,24,120,0x0e]);
+    // sRGB primaries, established 640x480, 800x600 and 1024x768 at 60 Hz.
+    b[25..38].copy_from_slice(&[0xee,0x91,0xa3,0x54,0x4c,0x99,0x26,0x0f,0x50,0x54,0x21,0x08,0]);
+    b[38..54].fill(1);
+    b[54..72].copy_from_slice(&[0x64,0x19,0,0x40,0x41,0,0x26,0x30,24,136,0x36,0,0x40,0xf0,0x10,0,0,0x18]);
+    b[75] = 0xfc;
+    b[77..90].copy_from_slice(b"PIL Display\n ");
+    b[93] = 0xfd;
+    b[95..108].copy_from_slice(&[50,75,30,82,14,0,10,32,32,32,32,32,32]);
+    b[111] = 0x10; // unused descriptor
+    b[127] = 0u8.wrapping_sub(b[..127].iter().copied().fold(0u8, u8::wrapping_add));
+    b
+}
+
+fn reads_edid<F>(p: &Machine<F>) -> bool {
+    p.cpu.regs[3] as u8 == 1 && p.cpu.regs[1] as u16 == 0 && p.cpu.regs[2] as u16 == 0
+}
+
+fn ddc<F>(p: &mut Machine<F>) -> Result<(), String> {
+    if p.cpu.regs[3] as u8 == 0 && p.cpu.regs[1] as u16 == 0 {
+        set_bx(p, 0x0102); // DDC2, up to one second per block
+    } else if reads_edid(p) {
+        let addrs = es_di_addrs(p, 128, true)?;
+        for (addr, byte) in addrs.into_iter().zip(edid()) {
+            p.ram.store(addr, MemWidth::Byte, u32::from(byte))
+                .map_err(|e| format!("VBE EDID: {e:?}"))?;
+        }
+    } else {
+        set_ax(p, 0x014f);
+        return Ok(());
+    }
+    set_ax(p, 0x004f);
     Ok(())
 }
 
@@ -802,6 +844,7 @@ pub fn service<F>(p: &mut Machine<F>) -> Result<(), String> {
         0x07 => display_start(p),
         0x08 => dac_format(p),
         0x09 => palette_data(p),
+        0x15 => ddc(p),
         _ => {
             set_ax(p, 0x0100);
             Ok(())
