@@ -167,8 +167,9 @@ impl Speaker{
     fn update_a20(&self,ram:&mut Ram){ram.set_a20_enabled(self.kbc_a20||self.fast_a20&2!=0);}
     pub fn bios_a20(&mut self,ram:&mut Ram,enabled:bool){self.kbc_a20=enabled;if !enabled{self.fast_a20&=!2;}self.update_a20(ram);}
     pub fn ps2_mouse_active(&self)->bool{self.ps2_mouse_enabled}
+    pub(crate) fn controller_reply_pending(&self)->bool{!self.kbc_reply.is_empty()}
     pub fn ps2_mouse_irq_pending(&self)->bool{
-        !self.ps2_mouse_irq_signalled
+        !self.kbd.full()&&!self.ps2_mouse_irq_signalled
             &&(self.kbc_cmd_byte.unwrap_or(0x45)&0x02!=0)
             &&self.kbc_reply.front().is_some_and(|&(_,aux)|aux)
     }
@@ -665,17 +666,20 @@ fn transfer_device<F:Firmware>(p:&mut Machine<F>,first:u8,port:u16,width:u8)->Re
         let irq_possible=p.cpu.eflags&0x200!=0&&p.speaker.pic.keyboard_ready();
         let announce=port==0x60&&!input&&keyboard::hooked(p)?;
         let s=&mut p.speaker;
-        if input&&port==0x64{s.kbd.poll(irq_possible);}
+        if input&&port==0x64&&!s.controller_reply_pending(){s.kbd.poll(irq_possible);}
         if input{
             let value=match port{
                 // Output full (a controller/aux reply or a scan code); bit 5 = AUX data.
                 // On the booted AT, bit 4 high means the physical key
                 // switch is unlocked. It is independent of scan inhibition.
+                // The 8042 has one visible byte. A later AUX packet cannot
+                // change the source between interrupt, status and data reads.
+                0x64 if s.kbd.full()=>if p.booted{0x11}else{1},
                 0x64=>(if p.booted{0x10}else{0})|match s.kbc_reply.front(){
                     Some(&(_,aux))=>1|if aux{0x20}else{0},
-                    None=>u8::from(s.kbd.full()),
+                    None=>0,
                 },
-                // A controller/aux reply first, else the keyboard's last scan code.
+                0x60 if s.kbd.full()=>s.kbd.read(),
                 0x60=>match s.kbc_reply.pop_front(){
                     Some((reply,aux))=>{if aux{s.ps2_mouse_irq_signalled=false;}reply},
                     None=>s.kbd.read(),
@@ -735,7 +739,7 @@ fn transfer_device<F:Firmware>(p:&mut Machine<F>,first:u8,port:u16,width:u8)->Re
                 },
                 0x60 if s.kbc_write_output=>{if value&1==0{if !p.booted||p.rom_mode{return Err("keyboard-controller CPU reset is not modelled".into());}s.kbc_write_output=false;s.reset_request=Some("8042 output port");return Ok(()); }s.kbc_write_output=false;s.kbc_a20=value&2!=0;s.update_a20(&mut p.ram);},
                 // Any other byte goes to the keyboard itself.
-                0x60=>s.kbd.command(value,announce),
+                0x60=>s.kbd.command_with_output(value,announce,s.kbc_reply.is_empty()),
                 _=>unreachable!("port 60h, 64h or 92h"),
             }
         }

@@ -771,6 +771,47 @@ fn absent_secondary_floppy_probe_leaves_primary_fifo_alone(){
 }
 
 #[test]
+fn shared_8042_keeps_irq1_data_visible_until_read(){
+    let mut p=boot(&image(),0).unwrap();
+    port_io(&mut p,0xee,0x64,0x60);
+    port_io(&mut p,0xee,0x60,0x47); // enable both interrupts
+    port_io(&mut p,0xee,0x21,0);
+    assert!(keyboard::key(&mut p,0x1e61).unwrap());
+    assert!(keyboard::interrupt(&mut p,true).unwrap());
+    // An AUX byte arrives after IRQ1 entry but before the ISR reads status.
+    port_io(&mut p,0xee,0x64,0xd3);
+    port_io(&mut p,0xee,0x60,0x08);
+    assert_eq!(port_io(&mut p,0xec,0x64,0)&0x21,1);
+    assert!(!p.speaker.ps2_mouse_irq_pending());
+    port_io(&mut p,0xee,0x20,0x20); // early EOI must not replace the make
+    assert!(!keyboard::interrupt(&mut p,true).unwrap());
+    assert_eq!(port_io(&mut p,0xec,0x60,0),0x1e);
+    assert!(p.speaker.ps2_mouse_irq_pending());
+    assert!(!keyboard::interrupt(&mut p,true).unwrap());
+    assert_eq!(port_io(&mut p,0xec,0x64,0)&0x21,0x21);
+    assert_eq!(port_io(&mut p,0xec,0x60,0),0x08);
+    assert!(keyboard::interrupt(&mut p,true).unwrap());
+    assert_eq!(port_io(&mut p,0xec,0x60,0),0x9e);
+    assert!(!p.speaker.kbd.full()&&!p.speaker.kbd.pending());
+}
+
+#[test]
+fn shared_8042_polling_preserves_aux_before_keyboard_ack_and_scan(){
+    let mut p=boot(&image(),0).unwrap();
+    p.cpu.eflags&=!0x200;
+    port_io(&mut p,0xee,0x64,0xd3);
+    port_io(&mut p,0xee,0x60,0x08);
+    assert!(keyboard::physical(&mut p,0x20,false,true,None).unwrap());
+    assert_eq!(port_io(&mut p,0xec,0x64,0)&0x21,0x21);
+    port_io(&mut p,0xee,0x60,0xf4);
+    for (status,data) in [(0x21,0x08),(1,0xfa),(1,0x20)]{
+        assert_eq!(port_io(&mut p,0xec,0x64,0)&0x21,status);
+        assert_eq!(port_io(&mut p,0xec,0x60,0),data);
+    }
+    assert_eq!(port_io(&mut p,0xec,0x64,0)&1,0);
+}
+
+#[test]
 fn booted_keyboard_controller_reports_unlocked_with_and_without_data(){
     let mut p=boot(&image(),0).unwrap();
     assert_eq!(port_io(&mut p,0xec,0x64,0)&0x31,0x10);
