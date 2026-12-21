@@ -1368,6 +1368,70 @@ fn vm86_system_f9_probe_reports_unsupported_with_carry_and_preserves_flags(){
 }
 
 #[test]
+fn vm86_vbe_preflight_reflects_unmapped_buffer_page_fault_without_mutating_state(){
+    let mut p=vm86_disk_frame();
+    // Identity-map low 4 MiB except page 0x50 (linear 0x50000).
+    p.ram.store(0x1000,MemWidth::Dword,0x2007).unwrap();
+    for i in 0..1024u32{p.ram.store(0x2000+4*i,MemWidth::Dword,(i<<12)|7).unwrap();}
+    p.ram.store(0x2000+4*0x50,MemWidth::Dword,0).unwrap();
+    p.image.paging=true;
+    p.image.controls[1]=0x1000;
+    p.ram.set_paging(p.image.segment_state().ram_paging());
+    p.selectors[SegmentRegister::Es.index()]=0x5000;
+    p.image.segments[SegmentRegister::Es.index()]=p.image.segments[SegmentRegister::Es.index()].real_mode_reload(0x5000);
+    p.cpu.regs[7]=0;
+
+    let entry=u32::from(crate::bios::vectors::VIDEO_CALLBACK_OFFSET);
+    // 4F00h: unmapped output buffer reflects #PF without touching VBE state.
+    p.cpu.eip=entry;
+    p.cpu.regs[0]=0x4f00;
+    let err=crate::bios::services::vm86_video_entry(&mut p).unwrap_err();
+    assert!(matches!(err,crate::bios::services::Vm86CallbackError::PageFault(f) if f.page.is_some()),"{err:?}");
+    assert!(p.vga.vbe.active.is_none());
+
+    // 4F01h: unmapped mode-info buffer reflects #PF without touching VBE state.
+    p.cpu.eip=entry;
+    p.cpu.regs[0]=0x4f01;
+    p.cpu.regs[1]=0x0105;
+    let err=crate::bios::services::vm86_video_entry(&mut p).unwrap_err();
+    assert!(matches!(err,crate::bios::services::Vm86CallbackError::PageFault(f) if f.page.is_some()),"{err:?}");
+    assert!(p.vga.vbe.active.is_none());
+
+    // Activate mode 105h (800/1024 indexed) and verify 4F09h unmapped buffer reflects #PF without altering DAC[1].
+    p.cpu.eip=entry;
+    p.cpu.regs[0]=0x4f02;
+    p.cpu.regs[3]=0x0105;
+    assert!(crate::bios::services::vm86_video_entry(&mut p).unwrap());
+    let before_dac=p.vga.dac(1);
+    p.selectors[1]=0xf000;
+    p.image.selectors[1]=0xf000;
+    p.image.segments[1]=p.image.segments[1].real_mode_reload(0xf000);
+    p.cpu.regs[4]=0x9000;
+    p.cpu.eip=entry;
+    p.cpu.regs[0]=0x4f09;
+    p.cpu.regs[3]=0x0000;
+    p.cpu.regs[1]=1;
+    p.cpu.regs[2]=1;
+    p.ram.store(0x9004,MemWidth::Word,0x3242).unwrap();
+    let err=crate::bios::services::vm86_video_entry(&mut p).unwrap_err();
+    assert!(matches!(err,crate::bios::services::Vm86CallbackError::PageFault(f) if f.page.is_some()),"{err:?}");
+    assert_eq!(p.vga.dac(1),before_dac);
+
+    // Map page 0x50 and retry 4F09h: succeeds with AX=004Fh and updates DAC[1].
+    p.ram.store(0x2000+4*0x50,MemWidth::Dword,0x50007).unwrap();
+    p.ram.set_paging(p.image.segment_state().ram_paging());
+    p.ram.write_bytes(0x50000,&[0x11,0x22,0x33,0x00]).unwrap();
+    p.cpu.eip=entry;
+    p.cpu.regs[0]=0x4f09;
+    p.cpu.regs[3]=0x0000;
+    p.cpu.regs[1]=1;
+    p.cpu.regs[2]=1;
+    assert!(crate::bios::services::vm86_video_entry(&mut p).unwrap());
+    assert_eq!(p.cpu.regs[0]&0xffff,0x004f);
+    assert_eq!(p.vga.dac(1),[0x33,0x22,0x11]);
+}
+
+#[test]
 fn vm86_text_mode_set_fault_is_delivered_and_retries_after_guest_maps_video(){
     text_mode_set_fault_retry(false);
 }
