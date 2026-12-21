@@ -81,6 +81,39 @@ diskette again with `rw root=301` at `boot:` mounts /dev/hda1 as `/`; `7`
 skips the package floppies and `root` logs in. Add `--rtc-year 1993` to
 the console command for a working clock.
 
+## Display discovery and VGA copies
+
+A booted PC exposes PCI bus 0 through configuration mechanism 1 (CF8h/CFCh)
+and INT 1Ah, independently of `--net`. The host bridge is at 00:00.0,
+the VGA-compatible display at 00:02.0 (class 030000h, synthetic ID
+FFFE:5049), and the optional RTL8139 at 00:03.0. The PCI BIOS implements
+installation check, find device/class and byte, word and dword configuration
+reads and writes. The display has no IRQ. BAR0 maps the same prefetchable
+4 MiB as VBE, initially at E0000000h. The guest can probe its size, disable
+linear memory decoding, or move it on 4 MiB boundaries between 40000000h
+and EFC00000h. Legacy VGA ports and the bank window remain available.
+
+INT 10h AX=4F15h reports DDC2 for controller 0. BL=1, CX=DX=0 reads the
+128-byte EDID 1.3 base block into ES:DI. PIL Display advertises 1024×768
+at 60 Hz as its preferred timing. It uses a fixed virtual identity and
+does not read the host monitor. This is a BIOS interface. There is no
+physical I²C bus or vendor-specific accelerated graphics driver.
+
+Forward 32-bit-address REP runs can batch planar STOSB fills and VGA
+write-mode 1 MOVSB copies using the plane mask and latches. Other planar
+copies, rightward overlapping copies, chain-4 and watched transfers keep
+the scalar path. The existing RAM and linear framebuffer fast paths can
+also run while a legacy video aperture is mapped. To compare 50,000
+80-byte scanlines in a release build, run
+`cargo test --locked --release -p pil-cpu --features compact-interpreter planar_blit_timing -- --ignored --nocapture`.
+This measures the memory operations only.
+
+For a guest check, boot without networking and inspect the PCI class,
+driver name and available display modes. In a Linux guest with pciutils
+use `lspci -nn`. In ReactOS check Display Properties and `sc query VBE`.
+Driver selection and EDID consumption depend on the guest. Compare
+desktop icons and window redraws at the same resolution and colour depth.
+
 ## Installing MCC Interim 1.0+ (Linux 1.0.4) step by step
 
 MCC Interim 1.0+ (Linux 1.0.4, March 1994) is the MCC release in the

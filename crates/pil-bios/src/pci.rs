@@ -1,0 +1,168 @@
+//! PCI BIOS 2.10 installation, search and configuration services.
+use pil_pc::{pci, Machine};
+
+pub(super) fn service<F>(p: &mut Machine<F>) {
+    let status = if p.booted || p.nic.is_some() {
+        call(p).err().unwrap_or(0)
+    } else {
+        0x86
+    };
+    p.cpu.regs[0] = (p.cpu.regs[0] & !0xff00) | (u32::from(status) << 8);
+    p.cpu.eflags = (p.cpu.eflags & !1) | u32::from(status != 0);
+    p.cpu.undefined_flags &= !1;
+}
+
+fn call<F>(p: &mut Machine<F>) -> Result<(), u8> {
+    let [ax, cx, dx, bx, _, _, si, di] = p.cpu.regs;
+    match ax as u8 {
+        1 => {
+            p.cpu.regs[0] = (ax & !255) | 1;
+            p.cpu.regs[3] = (bx & !65535) | 0x0210;
+            p.cpu.regs[1] = cx & !255;
+            p.cpu.regs[2] = 0x2049_4350;
+            p.cpu.regs[7] = 0; // no protected-mode entry point
+        }
+        op @ (2 | 3) => {
+            if op == 2 && dx as u16 == 0xffff {
+                return Err(0x83);
+            }
+            let bdf = (0..=255)
+                .filter(|&bdf| {
+                    let id = pci::read(p, bdf, 0, 4);
+                    id != u32::MAX
+                        && if op == 2 {
+                            id == (cx << 16) | (dx & 65535)
+                        } else {
+                            pci::read(p, bdf, 8, 4) >> 8 == cx & 0xff_ffff
+                        }
+                })
+                .nth(si as u16 as usize)
+                .ok_or(0x86u8)?;
+            p.cpu.regs[3] = (bx & !65535) | u32::from(bdf);
+        }
+        op @ 8..=13 => {
+            let width = 1u8 << ((op - 8) % 3);
+            if di as u16 > 255 || di as u8 % width != 0 {
+                return Err(0x87);
+            }
+            if op < 11 {
+                let mask = u32::MAX >> (32 - width * 8);
+                p.cpu.regs[1] = (cx & !mask) | pci::read(p, bx as u16, di as u8, width);
+            } else {
+                pci::write(p, bx as u16, di as u8, width, cx);
+            }
+        }
+        _ => return Err(0x81),
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use pil_cpu::{
+        svga_vram::{LFB_BASE, VRAM_BYTES},
+        MemWidth,
+    };
+    use pil_pc::ports::transfer;
+
+    fn pc() -> Machine<crate::Bios> {
+        let mut disk = vec![0; 1440 * 1024];
+        disk[510..512].copy_from_slice(&[0x55, 0xaa]);
+        crate::boot::boot_bios(&disk, 0).unwrap()
+    }
+    fn out(p: &mut Machine<crate::Bios>, port: u16, value: u32) {
+        p.cpu.regs[0] = value;
+        transfer(p, 0xef, port, 4).unwrap();
+    }
+    fn input(p: &mut Machine<crate::Bios>, port: u16, width: u8) -> u32 {
+        transfer(p, 0xed, port, width).unwrap();
+        p.cpu.regs[0]
+    }
+
+    #[test]
+    fn pci_vga_independent_of_network() {
+        let mut p = pc();
+        assert!(p.nic.is_none());
+        for net in [false, true] {
+            if net {
+                p.nic = Some(pil_pc::rtl8139::Rtl8139::new(false));
+            }
+            for (addr, expected) in [
+                (0, u32::MAX),
+                (0x80000000, 0x12378086),
+                (0x80001000, 0x5049fffe),
+                (0x80001008, 0x03000001),
+                (0x80001100, u32::MAX),
+                (0x80011000, u32::MAX),
+                (0x80001800, if net { 0x813910ec } else { u32::MAX }),
+            ] {
+                out(&mut p, 0xcf8, addr);
+                assert_eq!(input(&mut p, 0xcfc, 4), expected);
+            }
+            out(&mut p, 0xcf8, 0x80001008);
+            assert_eq!(input(&mut p, 0xcfe, 2), 0x80000300);
+            assert_eq!(input(&mut p, 0xcff, 1), 0x80000303);
+            if net {
+                out(&mut p, 0xcf8, 0x80001810);
+                out(&mut p, 0xcfc, 0xd001);
+                assert_eq!(input(&mut p, 0xcfc, 4), 0xd001);
+            }
+        }
+    }
+
+    #[test]
+    fn pci_bios_and_bar_share_aperture() {
+        let mut p = pc();
+        let int1a = |p: &mut Machine<crate::Bios>, ax: u32| {
+            p.cpu.regs[0] = ax;
+            assert_eq!(crate::dispatch(p, 0x1a).unwrap(), Some(None));
+            (p.cpu.regs[0] >> 8) & 255
+        };
+        assert_eq!(int1a(&mut p, 0xb101), 0);
+        assert_eq!(p.cpu.regs[2], 0x20494350);
+        p.cpu.regs[1] = 0x030000;
+        p.cpu.regs[6] = 0;
+        assert_eq!(int1a(&mut p, 0xb103), 0);
+        assert_eq!(p.cpu.regs[3] & 65535, 0x10);
+        p.cpu.regs[6] = 1;
+        assert_eq!(int1a(&mut p, 0xb103), 0x86);
+        assert_eq!(p.cpu.eflags & 1, 1);
+        p.cpu.regs[6] = 0;
+        p.cpu.regs[1] = 0x5049;
+        p.cpu.regs[2] = 0xfffe;
+        assert_eq!(int1a(&mut p, 0xb102), 0);
+        out(&mut p, 0xcf8, 0x80001010);
+        assert_eq!(input(&mut p, 0xcfc, 4), LFB_BASE | 8);
+        out(&mut p, 0xcfc, u32::MAX);
+        assert_eq!(input(&mut p, 0xcfc, 4), (!(VRAM_BYTES as u32 - 1)) | 8);
+        p.ram.store(LFB_BASE, MemWidth::Byte, 0x5a).unwrap();
+        let base = 0xd0000000;
+        out(&mut p, 0xcfc, base);
+        assert!(p.ram.load(LFB_BASE, MemWidth::Byte).is_err());
+        assert_eq!(p.ram.load(base, MemWidth::Byte).unwrap(), 0x5a);
+        p.cpu.regs[7] = 4;
+        p.cpu.regs[1] = 1;
+        assert_eq!(int1a(&mut p, 0xb10c), 0);
+        assert!(p.ram.load(base, MemWidth::Byte).is_err());
+        p.cpu.regs[1] = 3;
+        assert_eq!(int1a(&mut p, 0xb10c), 0);
+        assert_eq!(input(&mut p, 0xcfc, 4), base | 8);
+        p.cpu.regs[7] = 0x10;
+        assert_eq!(int1a(&mut p, 0xb10a), 0);
+        assert_eq!(p.cpu.regs[1], base | 8);
+        p.cpu.regs[7] = 0x11;
+        assert_eq!(int1a(&mut p, 0xb10a), 0x87);
+        p.cpu.regs[0] = 0x4f01;
+        p.cpu.regs[1] = 0x101;
+        p.cpu.regs[7] = 0x5000;
+        let es = pil_cpu::address::SegmentRegister::Es.index();
+        let buffer = p.image.segments[es].base + 0x5000;
+        crate::dispatch(&mut p, 0x10).unwrap();
+        assert_eq!(p.ram.load(buffer + 0x28, MemWidth::Dword).unwrap(), base);
+        crate::boot::reset(&mut p).unwrap();
+        assert_eq!(p.speaker.pci.framebuffer(), LFB_BASE);
+        assert!(p.ram.load(base, MemWidth::Byte).is_err());
+        assert!(p.ram.load(LFB_BASE, MemWidth::Byte).is_ok());
+    }
+}

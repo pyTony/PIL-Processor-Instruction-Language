@@ -275,10 +275,36 @@ fn vbe_4f06_4f07_scanline_and_panning_and_4f08_4f09_dac() {
     let (_, _, px) = desktop_vga_frame(&p).unwrap();
     assert_eq!(px[0], 0x00ee_8811);
 
-    // Unsupported subfunctions 4F04h / 4F0Ah / 4F15h return cleanly without stopping.
+    // Unsupported subfunctions 4F04h / 4F0Ah / 4F16h return cleanly without stopping.
     assert_eq!(call_int10(&mut p, 0x4f04, 0, 0, 0), 0x014f);
     assert_eq!(call_int10(&mut p, 0x4f0a, 0, 0, 0), 0x014f);
-    assert_eq!(call_int10(&mut p, 0x4f15, 0, 0, 0), 0x0100);
+    assert_eq!(call_int10(&mut p, 0x4f16, 0, 0, 0), 0x0100);
+}
+
+#[test]
+fn vbe_ddc_primary_only_and_exact_buffer() {
+    let mut p = load_vbe_com();
+    set_es_di(&mut p, 0x2000, 0xffc0);
+    p.ram.write_bytes(0x2ffbf, &[0xa5; 65]).unwrap();
+    p.ram.write_bytes(0x20000, &[0xa5; 65]).unwrap();
+    p.cpu.regs[3] = 0xabcd0000;
+    assert_eq!(call_int10(&mut p, 0x4f15, 0, 0, 0), 0x004f);
+    assert_eq!(p.cpu.regs[3], 0xabcd0102);
+    for (bl, cx, dx) in [(0,1,0),(1,1,0),(1,0,1),(2,0,0)] {
+        assert_eq!(call_int10(&mut p, 0x4f15, bl, cx, dx), 0x014f);
+    }
+    let read = |p: &Loaded| (0..128).map(|i| p.ram.load(0x20000 + ((0xffc0+i)&65535), MemWidth::Byte).unwrap() as u8).collect::<Vec<_>>();
+    assert_eq!(read(&p), vec![0xa5;128]);
+    assert_eq!(call_int10(&mut p, 0x4f15, 1, 0, 0), 0x004f);
+    let b = read(&p);
+    assert_eq!(&b[..12], &[0,255,255,255,255,255,255,0,0x41,0x2c,1,0]);
+    assert_eq!(&b[18..20], &[1,3]);
+    assert_eq!(&b[77..88], b"PIL Display");
+    assert_eq!(b[126], 0);
+    assert_eq!(b.into_iter().fold(0u8, u8::wrapping_add), 0);
+    for addr in [0x2ffbf,0x20040] {
+        assert_eq!(p.ram.load(addr, MemWidth::Byte).unwrap(), 0xa5);
+    }
 }
 
 #[test]

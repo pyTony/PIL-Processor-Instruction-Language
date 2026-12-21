@@ -134,6 +134,7 @@ pub fn reset<F>(p:&mut Machine<F>)->Result<(),String>{
     p.fpu.set_error_irq(true);
     p.ram.store(0x410,MemWidth::Word,u32::from(p.fpu.equipment(equipment))).map_err(|e|format!("BIOS equipment write: {e:?}"))?;
     p.speaker=pil_pc::ports::Speaker::default();
+    p.ram.map_lfb(Some(p.speaker.pci.framebuffer()));
     p.sb.reset_hardware();
     p.rtc.reset_irqs();
     p.fdc=pil_pc::fdc::Fdc::default();
