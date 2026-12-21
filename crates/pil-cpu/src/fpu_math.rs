@@ -22,6 +22,40 @@ pub struct Computed {
     pub zero_divide: bool,
 }
 
+pub const QNAN_INDEFINITE: Extended80 = Extended80::from_bits(0xc000_0000_0000_0000, 0xffff);
+
+pub fn is_qnan(value: Extended80) -> bool {
+    (value.sign_exponent & 0x7fff) == 0x7fff && (value.significand & (3u64 << 62)) == (3u64 << 62)
+}
+
+pub fn is_snan(value: Extended80) -> bool {
+    (value.sign_exponent & 0x7fff) == 0x7fff
+        && (value.significand & (3u64 << 62)) == (2u64 << 62)
+        && (value.significand & ((1u64 << 62) - 1)) != 0
+}
+
+pub fn masked_invalid_nan(a: Extended80, b: Extended80) -> Extended80 {
+    let invalid_encoding = |v: Extended80| {
+        (v.sign_exponent & 0x7fff) > 0 && v.significand & (1u64 << 63) == 0
+    };
+    if invalid_encoding(a) || invalid_encoding(b) {
+        return QNAN_INDEFINITE;
+    }
+    let quieten = |v: Extended80| Extended80::from_bits(v.significand | (1u64 << 62), v.sign_exponent);
+    let a_nan = is_qnan(a) || is_snan(a);
+    let b_nan = is_qnan(b) || is_snan(b);
+    match (a_nan, b_nan) {
+        (true, true) => {
+            let qa = quieten(a);
+            let qb = quieten(b);
+            if qa.significand >= qb.significand { qa } else { qb }
+        }
+        (true, false) => quieten(a),
+        (false, true) => quieten(b),
+        (false, false) => QNAN_INDEFINITE,
+    }
+}
+
 fn is_infinity(value: Extended80) -> Option<bool> {
     ((value.sign_exponent & 0x7fff) == 0x7fff && value.significand == (1u64 << 63))
         .then_some(value.sign_exponent & 0x8000 != 0)
@@ -163,6 +197,7 @@ pub fn calculate(operation: Arithmetic, a: Extended80, b: Extended80,
     // PC=11 (64-bit), PC=10 (53-bit), PC=00 (24-bit); all four x87 rounding modes (RC=0..3).
     let drop_bits = precision_drop_bits(control)?;
     let rc = (control >> 10) & 3;
+    let (orig_a, orig_b) = (a, b);
     let (a, b, subtract, multiply, divide) = match operation {
         Arithmetic::Add => (a, b, false, false, false),
         Arithmetic::Multiply => (a, b, false, true, false),
@@ -174,6 +209,16 @@ pub fn calculate(operation: Arithmetic, a: Extended80, b: Extended80,
     if is_signaling_or_invalid_special(a) || is_signaling_or_invalid_special(b) {
         return Err(MathError::InvalidOperation);
     }
+    let is_denormal = |v: Extended80| (v.sign_exponent & 0x7fff) == 0 && v.significand != 0;
+    if is_denormal(orig_a) || is_denormal(orig_b) {
+        return Err(MathError::Denormal);
+    }
+    if is_qnan(orig_a) || is_qnan(orig_b) {
+        let propagated = if is_qnan(orig_a) && is_qnan(orig_b) {
+            if orig_a.significand >= orig_b.significand { orig_a } else { orig_b }
+        } else if is_qnan(orig_a) { orig_a } else { orig_b };
+        return Ok(exact(propagated));
+    }
     let a_zero = (a.sign_exponent & 0x7fff) == 0 && a.significand == 0;
     let b_zero = (b.sign_exponent & 0x7fff) == 0 && b.significand == 0;
     if let (Some(a_inf), Some(b_inf)) = (is_infinity(a), is_infinity(b)) {
@@ -183,6 +228,24 @@ pub fn calculate(operation: Arithmetic, a: Extended80, b: Extended80,
     }
     if multiply && ((is_infinity(a).is_some() && b_zero) || (a_zero && is_infinity(b).is_some())) {
         return Err(MathError::InvalidOperation);
+    }
+    let a_inf = is_infinity(a);
+    let b_inf = is_infinity(b);
+    if a_inf.is_some() || b_inf.is_some() {
+        let a_neg = a.sign_exponent & 0x8000 != 0;
+        let b_neg = b.sign_exponent & 0x8000 != 0;
+        let infinity = |neg: bool| {
+            exact(Extended80::from_bits(1u64 << 63, if neg { 0xffff } else { 0x7fff }))
+        };
+        return Ok(if divide {
+            if a_inf.is_some() { infinity(a_neg ^ b_neg) } else { signed_zero(a_neg ^ b_neg) }
+        } else if multiply {
+            infinity(a_neg ^ b_neg)
+        } else if a_inf.is_some() {
+            infinity(a_neg)
+        } else {
+            infinity(b_neg ^ subtract)
+        });
     }
     let (asign, ae, av) = split(a)?;
     let (bsign, be, bv) = split(b)?;
@@ -488,6 +551,15 @@ pub fn f2xm1(x: Extended80, control: u16) -> Result<Computed, MathError> {
 
 /// Round `x` to an integer according to the x87 rounding control (`RC`).
 pub fn frndint(x: Extended80, control: u16) -> Result<Computed, MathError> {
+    if is_signaling_or_invalid_special(x) {
+        return Err(MathError::InvalidOperation);
+    }
+    if (x.sign_exponent & 0x7fff) == 0 && x.significand != 0 {
+        return Err(MathError::Denormal);
+    }
+    if is_qnan(x) || is_infinity(x).is_some() {
+        return Ok(exact(x));
+    }
     let (negative, exp, sig) = split(x)?;
     if exp == 0 && sig == 0 {
         return Ok(exact(x));
@@ -542,6 +614,18 @@ pub fn frndint(x: Extended80, control: u16) -> Result<Computed, MathError> {
 pub fn fsqrt(x: Extended80, control: u16) -> Result<Computed, MathError> {
     let drop_bits = precision_drop_bits(control)?;
     let rc = (control >> 10) & 3;
+    if is_signaling_or_invalid_special(x) {
+        return Err(MathError::InvalidOperation);
+    }
+    if (x.sign_exponent & 0x7fff) == 0 && x.significand != 0 {
+        return Err(MathError::Denormal);
+    }
+    if is_qnan(x) {
+        return Ok(exact(x));
+    }
+    if let Some(neg) = is_infinity(x) {
+        return if neg { Err(MathError::InvalidOperation) } else { Ok(exact(x)) };
+    }
     let (neg, raw_exp, sig) = split(x)?;
     let exp = raw_exp & 0x7fff;
     if exp == 0 && sig == 0 {
@@ -946,13 +1030,40 @@ mod tests {
         let neg_third_trunc = calculate(Arithmetic::Divide, neg_one, three, 0x0f7f).unwrap();
         let neg_third_down = calculate(Arithmetic::Divide, neg_one, three, 0x077f).unwrap();
         assert_eq!(neg_third_down.value.significand, neg_third_trunc.value.significand + 1);
-        assert_eq!(calculate(Arithmetic::Add, ONE,
-                   Extended80::from_bits(1u64 << 63, 0x7fff), CW),
-                   Err(MathError::Unsupported)); // infinity
         assert!(matches!(calculate(Arithmetic::Multiply,
                    Extended80::from_bits(1u64 << 63, 1),
                    Extended80::from_bits(1u64 << 63, 0x3ffe), CW),
                    Err(MathError::Underflow { .. }))); // underflow
+    }
+
+    #[test]
+    fn infinity_and_qnan_arithmetic_follow_ieee_rules() {
+        let pos_inf = Extended80::from_bits(1u64 << 63, 0x7fff);
+        let neg_inf = Extended80::from_bits(1u64 << 63, 0xffff);
+        let neg_two = Extended80::from_bits(1u64 << 63, 0xc000);
+        let neg_zero = Extended80::from_bits(0, 0x8000);
+        let qnan_lo = Extended80::from_bits(0xc000_0000_0000_0001, 0x7fff);
+        let qnan_hi = Extended80::from_bits(0xc000_0000_0000_0005, 0xffff);
+        let snan = Extended80::from_bits(0x8000_0000_0000_0002, 0x7fff);
+
+        assert_eq!(calculate(Arithmetic::Add, ONE, pos_inf, CW), Ok(exact(pos_inf)));
+        assert_eq!(calculate(Arithmetic::Multiply, pos_inf, neg_two, CW), Ok(exact(neg_inf)));
+        assert_eq!(calculate(Arithmetic::Divide, ONE, neg_inf, CW), Ok(exact(neg_zero)));
+        assert_eq!(calculate(Arithmetic::Divide, pos_inf, ZERO, CW), Ok(exact(pos_inf)));
+        assert_eq!(calculate(Arithmetic::Multiply, pos_inf, ZERO, CW), Err(MathError::InvalidOperation));
+        assert_eq!(calculate(Arithmetic::Subtract, pos_inf, pos_inf, CW), Err(MathError::InvalidOperation));
+        assert_eq!(calculate(Arithmetic::Divide, pos_inf, neg_inf, CW), Err(MathError::InvalidOperation));
+        assert_eq!(calculate(Arithmetic::Add, qnan_lo, ONE, CW), Ok(exact(qnan_lo)));
+        assert_eq!(calculate(Arithmetic::Add, qnan_lo, qnan_hi, CW), Ok(exact(qnan_hi)));
+        assert_eq!(calculate(Arithmetic::Add, qnan_lo, qnan_lo, CW), Ok(exact(qnan_lo)));
+        assert_eq!(masked_invalid_nan(pos_inf, ZERO), QNAN_INDEFINITE);
+        assert_eq!(masked_invalid_nan(snan, qnan_lo), Extended80::from_bits(0xc000_0000_0000_0002, 0x7fff));
+        assert_eq!(fsqrt(pos_inf, CW), Ok(exact(pos_inf)));
+        assert_eq!(fsqrt(neg_inf, CW), Err(MathError::InvalidOperation));
+        assert_eq!(fsqrt(qnan_lo, CW), Ok(exact(qnan_lo)));
+        assert_eq!(frndint(pos_inf, CW), Ok(exact(pos_inf)));
+        assert_eq!(frndint(neg_inf, CW), Ok(exact(neg_inf)));
+        assert_eq!(frndint(qnan_lo, CW), Ok(exact(qnan_lo)));
     }
     #[test]
     fn fyl2x_exact_power_of_two_cases() {

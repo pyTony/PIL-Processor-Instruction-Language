@@ -121,14 +121,27 @@ fn present_80387_ftst_sets_comparison_codes_without_popping_or_changing_cpu(){
 
 #[test]
 fn present_80387_ftst_empty_and_nan_leave_the_stack_and_status_unchanged(){
- for value in [None,Some(Extended80::from_bits(0xc000000000000001,0x7fff))]{
-  let p=dos::load(&[0xd9,0xe4],"zero-invalid.com").unwrap();let mut cpu=p.cpu.clone();let mut ram=p.ram.clone();
-  let mut fpu=PresentFpu::default();if let Some(value)=value{fpu.state.push(value).unwrap();}
-  fpu.state.status|=0x4700;let before=fpu.state.clone();
-  let result=fpu.execute(&instruction(&[0xd9,0xe4]),&mut cpu,&mut ram,&p.image);
-  assert_eq!(result,if value.is_some(){Outcome::Unsupported}else{Outcome::StackFault(StackError::Underflow)});
-  assert_eq!(fpu.state.status,before.status);assert_eq!(fpu.state.st(0),before.st(0));assert_eq!(fpu.state.tag_word(),before.tag_word());
- }
+ let p=dos::load(&[0xd9,0xe4],"zero-invalid.com").unwrap();
+ let mut cpu=p.cpu.clone();let mut ram=p.ram.clone();
+ let mut fpu=PresentFpu::default();fpu.state.status|=0x4700;let before=fpu.state.clone();
+ assert_eq!(fpu.execute(&instruction(&[0xd9,0xe4]),&mut cpu,&mut ram,&p.image),
+            Outcome::StackFault(StackError::Underflow));
+ assert_eq!(fpu.state.status,before.status);assert_eq!(fpu.state.st(0),before.st(0));assert_eq!(fpu.state.tag_word(),before.tag_word());
+
+ // Unmasked IM=0 with QNaN stops atomically when error_irq is off.
+ let qnan=Extended80::from_bits(0xc000000000000001,0x7fff);
+ let mut fpu=PresentFpu::default();fpu.state.control&=!0x0001;
+ fpu.state.push(qnan).unwrap();fpu.state.status|=0x4700;let before=fpu.state.clone();
+ assert_eq!(fpu.execute(&instruction(&[0xd9,0xe4]),&mut cpu,&mut ram,&p.image),Outcome::Unsupported);
+ assert_eq!(fpu.state.status,before.status);assert_eq!(fpu.state.st(0),before.st(0));assert_eq!(fpu.state.tag_word(),before.tag_word());
+
+ // Masked IM=1 with QNaN sets C3|C2|C0|IE, clears C1, and keeps ST(0) and TOP.
+ let mut fpu=PresentFpu::default();fpu.state.control=0x037f;
+ fpu.state.push(qnan).unwrap();fpu.state.status|=0x0200;let before=fpu.state.clone();
+ assert_eq!(fpu.execute(&instruction(&[0xd9,0xe4]),&mut cpu,&mut ram,&p.image),Outcome::Completed);
+ assert_eq!(fpu.state.status&0x4701,0x4501);
+ assert_eq!(fpu.state.st(0),Some(qnan));assert_eq!(fpu.state.tag_word(),before.tag_word());
+ assert_eq!(fpu.state.top(),before.top());
 }
 
 #[test]
@@ -2206,4 +2219,152 @@ fn x87_fnsave_page_fault_delivers_through_idt_and_resumes_in_dos_run() {
     assert_eq!(ram.load(0x400c, MemWidth::Dword).unwrap(), 0);
     assert_eq!(ram.load(0x4010, MemWidth::Dword).unwrap(), 0x8000_0000);
     assert_eq!(ram.load(0x4014, MemWidth::Word).unwrap(), 0x3fff);
+}
+
+#[test]
+fn present_80387_masked_invalid_arithmetic_produces_indefinite_qnan_and_roundtrips_ieee() {
+    // FNINIT; FLD m64 [0200h]; FMUL ST(0),ST(0); FSTP m32 [0210h];
+    // FLD m32 [0210h]; FLD ST(0); FMUL m32 [0208h]; FSTP m64 [0218h];
+    // FST m64 [0220h]; FCHS; FSTP m64 [0228h]; FNCLEX;
+    // FLD m64 [0218h]; FUCOMP ST(0); FNSTSW [0230h];
+    // FLD m64 [0218h]; FLD m64 [0220h]; FCOMPP; FNSTSW [0232h]; INT 20h
+    let code = [
+        0xdb, 0xe3,
+        0xdd, 0x06, 0x00, 0x02,
+        0xd8, 0xc8,
+        0xd9, 0x1e, 0x10, 0x02,
+        0xd9, 0x06, 0x10, 0x02,
+        0xd9, 0xc0,
+        0xd8, 0x0e, 0x08, 0x02,
+        0xdd, 0x1e, 0x18, 0x02,
+        0xdd, 0x16, 0x20, 0x02,
+        0xd9, 0xe0,
+        0xdd, 0x1e, 0x28, 0x02,
+        0xdb, 0xe2,
+        0xdd, 0x06, 0x18, 0x02,
+        0xdd, 0xe8,
+        0xdd, 0x3e, 0x30, 0x02,
+        0xdd, 0x06, 0x18, 0x02,
+        0xdd, 0x06, 0x20, 0x02,
+        0xde, 0xd9,
+        0xdd, 0x3e, 0x32, 0x02,
+        0xcd, 0x20,
+    ];
+    let mut p = dos::load(&code, "x87-masked-ia-qnan.com").unwrap();
+    p.fpu = Fpu::present();
+    let base = p.image.segments[3].base;
+    // Huge finite double that overflows to +Inf when squared.
+    p.ram.store(base + 0x200, MemWidth::Dword, 0x0000_0000).unwrap();
+    p.ram.store(base + 0x204, MemWidth::Dword, 0x7fe0_0000).unwrap();
+    // Binary32 +0.0.
+    p.ram.store(base + 0x208, MemWidth::Dword, 0x0000_0000).unwrap();
+
+    let result = dos::run(p, 48).unwrap();
+    assert!(matches!(result.stop, dos::Stop::Exit(0)), "{:?}", result.stop);
+    let ram = &result.loaded.ram;
+    let q = |off: u32| {
+        u64::from(ram.load(base + off, MemWidth::Dword).unwrap())
+            | (u64::from(ram.load(base + off + 4, MemWidth::Dword).unwrap()) << 32)
+    };
+    assert_eq!(ram.load(base + 0x210, MemWidth::Dword).unwrap(), 0x7f80_0000);
+    assert_eq!(q(0x218), 0xfff8_0000_0000_0000);
+    assert_eq!(q(0x220), 0x7ff0_0000_0000_0000);
+    assert_eq!(q(0x228), 0xfff0_0000_0000_0000);
+    let sw_fucomp = ram.load(base + 0x230, MemWidth::Word).unwrap();
+    assert_eq!(sw_fucomp & 0x4501, 0x4500, "FUCOMP on QNaN must set C3|C2|C0 without IE: {sw_fucomp:04x}");
+    let sw_fcompp = ram.load(base + 0x232, MemWidth::Word).unwrap();
+    assert_eq!(sw_fcompp & 0x4701, 0x4501, "FCOMPP on QNaN must set C3|C2|C0|IE and clear C1: {sw_fcompp:04x}");
+    assert_eq!(result.loaded.fpu.state().unwrap().tag_word(), 0xffff);
+}
+
+#[test]
+fn present_80387_qnan_and_infinity_arithmetic_and_m80_roundtrip() {
+    let p = dos::load(&[0x90], "x87-qnan-inf.com").unwrap();
+    let base = p.image.segments[3].base;
+    let pos_inf = Extended80::from_bits(1u64 << 63, 0x7fff);
+    let neg_inf = Extended80::from_bits(1u64 << 63, 0xffff);
+    let one = convert::from_i32(1);
+    let neg_two = convert::from_i32(-2);
+    let zero = Extended80::default();
+    let neg_zero = Extended80::from_bits(0, 0x8000);
+    let qnan = Extended80::from_bits(0xc000_0000_0000_0005, 0x7fff);
+
+    // Masked 0/0, +Inf - +Inf, and +Inf / +Inf return real indefinite and set IE, clearing C1.
+    for (op, a, b) in [
+        (&[0xd8, 0xf1][..], zero, zero),
+        (&[0xd8, 0xe1][..], pos_inf, pos_inf),
+        (&[0xd8, 0xf1][..], pos_inf, pos_inf),
+    ] {
+        let mut fpu = PresentFpu::default();
+        fpu.state.control = 0x037f;
+        fpu.state.status = 0x0200;
+        fpu.state.push(b).unwrap();
+        fpu.state.push(a).unwrap();
+        assert_eq!(fpu.execute(&instruction(op), &mut p.cpu.clone(), &mut p.ram.clone(), &p.image), Outcome::Completed);
+        assert_eq!(fpu.state.st(0), Some(math::QNAN_INDEFINITE));
+        assert_eq!(fpu.state.status & 0x0201, 0x0001);
+
+        // Unmasked IM=0 with error_irq leaves stack untouched and signals error.
+        let mut unmasked = PresentFpu { error_irq: true, ..Default::default() };
+        unmasked.state.control = 0x037e;
+        unmasked.state.push(b).unwrap();
+        unmasked.state.push(a).unwrap();
+        assert_eq!(unmasked.execute(&instruction(op), &mut p.cpu.clone(), &mut p.ram.clone(), &p.image), Outcome::ErrorSignalled);
+        assert_eq!(unmasked.state.st(0), Some(a));
+        assert_eq!(unmasked.state.st(1), Some(b));
+        assert_eq!(unmasked.state.status & 0x8081, 0x8081);
+    }
+
+    // QNaN propagates through FADD and FMUL without setting IE.
+    for op in [&[0xd8, 0xc1][..], &[0xd8, 0xc9][..]] {
+        let mut fpu = PresentFpu::default();
+        fpu.state.push(one).unwrap();
+        fpu.state.push(qnan).unwrap();
+        assert_eq!(fpu.execute(&instruction(op), &mut p.cpu.clone(), &mut p.ram.clone(), &p.image), Outcome::Completed);
+        assert_eq!(fpu.state.st(0), Some(qnan));
+        assert_eq!(fpu.state.status & 0x0001, 0);
+    }
+
+    // Valid infinity arithmetic including +Inf / 0 (no ZE).
+    for (op, a, b, expected) in [
+        (&[0xd8, 0xc1][..], pos_inf, one, pos_inf),
+        (&[0xd8, 0xc9][..], pos_inf, neg_two, neg_inf),
+        (&[0xd8, 0xf1][..], one, neg_inf, neg_zero),
+        (&[0xd8, 0xf1][..], pos_inf, zero, pos_inf),
+    ] {
+        let mut fpu = PresentFpu::default();
+        fpu.state.push(b).unwrap();
+        fpu.state.push(a).unwrap();
+        assert_eq!(fpu.execute(&instruction(op), &mut p.cpu.clone(), &mut p.ram.clone(), &p.image), Outcome::Completed);
+        assert_eq!(fpu.state.st(0), Some(expected));
+        assert_eq!(fpu.state.status & 0x0005, 0);
+    }
+
+    // FLD/FSTP m80 round-trips QNaN without exceptions.
+    let mut ram = p.ram.clone();
+    let mut fpu = PresentFpu::default();
+    fpu.state.push(qnan).unwrap();
+    assert_eq!(fpu.execute(&instruction(&[0xdb, 0x3e, 0x00, 0x02]), &mut p.cpu.clone(), &mut ram, &p.image), Outcome::Completed);
+    assert_eq!(fpu.state.st(0), None);
+    assert_eq!(fpu.execute(&instruction(&[0xdb, 0x2e, 0x00, 0x02]), &mut p.cpu.clone(), &mut ram, &p.image), Outcome::Completed);
+    assert_eq!(fpu.state.st(0), Some(qnan));
+
+    // FSTP m32/m64 with QNaN checks destination permissions before popping.
+    for op in [&[0xd9, 0x1e, 0x00, 0x02][..], &[0xdd, 0x1e, 0x00, 0x02][..]] {
+        let mut ram = p.ram.clone();
+        ram.protect(base + 0x200, 8).unwrap();
+        let mut fpu = PresentFpu::default();
+        fpu.state.push(qnan).unwrap();
+        assert_eq!(fpu.execute(&instruction(op), &mut p.cpu.clone(), &mut ram, &p.image), Outcome::MemoryFault);
+        assert_eq!(fpu.state.st(0), Some(qnan));
+    }
+
+    // FSQRT(-1) masked produces real indefinite QNaN and sets IE, clearing C1.
+    let mut fpu = PresentFpu::default();
+    fpu.state.control = 0x037f;
+    fpu.state.status = 0x0200;
+    fpu.state.push(convert::from_i32(-1)).unwrap();
+    assert_eq!(fpu.execute(&instruction(&[0xd9, 0xfa]), &mut p.cpu.clone(), &mut p.ram.clone(), &p.image), Outcome::Completed);
+    assert_eq!(fpu.state.st(0), Some(math::QNAN_INDEFINITE));
+    assert_eq!(fpu.state.status & 0x0201, 0x0001);
 }
