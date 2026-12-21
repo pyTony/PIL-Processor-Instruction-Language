@@ -1611,6 +1611,33 @@ fn vm86_video_rom_8x8_reload_returns_to_guest_with_50_rows(){
 }
 
 #[test]
+fn vm86_vbe_option_rom_without_system_bios_mapping(){
+    let mut p=vm86_disk_frame();
+    let rom=&p.ram.bytes()[0xc0000..0xc8000];
+    assert_eq!(&rom[..4],&[0x55,0xaa,64,0xcb]);
+    assert_eq!(rom.iter().copied().fold(0u8,u8::wrapping_add),0);
+    let far=p.ram.load(0x40,MemWidth::Dword).unwrap();
+    let cs=(far>>16)as u16;
+    let ip=far&0xffff;
+    // Xvesa validates the linear IVT target before entering VM86.
+    assert!((0xc0000..0xf0000).contains(&(u32::from(cs)*16+ip)));
+    p.selectors[1]=cs;p.image.selectors=p.selectors;
+    p.image.segments[1]=SegmentCache::v86(cs);
+    p.cpu.eip=ip;
+    p.ram.store(0x1000,MemWidth::Dword,0x2007).unwrap();
+    for i in 0..0xf0u32{p.ram.store(0x2000+4*i,MemWidth::Dword,(i<<12)|7).unwrap();}
+    p.image.paging=true;p.image.controls[1]=0x1000;
+    p.cpu.regs[0]=0x4f00;p.cpu.regs[7]=0x8000;
+    let r=run(p,32).unwrap();
+    assert!(matches!(r.stop,Stop::Budget),"{:?}",r.stop);
+    assert!(r.exceptions.is_empty(),"{:?}",r.exceptions);
+    let p=r.loaded;
+    assert_eq!((p.selectors[1],p.cpu.eip,p.cpu.regs[4]),(0,0x7c00,0x9006));
+    assert_eq!(p.cpu.regs[0]&0xffff,0x004f);
+    assert_eq!(&p.ram.bytes()[0x8000..0x8004],b"VESA");
+}
+
+#[test]
 fn vm86_vbe_service_trace_records_success_and_bios_failure(){
     for (enabled,mode,expected) in [(true,0x101,0x004f),(true,0x1ff,0x014f),(false,0x101,0x004f)]{
         let mut p=vm86_disk_frame();

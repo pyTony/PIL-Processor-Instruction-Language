@@ -256,7 +256,10 @@ impl From<String> for Vm86CallbackError{
 /// existing video BIOS dispatch with guest memory mappings, then return
 /// through the CPU's ordinary IRET. No Dine DOS services are eligible.
 pub fn vm86_video_entry<F>(p:&mut Machine<F>)->Result<bool,Vm86CallbackError>{
-    let Some(frame)=vectors::vm86_callback_frame_at(p,0x10,0xf0000+u32::from(vectors::VIDEO_CALLBACK_OFFSET))? else{return Ok(false);};
+    let entry=if p.image.segments[1].base.wrapping_add(p.cpu.eip)==vectors::VGA_CALLBACK{
+        vectors::VGA_CALLBACK
+    }else{0xf0000+u32::from(vectors::VIDEO_CALLBACK_OFFSET)};
+    let Some(frame)=vectors::vm86_callback_frame_at(p,0x10,entry)? else{return Ok(false);};
     let ah=(p.cpu.regs[0]>>8)as u8;
     // Reflect guest page faults before changing mode or text-page state so the
     // monitor can map VRAM and retry atomically.

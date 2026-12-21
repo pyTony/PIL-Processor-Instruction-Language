@@ -1228,7 +1228,8 @@ fn tsr_date_strategy_lfn_and_extended_memory(){
 fn bios_rom_identity_and_hlt_idle(){
  let p=load(&[0xf4],"rom.com").unwrap();
  // Empty bus FFh at F000:FFEA (no "COMPAQ"), date at F000:FFF5, model FCh.
- assert_eq!(p.ram.load(0xfffea,MemWidth::Byte).unwrap(),0xff);assert_eq!(p.ram.load(0xc0000,MemWidth::Word).unwrap(),0xffff);
+ assert_eq!(p.ram.load(0xfffea,MemWidth::Byte).unwrap(),0xff);assert_eq!(p.ram.load(0xc0000,MemWidth::Word).unwrap(),0xaa55);
+ assert_eq!(p.ram.load(0xc7ff0,MemWidth::Word).unwrap(),0xffff);
  assert_eq!(&p.ram.bytes()[0xffff5..0xffffd],b"01/01/89");assert_eq!(p.ram.load(0xffffe,MemWidth::Byte).unwrap(),0xfc);
  // MOV AX,F000; MOV ES,AX; MOV AL,12; MOV ES:[FFFE],AL; MOV AL,ES:[FFFE]: a write to
  // the ROM is ignored, as on an AT, without a fault; byte and word stores alike.
