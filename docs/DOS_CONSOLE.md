@@ -198,6 +198,26 @@ than the native picture triggers proportional downscaling.
 Mouse motion and the three buttons scale to the program's virtual
 coordinates over the picture.
 
+## Python/Tk window refresh
+
+The legacy Python/Tk DOS window (including Termux:X11 when using the Python
+frontend) requests and presents a new frame at most 60 times per second.
+Buffered guest execution, keyboard/mouse handling and COM1/audio polling run
+independently of that presentation schedule. Identical graphics frames are
+not converted to a new Tk image; slow transfers do not cause catch-up bursts.
+Guest VGA timing is unchanged.
+
+For comparable performance tests, select the same release executable in
+both frontends (the Python engine finder otherwise picks the most recently
+modified build, which may be a debug binary):
+
+```sh
+python tools/dos_terminal.py --engine target/release/pil --auto-graphics-key programs/dos/MANDVGA.COM
+```
+
+The Python/Tk and native Rust X11 windows are different frontends. For the
+native Rust X11 window use the following section.
+
 ## Linux and Termux:X11 window
 
 `pil --dos-console --window` opens an X11 window on Linux and on Android
