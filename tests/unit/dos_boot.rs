@@ -512,6 +512,30 @@ fn probes_of_absent_isa_cards_read_the_open_bus(){
 }
 
 #[test]
+fn polling_an_at_keyboard_observes_serial_refill_between_bytes(){
+    let mut disk=vec![0u8;1_228_800];disk[510]=0x55;disk[511]=0xaa;
+    let mut p=boot(&disk,0).unwrap();
+    p.cpu.eflags&=!0x200;
+    // A boot-time flush must see the latch empty even with a full host queue.
+    for _ in 0..16{assert!(keyboard::key(&mut p,0x1e61).unwrap());}
+    for i in 0..32{
+        if i!=0{assert_eq!(port_io(&mut p,0xec,0x64,0)&1,0);}
+        assert_eq!(port_io(&mut p,0xec,0x64,0)&1,1);
+        assert_eq!(port_io(&mut p,0xec,0x64,0)&1,1,"status preserves unread data");
+        assert_eq!(port_io(&mut p,0xec,0x60,0)&255,if i%2==0{0x1e}else{0x9e});
+    }
+    assert_eq!(port_io(&mut p,0xec,0x64,0)&1,0);
+    assert!(keyboard::physical(&mut p,0x38,true,true,None).unwrap());
+    assert_eq!(port_io(&mut p,0xec,0x64,0)&1,1);
+    assert_eq!(port_io(&mut p,0xec,0x60,0)&255,0xe0);
+    port_io(&mut p,0xee,0x60,0xee);
+    assert_eq!(port_io(&mut p,0xec,0x64,0)&1,1);
+    assert_eq!(port_io(&mut p,0xec,0x60,0)&255,0xee);
+    assert!(keyboard::interrupt(&mut p,true).unwrap());
+    assert_eq!(port_io(&mut p,0xec,0x60,0)&255,0x38);
+}
+
+#[test]
 fn the_keyboard_interface_holds_keys_while_the_controller_disables_it(){
     let mut disk=vec![0u8;1_228_800];disk[510]=0x55;disk[511]=0xaa;
     let mut p=boot(&disk,0).unwrap();
