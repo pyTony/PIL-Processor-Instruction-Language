@@ -1345,6 +1345,7 @@ fn run_with_backend_inner(mut p:Loaded,budget:usize,output:&mut impl crate::host
             // Without a host clock, deterministic progress advances one poll.
             let now=p.clock_offset.map(|_|p.speaker.pit_now(p.clock_offset));
             p.rtc.tick(now,&mut p.speaker.pic);
+            if p.booted{p.speaker.pci.audio.tick(now,&p.ram,&mut p.speaker.pic);}
             if let Err(message)=p.sb.tick(now,&p.ram,&mut p.speaker.pic){break Stop::Service(message);}
             if let Some(mut nic)=p.nic.take(){
                 nic.tick(&mut p.ram,p.halted);
@@ -1386,6 +1387,17 @@ fn run_with_backend_inner(mut p:Loaded,budget:usize,output:&mut impl crate::host
                 Ok(())=>{
                     p.speaker.pic.acknowledge_slave(0);execution_steps+=1;
                     *instructions.entry(format!("RTC IRQ8 to INT {vector:02X}h")).or_insert(0)+=1;continue;},
+                Err(message)=>break Stop::Service(message),
+            }
+        }
+        // PCI audio INTA is wired to IRQ10 (slave input 2).
+        if p.booted&&p.cpu.eflags&0x200!=0&&p.image.sti_shadow==0&&p.image.ss_shadow==0&&p.speaker.pic.slave_ready(2){
+            lazy.flush(&mut p.cpu.eflags,&mut p.cpu.undefined_flags);
+            let vector=p.speaker.pic.slave_vector(2);
+            match vectors::deliver_irq(&mut p,vector){
+                Ok(())=>{
+                    p.speaker.pic.acknowledge_slave(2);execution_steps+=1;
+                    *instructions.entry(format!("AC97 IRQ10 to INT {vector:02X}h")).or_insert(0)+=1;continue;},
                 Err(message)=>break Stop::Service(message),
             }
         }

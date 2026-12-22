@@ -5,10 +5,12 @@ use pil_cpu::svga_vram::{LFB_BASE, VRAM_BYTES};
 const VGA_ID: u32 = 0x5049_fffe;
 const BAR_MASK: u32 = !(VRAM_BYTES as u32 - 1);
 const VGA: u16 = 2 << 3;
+const AUDIO: u16 = 4 << 3;
 const NIC: u16 = 3 << 3;
 
 #[derive(Clone, Debug)]
 pub struct Bus {
+    pub audio: crate::ac97::Audio,
     address: u32,
     command: u16,
     base: u32,
@@ -17,6 +19,7 @@ pub struct Bus {
 impl Default for Bus {
     fn default() -> Self {
         Self {
+            audio: Default::default(),
             address: 0,
             command: 3,
             base: LFB_BASE,
@@ -59,6 +62,7 @@ pub fn read<F>(p: &Machine<F>, bdf: u16, offset: u8, width: u8) -> u32 {
     let reg = offset & 0xfc;
     let value = match bdf {
         0 => bridge(reg),
+        AUDIO => p.speaker.pci.audio.config(reg),
         VGA => p.speaker.pci.video(reg),
         NIC => p
             .nic
@@ -71,7 +75,12 @@ pub fn read<F>(p: &Machine<F>, bdf: u16, offset: u8, width: u8) -> u32 {
 
 pub fn write<F>(p: &mut Machine<F>, bdf: u16, offset: u8, width: u8, value: u32) {
     let reg = offset & 0xfc;
-    if bdf == NIC {
+    if bdf == AUDIO {
+        let audio = &mut p.speaker.pci.audio;
+        let shift = (offset & 3) * 8;
+        let bits = mask(width) << shift;
+        audio.configure(reg, (audio.config(reg) & !bits) | ((value << shift) & bits));
+    } else if bdf == NIC {
         if let Some(nic) = p.nic.as_mut() {
             nic.write_config(
                 (u32::from(NIC) << 8) | u32::from(reg),

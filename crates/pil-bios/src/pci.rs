@@ -165,4 +165,118 @@ mod tests {
         assert!(p.ram.load(base, MemWidth::Byte).is_err());
         assert!(p.ram.load(LFB_BASE, MemWidth::Byte).is_ok());
     }
+
+    #[test]
+    fn ac97_discovery_and_io_decode() {
+        let mut p = pc();
+        out(&mut p, 0xcf8, 0x80002000);
+        assert_eq!(input(&mut p, 0xcfc, 4), 0x24158086);
+        assert_eq!(pci::read(&p, 32, 8, 4) >> 8, 0x040100);
+        assert_eq!(pci::read(&p, 32, 0x3c, 2), 0x10a);
+        for (reg, mask, base) in [(0x10, 0xffffff01, 0xd400), (0x14, 0xffffffc1, 0xd600)] {
+            pci::write(&mut p, 32, reg, 4, u32::MAX);
+            assert_eq!(pci::read(&p, 32, reg, 4), mask);
+            pci::write(&mut p, 32, reg, 4, base);
+            assert_eq!(pci::read(&p, 32, reg, 4), base | 1);
+        }
+        assert_eq!(input(&mut p, 0xd47c, 2) & 65535, 0x5049);
+        assert_eq!(input(&mut p, 0xd630, 4), 0x100);
+        pci::write(&mut p, 32, 4, 2, 0);
+        assert_eq!(input(&mut p, 0xd47c, 2) & 65535, 65535);
+        assert!(p.nic.is_none());
+    }
+    fn put(p: &mut Machine<crate::Bios>, port: u16, width: u8, value: u32) {
+        p.cpu.regs[0] = value;
+        transfer(p, if width == 1 { 0xee } else { 0xef }, port, width).unwrap();
+    }
+    #[test]
+    fn ac97_pcm_position_irq_and_restart() {
+        let mut p = pc();
+        p.clock_offset = None;
+        for (i, d) in [0x8100, 0x80000004, 0x8104, 2].into_iter().enumerate() {
+            p.ram
+                .store(0x8000 + i as u32 * 4, MemWidth::Dword, d)
+                .unwrap();
+        }
+        p.ram.store(0x8100, MemWidth::Dword, 0x01000300).unwrap();
+        p.ram.store(0x8104, MemWidth::Dword, 0xff00ff00).unwrap();
+        put(&mut p, 0xd802, 2, 0);
+        put(&mut p, 0xd818, 2, 0x0808);
+        out(&mut p, 0xdc10, 0x8000);
+        put(&mut p, 0xdc1b, 1, 0x15);
+        let tick = |p: &mut Machine<crate::Bios>, t| {
+            p.speaker
+                .pci
+                .audio
+                .tick(Some(t), &p.ram, &mut p.speaker.pic)
+        };
+        tick(&mut p, 0);
+        tick(&mut p, 25);
+        assert!(p.speaker.pci.audio.take_pcm().is_empty());
+        pci::write(&mut p, 32, 4, 2, 5);
+        tick(&mut p, 50);
+        assert_eq!(input(&mut p, 0xdc18, 2) & 65535, 2);
+        assert_eq!(p.speaker.pci.audio.take_pcm(), [512]);
+        put(&mut p, 0xdc1b, 1, 0x14);
+        tick(&mut p, 100);
+        assert!(p.speaker.pci.audio.take_pcm().is_empty());
+        put(&mut p, 0xdc1b, 1, 0x15);
+        tick(&mut p, 125);
+        assert_eq!(p.speaker.pci.audio.take_pcm(), [-256]);
+        assert_eq!(input(&mut p, 0xdc16, 2) & 65535, 15);
+        assert_eq!(input(&mut p, 0xdc30, 4), 0x140);
+        assert_ne!(p.speaker.pic.read(0xa0) & 4, 0);
+        p.speaker.pic.acknowledge_slave(2);
+        put(&mut p, 0xdc16, 2, 12);
+        assert_eq!(input(&mut p, 0xdc30, 4), 0x100);
+        put(&mut p, 0xd802, 2, 0x8000);
+        put(&mut p, 0xdc15, 1, 1);
+        tick(&mut p, 150);
+        assert_eq!(p.speaker.pci.audio.take_pcm(), [0]);
+        assert_eq!(input(&mut p, 0xdc14, 1) & 255, 1);
+        assert_ne!(p.speaker.pic.read(0xa0) & 4, 0);
+        put(&mut p, 0xdc1b, 1, 2);
+        assert_eq!(input(&mut p, 0xdc16, 2) & 65535, 1);
+    }
+    #[test]
+    fn ac97_bad_dma_halts_without_faulting_cpu() {
+        let mut p = pc();
+        p.clock_offset = None;
+        pci::write(&mut p, 32, 4, 2, 5);
+        out(&mut p, 0xdc10, 0xfffffff8);
+        put(&mut p, 0xdc1b, 1, 9);
+        p.speaker.pci.audio.tick(None, &p.ram, &mut p.speaker.pic);
+        assert_eq!(input(&mut p, 0xdc16, 2) & 65535, 17);
+        assert_eq!(input(&mut p, 0xdc30, 4), 0x140);
+    }
+
+    #[test]
+    fn ac97_ring_wrap_and_cold_reset() {
+        let mut p = pc();
+        p.clock_offset = None;
+        pci::write(&mut p, 32, 4, 2, 5);
+        for i in 0..32 {
+            p.ram
+                .store(0x8000 + i * 8, MemWidth::Dword, 0x8100)
+                .unwrap();
+            p.ram.store(0x8004 + i * 8, MemWidth::Dword, 2).unwrap();
+        }
+        out(&mut p, 0xdc10, 0x8000);
+        put(&mut p, 0xdc15, 1, 31);
+        put(&mut p, 0xdc1b, 1, 1);
+        p.speaker.pci.audio.tick(None, &p.ram, &mut p.speaker.pic);
+        assert_eq!(input(&mut p, 0xdc14, 1) & 255, 31);
+        assert_eq!(input(&mut p, 0xdc1a, 1) & 255, 0);
+        assert_eq!(p.speaker.pci.audio.take_pcm().len(), 32);
+        assert_eq!(input(&mut p, 0xdc30, 4), 0x100);
+        put(&mut p, 0xdc15, 1, 0);
+        p.speaker.pci.audio.tick(None, &p.ram, &mut p.speaker.pic);
+        assert_eq!(input(&mut p, 0xdc14, 1) & 255, 0);
+        assert_eq!(p.speaker.pci.audio.take_pcm().len(), 1);
+        out(&mut p, 0xdc2c, 0);
+        assert_eq!(input(&mut p, 0xdc30, 4), 0);
+        out(&mut p, 0xdc2c, 2);
+        assert_eq!(input(&mut p, 0xdc30, 4), 0x100);
+        assert_eq!(input(&mut p, 0xdc10, 4), 0);
+    }
 }

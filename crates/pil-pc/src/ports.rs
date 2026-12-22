@@ -368,6 +368,15 @@ fn transfer_device<F:Firmware>(p:&mut Machine<F>,first:u8,port:u16,width:u8)->Re
         }
         return Ok(());
     }
+    if p.booted && port >= 0x400 {
+        if let Some(offset)=p.speaker.pci.audio.decode(port){
+            let clock=p.clock_offset.map(|_|p.speaker.pit_now(p.clock_offset));
+            let audio=&mut p.speaker.pci.audio;
+            if clock.is_some(){audio.tick(clock,&p.ram,&mut p.speaker.pic);}
+            audio.io(offset,width,input,&mut p.cpu.regs[0],&mut p.speaker.pic);
+            return Ok(());
+        }
+    }
     // PCI RTL8139 Ethernet NIC I/O BAR (byte, word, and dword access).
     if p.nic.as_ref().is_some_and(|n|n.handles_io(port)){
         let mut nic=p.nic.take().unwrap();
