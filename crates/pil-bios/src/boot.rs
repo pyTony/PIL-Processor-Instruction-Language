@@ -69,6 +69,7 @@ pub fn setup_boot_with_cdrom<F>(p:&mut Machine<F>,floppy:Option<(u8,Disk)>,fixed
         p.disks.attach(0xe0,cd)?;
     }
     p.booted=true;
+    p.ram.enable_pc_high_pci_reads();
     p.vga.free=true;
     pil_pc::vga_regs::leave_packed_mode(p);
     p.ram.write_bytes(0x500,&vec![0;0xa0000-0x500]).map_err(|e|format!("clearing conventional memory: {e:?}"))?;
