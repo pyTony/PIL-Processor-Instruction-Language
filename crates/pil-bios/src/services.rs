@@ -280,16 +280,18 @@ pub fn vm86_keyboard_entry<F>(p:&mut Machine<F>)->Result<bool,String>{
     Ok(true)
 }
 
-/// A virtual-8086 monitor can chain RTC calendar/time calls to the BIOS.
-/// These four operations access the session-local RTC, not the host clock
-/// or the BDA/PIT tick counter. Leave other INT 1Ah functions to their
-/// existing paths until their VM86 semantics are implemented.
+/// A virtual-8086 monitor can chain RTC calendar/time (AH=02h..=05h) and
+/// PCI BIOS 2.10 (AH=B1h) calls to the BIOS. RTC operations access the
+/// session-local RTC, not the host clock or the BDA/PIT tick counter. PCI BIOS
+/// calls share PCI bus 0 with mechanism #1. Both propagate CF (bit 0) into the
+/// VM86 interrupt frame. Leave other INT 1Ah functions to their existing paths
+/// until their VM86 semantics are implemented.
 pub fn vm86_rtc_entry<F>(p:&mut Machine<F>)->Result<bool,String>{
-    if !matches!((p.cpu.regs[0]>>8)&255,0x02..=0x05){return Ok(false);}
+    if !matches!((p.cpu.regs[0]>>8)&255,0x02..=0x05|0xb1){return Ok(false);}
     let Some(frame)=vectors::vm86_callback_frame(p,0x1a)? else{return Ok(false);};
     match dispatch(p,0x1a)?{
         Some(None)=>{},
-        _=>return Err("unimplemented V86 BIOS RTC service".into()),
+        _=>return Err("unimplemented V86 BIOS INT 1Ah service".into()),
     }
     vectors::finish_vm86_callback(p,frame,1)?;
     Ok(true)

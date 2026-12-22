@@ -279,4 +279,22 @@ mod tests {
         assert_eq!(input(&mut p, 0xdc30, 4), 0x100);
         assert_eq!(input(&mut p, 0xdc10, 4), 0);
     }
+
+    #[test]
+    fn bios_reset_resets_attached_nic() {
+        let mut p = pc();
+        let mut nic = pil_pc::rtl8139::Rtl8139::new(false);
+        let mut ram = pil_cpu::Ram::new(64 * 1024);
+        nic.io_write(pil_pc::rtl8139::DEFAULT_IO_BASE + 0x3c, 2, 0x0005, &mut ram);
+        p.nic = Some(nic);
+        pci::write(&mut p, 24, 0x10, 4, 0xd401);
+        pci::write(&mut p, 24, 0x3c, 1, 10);
+        assert_eq!(p.nic.as_ref().unwrap().io_base(), 0xd400);
+        assert_eq!(p.nic.as_ref().unwrap().irq_line(), 10);
+        crate::boot::reset(&mut p).unwrap();
+        let nic = p.nic.as_mut().unwrap();
+        assert_eq!(nic.io_base(), pil_pc::rtl8139::DEFAULT_IO_BASE);
+        assert_eq!(nic.irq_line(), pil_pc::rtl8139::DEFAULT_IRQ_LINE);
+        assert_eq!(nic.io_read(pil_pc::rtl8139::DEFAULT_IO_BASE + 0x3c, 2), 0);
+    }
 }

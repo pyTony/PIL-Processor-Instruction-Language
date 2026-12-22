@@ -14,17 +14,103 @@ pub const DEFAULT_IRQ_LINE: u8 = 11;
 pub const SLAVE_IRQ_LINE: u8 = DEFAULT_IRQ_LINE - 8;
 
 const PCI_NIC_DEV: u8 = 3;
+const CSCR_LINK_DEFAULT: u16 = 0x0c48; // CON_STATUS | PASS_SCR | F_LINK_100 | LINK_OK
+const BMCR_DEFAULT: u16 = 0x3100; // 100Mbps | Auto-Neg Enable | Full Duplex
+const PM_REGS_BASE: u16 = 0x84;
+const PM_REGS_LEN: usize = 0x54; // 0x84..=0xd7
+
+#[derive(Clone, Debug)]
+struct Eeprom9346 {
+    words: [u16; 64],
+    cs: bool,
+    sk: bool,
+    shift_in: u16,
+    in_bits: u8,
+    out_word: u16,
+    out_bits: u8,
+    do_bit: bool,
+}
+
+impl Eeprom9346 {
+    fn new(mac: [u8; 6]) -> Self {
+        let mut words = [0u16; 64];
+        words[0] = 0x8129;
+        words[1] = 0x10ec;
+        words[2] = 0x8139;
+        words[7] = u16::from_le_bytes([mac[0], mac[1]]);
+        words[8] = u16::from_le_bytes([mac[2], mac[3]]);
+        words[9] = u16::from_le_bytes([mac[4], mac[5]]);
+        Self {
+            words,
+            cs: false,
+            sk: false,
+            shift_in: 0,
+            in_bits: 0,
+            out_word: 0,
+            out_bits: 0,
+            do_bit: false,
+        }
+    }
+
+    fn do_bit(&self) -> bool {
+        self.do_bit
+    }
+
+    fn deselect(&mut self) {
+        self.cs = false;
+        self.sk = false;
+        self.shift_in = 0;
+        self.in_bits = 0;
+        self.out_word = 0;
+        self.out_bits = 0;
+        self.do_bit = false;
+    }
+
+    fn write(&mut self, value: u8) {
+        let cs = value & 0x08 != 0;
+        let sk = value & 0x04 != 0;
+        let di = value & 0x02 != 0;
+        if !cs {
+            self.deselect();
+            return;
+        }
+        if self.cs && !self.sk && sk {
+            if self.out_bits > 0 {
+                self.do_bit = (self.out_word & 0x8000) != 0;
+                self.out_word <<= 1;
+                self.out_bits -= 1;
+            } else if self.in_bits > 0 || di {
+                self.shift_in = (self.shift_in << 1) | u16::from(di);
+                self.in_bits += 1;
+                if self.in_bits == 9 {
+                    if (self.shift_in >> 6) & 0x07 == 0b110 {
+                        let addr = (self.shift_in & 0x3f) as usize;
+                        self.out_word = self.words[addr];
+                        self.out_bits = 16;
+                        self.do_bit = false; // dummy 0 bit after READ address
+                    }
+                    self.shift_in = 0;
+                    self.in_bits = 0;
+                }
+            }
+        }
+        self.cs = cs;
+        self.sk = sk;
+    }
+}
 
 #[derive(Clone, Debug)]
 pub struct Rtl8139 {
     /// PCI configuration address register (port 0CF8h).
     pci_addr: u32,
-    /// PCI command register for 00:03.0 (bit 0 = I/O enable, bit 2 = bus master).
+    /// PCI command register for 00:03.0 (bit 0 = I/O, bit 1 = Mem, bit 2 = bus master).
     pci_command: u16,
-    /// PCI BAR0 I/O base address (256-byte aligned).
-    io_base: u16,
-    /// True after guest writes 0xFFFF_FFFF to BAR0 to probe its size.
-    bar0_size_probe: bool,
+    /// PCI BAR0 I/O base address (256-byte aligned, raw register bits excluding bit 0).
+    bar0: u32,
+    /// PCI Cache Line Size register (offset 0Ch).
+    cache_line_size: u8,
+    /// PCI Latency Timer register (offset 0Dh).
+    latency_timer: u8,
     /// PCI Interrupt Line register (default 11).
     irq_line: u8,
 
@@ -41,11 +127,25 @@ pub struct Rtl8139 {
     isr: u16,
     tcr: u32,
     rcr: u32,
+    tctr: u32,
+    mpc: u32,
     cfg9346: u8,
+    config0: u8,
     config1: u8,
+    timer_int: u32,
+    msr: u8,
+    config3: u8,
+    config4: u8,
+    mulint: u16,
     bmcr: u16,
+    anar: u16,
+    nwaytr: u16,
+    cscr: u16,
+    pm_regs: [u8; PM_REGS_LEN],
+    config5: u8,
+    eeprom: Eeprom9346,
 
-    /// Edge tracker so the slave PIC is raised once per rising IRQ edge.
+    /// Edge tracker so the PIC is raised once per rising IRQ edge.
     irq_signalled: bool,
     pub nat: NatStack,
 }
@@ -62,8 +162,9 @@ impl Rtl8139 {
         let mut dev = Self {
             pci_addr: 0,
             pci_command: 0x0005, // I/O space + bus master enabled
-            io_base: DEFAULT_IO_BASE,
-            bar0_size_probe: false,
+            bar0: u32::from(DEFAULT_IO_BASE),
+            cache_line_size: 0,
+            latency_timer: 0,
             irq_line: DEFAULT_IRQ_LINE,
             mac: GUEST_MAC,
             mar: [0; 8],
@@ -77,14 +178,62 @@ impl Rtl8139 {
             isr: 0,
             tcr: 0x7400_0000, // RTL8139D hardware version ID
             rcr: 0,
+            tctr: 0,
+            mpc: 0,
             cfg9346: 0,
+            config0: 0,
             config1: 0,
-            bmcr: 0x1000,
+            timer_int: 0,
+            msr: 0,
+            config3: 0,
+            config4: 0,
+            mulint: 0,
+            bmcr: BMCR_DEFAULT,
+            anar: 0x01e1,
+            nwaytr: 0,
+            cscr: CSCR_LINK_DEFAULT,
+            pm_regs: [0; PM_REGS_LEN],
+            config5: 0,
+            eeprom: Eeprom9346::new(GUEST_MAC),
             irq_signalled: false,
             nat: NatStack::new(allow_host_io),
         };
         dev.soft_reset();
         dev
+    }
+
+    pub fn reset_hardware(&mut self) {
+        self.pci_addr = 0;
+        self.pci_command = 0x0005;
+        self.bar0 = u32::from(DEFAULT_IO_BASE);
+        self.cache_line_size = 0;
+        self.latency_timer = 0;
+        self.irq_line = DEFAULT_IRQ_LINE;
+        self.mac = GUEST_MAC;
+        self.mar = [0; 8];
+        self.tsad = [0; 4];
+        self.rbstart = 0;
+        self.tcr = 0x7400_0000;
+        self.rcr = 0;
+        self.tctr = 0;
+        self.mpc = 0;
+        self.cfg9346 = 0;
+        self.config0 = 0;
+        self.config1 = 0;
+        self.timer_int = 0;
+        self.msr = 0;
+        self.config3 = 0;
+        self.config4 = 0;
+        self.mulint = 0;
+        self.bmcr = BMCR_DEFAULT;
+        self.anar = 0x01e1;
+        self.nwaytr = 0;
+        self.cscr = CSCR_LINK_DEFAULT;
+        self.pm_regs = [0; PM_REGS_LEN];
+        self.config5 = 0;
+        self.eeprom = Eeprom9346::new(GUEST_MAC);
+        self.soft_reset();
+        self.nat.reset();
     }
 
     fn soft_reset(&mut self) {
@@ -97,12 +246,38 @@ impl Rtl8139 {
         self.irq_signalled = false;
     }
 
+    fn tsad_status(&self) -> u16 {
+        let mut status = 0u16;
+        for i in 0..4 {
+            let tsd = self.tsd[i];
+            if tsd & (1 << 13) != 0 {
+                status |= 1 << i; // OWN
+            }
+            if tsd & (1 << 30) != 0 {
+                status |= 1 << (4 + i); // TABT
+            }
+            if tsd & (1 << 14) != 0 {
+                status |= 1 << (8 + i); // TUN
+            }
+            if tsd & (1 << 15) != 0 {
+                status |= 1 << (12 + i); // TOK
+            }
+        }
+        status
+    }
+
     pub fn io_base(&self) -> u16 {
-        self.io_base
+        self.bar0 as u16
+    }
+
+    pub fn irq_line(&self) -> u8 {
+        self.irq_line
     }
 
     pub fn handles_io(&self, port: u16) -> bool {
-        (self.pci_command & 1 != 0) && port >= self.io_base && port < self.io_base.saturating_add(0x100)
+        (self.pci_command & 1 != 0)
+            && (0x0400..=0xff00).contains(&self.bar0)
+            && u32::from(port).wrapping_sub(self.bar0) < 0x100
     }
 
     pub fn irq_active(&self) -> bool {
@@ -241,33 +416,39 @@ impl Rtl8139 {
         self.write_config(self.pci_addr, port, width, value);
     }
 
-    pub(crate) fn write_config(&mut self, address:u32, port:u16, width:u8, value:u32) {
+    pub(crate) fn write_config(&mut self, address: u32, port: u16, width: u8, value: u32) {
         let bus = ((address >> 16) & 0xff) as u8;
         let dev = ((address >> 11) & 0x1f) as u8;
         let func = ((address >> 8) & 0x07) as u8;
         if bus != 0 || dev != PCI_NIC_DEV || func != 0 {
             return;
         }
-        let reg = ((address & 0xfc) as u16 + (port - 0x0cfc)) as u8;
-        match reg {
+        let reg_dword = (address & 0xfc) as u8;
+        let shift = u32::from((port - 0x0cfc) * 8);
+        let bits = width_mask(width) << shift;
+        let old = self.pci_config_read_dword(0, PCI_NIC_DEV, 0, reg_dword);
+        let merged = (old & !bits) | ((value & width_mask(width)) << shift);
+        match reg_dword {
             0x04 => {
-                net_log(&format!("PCI cmd write {:04x}", value as u16));
-                self.pci_command = value as u16;
-            }
-            0x10 if width == 4 => {
-                if value == 0xffff_ffff || value == 0xffff_fffe {
-                    self.bar0_size_probe = true;
-                } else {
-                    self.bar0_size_probe = false;
-                    let base = (value & 0xff00) as u16;
-                    if base >= 0x1000 {
-                        net_log(&format!("PCI BAR0 set to {:04x}", base));
-                        self.io_base = base;
-                    }
+                let next = (merged as u16) & 0x0147;
+                if next != self.pci_command {
+                    net_log(&format!("PCI cmd write {next:04x}"));
                 }
+                self.pci_command = next;
+            }
+            0x0c => {
+                self.cache_line_size = merged as u8;
+                self.latency_timer = (merged >> 8) as u8;
+            }
+            0x10 => {
+                let next = merged & !0xff;
+                if next != self.bar0 {
+                    net_log(&format!("PCI BAR0 write {next:08x}"));
+                }
+                self.bar0 = next;
             }
             0x3c => {
-                self.irq_line = value as u8;
+                self.irq_line = merged as u8;
             }
             _ => {}
         }
@@ -283,18 +464,12 @@ impl Rtl8139 {
             // 00:03.0 Realtek RTL8139D Ethernet NIC
             PCI_NIC_DEV => match reg {
                 0x00 => 0x8139_10ec,
-                0x04 => 0x0290_0000 | u32::from(self.pci_command),
+                0x04 => 0x0280_0000 | u32::from(self.pci_command),
                 0x08 => 0x0200_0020, // Ethernet controller, rev 0x20 (RTL8139D)
-                0x0c => 0x0000_0000, // Header type 0
-                0x10 => {
-                    if self.bar0_size_probe {
-                        0xffff_ff01 // 256-byte I/O BAR
-                    } else {
-                        u32::from(self.io_base) | 1
-                    }
-                }
+                0x0c => u32::from(self.cache_line_size) | (u32::from(self.latency_timer) << 8),
+                0x10 => self.bar0 | 1,
                 0x2c => 0x8139_10ec, // Subsystem ID/Vendor
-                0x3c => 0x0000_0100 | u32::from(self.irq_line), // INTA#, IRQ 11
+                0x3c => 0x0000_0100 | u32::from(self.irq_line), // INTA#, IRQ line
                 _ => 0,
             },
             _ => 0xffff_ffff,
@@ -305,63 +480,210 @@ impl Rtl8139 {
     // RTL8139 I/O Register Access (byte / word / dword)
     // -----------------------------------------------------------------------
 
-    pub fn io_read(&mut self, port: u16, width: u8) -> u32 {
-        let off = port.wrapping_sub(self.io_base);
-        match (off, width) {
-            (0x00..=0x05, 1) => u32::from(self.mac[usize::from(off)]),
-            (0x00..=0x05, _) => self.read_bytes_le(&self.mac, usize::from(off), width),
-            (0x08..=0x0f, _) => self.read_bytes_le(&self.mar, usize::from(off - 0x08), width),
-            (0x10..=0x1f, _) => {
+    fn read_reg_byte(&self, off: u16) -> u8 {
+        match off {
+            0x00..=0x05 => self.mac[usize::from(off)],
+            0x08..=0x0f => self.mar[usize::from(off - 0x08)],
+            0x10..=0x1f => {
                 let idx = usize::from((off - 0x10) / 4);
-                let shift = u32::from(((off - 0x10) % 4) * 8);
-                (self.tsd[idx] >> shift) & width_mask(width)
+                let shift = ((off - 0x10) % 4) * 8;
+                (self.tsd[idx] >> shift) as u8
             }
-            (0x20..=0x2f, _) => {
+            0x20..=0x2f => {
                 let idx = usize::from((off - 0x20) / 4);
-                let shift = u32::from(((off - 0x20) % 4) * 8);
-                (self.tsad[idx] >> shift) & width_mask(width)
+                let shift = ((off - 0x20) % 4) * 8;
+                (self.tsad[idx] >> shift) as u8
             }
-            (0x30..=0x33, _) => {
-                let shift = u32::from((off - 0x30) * 8);
-                (self.rbstart >> shift) & width_mask(width)
-            }
-            (0x37, 1) => u32::from((self.cr & !0x01) | u8::from(self.rx_empty())),
-            (0x38, 2) => u32::from(self.capr),
-            (0x3a, 2) => u32::from(self.cbr),
-            (0x3c, 2) => u32::from(self.imr),
-            (0x3e, 2) => u32::from(self.isr),
-            (0x3c, 4) => u32::from(self.imr) | (u32::from(self.isr) << 16),
-            (0x40..=0x43, _) => (self.tcr >> u32::from((off - 0x40) * 8)) & width_mask(width),
-            (0x44..=0x47, _) => (self.rcr >> u32::from((off - 0x44) * 8)) & width_mask(width),
-            (0x50, 1) => u32::from(self.cfg9346),
-            (0x52, 1) => u32::from(self.config1),
-            (0x58, 1) => 0x00, // MEDIASTATUS: link up (bit 2=0), 100Mbps (bit 3=0)
-            (0x62, 2) => u32::from(self.bmcr),
-            (0x64, 2) => 0x782d, // BMSR: 100Base-TX, auto-neg done, link up
-            (0x66, 2) => 0x01e1, // ANAR
-            (0x68, 2) => 0x45e1, // ANLPAR
+            0x30..=0x33 => (self.rbstart >> ((off - 0x30) * 8)) as u8,
+            0x37 => (self.cr & !0x01) | u8::from(self.rx_empty()),
+            0x38 => self.capr as u8,
+            0x39 => (self.capr >> 8) as u8,
+            0x3a => self.cbr as u8,
+            0x3b => (self.cbr >> 8) as u8,
+            0x3c => self.imr as u8,
+            0x3d => (self.imr >> 8) as u8,
+            0x3e => self.isr as u8,
+            0x3f => (self.isr >> 8) as u8,
+            0x40..=0x43 => (self.tcr >> ((off - 0x40) * 8)) as u8,
+            0x44..=0x47 => (self.rcr >> ((off - 0x44) * 8)) as u8,
+            0x48..=0x4b => (self.tctr >> ((off - 0x48) * 8)) as u8,
+            0x4c..=0x4f => (self.mpc >> ((off - 0x4c) * 8)) as u8,
+            0x50 => (self.cfg9346 & !0x01) | u8::from(self.eeprom.do_bit()),
+            0x51 => self.config0,
+            0x52 => self.config1,
+            0x54..=0x57 => (self.timer_int >> ((off - 0x54) * 8)) as u8,
+            0x58 => self.msr & 0xc0, // LINKB=0 (link up), SPEED_10=0 (100Mbps)
+            0x59 => self.config3,
+            0x5a => self.config4,
+            0x5c => self.mulint as u8,
+            0x5d => (self.mulint >> 8) as u8,
+            0x5e => 0x20, // RERID (RTL8139D)
+            0x60 => self.tsad_status() as u8,
+            0x61 => (self.tsad_status() >> 8) as u8,
+            0x62 => self.bmcr as u8,
+            0x63 => (self.bmcr >> 8) as u8,
+            0x64 => 0x2d, // BMSR low: 100Base-TX, auto-neg done, link up
+            0x65 => 0x78, // BMSR high
+            0x66 => self.anar as u8,
+            0x67 => (self.anar >> 8) as u8,
+            0x68 => 0xe1, // ANLPAR low
+            0x69 => 0x45, // ANLPAR high
+            0x6a => 0x01, // ANER low: LP_NW_ABLE
+            0x6b => 0x00,
+            0x70 => self.nwaytr as u8,
+            0x71 => (self.nwaytr >> 8) as u8,
+            0x74 => (self.cscr | CSCR_LINK_DEFAULT) as u8,
+            0x75 => ((self.cscr | CSCR_LINK_DEFAULT) >> 8) as u8,
+            0x84..=0xd7 => self.pm_regs[usize::from(off - PM_REGS_BASE)],
+            0xd8 => self.config5,
             _ => 0,
         }
     }
 
-    pub fn io_write(&mut self, port: u16, width: u8, value: u32, ram: &mut Ram) {
-        let off = port.wrapping_sub(self.io_base);
-        match (off, width) {
-            (0x00..=0x05, _) => self.write_bytes_le(&mut self.mac.clone(), off, width, value, true),
-            (0x08..=0x0f, _) => {
-                let start = usize::from(off - 0x08);
-                for i in 0..usize::from(width) {
-                    if start + i < 8 {
-                        self.mar[start + i] = (value >> (i * 8)) as u8;
+    pub fn io_read(&mut self, port: u16, width: u8) -> u32 {
+        let off = port.wrapping_sub(self.io_base());
+        let mut out = 0u32;
+        for i in 0..u16::from(width) {
+            out |= u32::from(self.read_reg_byte(off.wrapping_add(i))) << (i * 8);
+        }
+        out
+    }
+
+    fn write_reg_byte(&mut self, off: u16, byte: u8, irq_touched: &mut bool, tcr_touched: &mut bool) {
+        match off {
+            0x00..=0x05 => self.mac[usize::from(off)] = byte,
+            0x08..=0x0f => self.mar[usize::from(off - 0x08)] = byte,
+            0x10..=0x1f => {
+                let idx = usize::from((off - 0x10) / 4);
+                let shift = ((off - 0x10) % 4) * 8;
+                self.tsd[idx] = (self.tsd[idx] & !(0xffu32 << shift)) | (u32::from(byte) << shift);
+            }
+            0x20..=0x2f => {
+                let idx = usize::from((off - 0x20) / 4);
+                let shift = ((off - 0x20) % 4) * 8;
+                self.tsad[idx] = (self.tsad[idx] & !(0xffu32 << shift)) | (u32::from(byte) << shift);
+            }
+            0x30..=0x33 => {
+                let shift = (off - 0x30) * 8;
+                self.rbstart = (self.rbstart & !(0xffu32 << shift)) | (u32::from(byte) << shift);
+            }
+            0x37 => {
+                net_log(&format!("CR write {byte:02x}"));
+                if byte & 0x10 != 0 {
+                    self.soft_reset();
+                } else {
+                    if byte & 0x08 == 0 {
+                        self.capr = 0xfff0;
+                        self.cbr = 0;
                     }
+                    self.cr = (self.cr & 0x01) | (byte & 0x0c);
                 }
             }
-            (0x10..=0x1f, 4) => {
-                let idx = usize::from((off - 0x10) / 4);
-                self.tsd[idx] = value;
-                let size = (value & 0x1fff) as usize;
+            0x38 => self.capr = (self.capr & 0xff00) | u16::from(byte),
+            0x39 => self.capr = (self.capr & 0x00ff) | (u16::from(byte) << 8),
+            0x3c => {
+                self.imr = (self.imr & 0xff00) | u16::from(byte);
+                *irq_touched = true;
+            }
+            0x3d => {
+                self.imr = (self.imr & 0x00ff) | (u16::from(byte) << 8);
+                *irq_touched = true;
+            }
+            0x3e => {
+                self.isr &= !u16::from(byte);
+                *irq_touched = true;
+            }
+            0x3f => {
+                self.isr &= !(u16::from(byte) << 8);
+                *irq_touched = true;
+            }
+            0x40..=0x43 => {
+                let shift = (off - 0x40) * 8;
+                self.tcr = (self.tcr & !(0xffu32 << shift)) | (u32::from(byte) << shift);
+                *tcr_touched = true;
+            }
+            0x44..=0x47 => {
+                let shift = (off - 0x44) * 8;
+                self.rcr = (self.rcr & !(0xffu32 << shift)) | (u32::from(byte) << shift);
+            }
+            0x48..=0x4b => {
+                let shift = (off - 0x48) * 8;
+                self.tctr = (self.tctr & !(0xffu32 << shift)) | (u32::from(byte) << shift);
+            }
+            0x4c..=0x4f => self.mpc = 0,
+            0x50 => {
+                self.cfg9346 = byte;
+                if byte & 0xc0 == 0x80 {
+                    self.eeprom.write(byte);
+                } else {
+                    self.eeprom.deselect();
+                }
+            }
+            0x51 => self.config0 = byte,
+            0x52 => self.config1 = byte,
+            0x54..=0x57 => {
+                let shift = (off - 0x54) * 8;
+                self.timer_int = (self.timer_int & !(0xffu32 << shift)) | (u32::from(byte) << shift);
+            }
+            0x58 => self.msr = byte & 0xc0,
+            0x59 => self.config3 = byte,
+            0x5a => self.config4 = byte,
+            0x5c => self.mulint = (self.mulint & 0xff00) | u16::from(byte),
+            0x5d => self.mulint = (self.mulint & 0x00ff) | (u16::from(byte) << 8),
+            0x62 => self.bmcr = ((self.bmcr & 0xff00) | u16::from(byte)) & !0x8200,
+            0x63 => self.bmcr = ((self.bmcr & 0x00ff) | (u16::from(byte) << 8)) & !0x8200,
+            0x66 => self.anar = (self.anar & 0xff00) | u16::from(byte),
+            0x67 => self.anar = (self.anar & 0x00ff) | (u16::from(byte) << 8),
+            0x70 => self.nwaytr = (self.nwaytr & 0xff00) | u16::from(byte),
+            0x71 => self.nwaytr = (self.nwaytr & 0x00ff) | (u16::from(byte) << 8),
+            0x74 => self.cscr = (self.cscr & 0xff00) | u16::from(byte),
+            0x75 => self.cscr = (self.cscr & 0x00ff) | (u16::from(byte) << 8),
+            0x84..=0xd7 => self.pm_regs[usize::from(off - PM_REGS_BASE)] = byte,
+            0xd8 => self.config5 = byte,
+            _ => {}
+        }
+    }
+
+    pub fn io_write(&mut self, port: u16, width: u8, value: u32, ram: &mut Ram) {
+        let off = port.wrapping_sub(self.io_base());
+        let mut irq_touched = false;
+        let mut tcr_touched = false;
+        let prev_imr = self.imr;
+        let prev_rbstart = self.rbstart;
+        let prev_rcr = self.rcr;
+        for i in 0..u16::from(width) {
+            let byte = (value >> (i * 8)) as u8;
+            self.write_reg_byte(off.wrapping_add(i), byte, &mut irq_touched, &mut tcr_touched);
+        }
+        if tcr_touched {
+            self.tcr = (self.tcr & !0x7c80_0001) | 0x7400_0000;
+        }
+        if self.rbstart != prev_rbstart {
+            net_log(&format!("RBSTART={:08x}", self.rbstart));
+        }
+        if self.rcr != prev_rcr {
+            net_log(&format!(
+                "RCR write {:08x} (ring={}K wrap={})",
+                self.rcr,
+                self.rx_ring_size_for(self.rcr) / 1024,
+                (self.rcr >> 7) & 1
+            ));
+        }
+        if irq_touched {
+            if self.imr != prev_imr {
+                net_log(&format!("IMR write {:04x}", self.imr));
+            }
+            self.refresh_irq();
+        }
+        if (0x10..=0x1f).contains(&off) {
+            let idx = usize::from((off - 0x10) / 4);
+            let start = usize::from((off - 0x10) % 4);
+            let triggers = width == 4 || (start <= 1 && start + usize::from(width) > 1);
+            if triggers {
+                let tsd = self.tsd[idx];
+                let size = (tsd & 0x1fff) as usize;
                 // OWN=0 triggers DMA transmit when TE=1.
-                if value & 0x2000 == 0 && size > 0 && self.cr & 0x04 != 0 {
+                if tsd & 0x2000 == 0 && size > 0 && self.cr & 0x04 != 0 {
                     let addr = self.tsad[idx];
                     net_log(&format!("TX desc={idx} addr={addr:08x} size={size}"));
                     let mut frame = vec![0u8; size];
@@ -371,68 +693,10 @@ impl Rtl8139 {
                         }
                     });
                     self.nat.tx_frame(&frame);
-                    self.tsd[idx] = (value & 0x1fff) | 0xa000; // OWN=1 | TOK=1
+                    // Preserve ERTXTH (bits 21:16) and size (bits 12:0), set OWN=1 | TOK=1.
+                    self.tsd[idx] = (tsd & 0x003f_1fff) | 0xa000;
                     self.raise_isr(0x0004); // TOK
                 }
-            }
-            (0x20..=0x2f, 4) => {
-                let idx = usize::from((off - 0x20) / 4);
-                self.tsad[idx] = value;
-            }
-            (0x30, 4) => { net_log(&format!("RBSTART={value:08x}")); self.rbstart = value; },
-            (0x37, 1) => {
-                net_log(&format!("CR write {:02x}", value as u8));
-                if value & 0x10 != 0 {
-                    self.soft_reset();
-                } else {
-                    self.cr = (self.cr & 0x01) | ((value as u8) & 0x0c);
-                }
-            }
-            (0x38, 2) => self.capr = value as u16,
-            (0x3c, 2) => {
-                net_log(&format!("IMR write {:04x}", value as u16));
-                self.imr = value as u16;
-                self.refresh_irq();
-            }
-            (0x3e, 2) => {
-                self.isr &= !(value as u16);
-                self.refresh_irq();
-            }
-            (0x3c, 4) => {
-                self.imr = value as u16;
-                self.isr &= !(value >> 16) as u16;
-                self.refresh_irq();
-            }
-            (0x40, 4) => self.tcr = (value & !0x7c80_0000) | 0x7400_0000,
-            (0x44, 4) => {
-                net_log(&format!("RCR write {value:08x} (ring={}K wrap={})", self.rx_ring_size_for(value) / 1024, (value >> 7) & 1));
-                self.rcr = value;
-            }
-            (0x50, 1) => self.cfg9346 = value as u8,
-            (0x52, 1) => self.config1 = value as u8,
-            (0x62, 2) => self.bmcr = (value as u16) & !0x8000,
-            _ => {}
-        }
-    }
-
-    fn read_bytes_le(&self, slice: &[u8], start: usize, width: u8) -> u32 {
-        let mut out = 0u32;
-        for i in 0..usize::from(width) {
-            if let Some(&b) = slice.get(start + i) {
-                out |= u32::from(b) << (i * 8);
-            }
-        }
-        out
-    }
-
-    fn write_bytes_le(&mut self, _dummy: &mut [u8], off: u16, width: u8, value: u32, is_mac: bool) {
-        if !is_mac {
-            return;
-        }
-        let start = usize::from(off);
-        for i in 0..usize::from(width) {
-            if start + i < 6 {
-                self.mac[start + i] = (value >> (i * 8)) as u8;
             }
         }
     }
@@ -575,5 +839,166 @@ mod tests {
         assert_eq!(ram.bytes()[rb as usize], GATEWAY_IP[0]);
         assert_eq!(ram.bytes()[(rb + 0x10000) as usize], 0);
         assert_eq!(nic.io_read(base + 0x3a, 2), 0x0024); // (0xffe0 + 68) & 0xffff
+    }
+
+    fn eeprom_read_word(nic: &mut Rtl8139, ram: &mut Ram, addr: u8) -> u16 {
+        let base = nic.io_base();
+        let mode = 0x80u32; // EEM1=1, EEM0=0 (93C46 programming mode)
+        let cs = 0x08u32;
+        let sk = 0x04u32;
+        let di = 0x02u32;
+        let clock = |nic: &mut Rtl8139, ram: &mut Ram, bit: bool| {
+            let v = mode | cs | if bit { di } else { 0 };
+            nic.io_write(base + 0x50, 1, v, ram);
+            nic.io_write(base + 0x50, 1, v | sk, ram);
+            let out = nic.io_read(base + 0x50, 1) & 1;
+            nic.io_write(base + 0x50, 1, v, ram);
+            out
+        };
+        nic.io_write(base + 0x50, 1, mode, ram);
+        nic.io_write(base + 0x50, 1, mode | cs, ram);
+        // Start (1), READ opcode (10), 6-bit address MSB first.
+        for bit in [true, true, false] {
+            clock(nic, ram, bit);
+        }
+        for shift in (0..6).rev() {
+            clock(nic, ram, (addr >> shift) & 1 != 0);
+        }
+        // Dummy 0 bit right after address.
+        assert_eq!(nic.io_read(base + 0x50, 1) & 1, 0);
+        let mut word = 0u16;
+        for _ in 0..16 {
+            word = (word << 1) | (clock(nic, ram, false) as u16);
+        }
+        nic.io_write(base + 0x50, 1, 0, ram);
+        word
+    }
+
+    #[test]
+    fn tsad_reflects_own_and_tok_across_all_descriptors() {
+        let mut nic = Rtl8139::new(false);
+        let mut ram = Ram::new(256 * 1024);
+        let base = nic.io_base();
+        nic.io_write(base + 0x37, 1, 0x10, &mut ram);
+        // After reset all four OWN bits (0..3) are set and TOK bits (12..15) are clear.
+        assert_eq!(nic.io_read(base + 0x60, 2), 0x000f);
+        nic.io_write(base + 0x37, 1, 0x0c, &mut ram); // TE | RE
+        ram.write_bytes(0x20000, &[0u8; 60]).unwrap();
+        let expected = [0x100fu32, 0x300f, 0x700f, 0xf00f];
+        for i in 0..4u16 {
+            let ertxth = (u32::from(i) + 1) << 16;
+            nic.io_write(base + 0x20 + i * 4, 4, 0x20000, &mut ram);
+            nic.io_write(base + 0x10 + i * 4, 4, ertxth | 60, &mut ram);
+            assert_eq!(nic.io_read(base + 0x60, 2), expected[usize::from(i)]);
+            assert_eq!(nic.io_read(base + 0x10 + i * 4, 4), ertxth | 0xa000 | 60);
+        }
+    }
+
+    #[test]
+    fn multi_width_io_and_rx_disable_reset() {
+        let mut nic = Rtl8139::new(false);
+        let mut ram = Ram::new(256 * 1024);
+        let base = nic.io_base();
+        nic.io_write(base + 0x37, 1, 0x10, &mut ram);
+        nic.io_write(base + 0x30, 4, 0x10000, &mut ram);
+        nic.io_write(base + 0x44, 4, 0x0000_000f, &mut ram);
+        // Byte/word writes to IMR and ISR.
+        nic.io_write(base + 0x3c, 1, 0x05, &mut ram);
+        nic.io_write(base + 0x3d, 1, 0x80, &mut ram);
+        assert_eq!(nic.io_read(base + 0x3c, 2), 0x8005);
+        assert_eq!(nic.io_read(base + 0x3d, 1), 0x80);
+        nic.raise_isr(0x0005);
+        nic.io_write(base + 0x3e, 1, 0x04, &mut ram);
+        assert_eq!(nic.io_read(base + 0x3e, 2), 0x0001);
+        nic.io_write(base + 0x3c, 4, 0x0001_000f, &mut ram);
+        assert_eq!(nic.io_read(base + 0x3c, 4), 0x0000_000f);
+        // Byte write to TCR low byte clears CLRABT (bit 0) without clobbering HWVERID.
+        nic.io_write(base + 0x40, 1, 0x01, &mut ram);
+        assert_eq!(nic.io_read(base + 0x40, 4), 0x7400_0000);
+        // Byte-by-byte MAC write actually updates self.mac.
+        nic.io_write(base + 0x00, 1, 0x02, &mut ram);
+        nic.io_write(base + 0x01, 1, 0xaa, &mut ram);
+        assert_eq!(nic.io_read(base + 0x00, 2), 0xaa02);
+        // Clearing RE in CR resets CAPR and CBR and restores BUFE=1.
+        nic.io_write(base + 0x37, 1, 0x0c, &mut ram);
+        nic.cbr = 0x100;
+        nic.capr = 0x0020;
+        assert_eq!(nic.io_read(base + 0x37, 1) & 1, 0);
+        nic.io_write(base + 0x37, 1, 0x04, &mut ram); // TE=1, RE=0
+        assert_eq!(nic.io_read(base + 0x38, 2), 0xfff0);
+        assert_eq!(nic.io_read(base + 0x3a, 2), 0x0000);
+        assert_eq!(nic.io_read(base + 0x37, 1) & 1, 1);
+    }
+
+    #[test]
+    fn phy_link_config_and_eeprom_registers() {
+        let mut nic = Rtl8139::new(false);
+        let mut ram = Ram::new(256 * 1024);
+        let base = nic.io_base();
+        assert_eq!(nic.io_read(base + 0x5e, 1), 0x20); // RERID
+        assert_eq!(nic.io_read(base + 0x62, 2), BMCR_DEFAULT as u32);
+        assert_eq!(nic.io_read(base + 0x6a, 2), 0x0001); // ANER: LP_NW_ABLE
+        assert_eq!(nic.io_read(base + 0x74, 2), CSCR_LINK_DEFAULT as u32);
+        // BMCR clears self-clearing Reset (bit 15) and Restart Auto-Neg (bit 9).
+        nic.io_write(base + 0x62, 2, 0x9200, &mut ram);
+        assert_eq!(nic.io_read(base + 0x62, 2), 0x1000);
+        // Config3/4/5 and PM register round-trip.
+        nic.io_write(base + 0x59, 1, 0x31, &mut ram);
+        nic.io_write(base + 0x5a, 1, 0x12, &mut ram);
+        nic.io_write(base + 0xd8, 1, 0x04, &mut ram);
+        nic.io_write(base + 0x84, 4, 0x1234_5678, &mut ram);
+        nic.io_write(base + 0xc4, 4, 0xdead_beef, &mut ram);
+        assert_eq!(nic.io_read(base + 0x59, 1), 0x31);
+        assert_eq!(nic.io_read(base + 0x5a, 1), 0x12);
+        assert_eq!(nic.io_read(base + 0xd8, 1), 0x04);
+        assert_eq!(nic.io_read(base + 0x84, 4), 0x1234_5678);
+        assert_eq!(nic.io_read(base + 0xc4, 4), 0xdead_beef);
+        // 93C46 EEPROM bit-bang reads ID words and MAC address.
+        assert_eq!(eeprom_read_word(&mut nic, &mut ram, 0), 0x8129);
+        assert_eq!(eeprom_read_word(&mut nic, &mut ram, 1), 0x10ec);
+        assert_eq!(eeprom_read_word(&mut nic, &mut ram, 2), 0x8139);
+        assert_eq!(eeprom_read_word(&mut nic, &mut ram, 7), u16::from_le_bytes([GUEST_MAC[0], GUEST_MAC[1]]));
+        assert_eq!(eeprom_read_word(&mut nic, &mut ram, 8), u16::from_le_bytes([GUEST_MAC[2], GUEST_MAC[3]]));
+        assert_eq!(eeprom_read_word(&mut nic, &mut ram, 9), u16::from_le_bytes([GUEST_MAC[4], GUEST_MAC[5]]));
+    }
+
+    #[test]
+    fn pci_config_byte_writes_and_flexible_bar0_probing() {
+        let mut nic = Rtl8139::new(false);
+        let mut ram = Ram::new(64 * 1024);
+        // Status bit 4 (Capabilities List) must be clear.
+        nic.pci_write(0x0cf8, 4, 0x8000_1804);
+        assert_eq!(nic.pci_read(0x0cfc, 4), 0x0280_0005);
+        // Byte write to Command (04h) preserves high status bits and masks command bits.
+        nic.pci_write(0x0cfc, 1, 0x07);
+        assert_eq!(nic.pci_read(0x0cfc, 4), 0x0280_0007);
+        // Byte write to Latency Timer (0Dh).
+        nic.pci_write(0x0cf8, 4, 0x8000_180c);
+        nic.pci_write(0x0cfd, 1, 0x80);
+        assert_eq!(nic.pci_read(0x0cfc, 4), 0x0000_8000);
+        // Flexible BAR0 probing (0xffff_fffc and 0x0000_ffff).
+        nic.pci_write(0x0cf8, 4, 0x8000_1810);
+        nic.pci_write(0x0cfc, 4, 0xffff_fffc);
+        assert_eq!(nic.pci_read(0x0cfc, 4), 0xffff_ff01);
+        nic.pci_write(0x0cfc, 4, 0x0000_ffff);
+        assert_eq!(nic.pci_read(0x0cfc, 4), 0x0000_ff01);
+        // BAR0 below 0x1000 is valid (e.g. 0x0400).
+        nic.pci_write(0x0cfc, 4, 0x0401);
+        assert_eq!(nic.io_base(), 0x0400);
+        assert!(nic.handles_io(0x0437));
+        // BAR0 = 0 disables decoding.
+        nic.pci_write(0x0cfc, 4, 0x0000);
+        assert!(!nic.handles_io(0x0037));
+        // IRQ line rewrite + reset_hardware restoration.
+        nic.pci_write(0x0cf8, 4, 0x8000_183c);
+        nic.pci_write(0x0cfc, 1, 10);
+        assert_eq!(nic.irq_line(), 10);
+        nic.io_write(0x043c, 2, 0x0005, &mut ram);
+        nic.reset_hardware();
+        assert_eq!(nic.io_base(), DEFAULT_IO_BASE);
+        assert_eq!(nic.irq_line(), DEFAULT_IRQ_LINE);
+        assert_eq!(nic.io_read(DEFAULT_IO_BASE + 0x3c, 2), 0);
+        nic.pci_write(0x0cf8, 4, 0x8000_180c);
+        assert_eq!(nic.pci_read(0x0cfc, 4), 0);
     }
 }
