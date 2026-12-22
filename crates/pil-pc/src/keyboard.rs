@@ -34,6 +34,9 @@ pub struct Keyboard{
     /// The controller's keyboard interface is off (8042 command ADh, until
     /// AEh): the keyboard holds its codes, so none enters the output buffer.
     pub disabled:bool,
+    // Command replies precede host scan bytes and bypass serial scan pacing.
+    queued_replies:usize,
+    refill_wait:bool,
 }
 /// Codes queued at most: 16 keys with their releases.
 const LIMIT:usize=32;
@@ -57,6 +60,7 @@ impl Keyboard{
         self.command_with_output(value,announce,true);
     }
     pub(crate) fn command_with_output(&mut self,value:u8,announce:bool,available:bool){
+        self.refill_wait=false;
         let replies:&[u8]=if let Some(cmd)=self.expect.take(){
             if cmd==0xed{self.leds=Some(value&7);}
             &[0xfa]
@@ -67,7 +71,7 @@ impl Keyboard{
             0xf2=>&[0xfa,0xab,0x41],
             0xee=>&[0xee],
             // Reset: the keyboard drops its buffer and passes its self-test.
-            0xff=>{self.queue.clear();self.leds=None;&[0xfa,0xaa]},
+            0xff=>{self.queue.clear();self.queued_replies=0;self.leds=None;&[0xfa,0xaa]},
             0xf4..=0xfd=>&[0xfa],
             _=>&[0xfe],
         }};
@@ -77,6 +81,7 @@ impl Keyboard{
                 self.latch=Some(Code{raw:first,word:None});self.unread=true;self.signalled=!announce;rest=more;
             }
         }
+        self.queued_replies+=rest.len();
         for &raw in rest.iter().rev(){self.queue.push_front(Code{raw,word:None});}
     }
     /// Port 60h: the latched code (0 before any key).
@@ -165,7 +170,11 @@ pub fn interrupt<F:Firmware>(p:&mut Machine<F>,force:bool)->Result<bool,String>{
     if !p.speaker.pic.keyboard_ready(){return Ok(false);}
     F::deliver_irq(p,p.speaker.pic.keyboard_vector())?;
     let k=&mut p.speaker.kbd;
-    if !filled{k.latch=k.queue.pop_front();k.unread=true;}
+    if !filled{
+        k.queued_replies=k.queued_replies.saturating_sub(1);
+        k.refill_wait=false;
+        k.latch=k.queue.pop_front();k.unread=true;
+    }
     k.signalled=true;
     p.speaker.pic.acknowledge_keyboard();
     Ok(true)
@@ -175,7 +184,18 @@ impl Keyboard{
     /// masked): the next code is in the output buffer by now, as for a
     /// driver that polls the controller.
     pub fn poll(&mut self,irq_possible:bool){
-        if irq_possible||self.unread||self.disabled{return;}
-        if let Some(code)=self.queue.pop_front(){self.latch=Some(code);self.unread=true;self.signalled=false;}
+        self.poll_controller(irq_possible,false);
+    }
+    pub(crate) fn poll_controller(&mut self,irq_possible:bool,booted:bool){
+        if self.unread||self.disabled{return;}
+        // A hardware poll must be able to observe an empty 8042 latch between
+        // serial scan bytes. Otherwise a single flush drains the entire host
+        // backlog at port speed. Never delay a reply or inhibit an IRQ.
+        if std::mem::take(&mut self.refill_wait)||irq_possible{return;}
+        if let Some(code)=self.queue.pop_front(){
+            self.refill_wait=booted&&self.queued_replies==0&&!self.queue.is_empty();
+            self.queued_replies=self.queued_replies.saturating_sub(1);
+            self.latch=Some(code);self.unread=true;self.signalled=false;
+        }
     }
 }

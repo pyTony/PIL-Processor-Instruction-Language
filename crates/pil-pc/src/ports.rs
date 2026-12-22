@@ -661,7 +661,7 @@ fn transfer_device<F:Firmware>(p:&mut Machine<F>,first:u8,port:u16,width:u8)->Re
         let irq_possible=p.cpu.eflags&0x200!=0&&p.speaker.pic.keyboard_ready();
         let announce=port==0x60&&!input&&keyboard::hooked(p)?;
         let s=&mut p.speaker;
-        if input&&port==0x64&&!s.controller_reply_pending(){s.kbd.poll(irq_possible);}
+        if input&&port==0x64&&!s.controller_reply_pending(){s.kbd.poll_controller(irq_possible,p.booted);}
         if input{
             let value=match port{
                 // Output full (a controller/aux reply or a scan code); bit 5 = AUX data.
