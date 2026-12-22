@@ -456,7 +456,7 @@ pub(crate) fn run_on(session:&mut Session,options:&Options,front:&mut Front,rx:&
     front.host_pointer=options.host_pointer;
     front.cpu_khz=options.cpu_khz;
     // Changes from before this run (a setup screen, an earlier program) are not sounded.
-    if let Some(p)=session.machine_mut(){p.speaker.take_sound();p.sb.take_pcm();}
+    if let Some(p)=session.machine_mut(){p.speaker.take_sound();p.sb.take_pcm();p.speaker.pci.audio.take_pcm();}
     let mut sound=speaker::Sound::host(options.speaker_volume);
     let mut sb_sound=sb_audio::Sound::host(options.speaker_volume);
     // Opt-in raw guest diagnostics. Never redirect host or guest input, and
@@ -961,7 +961,7 @@ fn drive(session:&mut Session,front:&mut Front,rx:&mpsc::Receiver<Event>,sound:&
                 for site in &new_ud{logger.record_exception(site,steps);}
             }
             // Both PC speaker and Sound Blaster PCM follow guest execution.
-            if let Some(p)=session.machine_mut(){sound.take(&mut p.speaker);sb_sound.take(&mut p.sb);}
+            if let Some(p)=session.machine_mut(){sound.take(&mut p.speaker);sb_sound.take(&mut p.sb);sb_sound.ac97(p.speaker.pci.audio.take_pcm());}
             if session.status().0!="running"||Instant::now()>=until{break;}
         }
         if let Some(msg)=drain_com1(session,com1_log){note=Some(msg);}
