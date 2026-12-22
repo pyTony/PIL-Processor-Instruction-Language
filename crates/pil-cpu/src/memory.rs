@@ -224,6 +224,7 @@ pub struct Ram {
     /// ROM chip on the bus does. Unlike `readonly`, no fault is raised.
     rom:Vec<std::ops::Range<usize>>,
     a20_enabled:bool,
+    pc_high_pci_reads:bool,
     planar:Option<Box<super::vga_planar::Planar>>,
     svga:Option<Box<super::svga_vram::SvgaVram>>,
     lfb_base:Option<u32>,
@@ -250,7 +251,7 @@ pub struct Ram {
 /// mode guest addresses end at 10FFEFh, so guests cannot reach it.
 pub const PLANE_ALIAS:u32=0xf000_0000;
 impl Ram {
-    pub fn new(bytes:usize)->Self {Self{data:vec![0;bytes],readonly:Vec::new(),readonly_end:0,rom:Vec::new(),a20_enabled:true,planar:None,svga:None,lfb_base:Some(super::svga_vram::LFB_BASE),paging:std::cell::Cell::new(None),micro_tlb:Default::default(),marks:Default::default(),has_marks:std::cell::Cell::new(false),tlb:std::cell::RefCell::new(Tlb::new(bytes)),code_watch:CodeWatch::new(bytes),text_watch:None,video_watch:None,planar_trace:None,code_origins:Default::default()}}
+    pub fn new(bytes:usize)->Self {Self{data:vec![0;bytes],readonly:Vec::new(),readonly_end:0,rom:Vec::new(),a20_enabled:true,pc_high_pci_reads:false,planar:None,svga:None,lfb_base:Some(super::svga_vram::LFB_BASE),paging:std::cell::Cell::new(None),micro_tlb:Default::default(),marks:Default::default(),has_marks:std::cell::Cell::new(false),tlb:std::cell::RefCell::new(Tlb::new(bytes)),code_watch:CodeWatch::new(bytes),text_watch:None,video_watch:None,planar_trace:None,code_origins:Default::default()}}
     /// Resize physical RAM cleanly before execution (preserving existing contents
     /// below `bytes` and invalidating cached code/TLB state).
     pub fn resize(&mut self,bytes:usize)->Result<(),String>{
@@ -723,6 +724,15 @@ impl Ram {
         let p=self.planar.as_deref_mut().unwrap();let ps=p.plane_size();
         for shift in 0..bytes{let at=offset+shift;p.poke(at/ps,at%ps,(value>>(shift*8))as u8);}
     }
+    /// Unclaimed PCI reads in the high address gap return all ones on a PC.
+    /// Limit this to the gap above the local APIC reservation and below the
+    /// 440FX high BIOS region. A mapped framebuffer takes priority.
+    /// Keep standalone CPU memory and DMA validation strict.
+    pub fn enable_pc_high_pci_reads(&mut self){self.pc_high_pci_reads=true;}
+    fn high_pci_read(&self,bus:u32,bytes:usize)->bool{
+        bus>=0xfef0_0000 && self.pc_high_pci_reads && bus as usize>=self.data.len()
+            && u64::from(bus)+bytes as u64<=0xffe0_0000
+    }
     pub fn set_a20_enabled(&mut self,enabled:bool){self.a20_enabled=enabled;}
     pub fn physical_address(&self,address:u32)->u32{if self.a20_enabled{address}else{address&!0x10_0000}}
     /// A contiguous bus span, or None when it crosses an A20 boundary.
@@ -785,13 +795,13 @@ impl Ram {
                         if end<=self.data.len()&&(!write||index>=self.readonly_end){return Ok(());}
                     }
                 }
-                if self.svga_lfb_span(at,bytes).is_none(){self.range(at,bytes,write).map_err(|_|fault)?;}
+                if self.svga_lfb_span(at,bytes).is_none()&&(write||!self.high_pci_read(at,bytes)){self.range(at,bytes,write).map_err(|_|fault)?;}
                 return Ok(());
             }
             // Byte by byte: a page fault names the first byte that faults.
             for i in 0..bytes as u32{
                 let at=self.locate(address+i,write)?;
-                if self.svga_lfb(at).is_none(){self.range(at,1,write).map_err(|_|fault)?;}
+                if self.svga_lfb(at).is_none()&&(write||!self.high_pci_read(at,1)){self.range(at,1,write).map_err(|_|fault)?;}
             }
             return Ok(());
         }
@@ -801,7 +811,7 @@ impl Ram {
             let guest=address+done as u32;
             let chunk=if self.a20_enabled{bytes-done}else{(bytes-done).min(0x100000-(guest as usize&0xfffff))};
             let phys=self.physical_address(guest);
-            if self.svga_lfb_span(phys,chunk).is_none(){self.range(phys,chunk,write).map_err(|_|fault)?;}
+            if self.svga_lfb_span(phys,chunk).is_none()&&(write||!self.high_pci_read(phys,chunk)){self.range(phys,chunk,write).map_err(|_|fault)?;}
             done+=chunk;
         }
         if bytes==0{
@@ -813,6 +823,7 @@ impl Ram {
     fn load_bus_byte(&self,bus:u32,paged:bool)->u8{
         if let Some(off)=self.svga_lfb(bus){return self.svga.as_deref().unwrap().read_at(off);}
         let index=bus as usize;
+        if self.high_pci_read(bus,1){return 0xff;}
         if let Some(at)=self.window(index){return self.planar.as_deref().unwrap().read(at);}
         if let Some(off)=self.svga_window(index){return self.svga.as_deref().unwrap().read_at(off);}
         if paged{self.byte(index)}else{self.data[index]}
@@ -1249,6 +1260,30 @@ mod micro_tlb_tests {
         let marks=ram.marks.borrow().clone();
         assert_eq!(ram.diagnostic_ram_byte(0x3000),Some(0x5a));
         assert_eq!(*ram.marks.borrow(),marks);
+    }
+
+    #[test]
+    fn pc_high_pci_reads_only_supplies_cpu_reads_after_translation(){
+        let mut ram=Ram::new(0x10000);
+        let at=0xff80_3210;
+        assert!(ram.load(at,MemWidth::Dword).is_err());
+        ram.enable_pc_high_pci_reads();
+        assert_eq!(ram.load(at,MemWidth::Dword).unwrap(),u32::MAX);
+        assert_eq!(ram.load(0xff00_0000,MemWidth::Byte).unwrap(),255);
+        assert_eq!(ram.load(0xffdf_fffe,MemWidth::Word).unwrap(),65535);
+        assert!(ram.load(u32::MAX,MemWidth::Word).is_err());
+        assert!(ram.load(0xfeef_ffff,MemWidth::Byte).is_err());
+        assert!(ram.load(0xffdf_ffff,MemWidth::Word).is_err());
+        assert!(ram.load(0xffe0_0000,MemWidth::Byte).is_err());
+        assert!(ram.load_physical_byte(at).is_err());
+        assert!(ram.store(at,MemWidth::Dword,0).is_err());
+        ram.store(0x1000,MemWidth::Dword,0x2007).unwrap();
+        ram.store(0x2004,MemWidth::Dword,0xff80_3007).unwrap();
+        ram.set_paging(Some(Paging{directory:0x1000,user:true,wp:true}));
+        assert_eq!(ram.load(0x1210,MemWidth::Dword).unwrap(),u32::MAX);
+        assert!(ram.load(at,MemWidth::Byte).unwrap_err().page.is_some());
+        assert_eq!(ram.load(0x1fff,MemWidth::Word).unwrap_err().address,0x2000);
+        assert!(ram.store(0x1210,MemWidth::Byte,0).is_err());
     }
 
     #[test]
