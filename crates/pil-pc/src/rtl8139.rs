@@ -19,6 +19,7 @@ const PCI_NIC_DEV: u8 = 3;
 pub struct Rtl8139 {
     /// PCI configuration address register (port 0CF8h).
     pci_addr: u32,
+    trace: Option<std::sync::Arc<Trace>>,
     /// PCI command register for 00:03.0 (bit 0 = I/O enable, bit 2 = bus master).
     pci_command: u16,
     /// PCI BAR0 I/O base address (256-byte aligned).
@@ -50,17 +51,46 @@ pub struct Rtl8139 {
     pub nat: NatStack,
 }
 
-fn net_log(msg: &str) {
-    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    if *ON.get_or_init(|| std::env::var_os("PIL_NET_LOG").is_some()) {
-        eprintln!("[rtl8139] {msg}");
+// Keep noisy EEPROM bit-banging and polling from hiding later setup or IRQs.
+// Clones of the same machine share a budget. No packet payload is logged.
+#[derive(Clone, Copy, Debug)]
+enum Group { Pci, Read, Write, Eeprom, Irq, State }
+
+#[derive(Debug, Default)]
+struct Trace {
+    counts: [std::sync::atomic::AtomicUsize; 6],
+}
+
+impl Trace {
+    const LIMIT: usize = 2048;
+
+    fn log(&self, group: Group, msg: std::fmt::Arguments<'_>) {
+        use std::io::Write;
+        use std::sync::atomic::Ordering::Relaxed;
+        let count = &self.counts[group as usize];
+        if count.load(Relaxed) > Self::LIMIT { return; }
+        let n = count.fetch_add(1, Relaxed);
+        if n < Self::LIMIT {
+            let _ = writeln!(std::io::stderr().lock(), "[rtl8139] {group:?} {msg}");
+        } else if n == Self::LIMIT {
+            let _ = writeln!(std::io::stderr().lock(), "[rtl8139] {group:?} trace limit reached");
+        }
     }
+}
+
+macro_rules! trace {
+    ($nic:expr, $group:ident, $($arg:tt)*) => {
+        if let Some(t) = &$nic.trace {
+            t.log(Group::$group, format_args!($($arg)*));
+        }
+    };
 }
 
 impl Rtl8139 {
     pub fn new(allow_host_io: bool) -> Self {
         let mut dev = Self {
             pci_addr: 0,
+            trace: std::env::var_os("PIL_NET_LOG").map(|_| Default::default()),
             pci_command: 0x0005, // I/O space + bus master enabled
             io_base: DEFAULT_IO_BASE,
             bar0_size_probe: false,
@@ -83,6 +113,7 @@ impl Rtl8139 {
             irq_signalled: false,
             nat: NatStack::new(allow_host_io),
         };
+        trace!(dev, State, "attached 00:03.0 id=10ec:8139 cmd={:04x} BAR0={:04x} IRQ{} host_io={allow_host_io}", dev.pci_command, dev.io_base, dev.irq_line);
         dev.soft_reset();
         dev
     }
@@ -115,16 +146,19 @@ impl Rtl8139 {
 
     pub fn mark_irq_signalled(&mut self) {
         self.irq_signalled = true;
+        trace!(self, Irq, "IRQ11 delivered ISR={:04x} IMR={:04x}", self.isr, self.imr);
     }
 
     fn raise_isr(&mut self, bits: u16) {
         self.isr |= bits;
+        trace!(self, Irq, "status raised={bits:04x} ISR={:04x} IMR={:04x} active={}", self.isr, self.imr, self.irq_active());
         if (self.isr & self.imr) != 0 {
             self.irq_signalled = false;
         }
     }
 
     fn refresh_irq(&mut self) {
+        trace!(self, Irq, "mask/ack ISR={:04x} IMR={:04x} active={}", self.isr, self.imr, self.irq_active());
         // PCI interrupts are level-triggered: whenever ISR/IMR is written,
         // allow a new IRQ edge if any unmasked status bits remain active.
         self.irq_signalled = false;
@@ -227,7 +261,11 @@ impl Rtl8139 {
             2 => 0xffff,
             _ => 0xffff_ffff,
         };
-        (dword >> shift) & mask
+        let value = (dword >> shift) & mask;
+        if bus == 0 && dev == PCI_NIC_DEV && func == 0 {
+            self.trace_pci_read(reg + (port - 0xcfc) as u8, width, value);
+        }
+        value
     }
 
     pub fn pci_write(&mut self, port: u16, width: u8, value: u32) {
@@ -241,6 +279,10 @@ impl Rtl8139 {
         self.write_config(self.pci_addr, port, width, value);
     }
 
+    pub(crate) fn trace_pci_read(&self, reg: u8, width: u8, value: u32) {
+        trace!(self, Pci, "read reg={reg:02x} bytes={width} value={value:08x}");
+    }
+
     pub(crate) fn write_config(&mut self, address:u32, port:u16, width:u8, value:u32) {
         let bus = ((address >> 16) & 0xff) as u8;
         let dev = ((address >> 11) & 0x1f) as u8;
@@ -249,9 +291,10 @@ impl Rtl8139 {
             return;
         }
         let reg = ((address & 0xfc) as u16 + (port - 0x0cfc)) as u8;
+        trace!(self, Pci, "write reg={reg:02x} bytes={width} value={value:08x}");
         match reg {
             0x04 => {
-                net_log(&format!("PCI cmd write {:04x}", value as u16));
+                trace!(self, State, "PCI cmd write {:04x}", value as u16);
                 self.pci_command = value as u16;
             }
             0x10 if width == 4 => {
@@ -261,13 +304,14 @@ impl Rtl8139 {
                     self.bar0_size_probe = false;
                     let base = (value & 0xff00) as u16;
                     if base >= 0x1000 {
-                        net_log(&format!("PCI BAR0 set to {:04x}", base));
+                        trace!(self, State, "PCI BAR0 set to {:04x}", base);
                         self.io_base = base;
                     }
                 }
             }
             0x3c => {
                 self.irq_line = value as u8;
+                trace!(self, Irq, "PCI line={} wired=11", self.irq_line);
             }
             _ => {}
         }
@@ -305,9 +349,23 @@ impl Rtl8139 {
     // RTL8139 I/O Register Access (byte / word / dword)
     // -----------------------------------------------------------------------
 
+    fn trace_port(&self, port: u16, width: u8, value: u32, read: bool) {
+        let Some(t) = &self.trace else { return };
+        let off = port.wrapping_sub(self.io_base);
+        let value = value & width_mask(width);
+        let op = if read { "IN" } else { "OUT" };
+        if off == 0x50 && width == 1 {
+            t.log(Group::Eeprom, format_args!("{op} port={port:04x} CFG9346={value:02x} mode={} CS={} CLK={} DI={} DO={}",
+                value >> 6, (value >> 3) & 1, (value >> 2) & 1, (value >> 1) & 1, value & 1));
+        } else {
+            t.log(if read { Group::Read } else { Group::Write },
+                format_args!("{op} port={port:04x} reg={off:02x} bytes={width} value={value:08x}"));
+        }
+    }
+
     pub fn io_read(&mut self, port: u16, width: u8) -> u32 {
         let off = port.wrapping_sub(self.io_base);
-        match (off, width) {
+        let value = match (off, width) {
             (0x00..=0x05, 1) => u32::from(self.mac[usize::from(off)]),
             (0x00..=0x05, _) => self.read_bytes_le(&self.mac, usize::from(off), width),
             (0x08..=0x0f, _) => self.read_bytes_le(&self.mar, usize::from(off - 0x08), width),
@@ -341,11 +399,14 @@ impl Rtl8139 {
             (0x66, 2) => 0x01e1, // ANAR
             (0x68, 2) => 0x45e1, // ANLPAR
             _ => 0,
-        }
+        };
+        self.trace_port(port, width, value, true);
+        value
     }
 
     pub fn io_write(&mut self, port: u16, width: u8, value: u32, ram: &mut Ram) {
         let off = port.wrapping_sub(self.io_base);
+        self.trace_port(port, width, value, false);
         match (off, width) {
             (0x00..=0x05, _) => self.write_bytes_le(&mut self.mac.clone(), off, width, value, true),
             (0x08..=0x0f, _) => {
@@ -363,7 +424,7 @@ impl Rtl8139 {
                 // OWN=0 triggers DMA transmit when TE=1.
                 if value & 0x2000 == 0 && size > 0 && self.cr & 0x04 != 0 {
                     let addr = self.tsad[idx];
-                    net_log(&format!("TX desc={idx} addr={addr:08x} size={size}"));
+                    trace!(self, State, "TX desc={idx} addr={addr:08x} size={size}");
                     let mut frame = vec![0u8; size];
                     ram.physical(|phys_ram| {
                         for (i, slot) in frame.iter_mut().enumerate() {
@@ -379,9 +440,9 @@ impl Rtl8139 {
                 let idx = usize::from((off - 0x20) / 4);
                 self.tsad[idx] = value;
             }
-            (0x30, 4) => { net_log(&format!("RBSTART={value:08x}")); self.rbstart = value; },
+            (0x30, 4) => { trace!(self, State, "RBSTART={value:08x}"); self.rbstart = value; },
             (0x37, 1) => {
-                net_log(&format!("CR write {:02x}", value as u8));
+                trace!(self, State, "CR write {:02x}", value as u8);
                 if value & 0x10 != 0 {
                     self.soft_reset();
                 } else {
@@ -390,7 +451,7 @@ impl Rtl8139 {
             }
             (0x38, 2) => self.capr = value as u16,
             (0x3c, 2) => {
-                net_log(&format!("IMR write {:04x}", value as u16));
+                trace!(self, State, "IMR write {:04x}", value as u16);
                 self.imr = value as u16;
                 self.refresh_irq();
             }
@@ -405,7 +466,7 @@ impl Rtl8139 {
             }
             (0x40, 4) => self.tcr = (value & !0x7c80_0000) | 0x7400_0000,
             (0x44, 4) => {
-                net_log(&format!("RCR write {value:08x} (ring={}K wrap={})", self.rx_ring_size_for(value) / 1024, (value >> 7) & 1));
+                trace!(self, State, "RCR write {value:08x} (ring={}K wrap={})", self.rx_ring_size_for(value) / 1024, (value >> 7) & 1);
                 self.rcr = value;
             }
             (0x50, 1) => self.cfg9346 = value as u8,
@@ -461,6 +522,46 @@ fn ethernet_crc32(data: &[u8]) -> u32 {
 mod tests {
     use super::*;
     use crate::net_nat::{GATEWAY_IP, GATEWAY_MAC, GUEST_IP, GUEST_MAC};
+
+    #[test]
+    fn rtl8139_trace_is_passive_and_budgets_are_independent() {
+        use std::sync::atomic::Ordering::Relaxed;
+        let mut plain = Rtl8139::new(false);
+        plain.trace = None;
+        let mut traced = plain.clone();
+        let trace = std::sync::Arc::new(Trace::default());
+        traced.trace = Some(trace.clone());
+        let mut ram = Ram::new(65536);
+        let base = plain.io_base();
+        for nic in [&mut plain, &mut traced] {
+            nic.pci_write(0xcf8, 4, 0x8000_1800);
+            assert_eq!(nic.pci_read(0xcfe, 2), 0x8139);
+            nic.pci_write(0xcf8, 4, 0x8000_183c);
+            nic.pci_write(0xcfc, 1, 11);
+            nic.io_write(base + 0x37, 1, 0x10, &mut ram);
+            nic.io_write(base + 0x50, 1, 0x8e, &mut ram);
+            assert_eq!(nic.io_read(base + 0x50, 1), 0x8e);
+            nic.io_write(base + 0x3c, 2, 1, &mut ram);
+            nic.raise_isr(1);
+            assert!(nic.irq_pending());
+            nic.mark_irq_signalled();
+            assert!(!nic.irq_pending());
+            nic.io_write(base + 0x3e, 2, 1, &mut ram);
+            assert!(!nic.irq_active());
+        }
+        let count = |g: Group| trace.counts[g as usize].load(Relaxed);
+        assert_eq!(count(Group::Pci), 2);
+        assert_eq!(count(Group::Eeprom), 2);
+        assert_eq!(count(Group::Irq), 5);
+        assert_eq!(count(Group::Write), 3);
+        trace.counts[Group::Eeprom as usize].store(Trace::LIMIT, Relaxed);
+        for off in [0x00, 0x37, 0x50, 0x58, 0xff] {
+            assert_eq!(traced.io_read(base + off, 1), plain.io_read(base + off, 1));
+        }
+        assert_eq!(traced.io_read(base + 0x50, 1), 0x8e);
+        assert_eq!(count(Group::Eeprom), Trace::LIMIT + 1);
+        assert_eq!(count(Group::Read), 4);
+    }
 
     #[test]
     fn pci_enumerates_rtl8139_and_probes_bar0() {
