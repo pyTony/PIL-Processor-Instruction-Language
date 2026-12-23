@@ -1671,6 +1671,53 @@ fn vm86_rtc_callback_does_not_claim_unmodelled_functions_or_replacement_rom(){
 }
 
 #[test]
+fn vm86_pci_bios_int1a_answers_install_find_config_and_unsupported(){
+    let mut p=vm86_disk_frame();
+    p.nic=Some(crate::pc::rtl8139::Rtl8139::new(false));
+    p.ram.write_bytes(0x7c00,&[0x9c,0x9a,0x4e,0xf0,0x00,0xf0,0xeb,0xfe]).unwrap();
+    // Installation check (AX=B101h) via direct callback entry with CF initially set.
+    p.cpu.eip=0xf04e;p.cpu.regs[0]=0x0000_b101;p.cpu.eflags|=1;
+    p.ram.store(0x9004,MemWidth::Word,0x3243).unwrap();
+    let r=run(p,2).unwrap();
+    assert!(matches!(r.stop,Stop::Budget),"{:?}",r.stop);
+    assert!(r.exceptions.is_empty(),"{:?}",r.exceptions);
+    assert_eq!(r.instructions.get("V86 BIOS INT 1Ah ROM callback"),Some(&1));
+    let mut p=r.loaded;
+    assert_eq!(p.cpu.eflags&1,0);
+    assert_eq!(p.cpu.regs[0]&0xffff,0x0001);
+    assert_eq!(p.cpu.regs[3]&0xffff,0x0210);
+    assert_eq!(p.cpu.regs[1]&0xff,0);
+    assert_eq!(p.cpu.regs[2],0x2049_4350);
+    assert_eq!(p.cpu.regs[7],0);
+    // Find PCI device 10EC:8139 (AX=B102h) via guest PUSHF; CALL FAR F000:F04E.
+    p.cpu.eip=0x7c00;p.cpu.regs[0]=0xb102;p.cpu.regs[1]=0x8139;p.cpu.regs[2]=0x10ec;p.cpu.regs[6]=0;
+    let r=run(p,4).unwrap();
+    assert!(matches!(r.stop,Stop::Budget),"{:?}",r.stop);
+    assert!(r.exceptions.is_empty(),"{:?}",r.exceptions);
+    let mut p=r.loaded;
+    assert_eq!(p.cpu.eflags&1,0);
+    assert_eq!((p.cpu.regs[0]>>8)&0xff,0);
+    assert_eq!(p.cpu.regs[3]&0xffff,0x0018);
+    // Read BAR0 dword (AX=B10Ah, BX=0018h, DI=10h).
+    p.cpu.eip=0x7c00;p.cpu.regs[0]=0xb10a;p.cpu.regs[3]=0x0018;p.cpu.regs[7]=0x10;
+    let r=run(p,4).unwrap();
+    assert!(matches!(r.stop,Stop::Budget),"{:?}",r.stop);
+    assert!(r.exceptions.is_empty(),"{:?}",r.exceptions);
+    let mut p=r.loaded;
+    assert_eq!(p.cpu.eflags&1,0);
+    assert_eq!((p.cpu.regs[0]>>8)&0xff,0);
+    assert_eq!(p.cpu.regs[1],0x0000_c001);
+    // Unsupported subfunction (AX=B10Eh) returns CF=1, AH=81h without faulting.
+    p.cpu.eip=0x7c00;p.cpu.regs[0]=0xb10e;p.cpu.eflags&=!1;
+    let r=run(p,4).unwrap();
+    assert!(matches!(r.stop,Stop::Budget),"{:?}",r.stop);
+    assert!(r.exceptions.is_empty(),"{:?}",r.exceptions);
+    let p=r.loaded;
+    assert_eq!(p.cpu.eflags&1,1);
+    assert_eq!((p.cpu.regs[0]>>8)&0xff,0x81);
+}
+
+#[test]
 fn vm86_video_rom_8x8_reload_returns_to_guest_with_50_rows(){
     let mut p=vm86_disk_frame();
     // Original BIOS INT 10h callback with an identity-paged V86 caller.

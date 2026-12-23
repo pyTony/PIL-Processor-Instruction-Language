@@ -313,6 +313,7 @@ pub fn run_cli() -> Result<(), String> {
         if script.is_some()&&(!keys.is_empty()||!typed.is_empty()||!changes.is_empty()){return Err("--script replaces --keys, --type and --change-floppy".into());}
         let defaults=if config.is_some(){dos_config::console_settings(config)?}else{Default::default()};
         if defaults.cow{return Err("--boot-probe cannot use a cow profile; use --dos-console".into());}
+        net|=defaults.net;
         cpu=cpu.or(defaults.cpu);fpu=fpu.or(defaults.fpu);ram_mb=ram_mb.or(defaults.ram_mb);
         let folder=defaults.boot_folder(folder,drive,hard_disk.is_some());
         let folder=folder.map(|dir|dos::FolderDisk::create(&dir)).transpose()?;
