@@ -70,7 +70,13 @@ pub fn read<F>(p: &Machine<F>, bdf: u16, offset: u8, width: u8) -> u32 {
             .map_or(u32::MAX, |nic| nic.pci_config_read_dword(0, 3, 0, reg)),
         _ => u32::MAX,
     };
-    (value >> ((offset & 3) * 8)) & mask(width)
+    let result = (value >> ((offset & 3) * 8)) & mask(width);
+    if bdf == NIC {
+        if let Some(nic) = &p.nic {
+            nic.trace_pci_read(offset, width, result);
+        }
+    }
+    result
 }
 
 pub fn write<F>(p: &mut Machine<F>, bdf: u16, offset: u8, width: u8, value: u32) {

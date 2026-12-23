@@ -1,0 +1,42 @@
+# Diagnosing RTL8139 startup
+
+Enable logging in the same PowerShell session that starts PIL. From the
+repository root, use a fresh filename for each run.
+
+```powershell
+$env:PIL_NET_LOG = '1'
+try {
+    .\target\release\pil.exe --dos-console --window --config win95.conf --net 2>&1 |
+        Tee-Object -FilePath "rtl8139-$(Get-Date -Format yyyyMMdd-HHmmss).log"
+} finally {
+    Remove-Item Env:PIL_NET_LOG -ErrorAction SilentlyContinue
+}
+```
+
+The existing switch is enabled by the presence of the environment variable,
+including a value of 0. Remove it to disable logging. Use the console command
+above to capture standard error. A hidden launcher may discard the output.
+
+Look for these events in order. Values and register offsets are hexadecimal
+unless indicated otherwise.
+
+- **State attached** confirms that this build created a traced adapter. If
+  missing, check the executable, `--net`, the environment and stderr capture.
+- **Pci** records accesses to function 00:03.0. Register 00 contains the
+  vendor and device IDs, 04 the command, 10 the I/O BAR and 3c the IRQ line.
+  Compare writes to later reads. PCI probing alone does not establish that
+  a network driver initialized.
+- **Read / Write** records decoded I/O, including the actual port, offset,
+  transfer size in bytes and value. Check reset (37), receive buffer (30),
+  interrupt mask (3c), status (3e) and receive configuration (44).
+- **Eeprom** decodes byte accesses to CFG9346 (50). CS and CLK show serial
+  selection and clock transitions. DI and DO describe register bits only.
+  The current register stores the written byte without a serial EEPROM model.
+- **Irq** shows the interrupt status and mask, the configured PCI line,
+  and successful IRQ11 delivery. A status bit can be masked. Writing a
+  different PCI line does not reroute PIL's fixed PIC wiring.
+- **nat** messages include DHCP activity once the guest transmits packets.
+
+Each of the six RTL8139 groups reports up to 2,048 events and one limit
+notice per adapter, shared across its clones. NAT logging is separate.
+Tracing is diagnostic and may change host timing. Review logs before sharing.
