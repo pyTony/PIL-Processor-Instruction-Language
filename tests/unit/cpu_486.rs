@@ -1582,3 +1582,111 @@ fn cmpxchg8b_match_mismatch_lock_flags_and_fault_rollback() {
     assert_eq!(ram.load(0x1000, MemWidth::Dword).unwrap(), 0x1122_3344);
     assert_eq!(ram.load(0x1004, MemWidth::Dword).unwrap(), 0x5566_7788);
 }
+
+#[test]
+fn cpuid_invariant_tsc_leaves_and_tsc_adjust_msr() {
+    let run_cpuid = |model: CpuModel, leaf: u32, subleaf: u32| -> [u32; 4] {
+        let code = [0x0f, 0xa2, 0xf4]; // CPUID; HLT
+        let mut p = crate::dos::load(&code, "cpuid.com").unwrap();
+        p.select_cpu(model).unwrap();
+        p.cpu.eflags = 0x002;
+        p.cpu.regs[0] = leaf;
+        p.cpu.regs[1] = subleaf;
+        let res = crate::dos::run(p, 10).unwrap();
+        assert!(matches!(res.stop, crate::dos::Stop::Monitor(_)), "{:?}", res.stop);
+        let r = res.loaded.cpu.regs;
+        [r[0], r[3], r[1], r[2]] // [EAX, EBX, ECX, EDX]
+    };
+
+    // 686 exposes CPUID leaves 0x07 (subleaf 0), 0x15, 0x8000_0000, 0x8000_0007.
+    let l0 = run_cpuid(CpuModel::I686, 0, 0);
+    assert_eq!(l0[0], 0x15);
+    assert_eq!((l0[1], l0[3], l0[2]), (0x756e_6547, 0x4965_6e69, 0x6c65_746e));
+    assert_eq!(run_cpuid(CpuModel::I686, 7, 0), [0, 1 << 1, 0, 0]);
+    assert_eq!(run_cpuid(CpuModel::I686, 7, 1), [0, 0, 0, 0]);
+    assert_eq!(
+        run_cpuid(CpuModel::I686, 0x15, 0),
+        [
+            crate::pc::ports::TSC_RATIO_DENOMINATOR,
+            crate::pc::ports::TSC_RATIO_NUMERATOR,
+            crate::pc::ports::TSC_CRYSTAL_HZ,
+            0,
+        ]
+    );
+    assert_eq!(run_cpuid(CpuModel::I686, 0x8000_0000, 0), [0x8000_0007, 0, 0, 0]);
+    assert_eq!(run_cpuid(CpuModel::I686, 0x8000_0007, 0), [0, 0, 0, 1 << 8]);
+
+    // 586 keeps max basic leaf 1, returns zero for extended/new leaves, and faults on MSR 3Bh.
+    assert_eq!(run_cpuid(CpuModel::I586, 0, 0)[0], 1);
+    for (leaf, subleaf) in [(7, 0), (0x15, 0), (0x8000_0000, 0), (0x8000_0007, 0)] {
+        assert_eq!(run_cpuid(CpuModel::I586, leaf, subleaf), [0, 0, 0, 0], "leaf {leaf:#x}");
+    }
+    let bad_3b = [0x66, 0xb9, 0x3b, 0x00, 0x00, 0x00, 0x0f, 0x32, 0xf4]; // MOV ECX, 3Bh; RDMSR; HLT
+    let mut p = crate::dos::load(&bad_3b, "msr3b.com").unwrap();
+    p.select_cpu(CpuModel::I586).unwrap();
+    let res = crate::dos::run(p, 10).unwrap();
+    assert!(
+        matches!(res.stop, crate::dos::Stop::Fault(ref msg) if msg.contains("GeneralProtection")),
+        "expected #GP on MSR 3Bh for i586, got {:?}",
+        res.stop
+    );
+
+    // 686 clockless and clocked RDMSR/WRMSR 3Bh, WRMSR 10h, RDTSC round-trips.
+    #[rustfmt::skip]
+    let msr_code: &[u8] = &[
+        0x66, 0xb9, 0x10, 0x00, 0x00, 0x00, // MOV ECX, 10h
+        0x66, 0x31, 0xc0,                   // XOR EAX, EAX
+        0x66, 0x31, 0xd2,                   // XOR EDX, EDX
+        0x0f, 0x30,                         // WRMSR (zero TSC)
+        0x0f, 0x31,                         // RDTSC
+        0x66, 0xa3, 0x00, 0x02,             // MOV [0200h], EAX
+        0x66, 0x89, 0x16, 0x04, 0x02,       // MOV [0204h], EDX
+        0x66, 0xb9, 0x3b, 0x00, 0x00, 0x00, // MOV ECX, 3Bh
+        0x66, 0x31, 0xc0,                   // XOR EAX, EAX
+        0x66, 0x31, 0xd2,                   // XOR EDX, EDX
+        0x0f, 0x32,                         // RDMSR (read IA32_TSC_ADJUST)
+        0x66, 0xa3, 0x08, 0x02,             // MOV [0208h], EAX
+        0x66, 0x89, 0x16, 0x0c, 0x02,       // MOV [020Ch], EDX
+        0x66, 0xb8, 0x88, 0x13, 0x00, 0x00, // MOV EAX, 5000
+        0x66, 0x31, 0xd2,                   // XOR EDX, EDX
+        0x0f, 0x30,                         // WRMSR (write IA32_TSC_ADJUST = 5000)
+        0x0f, 0x31,                         // RDTSC
+        0x66, 0xa3, 0x10, 0x02,             // MOV [0210h], EAX
+        0x66, 0x89, 0x16, 0x14, 0x02,       // MOV [0214h], EDX
+        0x0f, 0x32,                         // RDMSR (read back IA32_TSC_ADJUST)
+        0x66, 0xa3, 0x18, 0x02,             // MOV [0218h], EAX
+        0x66, 0x89, 0x16, 0x1c, 0x02,       // MOV [021Ch], EDX
+        0xf4,                               // HLT
+    ];
+    for clock_offset in [None, Some(0)] {
+        let mut p = crate::dos::load(msr_code, "tscadj.com").unwrap();
+        p.select_cpu(CpuModel::I686).unwrap();
+        p.clock_offset = clock_offset;
+        p.cpu.eflags = 0x002;
+        if clock_offset.is_some() {
+            let _ = p.speaker.pit_now(clock_offset);
+        }
+        let res = crate::dos::run(p, 60).unwrap();
+        assert!(matches!(res.stop, crate::dos::Stop::Monitor(_)), "{:?}", res.stop);
+        let base = res.loaded.image.segments[3].base;
+        let q = |off: u32| -> u64 {
+            let lo = res.loaded.ram.load(base + off, MemWidth::Dword).unwrap();
+            let hi = res.loaded.ram.load(base + off + 4, MemWidth::Dword).unwrap();
+            (u64::from(hi) << 32) | u64::from(lo)
+        };
+        let t0 = q(0x200);
+        let adj0 = q(0x208);
+        let t1 = q(0x210);
+        let adj1 = q(0x218);
+        assert_eq!(adj1, 5000, "clock={clock_offset:?}");
+        if clock_offset.is_none() {
+            assert_eq!(t0, 1);
+            assert_eq!(adj0, 0);
+            assert_eq!(t1, 5002);
+        } else {
+            assert!(t0 >= 1 && t0 < crate::pc::ports::TSC_HZ, "clocked t0={t0}");
+            let delta = t1.wrapping_sub(t0);
+            assert!(delta >= 5000 && delta < crate::pc::ports::TSC_HZ, "clocked delta={delta} (t0={t0}, t1={t1}, adj0={adj0})");
+        }
+    }
+}

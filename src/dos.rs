@@ -2229,14 +2229,35 @@ fn run_with_backend_inner(mut p:Loaded,budget:usize,output:&mut impl crate::host
             },
             Operation::Cpuid{next}=>{
                 let next=if !p.image.real_mode&&!p.image.segment_state().v86(){*next}else{*next&0xffff};
-                match p.cpu.regs[0]{
-                    0=>{p.cpu.regs[0]=1;p.cpu.regs[3]=0x756e_6547;p.cpu.regs[2]=0x4965_6e69;p.cpu.regs[1]=0x6c65_746e;},
+                let leaf=p.cpu.regs[0];
+                let subleaf=p.cpu.regs[1];
+                let is_686=p.image.cpu_model.is_686();
+                match leaf{
+                    0=>{
+                        p.cpu.regs[0]=if is_686{0x15}else{1};
+                        p.cpu.regs[3]=0x756e_6547;p.cpu.regs[2]=0x4965_6e69;p.cpu.regs[1]=0x6c65_746e;
+                    },
                     1=>{
-                        let (sig,extra)=if p.image.cpu_model.is_686(){
+                        let (sig,extra)=if is_686{
                             let mmx=if p.fpu.available(){1u32<<23}else{0};
                             (0x0000_0611,(1u32<<15)|mmx)
                         }else{(0x0000_052c,0)};
                         p.cpu.regs[0]=sig;p.cpu.regs[3]=0;p.cpu.regs[1]=0;p.cpu.regs[2]=0x0000_0130|extra|u32::from(p.fpu.available());
+                    },
+                    7 if is_686&&subleaf==0=>{
+                        p.cpu.regs[0]=0;p.cpu.regs[3]=1u32<<1;p.cpu.regs[1]=0;p.cpu.regs[2]=0;
+                    },
+                    0x15 if is_686=>{
+                        p.cpu.regs[0]=crate::pc::ports::TSC_RATIO_DENOMINATOR;
+                        p.cpu.regs[3]=crate::pc::ports::TSC_RATIO_NUMERATOR;
+                        p.cpu.regs[1]=crate::pc::ports::TSC_CRYSTAL_HZ;
+                        p.cpu.regs[2]=0;
+                    },
+                    0x8000_0000 if is_686=>{
+                        p.cpu.regs[0]=0x8000_0007;p.cpu.regs[3]=0;p.cpu.regs[1]=0;p.cpu.regs[2]=0;
+                    },
+                    0x8000_0007 if is_686=>{
+                        p.cpu.regs[0]=0;p.cpu.regs[3]=0;p.cpu.regs[1]=0;p.cpu.regs[2]=1u32<<8;
                     },
                     _=>{p.cpu.regs[0]=0;p.cpu.regs[3]=0;p.cpu.regs[1]=0;p.cpu.regs[2]=0;},
                 }
@@ -2246,13 +2267,7 @@ fn run_with_backend_inner(mut p:Loaded,budget:usize,output:&mut impl crate::host
             },
             Operation::Rdtsc{next}=>{
                 let next=if !p.image.real_mode&&!p.image.segment_state().v86(){*next}else{*next&0xffff};
-                let tsc=if p.clock_offset.is_some(){
-                    let pit=p.speaker.pit_now(p.clock_offset);
-                    p.speaker.tsc.max(pit.saturating_mul(100)).wrapping_add(1)
-                }else{
-                    p.speaker.tsc.wrapping_add(1)
-                };
-                p.speaker.tsc=tsc;
+                let tsc=p.speaker.tsc_read(p.clock_offset,true);
                 p.cpu.regs[0]=tsc as u32;p.cpu.regs[2]=(tsc>>32)as u32;
                 p.cpu.eip=next;p.image.retired();completed+=1;execution_steps+=1;
                 debug_after_step!();
@@ -2266,14 +2281,12 @@ fn run_with_backend_inner(mut p:Loaded,budget:usize,output:&mut impl crate::host
                     let val=match p.cpu.regs[1]{
                         0x0000_0000|0x0000_0001=>Ok((0u32,0u32)),
                         0x0000_0010=>{
-                            let tsc=if p.clock_offset.is_some(){
-                                let pit=p.speaker.pit_now(p.clock_offset);
-                                p.speaker.tsc.max(pit.saturating_mul(100))
-                            }else{
-                                p.speaker.tsc
-                            };
-                            p.speaker.tsc=tsc;
+                            let tsc=p.speaker.tsc_read(p.clock_offset,false);
                             Ok((tsc as u32,(tsc>>32)as u32))
+                        },
+                        0x0000_003b if p.image.cpu_model.is_686()=>{
+                            let v=p.speaker.tsc_adjust_read();
+                            Ok((v as u32,(v>>32)as u32))
                         },
                         0x0000_008b if p.image.cpu_model.is_686()=>Ok((0u32,0u32)),
                         _=>Err(super::flow::ExecError::GeneralProtection{eip:old_ip,error_code:0}),
@@ -2297,7 +2310,11 @@ fn run_with_backend_inner(mut p:Loaded,budget:usize,output:&mut impl crate::host
                     let res=match p.cpu.regs[1]{
                         0x0000_0000|0x0000_0001=>Ok(()),
                         0x0000_0010=>{
-                            p.speaker.tsc=(u64::from(p.cpu.regs[2])<<32)|u64::from(p.cpu.regs[0]);
+                            p.speaker.tsc_write(p.clock_offset,(u64::from(p.cpu.regs[2])<<32)|u64::from(p.cpu.regs[0]));
+                            Ok(())
+                        },
+                        0x0000_003b if p.image.cpu_model.is_686()=>{
+                            p.speaker.tsc_adjust_write(p.clock_offset,(u64::from(p.cpu.regs[2])<<32)|u64::from(p.cpu.regs[0]));
                             Ok(())
                         },
                         0x0000_008b if p.image.cpu_model.is_686()=>Ok(()),
