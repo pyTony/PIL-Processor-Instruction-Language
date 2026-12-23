@@ -2590,3 +2590,26 @@ fn primary_ata_diagnostics_keep_failed_probe_across_reset(){
     assert_eq!(master.last_failure,Some((0xa1,4)));
     assert_eq!(slave.commands,0);
 }
+
+#[test]
+fn apm_real_mode_power_off_exits_cleanly(){
+    let mut disk=image();
+    let code:&[u8]=&[
+        0xb8,0x00,0x53,0x33,0xdb,0xcd,0x15,                // 00: 5300h install check
+        0x72,0x3b,                                         // 07: jc fail (68)
+        0x81,0xfb,0x4d,0x50,                               // 09: cmp bx,'PM'
+        0x75,0x35,                                         // 13: jne fail (68)
+        0x3d,0x01,0x01,                                    // 15: cmp ax,0101h
+        0x72,0x30,                                         // 18: jb fail (68)
+        0xb8,0x01,0x53,0x33,0xdb,0xcd,0x15,                // 20: 5301h connect
+        0xb8,0x0e,0x53,0x33,0xdb,0xb9,0x01,0x01,0xcd,0x15, // 27: 530Eh driver version 1.1
+        0xb8,0x0f,0x53,0xbb,0x01,0x00,0x8b,0xcb,0xcd,0x15, // 37: 530Fh engage
+        0xb8,0x08,0x53,0xbb,0x01,0x00,0x8b,0xcb,0xcd,0x15, // 47: 5308h enable
+        0xb8,0x07,0x53,0xbb,0x01,0x00,0xb9,0x03,0x00,0xcd,0x15, // 57: 5307h power off
+        0xfa,0xf4,                                         // 68: fail/trap: cli; hlt
+    ];
+    disk[..code.len()].copy_from_slice(code);
+    let r=run(boot(&disk,0).unwrap(),1000).unwrap();
+    assert_eq!(r.stop,Stop::Exit(0),"{:?}",r.stop);
+    assert_eq!(r.exception_count,0);
+}
