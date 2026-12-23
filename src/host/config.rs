@@ -6,7 +6,7 @@ use std::path::{Path,PathBuf};
 struct Config{
     cow:Option<bool>,boot_hd:Option<String>,cdrom:Option<String>,guest_keymap:Option<dos::guest_keymap::Keymap>,
     drives:Vec<(u8,PathBuf)>,disk_sets:Vec<(u8,PathBuf)>,country:Option<u16>,program:Option<String>,args:Option<String>,
-    cpu:Option<crate::address::CpuModel>,fpu:Option<bool>,ram_mb:Option<u32>,mouse:Option<bool>,ansi:Option<bool>,utc_offset:Option<i64>,host_pointer:Option<HostPointer>,speaker_volume:Option<u8>,
+    cpu:Option<crate::address::CpuModel>,fpu:Option<bool>,ram_mb:Option<u32>,mouse:Option<bool>,ansi:Option<bool>,net:Option<bool>,utc_offset:Option<i64>,host_pointer:Option<HostPointer>,speaker_volume:Option<u8>,
     forms_model:Option<FormsModel>,
     /// `mhz`: Some(None) for max/unlimited, Some(Some(khz)) for a target MHz.
     mhz:Option<Option<u32>>,
@@ -69,7 +69,7 @@ impl FormsModel{
 pub(crate) struct ConsoleSettings{
     pub(crate) cow:bool,pub(crate) boot_hd:Option<String>,pub(crate) cdrom:Option<String>,
     pub(crate) guest_keymap:Option<dos::guest_keymap::Keymap>,
-    pub(crate) drive_d:Option<PathBuf>,pub(crate) cpu:Option<crate::address::CpuModel>,pub(crate) fpu:Option<bool>,pub(crate) ram_mb:Option<u32>,pub(crate) mouse:bool,pub(crate) ansi:bool,pub(crate) utc_offset:Option<i64>,pub(crate) host_pointer:Option<HostPointer>,pub(crate) speaker_volume:Option<u8>,pub(crate) forms_model:Option<FormsModel>,pub(crate) cpu_khz:Option<u32>}
+    pub(crate) drive_d:Option<PathBuf>,pub(crate) cpu:Option<crate::address::CpuModel>,pub(crate) fpu:Option<bool>,pub(crate) ram_mb:Option<u32>,pub(crate) mouse:bool,pub(crate) ansi:bool,pub(crate) net:bool,pub(crate) utc_offset:Option<i64>,pub(crate) host_pointer:Option<HostPointer>,pub(crate) speaker_volume:Option<u8>,pub(crate) forms_model:Option<FormsModel>,pub(crate) cpu_khz:Option<u32>}
 
 /// Parse a CPU speed in MHz (`--mhz` / `mhz = ...`) into kHz (`None` for max/unlimited).
 pub(crate) fn parse_mhz(text:&str)->Result<Option<u32>,String>{
@@ -161,6 +161,7 @@ fn parse(text:&str,parent:&Path)->Result<Config,String>{
             "cow"=>{once(config.cow.is_some())?;config.cow=Some(boolean(key,value,i+1)?);continue;},
             "mouse"=>{once(config.mouse.is_some())?;config.mouse=Some(boolean(key,value,i+1)?);continue;},
             "ansi"=>{once(config.ansi.is_some())?;config.ansi=Some(boolean(key,value,i+1)?);continue;},
+            "net"=>{once(config.net.is_some())?;config.net=Some(boolean(key,value,i+1)?);continue;},
             "headless"|"rust_graphics"|"shell"=>{boolean(key,value,i+1)?;continue;},
             "cpu"=>{
                 once(config.cpu.is_some())?;
@@ -276,7 +277,7 @@ pub(crate) fn console_settings(explicit:Option<&str>)->Result<ConsoleSettings,St
     let drive_d=config.drives.into_iter().find(|(d,path)|explicit.is_some() && *d==b'D' && path.is_dir()).map(|(_,path)|path);
     // Writable boot media must be selected by an explicit profile.
     let (boot_hd,cdrom)=if explicit.is_some(){(config.boot_hd,config.cdrom)}else{(None,None)};
-    Ok(ConsoleSettings{cow:explicit.is_some()&&config.cow==Some(true),boot_hd,cdrom,guest_keymap:config.guest_keymap,drive_d,cpu:config.cpu,fpu:config.fpu,ram_mb:config.ram_mb,mouse:config.mouse==Some(true),ansi:config.ansi==Some(true),utc_offset:config.utc_offset,host_pointer:config.host_pointer,speaker_volume:config.speaker_volume,forms_model:config.forms_model,cpu_khz:config.mhz.flatten()})
+    Ok(ConsoleSettings{cow:explicit.is_some()&&config.cow==Some(true),boot_hd,cdrom,guest_keymap:config.guest_keymap,drive_d,cpu:config.cpu,fpu:config.fpu,ram_mb:config.ram_mb,mouse:config.mouse==Some(true),ansi:config.ansi==Some(true),net:config.net==Some(true),utc_offset:config.utc_offset,host_pointer:config.host_pointer,speaker_volume:config.speaker_volume,forms_model:config.forms_model,cpu_khz:config.mhz.flatten()})
 }
 impl ConsoleSettings{
     /// Only add the configured D folder when exactly one fixed disk precedes it.

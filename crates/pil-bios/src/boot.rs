@@ -137,6 +137,7 @@ pub fn reset<F>(p:&mut Machine<F>)->Result<(),String>{
     p.speaker=pil_pc::ports::Speaker::default();
     p.ram.map_lfb(Some(p.speaker.pci.framebuffer()));
     p.sb.reset_hardware();
+    if let Some(nic)=p.nic.as_mut(){nic.reset_hardware();}
     p.rtc.reset_irqs();
     p.fdc=pil_pc::fdc::Fdc::default();
     p.ata=pil_pc::ata::Ata::default();

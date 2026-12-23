@@ -141,6 +141,7 @@ pub(crate) fn cli(args:&[String],text_alias:bool,log_path:&str)->Result<i32,Stri
     }
     let defaults=crate::dos_config::console_settings(config)?;
     cow|=defaults.cow;
+    net|=defaults.net;
     if boot.is_none()&&program.is_none(){
         boot=defaults.boot_hd.clone().map(|path|(path,0x80));
     }

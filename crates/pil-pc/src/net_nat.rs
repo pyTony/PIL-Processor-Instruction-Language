@@ -111,6 +111,16 @@ impl NatStack {
         }
     }
 
+    pub fn reset(&mut self) {
+        self.guest_mac = GUEST_MAC;
+        self.rx_queue.clear();
+        self.ip_id = 1;
+        self.udp_flows.clear();
+        self.tcp_flows.clear();
+        self.last_poll = Instant::now();
+        self.poll_skip = 0;
+    }
+
     pub fn peek_rx(&self) -> Option<&[u8]> {
         self.rx_queue.front().map(Vec::as_slice)
     }
@@ -222,6 +232,8 @@ impl NatStack {
                         flow.sent_base = flow.our_seq;
                         nat_log(&format!("TCP SYN+ACK :{} seq={seq} ack={}", key.1, flow.guest_next_seq));
                         tcp_events.push((key, 0x12, seq, flow.guest_next_seq, Vec::new())); // SYN+ACK
+                        // Let the guest complete the 3-way handshake before reading host data.
+                        continue;
                     }
                     Err(()) => {
                         tcp_events.push((key, 0x14, flow.our_seq, flow.guest_next_seq, Vec::new())); // RST+ACK
@@ -454,7 +466,10 @@ impl NatStack {
         if dst_port == 53 {
             nat_log(&format!("DNS query {src_ip:?}:{src_port} -> {dst_ip:?}:53 ({} bytes)", data.len()));
         }
-        if host_ip[0] == 10 && host_ip[1] == 0 && host_ip[2] == 2 {
+        if (host_ip[0] == 10 && host_ip[1] == 0 && host_ip[2] == 2)
+            || host_ip == [255, 255, 255, 255]
+            || (host_ip[0] & 0xf0) == 0xe0
+        {
             return;
         }
         let key = (src_ip, src_port, dst_ip, dst_port);
@@ -645,6 +660,12 @@ impl NatStack {
                 flow.guest_ack = ack;
                 flow.dup_acks = 0;
                 flow.last_ack_or_tx = now;
+            } else if flow.our_fin && advance == flow.sent_buf.len() + 1 {
+                flow.sent_buf.clear();
+                flow.sent_base = ack;
+                flow.guest_ack = ack;
+                flow.dup_acks = 0;
+                flow.last_ack_or_tx = now;
             } else if flow.our_fin && flow.sent_buf.is_empty() && ack == flow.our_seq {
                 flow.sent_base = ack;
                 flow.guest_ack = ack;
@@ -716,15 +737,22 @@ impl NatStack {
         flags: u8,
         data: &[u8],
     ) {
-        let mut tcp = vec![0u8; 20 + data.len()];
+        let hdr_len = if flags & 0x02 != 0 { 24 } else { 20 };
+        let mut tcp = vec![0u8; hdr_len + data.len()];
         tcp[0..2].copy_from_slice(&src_port.to_be_bytes());
         tcp[2..4].copy_from_slice(&dst_port.to_be_bytes());
         tcp[4..8].copy_from_slice(&seq.to_be_bytes());
         tcp[8..12].copy_from_slice(&ack.to_be_bytes());
-        tcp[12] = 0x50; // 20-byte header
+        tcp[12] = ((hdr_len / 4) as u8) << 4;
         tcp[13] = flags;
         tcp[14..16].copy_from_slice(&TCP_WINDOW.to_be_bytes());
-        tcp[20..].copy_from_slice(data);
+        if flags & 0x02 != 0 {
+            let mss = TCP_MSS as u16;
+            tcp[20] = 0x02;
+            tcp[21] = 0x04;
+            tcp[22..24].copy_from_slice(&mss.to_be_bytes());
+        }
+        tcp[hdr_len..].copy_from_slice(data);
         let csum = pseudo_checksum(src_ip, dst_ip, 6, &tcp);
         tcp[16..18].copy_from_slice(&csum.to_be_bytes());
         self.send_ipv4(self.guest_mac, src_ip, dst_ip, 6, &tcp);
@@ -767,4 +795,96 @@ fn pseudo_checksum(src_ip: [u8; 4], dst_ip: [u8; 4], proto: u8, payload: &[u8]) 
         sum = (sum & 0xffff) + (sum >> 16);
     }
     !(sum as u16)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn build_ipv4_udp(src_ip: [u8; 4], src_port: u16, dst_ip: [u8; 4], dst_port: u16, data: &[u8]) -> Vec<u8> {
+        let ulen = 8 + data.len();
+        let total = 20 + ulen;
+        let mut pkt = vec![0u8; total];
+        pkt[0] = 0x45;
+        pkt[2..4].copy_from_slice(&(total as u16).to_be_bytes());
+        pkt[8] = 64;
+        pkt[9] = 17;
+        pkt[12..16].copy_from_slice(&src_ip);
+        pkt[16..20].copy_from_slice(&dst_ip);
+        pkt[20..22].copy_from_slice(&src_port.to_be_bytes());
+        pkt[22..24].copy_from_slice(&dst_port.to_be_bytes());
+        pkt[24..26].copy_from_slice(&(ulen as u16).to_be_bytes());
+        pkt[28..].copy_from_slice(data);
+        pkt
+    }
+
+    fn build_ipv4_tcp(src_ip: [u8; 4], src_port: u16, dst_ip: [u8; 4], dst_port: u16, seq: u32, ack: u32, flags: u8) -> Vec<u8> {
+        let mut pkt = vec![0u8; 40];
+        pkt[0] = 0x45;
+        pkt[2..4].copy_from_slice(&40u16.to_be_bytes());
+        pkt[8] = 64;
+        pkt[9] = 6;
+        pkt[12..16].copy_from_slice(&src_ip);
+        pkt[16..20].copy_from_slice(&dst_ip);
+        pkt[20..22].copy_from_slice(&src_port.to_be_bytes());
+        pkt[22..24].copy_from_slice(&dst_port.to_be_bytes());
+        pkt[24..28].copy_from_slice(&seq.to_be_bytes());
+        pkt[28..32].copy_from_slice(&ack.to_be_bytes());
+        pkt[32] = 0x50;
+        pkt[33] = flags;
+        pkt[34..36].copy_from_slice(&TCP_WINDOW.to_be_bytes());
+        pkt
+    }
+
+    #[test]
+    fn syn_ack_includes_mss_option_and_valid_checksum() {
+        let mut nat = NatStack::new(false);
+        nat.send_tcp([93, 184, 216, 34], 80, GUEST_IP, 12345, 1000, 2000, 0x12, &[]);
+        let frame = nat.pop_rx().unwrap();
+        let ip = &frame[14..];
+        let total = u16::from_be_bytes([ip[2], ip[3]]) as usize;
+        assert_eq!(total, 44); // 20 IP + 24 TCP
+        let tcp = &ip[20..total];
+        assert_eq!(tcp[12], 0x60);
+        assert_eq!(&tcp[20..24], &[0x02, 0x04, (TCP_MSS >> 8) as u8, (TCP_MSS & 0xff) as u8]);
+        assert_eq!(pseudo_checksum([93, 184, 216, 34], GUEST_IP, 6, tcp), 0);
+    }
+
+    #[test]
+    fn combined_data_and_fin_ack_drains_and_closes_flow() {
+        let mut nat = NatStack::new(false);
+        let rip = [1, 2, 3, 4];
+        let key = (GUEST_IP, 40000, rip, 80);
+        let now = Instant::now();
+        let mut sent_buf = VecDeque::new();
+        sent_buf.extend(b"hello");
+        nat.tcp_flows.insert(key, TcpFlow {
+            state: TcpState::Closing,
+            guest_next_seq: 101,
+            our_seq: 206, // 200 + 5 bytes + 1 FIN
+            guest_ack: 200,
+            guest_wnd: TCP_WINDOW,
+            tx_buf: VecDeque::new(),
+            sent_base: 200,
+            sent_buf,
+            dup_acks: 0,
+            guest_fin: true,
+            our_fin: true,
+            last_ack_or_tx: now,
+            last_used: now,
+        });
+        let ack_pkt = build_ipv4_tcp(GUEST_IP, 40000, rip, 80, 101, 206, 0x10);
+        nat.handle_ipv4(&ack_pkt);
+        assert!(!nat.tcp_flows.contains_key(&key));
+    }
+
+    #[test]
+    fn udp_broadcast_and_multicast_do_not_open_flows() {
+        let mut nat = NatStack::new(true);
+        let bcast = build_ipv4_udp(GUEST_IP, 137, [255, 255, 255, 255], 137, b"nbns");
+        let mcast = build_ipv4_udp(GUEST_IP, 5353, [224, 0, 0, 251], 5353, b"mdns");
+        nat.handle_ipv4(&bcast);
+        nat.handle_ipv4(&mcast);
+        assert!(nat.udp_flows.is_empty());
+    }
 }
