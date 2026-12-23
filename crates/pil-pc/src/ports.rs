@@ -101,6 +101,15 @@ fn device(port:u16)->Option<&'static str>{Some(match port{
     _=>return None,
 })}
 pub const PIT_HZ:u32=1_193_182;
+/// Nominal invariant TSC crystal clock (Hz) reported in CPUID leaf 15h ECX.
+/// An exact multiple of 1000 Hz avoids kHz truncation error.
+pub const TSC_CRYSTAL_HZ:u32=1_000_000;
+/// TSC-to-crystal ratio numerator reported in CPUID leaf 15h EBX.
+pub const TSC_RATIO_NUMERATOR:u32=100;
+/// TSC-to-crystal ratio denominator reported in CPUID leaf 15h EAX.
+pub const TSC_RATIO_DENOMINATOR:u32=1;
+/// Nominal invariant TSC frequency (100 MHz, 10 ns per tick).
+pub const TSC_HZ:u64=(TSC_CRYSTAL_HZ as u64)*(TSC_RATIO_NUMERATOR as u64)/(TSC_RATIO_DENOMINATOR as u64);
 /// Speaker changes kept for a frontend that has not taken them.
 const MAX_CHANGES:usize=4096;
 /// The first and the latest guest accesses to the PIT ports, with the PIT
@@ -142,6 +151,10 @@ pub struct Speaker{
     pit_last_io:u64,
     /// Monotonic time-stamp counter for i586 RDTSC (0F 31).
     pub tsc:u64,
+    /// Wrapping offset applied to host-elapsed `TSC_HZ` ticks when a host clock is active.
+    tsc_offset:u64,
+    /// `IA32_TSC_ADJUST` (MSR 3Bh) architectural offset.
+    tsc_adjust:u64,
     /// 8042 keyboard controller command byte (default 45h), and pending port 60h data state.
     kbc_cmd_byte:Option<u8>,
     kbc_write_cmd:bool,
@@ -201,16 +214,61 @@ impl Speaker{
             self.ps2_mouse_buttons=btns;
         }
     }
+    fn clock_anchor(&mut self,offset:i64)->(std::time::Instant,u64){
+        *self.pit_clock.get_or_insert_with(||{
+            let ns=std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos()as i128+i128::from(offset)*1_000_000_000;
+            let initial=(ns.rem_euclid(86_400_000_000_000)*i128::from(PIT_HZ)/1_000_000_000)as u64;
+            (std::time::Instant::now(),initial)
+        })
+    }
     /// Host PIT time is sampled once, then advances monotonically. Headless
     /// deterministic sessions keep it at zero unless a host clock is selected.
     pub fn pit_now(&mut self,clock:Option<i64>)->u64{
         let Some(offset)=clock else{return 0;};
-        let (start,initial)=self.pit_clock.get_or_insert_with(||{
-            let ns=std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos()as i128+i128::from(offset)*1_000_000_000;
-            let initial=(ns.rem_euclid(86_400_000_000_000)*i128::from(PIT_HZ)/1_000_000_000)as u64;
-            (std::time::Instant::now(),initial)
-        });
-        *initial+(start.elapsed().as_nanos()*u128::from(PIT_HZ)/1_000_000_000)as u64
+        let (start,initial)=self.clock_anchor(offset);
+        initial+(start.elapsed().as_nanos()*u128::from(PIT_HZ)/1_000_000_000)as u64
+    }
+    fn tsc_raw(&mut self,clock:Option<i64>)->Option<u64>{
+        let offset=clock?;
+        let (start,_)=self.clock_anchor(offset);
+        Some((start.elapsed().as_nanos()*u128::from(TSC_HZ)/1_000_000_000)as u64)
+    }
+    /// Read the time-stamp counter using the shared monotonic clock anchor.
+    /// When `advance_on_tie` is set, repeated reads within a single tick step by 1.
+    pub fn tsc_read(&mut self,clock:Option<i64>,advance_on_tie:bool)->u64{
+        if let Some(raw)=self.tsc_raw(clock){
+            let current=raw.wrapping_add(self.tsc_offset);
+            let ahead=current.wrapping_sub(self.tsc);
+            if ahead!=0&&ahead<(1u64<<63){
+                self.tsc=current;
+            }else if advance_on_tie{
+                self.tsc=self.tsc.wrapping_add(1);
+            }
+        }else if advance_on_tie{
+            self.tsc=self.tsc.wrapping_add(1);
+        }
+        self.tsc
+    }
+    /// Write `IA32_TIME_STAMP_COUNTER` (MSR 10h) and propagate the delta to `IA32_TSC_ADJUST`.
+    pub fn tsc_write(&mut self,clock:Option<i64>,value:u64){
+        let prev=self.tsc_read(clock,false);
+        self.tsc_adjust=self.tsc_adjust.wrapping_add(value.wrapping_sub(prev));
+        if let Some(raw)=self.tsc_raw(clock){
+            self.tsc_offset=value.wrapping_sub(raw);
+        }
+        self.tsc=value;
+    }
+    /// Read `IA32_TSC_ADJUST` (MSR 3Bh).
+    pub fn tsc_adjust_read(&self)->u64{
+        self.tsc_adjust
+    }
+    /// Write `IA32_TSC_ADJUST` (MSR 3Bh), shifting the TSC offset by the delta.
+    pub fn tsc_adjust_write(&mut self,clock:Option<i64>,value:u64){
+        let _=self.tsc_read(clock,false);
+        let delta=value.wrapping_sub(self.tsc_adjust);
+        self.tsc_adjust=value;
+        self.tsc_offset=self.tsc_offset.wrapping_add(delta);
+        self.tsc=self.tsc.wrapping_add(delta);
     }
     /// Non-mutating read of the host PIT clock if it has been started.
     pub fn pit_peek(&self)->Option<u64>{
@@ -1106,5 +1164,56 @@ mod rom_port_capture_tests {
         assert!(err.contains("Cannot create ROM capture"));
         assert_eq!(std::fs::read(&target).unwrap(), b"reference");
         std::fs::remove_file(target).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod tsc_tests {
+    use super::*;
+
+    #[test]
+    fn clockless_tsc_and_adjust_track_exact_deltas() {
+        let mut s = Speaker::default();
+        assert_eq!(s.tsc_read(None, false), 0);
+        assert_eq!(s.tsc_adjust_read(), 0);
+        assert_eq!(s.tsc_read(None, true), 1);
+        assert_eq!(s.tsc_read(None, true), 2);
+        assert_eq!(s.tsc_read(None, false), 2);
+
+        // Writing TSC updates IA32_TSC_ADJUST by (new - old).
+        s.tsc_write(None, 1002);
+        assert_eq!(s.tsc_read(None, false), 1002);
+        assert_eq!(s.tsc_adjust_read(), 1000);
+
+        // Shifting IA32_TSC_ADJUST forward and back shifts TSC by the same delta.
+        s.tsc_adjust_write(None, 1500);
+        assert_eq!(s.tsc_read(None, false), 1502);
+        s.tsc_adjust_write(None, 500);
+        assert_eq!(s.tsc_read(None, false), 502);
+
+        // Full 64-bit round-trip including wrapping values.
+        s.tsc_write(None, 0x9abc_def0_1234_5678);
+        assert_eq!(s.tsc_read(None, false), 0x9abc_def0_1234_5678);
+    }
+
+    #[test]
+    fn clocked_tsc_stays_near_written_value_and_applies_adjust() {
+        let mut s = Speaker::default();
+        // Prime the shared PIT/TSC anchor.
+        let _ = s.pit_now(Some(0));
+        s.tsc_write(Some(0), 0);
+        let after_zero = s.tsc_read(Some(0), true);
+        // Must stay small relative to 0 (not jump to PIT time * 100).
+        assert!(after_zero >= 1 && after_zero < TSC_HZ, "unexpected TSC after zero write: {after_zero}");
+        let second = s.tsc_read(Some(0), true);
+        assert!(second > after_zero && second < TSC_HZ, "TSC did not advance monotonically: {after_zero} -> {second}");
+
+        // Shifting IA32_TSC_ADJUST forward by 5000 shifts subsequent reads by at least 5000.
+        let before_adj = s.tsc_read(Some(0), false);
+        let adj_before = s.tsc_adjust_read();
+        s.tsc_adjust_write(Some(0), adj_before.wrapping_add(5000));
+        let after_adj = s.tsc_read(Some(0), false);
+        let diff = after_adj.wrapping_sub(before_adj);
+        assert!(diff >= 5000 && diff < TSC_HZ, "unexpected adjust delta: {diff}");
     }
 }
