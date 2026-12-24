@@ -1,6 +1,42 @@
 //! PCI BIOS 2.10 installation, search and configuration services.
 use pil_pc::{pci, Machine};
 
+/// PCI interrupt routing table in unused, paragraph-aligned BIOS ROM.
+/// Each entry describes a motherboard function (the NIC may be absent).
+/// The chipset has no programmable PIRQ router: each INTA# uses its fixed
+/// boot IRQ. The Fxh link convention describes a directly wired IRQ.
+const PIR_ADDRESS: u32 = 0xfc000;
+const PIR_ROUTES: [(u8, u8); 2] = [(3 << 3, pil_pc::rtl8139::DEFAULT_IRQ_LINE), (4 << 3, 10)];
+
+pub(super) fn install_routing_rom(ram: &mut pil_cpu::Ram) -> Result<(), String> {
+    let mut table = [0u8; 32 + 16 * PIR_ROUTES.len()];
+    let len = table.len() as u16;
+    table[..4].copy_from_slice(b"$PIR");
+    table[4..6].copy_from_slice(&0x0100u16.to_le_bytes());
+    table[6..8].copy_from_slice(&len.to_le_bytes());
+    // Router identity and miniport data are zero: no PCI router to program.
+    let mut exclusive = 0u16;
+    for (i, (devfn, irq)) in PIR_ROUTES.into_iter().enumerate() {
+        let mask = 1u16 << irq;
+        exclusive |= mask;
+        let off = 32 + i * 16;
+        table[off + 1] = devfn;
+        table[off + 2] = 0xf0 | irq;
+        table[off + 3..off + 5].copy_from_slice(&mask.to_le_bytes());
+        // Other pins are unconnected; slot number zero means on-board.
+    }
+    table[10..12].copy_from_slice(&exclusive.to_le_bytes());
+    table[31] = 0u8.wrapping_sub(table.iter().fold(0u8, |sum, &b| sum.wrapping_add(b)));
+    // Keep the table separate from all installed firmware code and data.
+    for offset in 0..u32::from(len) {
+        if ram.load(PIR_ADDRESS + offset, pil_cpu::MemWidth::Byte).ok() != Some(0xff) {
+            return Err("PCI IRQ routing table overlaps BIOS ROM data".into());
+        }
+    }
+    ram.write_bytes(PIR_ADDRESS, &table)
+        .map_err(|e| format!("PCI IRQ routing table: {e:?}"))
+}
+
 pub(super) fn service<F>(p: &mut Machine<F>) {
     let status = if p.booted || p.nic.is_some() {
         call(p).err().unwrap_or(0)
@@ -78,6 +114,33 @@ mod tests {
     fn input(p: &mut Machine<crate::Bios>, port: u16, width: u8) -> u32 {
         transfer(p, 0xed, port, width).unwrap();
         p.cpu.regs[0]
+    }
+
+    #[test]
+    fn pci_irq_routing_table_is_discoverable_and_matches_boot_pins() {
+        let mut p = pc();
+        p.nic = Some(pil_pc::rtl8139::Rtl8139::new(false));
+        // Scan paragraphs like a legacy BIOS consumer.
+        let found: Vec<_> = (0xf0000..0x100000).step_by(16)
+            .filter(|&address| p.ram.load(address, MemWidth::Dword).unwrap() == 0x5249_5024)
+            .collect();
+        assert_eq!(found, [PIR_ADDRESS]);
+        let read = |offset| p.ram.load(PIR_ADDRESS + offset, MemWidth::Byte).unwrap() as u8;
+        let table: Vec<_> = (0..64).map(read).collect();
+        assert_eq!(&table[4..8], &[0, 1, 64, 0]);
+        assert_eq!(&table[10..12], &0x0c00u16.to_le_bytes());
+        assert_eq!(table.iter().fold(0u8, |a, b| a.wrapping_add(*b)), 0);
+        for (off, bdf, irq) in [(32, 0x18, 11), (48, 0x20, 10)] {
+            assert_eq!(table[off], 0);
+            assert_eq!(table[off + 1], bdf as u8);
+            assert_eq!(table[off + 2], 0xf0 | irq);
+            assert_eq!(&table[off+3..off+5], &(1u16 << irq).to_le_bytes());
+            assert_eq!(&table[off+5..off+16], &[0;11]);
+            assert_eq!(pci::read(&p, bdf, 0x3c, 2), 0x100 | u32::from(irq));
+        }
+        // Guest writes must not corrupt the firmware checksum/signature.
+        p.ram.store(PIR_ADDRESS, MemWidth::Dword, 0).unwrap();
+        assert_eq!(p.ram.load(PIR_ADDRESS, MemWidth::Dword).unwrap(), 0x5249_5024);
     }
 
     #[test]
