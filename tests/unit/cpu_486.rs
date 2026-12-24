@@ -1602,6 +1602,9 @@ fn cpuid_invariant_tsc_leaves_and_tsc_adjust_msr() {
     let l0 = run_cpuid(CpuModel::I686, 0, 0);
     assert_eq!(l0[0], 0x15);
     assert_eq!((l0[1], l0[3], l0[2]), (0x756e_6547, 0x4965_6e69, 0x6c65_746e));
+    // Leaf 2 must terminate after one query, regardless of the incoming ECX.
+    assert_eq!(run_cpuid(CpuModel::I686, 2, 0), [1, 0, 0, 0]);
+    assert_eq!(run_cpuid(CpuModel::I686, 2, u32::MAX), [1, 0, 0, 0]);
     assert_eq!(run_cpuid(CpuModel::I686, 7, 0), [0, 1 << 1, 0, 0]);
     assert_eq!(run_cpuid(CpuModel::I686, 7, 1), [0, 0, 0, 0]);
     assert_eq!(
@@ -1618,7 +1621,7 @@ fn cpuid_invariant_tsc_leaves_and_tsc_adjust_msr() {
 
     // 586 keeps max basic leaf 1, returns zero for extended/new leaves, and faults on MSR 3Bh.
     assert_eq!(run_cpuid(CpuModel::I586, 0, 0)[0], 1);
-    for (leaf, subleaf) in [(7, 0), (0x15, 0), (0x8000_0000, 0), (0x8000_0007, 0)] {
+    for (leaf, subleaf) in [(2, 0), (7, 0), (0x15, 0), (0x8000_0000, 0), (0x8000_0007, 0)] {
         assert_eq!(run_cpuid(CpuModel::I586, leaf, subleaf), [0, 0, 0, 0], "leaf {leaf:#x}");
     }
     let bad_3b = [0x66, 0xb9, 0x3b, 0x00, 0x00, 0x00, 0x0f, 0x32, 0xf4]; // MOV ECX, 3Bh; RDMSR; HLT
