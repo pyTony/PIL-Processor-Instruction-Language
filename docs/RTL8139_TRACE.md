@@ -40,3 +40,32 @@ unless indicated otherwise.
 Each of the six RTL8139 groups reports up to 2,048 events and one limit
 notice per adapter, shared across its clones. NAT logging is separate.
 Tracing is diagnostic and may change host timing. Review logs before sharing.
+
+## Linux guests using 8139too
+
+With `--net`, PCI function 0000:00:03.0 reports 10ec:8139 revision 10
+(hex). The legacy RTL8139D model exposes port I/O through BAR0. Linux
+reserves revisions 20 and higher for the enhanced 8139cp driver.
+
+If `ifconfig -a` shows no Ethernet device, check the device and driver
+messages in the guest.
+
+```sh
+cat /sys/bus/pci/devices/0000:00:03.0/revision
+dmesg | grep 8139
+```
+
+If the revision is 0x20, rebuild PIL with the revision fix and restart
+the guest. If the driver reports a missing memory resource for region 1,
+use port I/O. For a guest with an unbound 8139too module loaded, run:
+
+```sh
+sudo modprobe -r 8139too
+sudo modprobe 8139too use_io=1
+ifconfig -a
+```
+
+Skip removal if the module is absent. On Tiny Core, if eth0 appears
+without an IPv4 address, request one with `sudo udhcpc -i eth0`, then
+test the virtual gateway with `ping -c 3 10.0.2.2`. A successful ping to
+the gateway verifies local connectivity only.

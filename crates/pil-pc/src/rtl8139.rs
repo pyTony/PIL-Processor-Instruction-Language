@@ -14,6 +14,11 @@ pub const DEFAULT_IRQ_LINE: u8 = 11;
 pub const SLAVE_IRQ_LINE: u8 = DEFAULT_IRQ_LINE - 8;
 
 const PCI_NIC_DEV: u8 = 3;
+// RTL8139D datasheet §5.16: PCI RID and RERID must agree. Revisions
+// >= 0x20 identify C+ devices with a different DMA programming model.
+const RTL8139D_REVISION: u8 = 0x10;
+const RTL8139D_HWVER: u32 = 0x7440_0000; // TxConfig bits 30:26 and 23:22
+const HWVER_MASK: u32 = 0x7cc0_0000;
 const CSCR_LINK_DEFAULT: u16 = 0x0c48; // CON_STATUS | PASS_SCR | F_LINK_100 | LINK_OK
 const BMCR_DEFAULT: u16 = 0x3100; // 100Mbps | Auto-Neg Enable | Full Duplex
 const PM_REGS_BASE: u16 = 0x84;
@@ -206,7 +211,7 @@ impl Rtl8139 {
             cbr: 0,
             imr: 0,
             isr: 0,
-            tcr: 0x7400_0000, // RTL8139D hardware version ID
+            tcr: RTL8139D_HWVER, // RTL8139D hardware version ID
             rcr: 0,
             tctr: 0,
             mpc: 0,
@@ -244,7 +249,7 @@ impl Rtl8139 {
         self.mar = [0; 8];
         self.tsad = [0; 4];
         self.rbstart = 0;
-        self.tcr = 0x7400_0000;
+        self.tcr = RTL8139D_HWVER;
         self.rcr = 0;
         self.tctr = 0;
         self.mpc = 0;
@@ -510,7 +515,7 @@ impl Rtl8139 {
             PCI_NIC_DEV => match reg {
                 0x00 => 0x8139_10ec,
                 0x04 => 0x0280_0000 | u32::from(self.pci_command),
-                0x08 => 0x0200_0020, // Ethernet controller, rev 0x20 (RTL8139D)
+                0x08 => 0x0200_0000 | u32::from(RTL8139D_REVISION), // Ethernet controller
                 0x0c => u32::from(self.cache_line_size) | (u32::from(self.latency_timer) << 8),
                 0x10 => self.bar0 | 1,
                 0x2c => 0x8139_10ec, // Subsystem ID/Vendor
@@ -576,7 +581,7 @@ impl Rtl8139 {
             0x5a => self.config4,
             0x5c => self.mulint as u8,
             0x5d => (self.mulint >> 8) as u8,
-            0x5e => 0x20, // RERID (RTL8139D)
+            0x5e => RTL8139D_REVISION, // RERID (RTL8139D)
             0x60 => self.tsad_status() as u8,
             0x61 => (self.tsad_status() >> 8) as u8,
             0x62 => self.bmcr as u8,
@@ -717,7 +722,7 @@ impl Rtl8139 {
             self.write_reg_byte(off.wrapping_add(i), byte, &mut irq_touched, &mut tcr_touched);
         }
         if tcr_touched {
-            self.tcr = (self.tcr & !0x7c80_0001) | 0x7400_0000;
+            self.tcr = (self.tcr & !(HWVER_MASK | 1)) | RTL8139D_HWVER;
         }
         if self.rbstart != prev_rbstart {
             trace!(self, State, "RBSTART={:08x}", self.rbstart);
@@ -827,6 +832,26 @@ mod tests {
         assert_eq!(traced.io_read(base + 0x50, 1), 0x8e);
         assert_eq!(count(Group::Eeprom), Trace::LIMIT + 1);
         assert_eq!(count(Group::Read), 4);
+    }
+
+    #[test]
+    fn rtl8139d_identity_survives_driver_writes_and_reset() {
+        let mut nic = Rtl8139::new(false);
+        let mut ram = Ram::new(65536);
+        let base = nic.io_base();
+        nic.pci_write(0xcf8, 4, 0x8000_1808);
+        assert_eq!(nic.pci_read(0xcfc, 4), 0x0200_0010);
+        for value in [0, u32::MAX] {
+            nic.io_write(base + 0x40, 4, value, &mut ram);
+            assert_eq!(nic.io_read(base + 0x40, 4) & 0x7cc0_0000, 0x7440_0000);
+        }
+        nic.io_write(base + 0x37, 1, 0x10, &mut ram);
+        assert_eq!(nic.pci_read(0xcfc, 1), 0x10);
+        assert_eq!(nic.io_read(base + 0x5e, 1), 0x10);
+        // Soft reset retains writable TxConfig fields. Hardware reset clears them.
+        assert_eq!(nic.io_read(base + 0x40, 4) & 0x7cc0_0000, 0x7440_0000);
+        nic.reset_hardware();
+        assert_eq!(nic.io_read(base + 0x40, 4), 0x7440_0000);
     }
 
     #[test]
@@ -1017,7 +1042,7 @@ mod tests {
         assert_eq!(nic.io_read(base + 0x3c, 4), 0x0000_000f);
         // Byte write to TCR low byte clears CLRABT (bit 0) without clobbering HWVERID.
         nic.io_write(base + 0x40, 1, 0x01, &mut ram);
-        assert_eq!(nic.io_read(base + 0x40, 4), 0x7400_0000);
+        assert_eq!(nic.io_read(base + 0x40, 4), 0x7440_0000);
         // Byte-by-byte MAC write actually updates self.mac.
         nic.io_write(base + 0x00, 1, 0x02, &mut ram);
         nic.io_write(base + 0x01, 1, 0xaa, &mut ram);
@@ -1038,7 +1063,7 @@ mod tests {
         let mut nic = Rtl8139::new(false);
         let mut ram = Ram::new(256 * 1024);
         let base = nic.io_base();
-        assert_eq!(nic.io_read(base + 0x5e, 1), 0x20); // RERID
+        assert_eq!(nic.io_read(base + 0x5e, 1), 0x10); // RERID
         assert_eq!(nic.io_read(base + 0x62, 2), BMCR_DEFAULT as u32);
         assert_eq!(nic.io_read(base + 0x6a, 2), 0x0001); // ANER: LP_NW_ABLE
         assert_eq!(nic.io_read(base + 0x74, 2), CSCR_LINK_DEFAULT as u32);
