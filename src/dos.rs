@@ -2244,6 +2244,11 @@ fn run_with_backend_inner(mut p:Loaded,budget:usize,output:&mut impl crate::host
                         }else{(0x0000_052c,0)};
                         p.cpu.regs[0]=sig;p.cpu.regs[3]=0;p.cpu.regs[1]=0;p.cpu.regs[2]=0x0000_0130|extra|u32::from(p.fpu.available());
                     },
+                    2 if is_686=>{
+                        // One CPUID round, with all cache/TLB descriptor slots unused.
+                        // A zero count underflows guest loops that decrement after reading.
+                        p.cpu.regs[0]=1;p.cpu.regs[3]=0;p.cpu.regs[1]=0;p.cpu.regs[2]=0;
+                    },
                     7 if is_686&&subleaf==0=>{
                         p.cpu.regs[0]=0;p.cpu.regs[3]=1u32<<1;p.cpu.regs[1]=0;p.cpu.regs[2]=0;
                     },
