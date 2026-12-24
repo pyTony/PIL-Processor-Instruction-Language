@@ -2613,3 +2613,65 @@ fn apm_real_mode_power_off_exits_cleanly(){
     assert_eq!(r.stop,Stop::Exit(0),"{:?}",r.stop);
     assert_eq!(r.exception_count,0);
 }
+
+#[test]
+fn vm86_int10_1bh_writes_paged_buffer_and_reflects_page_fault(){
+    // 1) Non-identity paging: linear 0x8000 maps to physical 0x12000 (not 0x8000).
+    let mut p=vm86_disk_frame();
+    p.cpu.regs[0]=0x0003;
+    crate::bios::console::display(&mut p,0).unwrap();
+    p.ram.store(0x1000,MemWidth::Dword,0x2007).unwrap();
+    for i in 0..1024u32{
+        let phys=if i==8{0x12000}else{i<<12};
+        p.ram.store(0x2000+4*i,MemWidth::Dword,phys|7).unwrap();
+    }
+    p.ram.write_bytes(0x8000,&[0x55u8;64]).unwrap();
+    p.ram.write_bytes(0x12000,&[0xaau8;64]).unwrap();
+    p.image.paging=true;p.image.controls[1]=0x1000;
+    p.selectors[0]=0x0800;p.image.selectors[0]=0x0800;p.image.segments[0]=SegmentCache::v86(0x0800);
+    p.cpu.eip=0xf030;p.cpu.regs[0]=0x1b00;p.cpu.regs[3]=0;p.cpu.regs[7]=0;
+    let r=run(p,64).unwrap();
+    assert!(matches!(r.stop,Stop::Budget),"{:?}",r.stop);
+    assert!(r.exceptions.is_empty(),"{:?}",r.exceptions);
+    let p=r.loaded;
+    assert_eq!(p.cpu.regs[0]&0xff,0x1b);
+    assert_eq!(&p.ram.bytes()[0x8000..0x8040],&[0x55u8;64]);
+    let out=&p.ram.bytes()[0x12000..0x12040];
+    assert_eq!(u32::from_le_bytes([out[0],out[1],out[2],out[3]]),crate::bios::video_parameters::STATIC_FUNC_TABLE);
+    assert_eq!((out[0x04],out[0x22]),(0x03,25));
+    assert_eq!(u16::from_le_bytes([out[0x05],out[0x06]]),80);
+    assert_eq!(u16::from_le_bytes([out[0x27],out[0x28]]),16);
+
+    // 2) Buffer crossing an unmapped page (0xffe0..0x10020 with page 0x10 unmapped): #PF, zero bytes changed, AL untouched.
+    // Keep page 8 mapped because the VM86 stack grows down from 0x9000 into 0x8ffe.
+    let mut p=vm86_disk_frame();
+    p.cpu.regs[0]=0x0003;
+    crate::bios::console::display(&mut p,0).unwrap();
+    // GDT + IDT #PF gate (vec 14 -> 0008:0x6000) + ring-0 TSS so #PF delivers cleanly.
+    // Keep IDT at 0x5800 so it does not overlap the page table at 0x2000..0x3000.
+    p.image.tables=[(23,0x1800),(14*8+7,0x5800)];
+    for (i,q) in [0u64,0x00cf_9a00_0000_ffff,0x00cf_9200_0000_ffff].into_iter().enumerate(){
+        p.ram.write_bytes(0x1800+(i*8)as u32,&q.to_le_bytes()).unwrap();
+    }
+    let gate=[0x00u8,0x60,0x08,0x00,0x00,0x8e,0x00,0x00];
+    p.ram.write_bytes(0x5800+14*8,&gate).unwrap();
+    p.image.ldt_tr[1]=crate::address::SystemSegment{selector:0x18,base:0x3000,limit:103,kind:0x0b};
+    p.ram.store(0x3004,MemWidth::Dword,0x4000).unwrap();
+    p.ram.store(0x3008,MemWidth::Word,0x10).unwrap();
+    p.ram.store(0x6000,MemWidth::Byte,0xf4).unwrap();
+    p.ram.store(0x1000,MemWidth::Dword,0x2007).unwrap();
+    for i in 0..1024u32{
+        let entry=if i==0x10{0}else{(i<<12)|7};
+        p.ram.store(0x2000+4*i,MemWidth::Dword,entry).unwrap();
+    }
+    p.ram.write_bytes(0xffe0,&[0xccu8;32]).unwrap();
+    p.image.paging=true;p.image.controls[1]=0x1000;
+    p.selectors[0]=0x0ffe;p.image.selectors[0]=0x0ffe;p.image.segments[0]=SegmentCache::v86(0x0ffe);
+    p.cpu.eip=0xf030;p.cpu.regs[0]=0x1b00;p.cpu.regs[3]=0;p.cpu.regs[7]=0;
+    let r=run(p,16).unwrap();
+    assert_eq!(r.exception_count,1,"{:?}",r.exceptions);
+    assert_eq!(r.exceptions[0].vector,14);
+    assert_eq!(r.loaded.image.controls[0],0x10000);
+    assert_eq!(r.loaded.cpu.regs[0]&0xff,0x00);
+    assert_eq!(&r.loaded.ram.bytes()[0xffe0..0x10000],&[0xccu8;32]);
+}
