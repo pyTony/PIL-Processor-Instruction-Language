@@ -26,6 +26,7 @@ pub(crate) enum Input{
     DeadKey,
     FocusLost,
     NumLock(bool),
+    CapsLock(bool),
     Char{ch:char,shift:bool,ctrl:bool,alt:bool},
     Key{vk:u16,shift:bool,ctrl:bool,alt:bool},
     Mouse{x:i32,y:i32,width:i32,height:i32,buttons:u16,shift:bool,raw_deltas:bool},
@@ -281,6 +282,7 @@ mod windows {
     const VK_SHIFT:i32=0x10;
     const VK_CONTROL:i32=0x11;
     const VK_MENU:i32=0x12;
+    const VK_CAPITAL:i32=0x14;
     const VK_NUMLOCK:i32=0x90;
 
     fn send(input:Input)->bool{
@@ -682,6 +684,9 @@ mod windows {
                 if w!=VK_NUMLOCK as usize||!down{
                     send(Input::NumLock(GetKeyState(VK_NUMLOCK)&1!=0));
                 }
+                if w!=VK_CAPITAL as usize||!down{
+                    send(Input::CapsLock(GetKeyState(VK_CAPITAL)&1!=0));
+                }
                 // TranslateMessage retains layout/AltGr/dead-key text. Physical
                 // identity comes from lParam, never from a translated character.
                 let sent=send(Input::Physical{vk:w as u16,scan:((l>>16)&0x7f)as u8,extended:l&(1<<24)!=0,
@@ -704,6 +709,7 @@ mod windows {
             },
             WM_SETFOCUS=>{
                 send(Input::NumLock(GetKeyState(VK_NUMLOCK)&1!=0));
+                send(Input::CapsLock(GetKeyState(VK_CAPITAL)&1!=0));
                 DefWindowProcW(hwnd,msg,w,l)
             },
             WM_KILLFOCUS=>{
