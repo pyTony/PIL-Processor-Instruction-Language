@@ -360,4 +360,58 @@ mod tests {
         assert_eq!(nic.irq_line(), pil_pc::rtl8139::DEFAULT_IRQ_LINE);
         assert_eq!(nic.io_read(pil_pc::rtl8139::DEFAULT_IO_BASE + 0x3c, 2), 0);
     }
+
+    #[test]
+    fn pci_ide_controller_matches_attached_storage() {
+        let find_ide = |p: &mut Machine<crate::Bios>| {
+            p.cpu.regs[0] = 0xb103;
+            p.cpu.regs[1] = 0x010100;
+            p.cpu.regs[3] = 0;
+            p.cpu.regs[6] = 0;
+            p.cpu.eflags = 0;
+            service(p);
+            (
+                (p.cpu.eflags & 1) != 0,
+                ((p.cpu.regs[0] >> 8) & 0xff) as u8,
+                (p.cpu.regs[3] & 0xffff) as u16,
+            )
+        };
+        let check_ide = |p: &mut Machine<crate::Bios>| {
+            let bdf = 1u16 << 3;
+            assert_eq!(pci::read(p, bdf, 0x00, 4), 0x504a_fffe);
+            assert_eq!(pci::read(p, bdf, 0x2c, 4), 0x504a_fffe);
+            assert_eq!(pci::read(p, bdf, 0x08, 4), 0x0101_0001);
+            assert_eq!(pci::read(p, bdf, 0x04, 2), 0x0001);
+            assert_eq!(pci::read(p, bdf, 0x3c, 2), 0x00ff);
+            for bar in (0x10u8..=0x24).step_by(4) {
+                pci::write(p, bdf, bar, 4, u32::MAX);
+                assert_eq!(pci::read(p, bdf, bar, 4), 0);
+            }
+            pci::write(p, bdf, 0x04, 2, 0x0007);
+            assert_eq!(pci::read(p, bdf, 0x04, 2), 0x0001);
+            pci::write(p, bdf, 0x04, 2, 0x0000);
+            assert_eq!(pci::read(p, bdf, 0x04, 2), 0x0000);
+            pci::write(p, bdf, 0x04, 2, 0x0001);
+            assert_eq!(find_ide(p), (false, 0, bdf));
+        };
+
+        // Floppy-only machine: no PCI IDE controller advertised.
+        let mut p = pc();
+        assert_eq!(pci::read(&p, 1 << 3, 0, 4), u32::MAX);
+        assert_eq!(find_ide(&mut p).0, true);
+        assert_eq!(find_ide(&mut p).1, 0x86);
+
+        // Fixed disk only.
+        let fixed = pil_pc::disks::Disk::fixed(vec![0; 16 * 63 * 512]).unwrap();
+        p.disks.attach(0x80, fixed).unwrap();
+        check_ide(&mut p);
+
+        // CD-ROM only.
+        let mut p_cd = pc();
+        let mut iso = vec![0u8; 18 * 2048];
+        iso[16 * 2048 + 1..16 * 2048 + 6].copy_from_slice(b"CD001");
+        let cd = pil_pc::disks::Disk::data_cdrom(iso).unwrap();
+        p_cd.disks.attach(0xe0, cd).unwrap();
+        check_ide(&mut p_cd);
+    }
 }
