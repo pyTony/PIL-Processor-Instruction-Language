@@ -54,7 +54,8 @@ pub fn dispatch<F>(p:&mut Machine<F>,vector:u8)->Result<Option<Option<u8>>,Strin
         (0x10,0x12)=>{planar::alternate(p);None},
         (0x10,0x1a)=>{planar::combination(p)?;None},
         (0x10,0x4f)=>{vbe::service(p)?;None},
-        (0x10,0x1b|0x1c|0xfe|0xff)=>None,
+        (0x10,0x1b)=>{planar::functionality_state(p)?;None},
+        (0x10,0x1c|0xfe|0xff)=>None,
         (0x11|0x12,_)=>{
             // On a booted PC, POST and the guest own the BIOS data area.
             // Report its current values, including changes to conventional

@@ -1735,13 +1735,91 @@ fn vendor_video_queries_report_absent_without_altering_cpu_or_ram(){
 }
 #[test]
 fn unsupported_vga_state_and_shadow_buffer_functions_return_unchanged(){
- // AX=1B00h/1C00h (functionality and state, not provided),
+ // AX=1C00h (save/restore state, not provided),
  // FE00h/FF00h (TopView/DESQview shadow buffers). The palette, font,
- // EGA-information, display-combination and VBE 2.0 calls are covered separately.
- for ax in [0x1b00u32,0x1c00,0xfe00,0xff00]{
+ // EGA-information, display-combination, functionality/state (BX=0) and VBE 2.0 calls are covered separately.
+ for ax in [0x1c00u32,0xfe00,0xff00]{
   let mut p=load(&[0xcd,0x10],"vga.com").unwrap();p.cpu.regs[0]=ax;p.cpu.regs[3]=0x0010;p.cpu.regs[2]=0x1234;p.cpu.regs[1]=0x5678;
   let before=p.cpu.clone();service(&mut p,0x10,&mut vec![]).unwrap();assert_eq!(p.cpu.regs,before.regs,"AX={ax:04x}");assert_eq!(p.cpu.eflags,before.eflags);
  }
+}
+#[test]
+fn vga_functionality_state_int10_1bh(){
+ let read_buf=|p:&Loaded,lin:u32|->[u8;64]{
+  let mut out=[0u8;64];
+  for (i,b) in out.iter_mut().enumerate(){*b=p.ram.load(lin+i as u32,MemWidth::Byte).unwrap() as u8;}
+  out
+ };
+ let call=|p:&mut Loaded,bx:u32,seg:u16,off:u32|{
+  let es=SegmentRegister::Es.index();
+  p.selectors[es]=seg;p.image.selectors[es]=seg;p.image.segments[es]=p.image.segments[es].real_mode_reload(seg);
+  p.cpu.regs[0]=0x1b00;p.cpu.regs[3]=bx;p.cpu.regs[7]=off;
+  service(p,0x10,&mut vec![]).unwrap();
+ };
+ // Initialize ROM tables on a booted machine so STATIC_FUNC_TABLE is present.
+ let mut disk=vec![0;1440*1024];disk[510..512].copy_from_slice(&[0x55,0xaa]);
+ let mut p=boot::boot(&disk,0).unwrap();
+ let buf_lin=0x0500u32;
+ p.ram.write_bytes(buf_lin,&[0xaau8;64]).unwrap();
+
+ // Non-zero BX leaves AL and buffer untouched.
+ call(&mut p,0x0001,0,buf_lin);
+ assert_eq!(p.cpu.regs[0]&0xff,0x00);
+ assert_eq!(read_buf(&p,buf_lin),[0xaau8;64]);
+
+ // Mode 3 (80x25, 16 colors, 8 pages, 400 scanlines).
+ p.cpu.regs[0]=0x0003;service(&mut p,0x10,&mut vec![]).unwrap();
+ call(&mut p,0x0000,0,buf_lin);
+ assert_eq!(p.cpu.regs[0]&0xff,0x1b);
+ let b=read_buf(&p,buf_lin);
+ let sft=u32::from_le_bytes([b[0],b[1],b[2],b[3]]);
+ assert_eq!(sft,crate::bios::video_parameters::STATIC_FUNC_TABLE);
+ let sft_lin=crate::bios::rom_font::linear(sft);
+ let sft_bytes:&[u8]=&p.ram.bytes()[sft_lin as usize..sft_lin as usize+16];
+ assert_eq!(sft_bytes,&[0xff,0x60,0x0f,0x00,0x00,0x00,0x00,0x07,0x08,0x02,0xf7,0x0c,0x00,0x00,0x04,0x00]);
+ assert_eq!(b[0x04],0x03);
+ assert_eq!(u16::from_le_bytes([b[0x05],b[0x06]]),80);
+ assert_eq!(b[0x22],25);
+ assert_eq!(u16::from_le_bytes([b[0x23],b[0x24]]),16);
+ assert_eq!((b[0x25],b[0x26]),(0x08,0x00));
+ assert_eq!(u16::from_le_bytes([b[0x27],b[0x28]]),16);
+ assert_eq!(b[0x29],8);
+ assert_eq!(b[0x2a],2); // 400 scanlines
+ assert_eq!(b[0x31],3); // 256 KiB
+
+ // 50-row 8x8 text mode (AX=1112h).
+ p.cpu.regs[0]=0x1112;p.cpu.regs[3]=0;service(&mut p,0x10,&mut vec![]).unwrap();
+ call(&mut p,0x0000,0,buf_lin);
+ let b=read_buf(&p,buf_lin);
+ assert_eq!(b[0x22],50);
+ assert_eq!(u16::from_le_bytes([b[0x23],b[0x24]]),8);
+
+ // Mode 7 (monochrome text: 0 colors, CRTC 03B4h).
+ p.cpu.regs[0]=0x0007;service(&mut p,0x10,&mut vec![]).unwrap();
+ call(&mut p,0x0000,0,buf_lin);
+ let b=read_buf(&p,buf_lin);
+ assert_eq!(b[0x04],0x07);
+ assert_eq!(u16::from_le_bytes([b[0x1e],b[0x1f]]),0x03b4);
+ assert_eq!(u16::from_le_bytes([b[0x27],b[0x28]]),0);
+ assert_eq!(b[0x29],8);
+
+ // Planar mode 12h (80x30, 16 colors, 480 scanlines, 1 page).
+ p.cpu.regs[0]=0x0012;service(&mut p,0x10,&mut vec![]).unwrap();
+ call(&mut p,0x0000,0,buf_lin);
+ let b=read_buf(&p,buf_lin);
+ assert_eq!((b[0x04],b[0x22]),(0x12,30));
+ assert_eq!(u16::from_le_bytes([b[0x05],b[0x06]]),80);
+ assert_eq!(u16::from_le_bytes([b[0x27],b[0x28]]),16);
+ assert_eq!((b[0x29],b[0x2a]),(1,3));
+
+ // Mode 13h (40x25, 256 colors, 200 scanlines, 1 page).
+ p.cpu.regs[0]=0x0013;service(&mut p,0x10,&mut vec![]).unwrap();
+ call(&mut p,0x0000,0,buf_lin);
+ let b=read_buf(&p,buf_lin);
+ assert_eq!((b[0x04],b[0x22]),(0x13,25));
+ assert_eq!(u16::from_le_bytes([b[0x05],b[0x06]]),40);
+ assert_eq!(u16::from_le_bytes([b[0x27],b[0x28]]),256);
+ assert_eq!((b[0x29],b[0x2a]),(1,0));
 }
 #[test]
 fn seek_on_character_device_succeeds_at_position_zero(){
