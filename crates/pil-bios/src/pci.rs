@@ -6,7 +6,7 @@ use pil_pc::{pci, Machine};
 /// The chipset has no programmable PIRQ router: each INTA# uses its fixed
 /// boot IRQ. The Fxh link convention describes a directly wired IRQ.
 const PIR_ADDRESS: u32 = 0xfc000;
-const PIR_ROUTES: [(u8, u8); 2] = [(3 << 3, pil_pc::rtl8139::DEFAULT_IRQ_LINE), (4 << 3, 10)];
+pub(super) const PIR_ROUTES: [(u8, u8); 2] = [(3 << 3, pil_pc::rtl8139::DEFAULT_IRQ_LINE), (4 << 3, 10)];
 
 pub(super) fn install_routing_rom(ram: &mut pil_cpu::Ram) -> Result<(), String> {
     let mut table = [0u8; 32 + 16 * PIR_ROUTES.len()];

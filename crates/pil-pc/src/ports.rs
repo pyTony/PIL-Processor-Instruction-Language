@@ -91,6 +91,7 @@ fn device(port:u16)->Option<&'static str>{Some(match port{
     0x20..=0x21|0xa0..=0xa1=>"interrupt controller",
     0x40..=0x43=>"PIT timer",0x60..=0x64=>"keyboard/system control",
     0x70..=0x71=>"CMOS/RTC",0x92=>"system control/A20",
+    0xb2..=0xb3|0x600..=0x60b=>"ACPI power management",
     0xf0..=0xf1=>"coprocessor control",0x168..=0x177|0x1e8..=0x1f7|0x36e|0x376|0x3f6=>"ATA disk controller",
     0x200..=0x207=>"game/joystick port",0x220..=0x22f=>"Sound Blaster",
     0x278..=0x27f|0x378..=0x37f|0x3bc..=0x3bf=>"parallel port",
@@ -121,6 +122,7 @@ const PIT_TRACE_LAST:usize=96;
 #[derive(Clone,Debug,Default)]
 pub struct Speaker{
     pub pci:crate::pci::Bus,
+    pub acpi:crate::acpi::Acpi,
     /// Pending hardware reset, consumed by the firmware execution layer.
     pub reset_request:Option<&'static str>,
     /// Port 61h bits 0..3 as last written; bit 4 toggles on each read as
@@ -227,6 +229,13 @@ impl Speaker{
         let Some(offset)=clock else{return 0;};
         let (start,initial)=self.clock_anchor(offset);
         initial+(start.elapsed().as_nanos()*u128::from(PIT_HZ)/1_000_000_000)as u64
+    }
+    /// Host ACPI PM timer counter (3.579545 MHz, 24-bit) anchored to the same
+    /// monotonic clock as the PIT; `None` when running without a host clock.
+    pub fn pm_timer_now(&mut self,clock:Option<i64>)->Option<u32>{
+        let offset=clock?;
+        let (start,_)=self.clock_anchor(offset);
+        Some(((start.elapsed().as_nanos()*u128::from(crate::acpi::PM_TMR_HZ)/1_000_000_000)as u32)&0x00ff_ffff)
     }
     fn tsc_raw(&mut self,clock:Option<i64>)->Option<u64>{
         let offset=clock?;
@@ -468,6 +477,25 @@ fn transfer_device<F:Firmware>(p:&mut Machine<F>,first:u8,port:u16,width:u8)->Re
             _=>return Err(format!("unsupported EPP transfer of {width} bytes at port {port:04x}h")),
         };
         if input{p.cpu.regs[0]|=mask;}
+        return Ok(());
+    }
+    if p.booted && crate::acpi::Acpi::handles(port) {
+        if input {
+            let ticks = if matches!(port, 0x0608..=0x060b) {
+                p.speaker.pm_timer_now(p.clock_offset)
+            } else {
+                None
+            };
+            let v = p.speaker.acpi.read(port, width, ticks)?;
+            match width {
+                1 => p.cpu.regs[0] = (p.cpu.regs[0] & !0xff) | (v & 0xff),
+                2 => p.cpu.regs[0] = (p.cpu.regs[0] & !0xffff) | (v & 0xffff),
+                _ => p.cpu.regs[0] = v,
+            }
+        } else {
+            let mask = match width { 1 => 0xff, 2 => 0xffff, _ => u32::MAX };
+            p.speaker.acpi.write(port, width, p.cpu.regs[0] & mask)?;
+        }
         return Ok(());
     }
     if width==4{return Err(format!("dword I/O at port {port:04x}h is not modelled in Dine"));}
