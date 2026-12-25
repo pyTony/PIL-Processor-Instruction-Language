@@ -131,6 +131,14 @@ impl Rtc{
         self.irq_raised=false;
         value
     }
+    /// Read Status Register C, clear all interrupt flags, and withdraw any
+    /// still-pending unacknowledged IRQ8 line latched in the slave PIC.
+    pub fn acknowledge_status_c(&mut self,pic:&mut crate::ports::pic::Pair)->u8{
+        let was_raised=self.irq_raised;
+        let value=self.read_status_c();
+        if was_raised{pic.lower_slave(0);}
+        value
+    }
     /// Advance periodic/update flags from `pit_now` (or deterministic poll ticks)
     /// and raise slave PIC IR0 (IRQ8) once when `IRQF` becomes active.
     pub fn tick(&mut self,pit_now:Option<u64>,pic:&mut crate::ports::pic::Pair){
@@ -197,7 +205,10 @@ impl Rtc{
             }
         }else{
             self.status_c&=!0x80;
-            self.irq_raised=false;
+            if self.irq_raised{
+                self.irq_raised=false;
+                pic.lower_slave(0);
+            }
         }
     }
     /// A CPU write to a clock register or status A/B (other CMOS registers
@@ -317,8 +328,39 @@ mod tests{
         assert_eq!(r.status_c(),0xd0);assert!(pic.slave_ready(0));
         r.write_at(0,0x0b,0x02).unwrap();r.update_irq(&mut pic);
         assert_eq!(r.status_c(),0x50,"disabling UIE preserves UF/PF but clears IRQF");
+        assert!(!pic.slave_ready(0));
         r.write_at(0,0x0b,0x92).unwrap();
         assert_eq!(r.status_b(),0x82,"SET clears UIE");
+    }
+    #[test]fn reading_status_c_while_masked_withdraws_pending_irq8(){
+        const HZ:u64=1_193_182;
+        let now=days(2026,12,25)*86400;
+        let mut pic=crate::ports::pic::Pair::default();
+        let mut r=Rtc::default();
+        // Mask IRQ8 while PF latches at 8 Hz and PIE enables IRQ8.
+        pic.write(0xa1,0x01).unwrap();
+        r.write_at(now,0x0a,0x2d).unwrap();
+        r.tick(Some(1),&mut pic);
+        r.tick(Some(HZ/8+1),&mut pic);
+        assert_eq!(r.status_c(),0x40);
+        r.write_at(now,0x0b,0x42).unwrap();
+        r.update_irq(&mut pic);
+        assert_eq!(pic.diagnostic()[1].2&1,1);
+        // Reading Status C clears status_c and withdraws slave IRR bit 0.
+        assert_eq!(r.acknowledge_status_c(&mut pic),0xc0);
+        assert_eq!(r.status_c(),0);
+        assert_eq!(pic.diagnostic()[1].2&1,0);
+        // Unmasking IRQ8 must not deliver a stale phantom interrupt.
+        pic.write(0xa1,0x00).unwrap();
+        assert!(!pic.slave_ready(0));
+        // Crossing the next 8 Hz boundary raises IRQ8 cleanly.
+        r.tick(Some(2*HZ/8+1),&mut pic);
+        assert!(pic.slave_ready(0));
+        // Reading Status C after acknowledge preserves slave ISR bit 0.
+        pic.acknowledge_slave(0);
+        assert_eq!(pic.diagnostic()[1].3&1,1);
+        assert_eq!(r.acknowledge_status_c(&mut pic),0xc0);
+        assert_eq!(pic.diagnostic()[1].3&1,1);
     }
     #[test]fn status_a_rates_pie_uie_and_status_c_drive_slave_irq8(){
         const HZ:u64=1_193_182;
