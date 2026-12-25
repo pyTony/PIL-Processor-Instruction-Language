@@ -28,17 +28,20 @@ fn pending(p:&mut Loaded){
 }
 
 #[test]
-fn rtc_cmos_status_c_clears_flags_but_preserves_the_pic_request(){
+fn rtc_cmos_status_c_clears_flags_and_unacknowledged_pic_request_while_preserving_isr(){
     let mut p=machine();pending(&mut p);
     p.cpu.regs[0]=0xaabb_cc00;
     assert_eq!(status_c(&mut p),0xc0);assert_eq!(p.cpu.regs[0],0xaabb_ccc0);
-    assert_eq!(status_c(&mut p),0);assert!(p.speaker.pic.slave_ready(0));
+    // Dropping IRQF before INTA withdraws the unacknowledged slave IR0 request.
+    assert_eq!(status_c(&mut p),0);assert!(!p.speaker.pic.slave_ready(0));
+    // The next 8 Hz tick raises slave IR0 again; acknowledging moves it into ISR.
+    p.rtc.tick(Some(298296),&mut p.speaker.pic);assert!(p.speaker.pic.slave_ready(0));
     p.speaker.pic.acknowledge_slave(0);
-    // Reading C does not acknowledge the PIC's in-service bits either.
-    assert_eq!(status_c(&mut p),0);
+    // Reading C clears RTC flags without clearing the PIC's in-service bits.
+    assert_eq!(status_c(&mut p),0xc0);assert_eq!(status_c(&mut p),0);
     for port in [0xa0,0x20]{p.speaker.pic.write(port,0x0b).unwrap();assert_ne!(p.speaker.pic.read(port),0);}
     for port in [0xa0,0x20]{p.speaker.pic.write(port,0x20).unwrap();}
-    p.rtc.tick(Some(298296),&mut p.speaker.pic);assert!(p.speaker.pic.slave_ready(0));
+    p.rtc.tick(Some(447444),&mut p.speaker.pic);assert!(p.speaker.pic.slave_ready(0));
 }
 
 #[test]
