@@ -258,26 +258,42 @@ fn boot_clipboard_keeps_complete_multiline_text_and_paces_character_starts(){
     // advance the FIFO and only a character's first edge sets the deadline.
     let mut pending=std::collections::VecDeque::from(keys.clone());
     let mut pacer=PastePacer::new(None);
-    let at=Instant::now();let mut now=at;
+    let at=Instant::now();let mut now=at;let mut steps=0usize;
     let mut sent=Vec::new();
-    for tick in 0..10_000{
+    for tick in 0..20_000{
         if let Some(&key)=pending.front(){
-            if pacer.ready(key,now)&&tick%3==0{
-                pending.pop_front();pacer.sent(key,now);sent.push(key);
+            if pacer.ready(key,now,steps,false)&&tick%3==0{
+                pending.pop_front();pacer.sent(key,now,steps);sent.push(key);
             }
         }else{break;}
         now+=Duration::from_millis(1);
+        steps+=2_000;
     }
     assert!(pending.is_empty());assert_eq!(sent,keys);
-    assert!(now-at>=Duration::from_millis(20*(text.replace("\r\n","\n").chars().count()as u64-1)));
+    assert!(now-at>=Duration::from_millis(66*(text.replace("\r\n","\n").chars().count()as u64-1)));
     let first=keys.into_iter().find(|k|matches!(k,PendingKey::Paste{start:true,..})).unwrap();
+    // Default rate (15 cps): wall-clock interval and guest step floor apply.
+    let mut def=PastePacer::new(None);
+    def.sent(first,at,1_000);
+    assert!(!def.ready(first,at+Duration::from_millis(60),100_000,false));
+    assert!(!def.ready(first,at+Duration::from_millis(70),49_999,false));
+    assert!(def.ready(first,at+Duration::from_millis(70),51_000,false));
+    // When guest is waiting for input, the step floor is bypassed after wall-clock interval.
+    assert!(def.ready(first,at+Duration::from_millis(70),1_000,true));
+    // Enter release adds a longer newline settle delay and step floor.
+    let enter_rel=PendingKey::Paste{scan:0x1c,extended:false,down:false,word:None,start:false};
+    def.sent(enter_rel,at,1_000);
+    assert!(!def.ready(first,at+Duration::from_millis(190),200_000,false));
+    assert!(!def.ready(first,at+Duration::from_millis(210),150_999,false));
+    assert!(def.ready(first,at+Duration::from_millis(210),151_000,false));
+    assert!(def.ready(first,at+Duration::from_millis(210),1_000,true));
     let mut slow=PastePacer::new(Some("10"));
-    slow.sent(first,at);
-    assert!(!slow.ready(first,at+Duration::from_millis(99)));
-    assert!(slow.ready(first,at+Duration::from_millis(100)));
-    slow.sent(first,at+Duration::from_secs(10));
-    assert!(!slow.ready(first,at+Duration::from_secs(10)));
-    assert!(slow.ready(PendingKey::Tap(0x1e61),at));
+    slow.sent(first,at,0);
+    assert!(!slow.ready(first,at+Duration::from_millis(99),100_000,false));
+    assert!(slow.ready(first,at+Duration::from_millis(100),100_000,false));
+    slow.sent(first,at+Duration::from_secs(10),100_000);
+    assert!(!slow.ready(first,at+Duration::from_secs(10),100_000,false));
+    assert!(slow.ready(PendingKey::Tap(0x1e61),at,0,false));
 }
 
 #[test]
@@ -1074,6 +1090,77 @@ fn numlock_sync_aligns_hooked_guest_leds_with_host_numlock_and_respects_cooldown
     // User presses NumLock: 250 ms cooldown suppresses immediate counter-toggle.
     let t1=t0+Duration::from_millis(100);
     sync.note_user_numlock(t1);
+    sync.note_host(false);
+    assert!(!sync.sync(&mut session,t1+Duration::from_millis(100)).unwrap());
+    assert!(!session.machine().unwrap().speaker.kbd.pending());
+    assert!(sync.sync(&mut session,t1+Duration::from_millis(300)).unwrap());
+}
+
+#[test]
+fn capslock_maps_host_toggle_state_and_syncs_hooked_guest_leds(){
+    let mut keys=host_keys::WindowKeys::default();
+    assert_eq!(window_event(Input::CapsLock(true)),Some(Event::HostCapsLock(true)));
+    assert_eq!(window_event(Input::CapsLock(false)),Some(Event::HostCapsLock(false)));
+    assert_eq!(keys.input(Input::CapsLock(true)),[Event::HostCapsLock(true)]);
+
+    // Unhooked DOS never receives synthetic 3Ah/BAh toggles.
+    let mut unhooked=Session::new(crate::dos::load(&[0xfb,0xeb,0xfe],"unhooked.com").unwrap());
+    let mut sync=CapsLockSync::default();
+    let t0=Instant::now();
+    sync.note_host(true);
+    assert!(!sync.sync(&mut unhooked,t0).unwrap());
+    assert!(!unhooked.machine().unwrap().speaker.kbd.pending());
+
+    // Original INT 09h recorder at 0140h (stores scan bytes at 0212h+, count at 0211h).
+    let mut code=vec![0x90;0x70];
+    let main=[
+        0xb8,0x09,0x35,0xcd,0x21,0x89,0x1e,0x00,0x02,0x8c,0x06,0x02,0x02,
+        0xba,0x40,0x01,0xb8,0x09,0x25,0xcd,0x21,0xfb,0xeb,0xfe,
+    ];
+    let handler=[
+        0x50,0x53,0xe4,0x60,0x2e,0x8a,0x1e,0x11,0x02,0x32,0xff,0x2e,0x88,0x87,0x12,0x02,
+        0x2e,0xfe,0x06,0x11,0x02,0xb0,0x20,0xe6,0x20,0x5b,0x58,0xcf,
+    ];
+    code[..main.len()].copy_from_slice(&main);
+    code[0x40..0x40+handler.len()].copy_from_slice(&handler);
+    let mut session=Session::new(crate::dos::load(&code,"caps_sync.com").unwrap());
+    session.run(60).unwrap();
+
+    // Hooked guest with leds == None (never issued EDh): never injects 3Ah.
+    assert!(!sync.sync(&mut session,t0).unwrap());
+    assert!(!session.machine().unwrap().speaker.kbd.pending());
+
+    // Guest sends EDh 00h (Caps Lock OFF) -> mismatch with host ON injects 3Ah/BAh and holds affected keys.
+    {
+        let kbd=&mut session.machine_mut().unwrap().speaker.kbd;
+        kbd.command(0xed,false);assert_eq!(kbd.read(),0xfa);
+        kbd.command(0x00,false);assert_eq!(kbd.read(),0xfa);
+    }
+    assert!(sync.sync(&mut session,t0).unwrap());
+    assert!(CapsLockSync::is_affected(&PendingKey::Native{scan:0x1e,extended:false,down:true,word:Some(0x1e61)}));
+    assert!(CapsLockSync::is_affected(&PendingKey::Paste{scan:0x1e,extended:false,down:true,word:Some(0x1e61),start:true}));
+    assert!(!CapsLockSync::is_affected(&PendingKey::Native{scan:0x3a,extended:false,down:true,word:None}));
+    session.run(400).unwrap();
+    let p=session.machine().unwrap();
+    let base=u32::from(p.selectors[3])*16;
+    assert_eq!(p.ram.load(base+0x211,MemWidth::Byte).unwrap(),2);
+    assert_eq!((p.ram.load(base+0x212,MemWidth::Byte).unwrap(),p.ram.load(base+0x213,MemWidth::Byte).unwrap()),(0x3a,0xba));
+
+    // Past the 50 ms hold, if the guest ignored 3Ah (leds still 0), sync must not spam another toggle.
+    assert!(!sync.sync(&mut session,t0+Duration::from_millis(60)).unwrap());
+    assert!(!session.machine().unwrap().speaker.kbd.pending());
+
+    // Guest updates LEDs to Caps Lock ON (04h): sync becomes idle.
+    {
+        let kbd=&mut session.machine_mut().unwrap().speaker.kbd;
+        kbd.command(0xed,false);assert_eq!(kbd.read(),0xfa);
+        kbd.command(0x04,false);assert_eq!(kbd.read(),0xfa);
+    }
+    assert!(!sync.sync(&mut session,t0+Duration::from_millis(70)).unwrap());
+
+    // User presses Caps Lock: 250 ms cooldown suppresses immediate counter-toggle.
+    let t1=t0+Duration::from_millis(100);
+    sync.note_user_capslock(t1);
     sync.note_host(false);
     assert!(!sync.sync(&mut session,t1+Duration::from_millis(100)).unwrap());
     assert!(!session.machine().unwrap().speaker.kbd.pending());

@@ -36,6 +36,8 @@ pub(crate) enum Event{
     NativeKey{scan:u8,extended:bool,down:bool,repeat:bool,key:Option<(Key,Mods)>},
     /// Host NumLock toggle state reported by a window front end.
     HostNumLock(bool),
+    /// Host Caps Lock toggle state reported by a window front end.
+    HostCapsLock(bool),
     /// Ctrl+Break.
     Break,
     /// The pointer at a fraction of the drawn screen: x/width, y/height;
@@ -119,17 +121,48 @@ fn cancel_paste(pending:&mut std::collections::VecDeque<PendingKey>)->usize{
 
 /// Clipboard typing is paced independently of physical keys and Dine's
 /// DOS clipboard. No catch-up bursts after a slow frame or paused guest.
-struct PastePacer{interval:Duration,next:Option<Instant>}
+/// Character starts wait for both a wall-clock interval and minimum guest
+/// instruction progress (unless the guest is already waiting for input), with
+/// a longer settle delay after Enter so the guest can process line submission.
+struct PastePacer{
+    interval:Duration,
+    newline_interval:Duration,
+    min_steps:usize,
+    newline_steps:usize,
+    next:Option<Instant>,
+    next_steps:Option<usize>,
+}
 impl PastePacer{
     fn new(rate:Option<&str>)->Self{
-        let cps=rate.and_then(|s|s.parse::<u32>().ok()).filter(|n|(1..=200).contains(n)).unwrap_or(50);
-        Self{interval:Duration::from_secs_f64(1.0/f64::from(cps)),next:None}
+        let cps=rate.and_then(|s|s.parse::<u32>().ok()).filter(|n|(1..=200).contains(n)).unwrap_or(15);
+        let interval=Duration::from_secs_f64(1.0/f64::from(cps));
+        let min_steps=if cps>15{((50_000u64*15)/u64::from(cps)).max(5_000) as usize}else{50_000};
+        Self{
+            interval,
+            newline_interval:interval*3,
+            min_steps,
+            newline_steps:min_steps.saturating_mul(3),
+            next:None,
+            next_steps:None,
+        }
     }
-    fn ready(&self,key:PendingKey,now:Instant)->bool{
-        !matches!(key,PendingKey::Paste{start:true,..})||self.next.is_none_or(|at|now>=at)
+    fn ready(&self,key:PendingKey,now:Instant,steps:usize,guest_idle:bool)->bool{
+        if !matches!(key,PendingKey::Paste{start:true,..}){return true;}
+        self.next.is_none_or(|at|now>=at)
+            &&(guest_idle||self.next_steps.is_none_or(|at|steps>=at))
     }
-    fn sent(&mut self,key:PendingKey,now:Instant){
-        if matches!(key,PendingKey::Paste{start:true,..}){self.next=Some(now+self.interval);}
+    fn sent(&mut self,key:PendingKey,now:Instant,steps:usize){
+        match key{
+            PendingKey::Paste{scan:0x1c,extended:false,down:false,..}=>{
+                self.next=Some(now+self.newline_interval);
+                self.next_steps=Some(steps.saturating_add(self.newline_steps));
+            },
+            PendingKey::Paste{start:true,..}=>{
+                self.next=Some(now+self.interval);
+                self.next_steps=Some(steps.saturating_add(self.min_steps));
+            },
+            _=>{},
+        }
     }
 }
 
@@ -526,49 +559,79 @@ pub(crate) fn format_mhz(khz:u32)->String{
     else{format!("{:.3} MHz",f64::from(khz)/1000.0)}
 }
 
-/// Synchronizes the guest keyboard controller's NumLock state (`EDh` LED bit 1)
-/// with the host window's NumLock toggle so numeric keypad keys match the host
-/// state even when a booted OS starts with NumLock OFF.
-#[derive(Default)]
-struct NumLockSync{
+/// Synchronizes one guest keyboard LED toggle with the host window's toggle
+/// state when the guest owns IRQ1 and reports LEDs via keyboard command EDh.
+struct LockSync{
+    led_bit:u8,
+    scan:u8,
     host:Option<bool>,
     cooldown:Option<Instant>,
     attempted:Option<(u8,bool)>,
-    hold_keypad_until:Option<Instant>,
+    hold_until:Option<Instant>,
 }
-impl NumLockSync{
+impl LockSync{
+    const fn new(led_bit:u8,scan:u8)->Self{
+        Self{led_bit,scan,host:None,cooldown:None,attempted:None,hold_until:None}
+    }
     fn note_host(&mut self,on:bool){self.host=Some(on);}
-    fn note_user_numlock(&mut self,now:Instant){
+    fn note_user_toggle(&mut self,now:Instant){
         self.cooldown=Some(now);
         self.attempted=None;
-        self.hold_keypad_until=None;
+        self.hold_until=None;
     }
     fn sync(&mut self,session:&mut Session,now:Instant)->Result<bool,String>{
         let Some(want)=self.host else{return Ok(false);};
         let Some(p)=session.machine_mut() else{return Ok(false);};
         if !crate::pc::keyboard::hooked(p)?{return Ok(false);}
         let Some(leds)=p.speaker.kbd.leds else{return Ok(false);};
-        if (leds&2!=0)==want{
+        if (leds&self.led_bit!=0)==want{
             self.attempted=None;
-            self.hold_keypad_until=None;
+            self.hold_until=None;
             return Ok(false);
         }
         if self.cooldown.is_some_and(|at|now.saturating_duration_since(at)<Duration::from_millis(250)){
             return Ok(false);
         }
-        if self.hold_keypad_until.is_some_and(|until|now<until){return Ok(true);}
+        if self.hold_until.is_some_and(|until|now<until){return Ok(true);}
         if self.attempted==Some((leds,want)){return Ok(false);}
         if p.speaker.kbd.pending()||p.speaker.kbd.disabled{return Ok(false);}
-        if crate::pc::keyboard::tap_scan(p,0x45)?{
+        if crate::pc::keyboard::tap_scan(p,self.scan)?{
             self.attempted=Some((leds,want));
-            let until=now+Duration::from_millis(50);
-            self.hold_keypad_until=Some(until);
+            self.hold_until=Some(now+Duration::from_millis(50));
             return Ok(true);
         }
         Ok(false)
     }
+}
+
+/// Synchronizes the guest keyboard controller's NumLock state (`EDh` LED bit 1)
+/// with the host window's NumLock toggle so numeric keypad keys match the host
+/// state even when a booted guest starts with NumLock OFF.
+struct NumLockSync(LockSync);
+impl Default for NumLockSync{
+    fn default()->Self{Self(LockSync::new(2,0x45))}
+}
+impl NumLockSync{
+    fn note_host(&mut self,on:bool){self.0.note_host(on);}
+    fn note_user_numlock(&mut self,now:Instant){self.0.note_user_toggle(now);}
+    fn sync(&mut self,session:&mut Session,now:Instant)->Result<bool,String>{self.0.sync(session,now)}
     fn is_keypad(key:&PendingKey)->bool{
         matches!(key,PendingKey::Native{scan:0x47..=0x53,extended:false,..}|PendingKey::Paste{scan:0x47..=0x53,extended:false,..})
+    }
+}
+
+/// Synchronizes the guest keyboard controller's Caps Lock state (`EDh` LED bit 2)
+/// with the host window's Caps Lock toggle.
+struct CapsLockSync(LockSync);
+impl Default for CapsLockSync{
+    fn default()->Self{Self(LockSync::new(4,0x3a))}
+}
+impl CapsLockSync{
+    fn note_host(&mut self,on:bool){self.0.note_host(on);}
+    fn note_user_capslock(&mut self,now:Instant){self.0.note_user_toggle(now);}
+    fn sync(&mut self,session:&mut Session,now:Instant)->Result<bool,String>{self.0.sync(session,now)}
+    fn is_affected(key:&PendingKey)->bool{
+        matches!(key,PendingKey::Native{scan,..}|PendingKey::Paste{scan,..} if *scan!=0x3a)
     }
 }
 
@@ -696,6 +759,7 @@ fn drive(session:&mut Session,front:&mut Front,rx:&mpsc::Receiver<Event>,sound:&
     let mut host_menu_open=false;
     let mut capture=None;
     let mut numlock_sync=NumLockSync::default();
+    let mut capslock_sync=CapsLockSync::default();
     let mut right_down=false;
     let mut last_serial_mouse:Option<(i32,i32,u16)>=None;
     // Host-side pause: never inject a guest keyboard event or retire a DOS
@@ -749,6 +813,7 @@ fn drive(session:&mut Session,front:&mut Front,rx:&mpsc::Receiver<Event>,sound:&
                 Event::NativeKey{scan,extended,down,repeat,key}=>{
                     front.selecting.native_key(scan,down);
                     if scan==0x45&&!extended{numlock_sync.note_user_numlock(now);}
+                    if scan==0x3a&&!extended{capslock_sync.note_user_capslock(now);}
                     let word=native_bios_word(scan,key);
                     if down&&repeat{
                         if pacer.accept(now,pending.is_empty(),session.repeat_busy(word.is_some())){
@@ -760,6 +825,7 @@ fn drive(session:&mut Session,front:&mut Front,rx:&mpsc::Receiver<Event>,sound:&
                     }
                 },
                 Event::HostNumLock(on)=>numlock_sync.note_host(on),
+                Event::HostCapsLock(on)=>capslock_sync.note_host(on),
                 Event::Copy=>match front.copy(session){Ok(msg)=>note=msg,Err(e)=>note=Some(e)},
                 Event::Paste=>pending.extend(pasted(session,front.paste())),
                 Event::HostMenu=>{host_menu_open=front.media_menu(session,capture.is_some());},
@@ -920,15 +986,20 @@ fn drive(session:&mut Session,front:&mut Front,rx:&mpsc::Receiver<Event>,sound:&
             history=StepHistory::default();
             resample=false;
         }
-        let hold_keypad=numlock_sync.sync(session,Instant::now())?;
+        let now=Instant::now();
+        let hold_keypad=numlock_sync.sync(session,now)?;
+        let hold_caps=capslock_sync.sync(session,now)?;
+        let guest_idle=session.status().0=="waiting_input";
+        let guest_steps=session.steps();
         while let Some(&key)=pending.front(){
             if hold_keypad&&NumLockSync::is_keypad(&key){break;}
+            if hold_caps&&CapsLockSync::is_affected(&key){break;}
             let now=Instant::now();
-            if !paste_pacer.ready(key,now){break;}
+            if !paste_pacer.ready(key,now,guest_steps,guest_idle){break;}
             if matches!(key,PendingKey::Paste{..})&&!session.paste_ready()?{break;}
             if key.send(session)?{
                 pending.pop_front();
-                paste_pacer.sent(key,now);
+                paste_pacer.sent(key,now,guest_steps);
             }else{break;}
         }
         // Run for about one frame (throttled when a target MHz is selected).
@@ -1037,7 +1108,7 @@ fn drive(session:&mut Session,front:&mut Front,rx:&mpsc::Receiver<Event>,sound:&
             "waiting_input"=>{
                 cpu_pacer.reset(Instant::now());
                 // Nothing to do until a key/mouse event arrives or the host timer advances.
-                if pending.is_empty()||hold_keypad{
+                if pending.is_empty()||hold_keypad||hold_caps{
                     let wait_ms=if halted{2}else{10};
                     let start=perf.map(|_|Instant::now());
                     if let Ok(event)=rx.recv_timeout(Duration::from_millis(wait_ms)){front.unpoll(event);}
@@ -1663,6 +1734,7 @@ fn window_event(input:crate::dine_window::Input)->Option<Event>{
         Input::MouseDelta{dx,dy,shift}=>Some(Event::MouseDelta{dx,dy,shift}),
         Input::Menu{id}=>Some(Event::HostCommand(id)),
         Input::NumLock(on)=>Some(Event::HostNumLock(on)),
+        Input::CapsLock(on)=>Some(Event::HostCapsLock(on)),
         Input::Physical{..}|Input::Text{..}|Input::DeadKey|Input::FocusLost=>None,
     }
 }
