@@ -2675,3 +2675,59 @@ fn vm86_int10_1bh_writes_paged_buffer_and_reflects_page_fault(){
     assert_eq!(r.loaded.cpu.regs[0]&0xff,0x00);
     assert_eq!(&r.loaded.ram.bytes()[0xffe0..0x10000],&[0xccu8;32]);
 }
+
+#[test]
+fn acpi_enable_pm_timer_s5_power_off_and_reset(){
+    // Real-mode guest locates RSDP -> RSDT -> FADT in ROM, enables ACPI via
+    // SMI_CMD, verifies SCI_EN in PM1a_CNT, reads PM_TMR twice (dword IN),
+    // and requests S5 power-off by writing 0x3400 to PM1a_CNT.
+    let mut sector=vec![0u8;512];
+    let code:[u8;_]=[
+        // Point DS=F000h, scan for "RSD PTR " at C100h -> RSDT -> FADT.
+        0xb8,0x00,0xf0,0x8e,0xd8, // MOV AX, F000h; MOV DS, AX
+        0xbe,0x00,0xc1,           // MOV SI, C100h (RSDP)
+        0x66,0x8b,0x44,0x10,      // MOV EAX, [SI+10h] (RSDT phys)
+        0x25,0xff,0xff,           // AND AX, FFFFh -> RSDT offset C120h
+        0x89,0xc6,                // MOV SI, AX
+        0x66,0x8b,0x44,0x24,      // MOV EAX, [SI+24h] (FADT phys)
+        0x89,0xc6,                // MOV SI, AX
+        0x66,0x8b,0x54,0x30,      // MOV EDX, [SI+30h] (SMI_CMD = 00B2h)
+        0x8a,0x44,0x34,           // MOV AL, [SI+34h]  (ACPI_ENABLE = F1h)
+        0xee,                     // OUT DX, AL
+        0x66,0x8b,0x54,0x40,      // MOV EDX, [SI+40h] (PM1a_CNT = 0604h)
+        0xed,                     // IN AX, DX -> SCI_EN bit 0 must be 1
+        0x89,0xc3,                // MOV BX, AX
+        0x66,0x8b,0x54,0x4c,      // MOV EDX, [SI+4Ch] (PM_TMR = 0608h)
+        0x66,0xed,                // IN EAX, DX (first sample)
+        0x66,0x89,0xc1,           // MOV ECX, EAX
+        0x66,0xed,                // IN EAX, DX (second sample)
+        0x66,0x29,0xc8,           // SUB EAX, ECX
+        0x66,0x89,0xc7,           // MOV EDI, EAX (delta)
+        0x66,0x8b,0x54,0x40,      // MOV EDX, [SI+40h] (PM1a_CNT = 0604h)
+        0xb8,0x01,0x34,           // MOV AX, 3401h (SLP_EN | S5 << 10 | SCI_EN)
+        0xef,                     // OUT DX, AX -> Stop::Exit(0)
+        0xf4,                     // HLT (unreachable)
+    ];
+    sector[..code.len()].copy_from_slice(&code);
+    sector[510..512].copy_from_slice(&[0x55,0xaa]);
+    let mut disk=vec![0u8;1440*1024];
+    disk[..512].copy_from_slice(&sector);
+    let mut p=boot::boot(&disk,0).unwrap();
+    p.clock_offset=None;
+    let r=run(p,100).unwrap();
+    assert_eq!(r.stop,Stop::Exit(0));
+    assert_eq!(r.loaded.cpu.regs[3]&1,1,"SCI_EN must be set after ACPI_ENABLE");
+    assert_eq!(r.loaded.cpu.regs[7],1,"unclocked PM_TMR must advance monotonically");
+    assert_eq!(r.instructions.get("ACPI S5 power off"),Some(&1));
+
+    // Hardware reset clears SCI_EN back to legacy mode.
+    let mut p=r.loaded;
+    assert!(p.speaker.acpi.sci_enabled());
+    crate::bios::boot::reset(&mut p).unwrap();
+    assert!(!p.speaker.acpi.sci_enabled());
+
+    // Non-booted DOS sessions reject ACPI PM ports.
+    let dos_p=load(&[0xba,0x04,0x06,0xec,0xf4],"acpi-off.com").unwrap();
+    let dos_r=run(dos_p,10).unwrap();
+    assert!(matches!(dos_r.stop,Stop::Service(_)),"{:?}",dos_r.stop);
+}
