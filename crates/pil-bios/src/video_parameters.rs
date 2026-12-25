@@ -8,6 +8,7 @@ pub const POINTER_TABLE:u32=0xc000_5000;
 pub const PARAMETER_TABLE:u32=0xc000_5100;
 const SECONDARY_TABLE:u32=0xc000_5900;
 const DCC_TABLE:u32=0xc000_5920;
+pub const STATIC_FUNC_TABLE:u32=0xc000_5940;
 const RECORD_SIZE:usize=64;
 const RECORD_COUNT:usize=29;
 
@@ -151,6 +152,13 @@ pub(crate) fn install_rom(ram:&mut Ram)->Result<(),String>{
     ram.write_bytes(rom_font::linear(SECONDARY_TABLE),&secondary).map_err(|e|format!("VGA secondary pointers: {e:?}"))?;
     // One supported display combination: active color VGA, no alternate.
     ram.write_bytes(rom_font::linear(DCC_TABLE),&[1,1,8,0,8,0]).map_err(|e|format!("VGA display combinations: {e:?}"))?;
+    // IBM VGA static functionality table (modes 00h-07h, 0Dh-0Eh, 10h-13h;
+    // 200/350/400 scanlines; 8 font blocks, 2 active; misc flags; DCC support).
+    const STATIC_FUNC:[u8;16]=[
+        0xff,0x60,0x0f,0x00,0x00,0x00,0x00,0x07,
+        0x08,0x02,0xf7,0x0c,0x00,0x00,0x04,0x00,
+    ];
+    ram.write_bytes(rom_font::linear(STATIC_FUNC_TABLE),&STATIC_FUNC).map_err(|e|format!("VGA static functionality table: {e:?}"))?;
     Ok(())
 }
 

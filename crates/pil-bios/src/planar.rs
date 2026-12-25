@@ -284,6 +284,85 @@ pub fn combination<F>(p:&mut Machine<F>)->Result<(),String>{
         al=>Err(format!("INT 10h AX=1A{al:02X}h is not modelled")),
     }
 }
+/// Preflight BDA reads and the 64-byte ES:DI buffer for `INT 10h AH=1Bh` so a
+/// VM86 monitor sees an architectural page fault before any state is modified.
+pub(crate) fn preflight_functionality_state<F>(p:&Machine<F>)->Result<(),pil_cpu::memory::AccessFault>{
+    if (p.cpu.regs[3]&0xffff)!=0{return Ok(());}
+    for addr in 0x449u32..=0x466{p.ram.load(addr,MemWidth::Byte)?;}
+    for addr in [0x484u32,0x485,0x486,0x487,0x489]{p.ram.load(addr,MemWidth::Byte)?;}
+    let es=MemoryContext{segment:SegmentRegister::Es,cache:p.image.segments[SegmentRegister::Es.index()]};
+    let di=p.cpu.regs[7]&0xffff;
+    for i in 0..64u32{
+        let Ok(at)=es.translate((di+i)&0xffff,MemWidth::Byte,true,p.cpu.eip) else{return Ok(());};
+        p.ram.check_write(at,MemWidth::Byte)?;
+    }
+    Ok(())
+}
+/// AH=1Bh: Functionality/State Information for the colour VGA profile.
+/// Returns the 64-byte dynamic state buffer at ES:DI when BX=0000h and sets
+/// AL=1Bh; non-zero BX leaves AL and memory unchanged.
+pub fn functionality_state<F>(p:&mut Machine<F>)->Result<(),String>{
+    if (p.cpu.regs[3]&0xffff)!=0{return Ok(());}
+    let es=MemoryContext{segment:SegmentRegister::Es,cache:p.image.segments[SegmentRegister::Es.index()]};
+    let di=p.cpu.regs[7]&0xffff;
+    let mut addrs=[0u32;64];
+    for (i,slot) in addrs.iter_mut().enumerate(){
+        let at=es.translate((di+i as u32)&0xffff,MemWidth::Byte,true,p.cpu.eip)
+            .map_err(|e|format!("INT 10h AH=1Bh buffer: {e:?}"))?;
+        p.ram.check_write(at,MemWidth::Byte).map_err(|e|format!("INT 10h AH=1Bh buffer: {e:?}"))?;
+        *slot=at;
+    }
+    let read_byte=|addr:u32|->Result<u8,String>{
+        p.ram.load(addr,MemWidth::Byte).map(|v|v as u8).map_err(|e|format!("BIOS video state read: {e:?}"))
+    };
+    let mut buf=[0u8;64];
+    buf[0x00..0x04].copy_from_slice(&super::video_parameters::STATIC_FUNC_TABLE.to_le_bytes());
+    for (i,addr) in (0x449u32..=0x466).enumerate(){buf[0x04+i]=read_byte(addr)?;}
+    buf[0x22]=read_byte(0x484)?.wrapping_add(1);
+    buf[0x23]=read_byte(0x485)?;
+    buf[0x24]=read_byte(0x486)?;
+    buf[0x25]=0x08;
+    buf[0x26]=0x00;
+    let mode=buf[0x04]&0x7f;
+    let crtc=u16::from_le_bytes([buf[0x1e],buf[0x1f]]);
+    let colors:u16=match mode{
+        0x00..=0x03|0x0d|0x0e|0x10|0x12=>16,
+        0x04|0x05=>4,
+        0x06|0x0f|0x11=>2,
+        0x07=>0,
+        0x13=>256,
+        _=>if crtc==0x3b4{0}else{256},
+    };
+    buf[0x27..0x29].copy_from_slice(&colors.to_le_bytes());
+    buf[0x29]=match mode{
+        0x00..=0x03|0x07|0x0d=>8,
+        0x0e=>4,
+        0x0f|0x10=>2,
+        _=>1,
+    };
+    let bda87=read_byte(0x487)?;
+    let bda89=read_byte(0x489)?;
+    buf[0x2a]=match mode{
+        0x04..=0x06|0x0d|0x0e|0x13=>0,
+        0x0f|0x10=>1,
+        0x11|0x12=>3,
+        _=>if bda89&0x10!=0{2}else if bda89&0x80!=0{0}else{1},
+    };
+    let map=p.ram.planar().map_or(p.vga.idle.seq[3],|pl|pl.seq[3]);
+    buf[0x2b]=(map&3)|((map&0x10)>>2);
+    buf[0x2c]=((map>>2)&3)|((map&0x20)>>3);
+    buf[0x2d]=(bda89&0x01)
+        |(bda89&0x02)
+        |(bda89&0x08)
+        |if bda87&0x01==0{0x10}else{0}
+        |if p.vga.attr[16]&0x08!=0{0x20}else{0};
+    buf[0x31]=0x03;
+    for (at,byte) in addrs.into_iter().zip(buf){
+        p.ram.store(at,MemWidth::Byte,u32::from(byte)).map_err(|e|format!("INT 10h AH=1Bh buffer: {e:?}"))?;
+    }
+    p.cpu.regs[0]=(p.cpu.regs[0]&0xffff_ff00)|0x1b;
+    Ok(())
+}
 /// Append two ASCII hex digits without allocating a temporary String for
 /// every byte of a video snapshot (which can contain over 150,000 bytes).
 fn push_snapshot_hex(out:&mut String,byte:u8){
