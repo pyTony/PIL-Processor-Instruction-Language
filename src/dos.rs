@@ -1785,6 +1785,13 @@ fn run_with_backend_inner(mut p:Loaded,budget:usize,output:&mut impl crate::host
                         Err(message)=>break Stop::Service(message),
                     }
                 }
+                if p.speaker.acpi.take_power_off(){
+                    let wrap=if p.image.segments[1].default_32(){u32::MAX}else{0xffff};
+                    p.cpu.eip=p.cpu.eip.wrapping_add(length)&wrap;
+                    if !partial{p.image.retired();completed+=1;}
+                    *instructions.entry("ACPI S5 power off".into()).or_insert(0)+=1;
+                    break Stop::Exit(0);
+                }
                 let wrap=if p.image.segments[1].default_32(){u32::MAX}else{0xffff};
                 p.cpu.eip=p.cpu.eip.wrapping_add(length)&wrap;
                 if !partial{p.image.retired();completed+=1;}
@@ -1827,6 +1834,13 @@ fn run_with_backend_inner(mut p:Loaded,budget:usize,output:&mut impl crate::host
                         },
                         Err(message)=>break Stop::Service(message),
                     }
+                }
+                if p.speaker.acpi.take_power_off(){
+                    let wrap=if p.image.segments[1].default_32(){u32::MAX}else{0xffff};
+                    p.cpu.eip=p.cpu.eip.wrapping_add(length)&wrap;
+                    p.image.retired();completed+=1;
+                    *instructions.entry("ACPI S5 power off".into()).or_insert(0)+=1;
+                    break Stop::Exit(0);
                 }
                 let wrap=if p.image.segments[1].default_32(){u32::MAX}else{0xffff};
                 p.cpu.eip=p.cpu.eip.wrapping_add(length)&wrap;p.image.retired();completed+=1;execution_steps+=1;
