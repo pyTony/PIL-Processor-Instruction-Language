@@ -666,7 +666,7 @@ fn transfer_device<F:Firmware>(p:&mut Machine<F>,first:u8,port:u16,width:u8)->Re
             p.rtc.update_irq(&mut p.speaker.pic);
             return Ok(());
         }
-        let value=if p.cmos_index==0x0c{p.rtc.read_status_c()}else{cmos(p,p.cmos_index)?};
+        let value=if p.cmos_index==0x0c{p.rtc.acknowledge_status_c(&mut p.speaker.pic)}else{cmos(p,p.cmos_index)?};
         p.cpu.regs[0]=(p.cpu.regs[0]&!255)|u32::from(value);
         return Ok(());
     }
