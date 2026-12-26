@@ -60,6 +60,16 @@ jobs:
     - run: python tools/check_program_specific.py --self-test
     - run: python tools/check_layers.py --self-test
     - run: python tools/export_runtime.py target/runtime-links
+  termux-cli:
+    runs-on: ubuntu-latest
+    needs: changes
+    if: needs.changes.outputs.core == 'true' || needs.changes.outputs.frontend == 'true' || needs.changes.outputs.integration == 'true' || needs.changes.outputs.delivery == 'true'
+    steps:
+    - uses: actions/checkout@v5
+    - name: Build CLI without Dine exports, then with X11
+      run: |
+        sh tools/build_termux.sh
+        sh tools/build_termux.sh --feature x11
   frontend:
     name: web (${{ matrix.os }})
     strategy:

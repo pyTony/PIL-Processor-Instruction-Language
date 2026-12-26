@@ -18,6 +18,21 @@ cargo test --locked
 
 On Linux, macOS, or Termux, use `./target/release/pil`.
 
+### Termux
+
+Run `sh tools/build_termux.sh` for the terminal build. For a graphical
+window, start Termux:X11 and set `DISPLAY` to its display number
+(the example assumes `:1`).
+
+```sh
+sh tools/build_termux.sh --release --feature x11
+DISPLAY=:1 ./target/release/pil --dos-console --window
+```
+
+The script also accepts `--x11` and `--features x11`. You can combine
+X11 with either `--compact` or `--common`. Without `--release`, the
+binary is in `target/debug`.
+
 ## Clean user documentation (deployed to `main`)
 
 - [Overview & quick start](delivery/source/README.md)
