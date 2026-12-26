@@ -12,6 +12,9 @@ Wraps `pil --emit-native-pil` (or `--emit-native-application`), compiles the gen
 python tools/compile_application.py INPUT [--pil] [--output-dir DIR] [--force]
 ```
 
+- Auto-selects `--emit-native-pil` (`PILIMG02` + `pil_run_application_v1`) for ELF32 and PE32 inputs, and supports `--pil` for DOS `.COM`/`.EXE`.
+- Outputs `Native_<name>` (`.exe` on Windows) plus the shared library (`dine.dll` / `libdine.so` / `libdine.dylib`) and a `.native.json` manifest.
+
 ## 2. Guest environment installer (`tools/install_env.py`)
 
 Analyzes, extracts, and verifies portable user-mode files from Tiny Linux (ISO 9660 + Rock Ridge, gzip/CPIO, folder) and Win95 (FAT12/16/32, folder) sources, writing self-locating `env.sh`, `env.ps1`, and `env.cmd` activation scripts:
@@ -21,6 +24,10 @@ python tools/install_env.py analyze SOURCE [--kind auto|tiny-linux|win95]
 python tools/install_env.py install SOURCE --dest DIR [--profile minimal|standard|full] [--symlinks copy|auto|manifest] [--include-win16] [--force]
 python tools/install_env.py check DIR
 ```
+
+- For **Tiny Linux**, skips kernels, kernel modules, device nodes, and virtual mountpoints; copies symlinked libraries by default for cross-host portability.
+- For **Win95**, skips VxDs, non-DLLs, Win16 `NE` binaries (unless `--include-win16`), and builtin-shadowed core DLLs so Rust builtins stay active.
+- Writes self-locating `env.sh`, `env.ps1`, and `env.cmd` activation scripts with no hardcoded host paths.
 
 ## 3. Starter software downloader (`tools/download_software.py`)
 
