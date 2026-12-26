@@ -1653,6 +1653,112 @@ fn vm86_rtc_time_and_date_calls_use_session_clock_and_return_through_iret(){
 }
 
 #[test]
+fn int1a_ah06_sets_rtc_alarm_unmasks_irq8_and_delivers_int4a_through_int70(){
+    // Real mode: AH=06h stores BCD CH:CL:DH, sets AIE (bit 5), unmasks slave IR0
+    // and master IR2, clears AH and CF, and preserves AL and upper halves.
+    let mut p=load(&[0xcd,0x1a,0xeb,0xfe],"set-alarm.com").unwrap();
+    p.speaker.pic.write(0xa1,0xff).unwrap();
+    p.speaker.pic.write(0x21,0xff).unwrap();
+    p.cpu.regs[0]=0x1234_0655;
+    p.cpu.regs[1]=0x3333_1234; // CH=12h, CL=34h
+    p.cpu.regs[2]=0x5555_5699; // DH=56h, DL=99h
+    p.cpu.eflags|=1;
+    let r=run(p,10).unwrap();
+    assert!(matches!(r.stop,Stop::Budget),"{:?}",r.stop);
+    assert!(r.exceptions.is_empty(),"{:?}",r.exceptions);
+    let mut p=r.loaded;
+    assert_eq!(p.cpu.regs[0],0x1234_0055);
+    assert_eq!(p.cpu.regs[1],0x3333_1234);
+    assert_eq!(p.cpu.regs[2],0x5555_5699);
+    assert_eq!(p.cpu.eflags&1,0);
+    assert_eq!([p.rtc.read(None,5),p.rtc.read(None,3),p.rtc.read(None,1)],[Some(0x12),Some(0x34),Some(0x56)]);
+    assert_eq!(p.rtc.status_b()&0x20,0x20);
+    assert_eq!(p.speaker.pic.diagnostic()[1].1&0x01,0);
+    assert_eq!(p.speaker.pic.diagnostic()[0].1&0x04,0);
+
+    // Calling AH=06h again while AIE is set fails with CF=1 and leaves bytes intact.
+    p.cpu.eip=0x100;
+    p.cpu.regs[0]=0x0655;
+    p.cpu.regs[1]=0x0102;
+    p.cpu.regs[2]=0x0300;
+    let r=run(p,10).unwrap();
+    let mut p=r.loaded;
+    assert_eq!(p.cpu.eflags&1,1);
+    assert_eq!([p.rtc.read(None,5),p.rtc.read(None,3),p.rtc.read(None,1)],[Some(0x12),Some(0x34),Some(0x56)]);
+
+    // Calling AH=07h disables AIE so AH=06h succeeds again; SET prevents AH=06h.
+    p.rtc.reset_bios_alarm(&mut p.speaker.pic);
+    p.rtc.write(None,0x0b,0x82).unwrap();
+    p.cpu.eip=0x100;
+    p.cpu.regs[0]=0x0600;
+    p.cpu.eflags&=!1;
+    let r=run(p,10).unwrap();
+    assert_eq!(r.loaded.cpu.eflags&1,1);
+    assert_eq!(r.loaded.rtc.status_b()&0x20,0);
+
+    // VM86 callback entry: success clears CF, second call sets CF in IRET frame.
+    let mut vp=vm86_disk_frame();
+    vp.cpu.eip=0xf04e;
+    vp.cpu.regs[0]=0xdead_06aa;
+    vp.cpu.regs[1]=0x0000_0708;
+    vp.cpu.regs[2]=0x0000_0900;
+    vp.cpu.eflags|=1;
+    vp.ram.store(0x9004,MemWidth::Word,0x3243).unwrap();
+    assert!(crate::bios::services::vm86_rtc_entry(&mut vp).unwrap());
+    assert_eq!(vp.cpu.regs[0],0xdead_00aa);
+    assert_eq!(vp.ram.load(0x9004,MemWidth::Word).unwrap()&1,0);
+    vp.cpu.eip=0xf04e;
+    vp.cpu.regs[0]=0xdead_06aa;
+    assert!(crate::bios::services::vm86_rtc_entry(&mut vp).unwrap());
+    assert_eq!(vp.ram.load(0x9004,MemWidth::Word).unwrap()&1,1);
+
+    // End-to-end BIOS INT 70h -> INT 4Ah alarm dispatch (DOS-loaded machine).
+    let mut p=load(&[0xeb,0xfe],"alarm-irq.com").unwrap();
+    // INT 4Ah handler at PSP:0200h: INC BYTE [0220h]; IRET (uses CS override).
+    p.ram.write_bytes(u32::from(PSP)*16+0x200,&[0x2e,0xfe,0x06,0x20,0x02,0xcf]).unwrap();
+    p.ram.store(0x4a*4,MemWidth::Dword,u32::from(PSP)<<16|0x200).unwrap();
+    assert!(p.rtc.set_bios_alarm(None,0xc0,0xc0,0x05,&mut p.speaker.pic));
+    let base_sec=315_532_800i64; // matches deterministic base(None)
+    p.rtc.tick_at(base_sec+6,Some(0),&mut p.speaker.pic);
+    assert_eq!(p.rtc.status_c()&0xa0,0xa0);
+    p.cpu.eflags=0x202;
+    let r=run(p,100).unwrap();
+    let p=r.loaded;
+    assert_eq!(p.ram.load(u32::from(PSP)*16+0x220,MemWidth::Byte).unwrap(),1);
+    assert_eq!(p.rtc.status_c(),0);
+    assert_eq!((p.speaker.pic.diagnostic()[0].3,p.speaker.pic.diagnostic()[1].3),(0,0));
+
+    // Same path on a booted PC with NO INT 4Ah handler installed: cleans Status C and EOIs.
+    let mut disk=image();
+    disk[..2].copy_from_slice(&[0xeb,0xfe]);
+    let mut bp=boot(&disk,0).unwrap();
+    assert_eq!(bp.ram.load(0x70*4,MemWidth::Dword).unwrap(),0xf000_0000|u32::from(crate::bios::vectors::RTC_IRQ_OFFSET));
+    assert_eq!(bp.ram.load(0x4a*4,MemWidth::Dword).unwrap(),0);
+    assert!(bp.rtc.set_bios_alarm(None,0xc0,0xc0,0x05,&mut bp.speaker.pic));
+    bp.rtc.tick_at(base_sec+6,Some(0),&mut bp.speaker.pic);
+    bp.cpu.eflags=0x202;
+    let r=run(bp,100).unwrap();
+    assert!(matches!(r.stop,Stop::Budget),"{:?}",r.stop);
+    assert_eq!(r.loaded.rtc.status_c(),0);
+    assert_eq!((r.loaded.speaker.pic.diagnostic()[0].3,r.loaded.speaker.pic.diagnostic()[1].3),(0,0));
+
+    // Non-alarm IRQ8 (PIE) clears Status C and EOIs without invoking INT 4Ah.
+    let mut np=load(&[0xeb,0xfe],"pie-irq.com").unwrap();
+    np.ram.write_bytes(u32::from(PSP)*16+0x200,&[0x2e,0xfe,0x06,0x20,0x02,0xcf]).unwrap();
+    np.ram.store(0x4a*4,MemWidth::Dword,u32::from(PSP)<<16|0x200).unwrap();
+    np.rtc.write(None,0x0a,0x2d).unwrap();
+    np.rtc.write(None,0x0b,0x42).unwrap();
+    np.rtc.tick_at(base_sec,Some(0),&mut np.speaker.pic);
+    np.rtc.tick_at(base_sec,Some(149_148),&mut np.speaker.pic);
+    assert_eq!(np.rtc.status_c()&0xc0,0xc0);
+    np.cpu.eflags=0x202;
+    let r=run(np,100).unwrap();
+    assert_eq!(r.loaded.ram.load(u32::from(PSP)*16+0x220,MemWidth::Byte).unwrap(),0);
+    assert_eq!(r.loaded.rtc.status_c(),0);
+    assert_eq!((r.loaded.speaker.pic.diagnostic()[0].3,r.loaded.speaker.pic.diagnostic()[1].3),(0,0));
+}
+
+#[test]
 fn int1a_ah07_resets_rtc_alarm_in_real_and_vm86_modes(){
     // Real mode: AH=07h clears AH and CF, preserves AL/upper halves/other regs,
     // and leaves CMOS Status Register B bit 5 (AIE) clear.
@@ -1686,7 +1792,7 @@ fn int1a_ah07_resets_rtc_alarm_in_real_and_vm86_modes(){
 #[test]
 fn vm86_rtc_callback_does_not_claim_unmodelled_functions_or_replacement_rom(){
     let mut p=vm86_disk_frame();
-    p.cpu.eip=0xf04e;p.cpu.regs[0]=0x0600;
+    p.cpu.eip=0xf04e;p.cpu.regs[0]=0x0800;
     let before=p.cpu.clone();
     assert!(!crate::bios::services::vm86_rtc_entry(&mut p).unwrap());
     assert_eq!(p.cpu,before);

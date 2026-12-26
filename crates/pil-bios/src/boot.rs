@@ -35,7 +35,8 @@ pub const BIOS:[u8;15]=[0x08,0x09,0x10,0x11,0x12,0x13,0x14,0x15,0x16,0x17,0x18,0
 
 /// Vectors a BIOS points at a bare IRET: the CPU exceptions 00h-07h, the
 /// master PIC's IRQs 2-7 (0Ah-0Fh), reserved vectors 68h-6Fh, and the
-/// slave PIC's IRQs 70h-77h. User/EMS vectors 60h-67h remain 0000:0000.
+/// slave PIC's IRQs 71h-77h (70h has the BIOS RTC IRQ8 handler). User/EMS
+/// vectors 60h-67h remain 0000:0000.
 pub fn dummy(n:u8)->bool{n<8||(0x0a..=0x0f).contains(&n)||(0x68..=0x77).contains(&n)}
 
 /// Give a machine that did not boot (Dine's DOS) a fixed disk: INT 13h, the
@@ -74,9 +75,9 @@ pub fn setup_boot_with_cdrom<F>(p:&mut Machine<F>,floppy:Option<(u8,Disk)>,fixed
     pil_pc::vga_regs::leave_packed_mode(p);
     p.ram.write_bytes(0x500,&vec![0;0xa0000-0x500]).map_err(|e|format!("clearing conventional memory: {e:?}"))?;
     for n in 0..=255u8{
-        // Keep the installed slave EOI handler until the CD driver hooks
-        // IRQ15. A bare IRET would leave the cascade in service.
-        if n==0x77&&p.disks.cdrom.is_some(){continue;}
+        // Keep the installed RTC IRQ8 handler (70h) and slave EOI handler (77h)
+        // until the guest hooks them. A bare IRET would leave the cascade in service.
+        if n==0x70||(n==0x77&&p.disks.cdrom.is_some()){continue;}
         let vector=if BIOS.contains(&n){vectors::entry(n)}else if dummy(n){vectors::entry(n)+2}else{
             if matches!(n,0x1d|0x1f|0x43){continue;}
             0
@@ -117,6 +118,7 @@ pub fn reset<F>(p:&mut Machine<F>)->Result<(),String>{
         let vector=match n{
             0x1f=>console::graphics_text::UPPER_FONT,
             0x43=>0xf000_0000|(console::graphics_text::FONT&0xffff),
+            0x70=>0xf000_0000|u32::from(vectors::RTC_IRQ_OFFSET),
             0x77 if p.disks.cdrom.is_some()=>0xf000_0000|u32::from(vectors::IRQ_SLAVE_OFFSET),
             _ if BIOS.contains(&n)=>vectors::entry(n),
             _ if dummy(n)=>vectors::entry(n)+2,

@@ -145,6 +145,14 @@ impl Pair{
     pub fn slave_vector(&self,irq:u8)->u8{self.slave.base|irq}
     pub fn raise_slave(&mut self,irq:u8){if irq<8{self.slave.request|=1<<irq;}}
     pub fn lower_slave(&mut self,irq:u8){if irq<8{self.slave.request&=!(1<<irq);}}
+    /// Unmask slave line `irq` (0..8) and master cascade IR2, as BIOS services
+    /// such as INT 1Ah AH=06h (Set RTC Alarm) do.
+    pub fn unmask_slave(&mut self,irq:u8){
+        if irq<8&&self.ready()&&self.slave.init==Init::Ready{
+            self.slave.mask&=!(1<<irq);
+            self.master.mask&=!0x04;
+        }
+    }
     pub fn slave_ready(&self,irq:u8)->bool{
         if irq>=8||!self.ready()||self.slave.init!=Init::Ready{return false;}
         let bit=1u8<<irq;let higher=bit-1;
