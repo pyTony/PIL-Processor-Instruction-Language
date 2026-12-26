@@ -315,12 +315,16 @@ impl Session{
         p.dos.mouse.set_vbe_bounds(p.vga.vbe.active.map(|v|(v.width.saturating_sub(1),v.height.saturating_sub(1))));
         p.dos.mouse.raw_motion(dx,dy,mode);Ok(())
     }
-    /// Relative host pointer motion and buttons (`buttons`: bit 0 left, bit 1
-    /// right) for a Microsoft serial mouse on COM1.
+    /// Route relative host pointer motion and buttons (`buttons`: bit 0 left,
+    /// bit 1 right) to the active PS/2 mouse when enabled, or to the COM1
+    /// Microsoft serial mouse otherwise.
     pub(crate) fn serial_mouse(&mut self,dx:i32,dy:i32,buttons:u16)->Result<(),String>{
         let p=self.loaded.as_mut().ok_or("session state lost")?;
-        if let Some(com1)=p.com1.as_mut(){com1.mouse_motion(dx,dy,buttons,&mut p.speaker.pic);}
-        p.speaker.ps2_mouse_motion(dx,dy,buttons);
+        if p.speaker.ps2_mouse_active(){
+            p.speaker.ps2_mouse_motion(dx,dy,buttons);
+        }else if let Some(com1)=p.com1.as_mut(){
+            com1.mouse_motion(dx,dy,buttons,&mut p.speaker.pic);
+        }
         Ok(())
     }
     /// Ctrl+Break. The inner error is a refusal the frontend may show.

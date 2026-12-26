@@ -128,6 +128,7 @@ impl Pair{
     /// equal or higher priority in service or requested), and taking it.
     pub fn master_vector(&self,irq:u8)->u8{self.master.base|irq}
     pub fn raise(&mut self,irq:u8){if irq<8{self.master.request|=1<<irq;}}
+    pub fn lower_master(&mut self,irq:u8){if irq<8{self.master.request&=!(1<<irq);}}
     pub fn master_ready(&self,irq:u8)->bool{
         if irq>=8||!self.ready(){return false;}
         let bit=1u8<<irq;let higher=bit-1;
