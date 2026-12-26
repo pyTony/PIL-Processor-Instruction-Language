@@ -27,7 +27,9 @@ mod dine_x11_keys;
 #[cfg(any(all(unix,feature = "x11"),test))]
 mod dine_x11_menu;
 mod block_compiler;
+mod linux_elf;
 mod native_application;
+mod win32_pe;
 #[path="dos/encoding.rs"]
 mod dos_encoding;
 #[path="dos/text_io.rs"]
@@ -114,6 +116,8 @@ DOS and ROM:
   --run-rom PATH [--steps N] [--capture-port PORT --capture-file FILE]
       Run a 64 or 128 KiB ROM; optionally save raw byte OUTs to PORT
       in a new file, without altering device I/O (for example test386 EE).
+  --run-elf PATH [ARGS...]            Run a static i386 Linux ELF32 executable
+  --run-pe PATH [ARGS...]             Run a 32-bit i386 Win32 PE32 executable
   --dos-list [--all] IMAGE|ZIP        List container entries
   --dos-read IMAGE|ZIP INNER [DEST]   Read/extract one entry
   --dos-extract IMAGE|ZIP NEW_DIR     Extract a container
@@ -494,6 +498,16 @@ pub fn run_cli() -> Result<(), String> {
             let set=if common{precompiled::FormSet::Common}else{precompiled::FormSet::Full};
             println!("{}",precompiled::emit_set(path,check,set,&form_machines()?)?);return Ok(());
         }
+    }
+    if args.get(1).map(String::as_str)==Some("--run-elf"){
+        let path=args.get(2).ok_or("usage: pil --run-elf PATH [ARGS...]")?;
+        let status=linux_elf::run_file(path,&args[2..])?;
+        std::process::exit(status);
+    }
+    if args.get(1).map(String::as_str)==Some("--run-pe"){
+        let path=args.get(2).ok_or("usage: pil --run-pe PATH [ARGS...]")?;
+        let status=win32_pe::run_file(path,&args[2..])?;
+        std::process::exit(status);
     }
     if args.get(1).map(String::as_str)==Some("--emit-native-application"){
         if args.len()!=4{return Err("usage: pil --emit-native-application INPUT OUTPUT.rs".into());}

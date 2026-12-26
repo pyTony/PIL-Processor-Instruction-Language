@@ -51,9 +51,10 @@ fn flag_allowed(flag: Flag) -> bool {
     )
 }
 
-/// Phase-1 eligibility: straight-line/flow/memory PIL subset without partial
-/// repeats, checkpointed flags, segment/control writes, or load-after-store.
-pub fn is_compilable(p: &Program) -> bool {
+/// Eligibility: straight-line/flow/memory PIL subset without partial repeats,
+/// checkpointed flags, segment/control writes, or load-after-store.
+/// Real-mode-only forms are excluded when compiling protected-mode code.
+pub fn is_compilable_in(p: &Program, real_mode: bool) -> bool {
     if p.partial || p.checkpoint_flags {
         return false;
     }
@@ -89,10 +90,10 @@ pub fn is_compilable(p: &Program) -> bool {
             | Token::BranchIf(..)
             | Token::RaiseUnless(..)
             | Token::Require(..)
-            | Token::RequireRealMode
             | Token::CheckWriteSegment(..)
             | Token::CheckSegment(..)
             | Token::Retire => true,
+            Token::RequireRealMode => real_mode,
             Token::Flag(f, _) | Token::FlagIf(f, ..) | Token::UndefFlag(f) => flag_allowed(f),
             Token::Load(..) | Token::LoadSegment(..) => !saw_store,
             Token::Store(..) | Token::StoreIf(..) | Token::StoreSegment(..) => {
@@ -106,6 +107,11 @@ pub fn is_compilable(p: &Program) -> bool {
         }
     }
     true
+}
+
+/// Convenience wrapper for 16-bit real-mode compilability checks.
+pub fn is_compilable(p: &Program) -> bool {
+    is_compilable_in(p, true)
 }
 
 fn classify_terminator(label: &str, program: &Program, flow: &FlowContext) -> Terminator {
@@ -131,33 +137,123 @@ fn classify_terminator(label: &str, program: &Program, flow: &FlowContext) -> Te
     }
 }
 
-/// Discover reachable 16-bit real-mode sites and basic blocks inside `module_base..module_base+module_len`.
-fn updated_ah(decoded: &crate::guest::Decoded, bytes: &[u8], ah: Option<u8>) -> Option<u8> {
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+struct Reg0Hint {
+    ah: Option<u8>,
+    eax: Option<u32>,
+}
+
+/// Reads up to `max_len` (<= 15) instruction bytes starting at `linear`,
+/// working both with and without paging enabled.
+fn read_code_bytes(ram: &Ram, linear: u32, max_len: usize, buf: &mut [u8; 15]) -> usize {
+    let want = max_len.min(buf.len());
+    if let Some(slice) = ram.contiguous_slice(linear, want) {
+        buf[..slice.len()].copy_from_slice(slice);
+        return slice.len();
+    }
+    let mut n = 0usize;
+    while n < want {
+        match ram.diagnostic_ram_byte(linear.wrapping_add(n as u32)) {
+            Some(b) => {
+                buf[n] = b;
+                n += 1;
+            }
+            None => break,
+        }
+    }
+    n
+}
+
+/// Tracks constant AH/EAX values loaded immediately before a software interrupt
+/// so the OS caller can decide whether that interrupt terminates execution.
+fn updated_reg0(
+    decoded: &crate::guest::Decoded,
+    bytes: &[u8],
+    default_32: bool,
+    prev: Reg0Hint,
+) -> Reg0Hint {
     let mut opcode = 0usize;
-    while matches!(
-        bytes.get(opcode).copied(),
-        Some(0xf0 | 0xf2 | 0xf3 | 0x26 | 0x2e | 0x36 | 0x3e | 0x64 | 0x65 | 0x66 | 0x67)
-    ) {
+    let mut op32 = default_32;
+    while let Some(&b) = bytes.get(opcode) {
+        match b {
+            0x66 => op32 = !op32,
+            0xf0 | 0xf2 | 0xf3 | 0x26 | 0x2e | 0x36 | 0x3e | 0x64 | 0x65 | 0x67 => {}
+            _ => break,
+        }
         opcode += 1;
     }
     match bytes.get(opcode).copied() {
-        Some(0xb4) => bytes.get(opcode + 1).copied(),
-        Some(0xb8) => bytes.get(opcode + 2).copied(),
-        Some(0xb0) => ah,
-        _ => match &decoded.operation {
-            Operation::Pil { dst, .. }
-                if dst.register == 0
-                    && u16::from(dst.low) < 16
-                    && u16::from(dst.low) + u16::from(dst.width) > 8 =>
-            {
-                None
+        Some(0xb4) => Reg0Hint {
+            ah: bytes.get(opcode + 1).copied(),
+            eax: None,
+        },
+        Some(0xb0) => match bytes.get(opcode + 1).copied() {
+            Some(al) => Reg0Hint {
+                ah: prev.ah,
+                eax: prev.eax.map(|e| (e & !0xff) | u32::from(al)),
+            },
+            None => Reg0Hint::default(),
+        },
+        Some(0xb8) => {
+            if op32 {
+                if let Some(imm) = bytes.get(opcode + 1..opcode + 5) {
+                    let v = u32::from_le_bytes([imm[0], imm[1], imm[2], imm[3]]);
+                    Reg0Hint {
+                        ah: Some((v >> 8) as u8),
+                        eax: Some(v),
+                    }
+                } else {
+                    Reg0Hint::default()
+                }
+            } else {
+                Reg0Hint {
+                    ah: bytes.get(opcode + 2).copied(),
+                    eax: None,
+                }
             }
-            _ => ah,
+        }
+        Some(0x31 | 0x33) if bytes.get(opcode + 1).copied() == Some(0xc0) => {
+            if op32 {
+                Reg0Hint {
+                    ah: Some(0),
+                    eax: Some(0),
+                }
+            } else {
+                Reg0Hint {
+                    ah: Some(0),
+                    eax: None,
+                }
+            }
+        }
+        _ => match &decoded.operation {
+            Operation::Pil { program, dst, .. } => {
+                let mut ah = prev.ah;
+                let mut eax = prev.eax;
+                if dst.register == 0 {
+                    let touches_dst = program.tokens.iter().any(|t| {
+                        matches!(t, Token::Write(..) | Token::WriteIf(..))
+                    });
+                    if touches_dst {
+                        eax = None;
+                        if u16::from(dst.low) < 16
+                            && u16::from(dst.low) + u16::from(dst.width) > 8
+                        {
+                            ah = None;
+                        }
+                    }
+                }
+                if program.tokens.iter().any(|t| matches!(t, Token::WriteGpr(0, ..))) {
+                    ah = None;
+                    eax = None;
+                }
+                Reg0Hint { ah, eax }
+            }
+            _ => prev,
         },
     }
 }
 
-/// Length of an x87 escape instruction in the 16-bit real-mode code stream.
+/// Length of an x87 escape instruction in the code stream.
 /// FPU operations execute through the separate coprocessor path, so the PIL
 /// block compiler skips their complete encoding and keeps discovering at the
 /// following instruction.
@@ -190,72 +286,85 @@ fn x87_instruction_length(bytes: &[u8], default_32: bool) -> Option<usize> {
     (at<=15&&bytes.get(..at).is_some()).then_some(at)
 }
 
-/// Discover reachable 16-bit real-mode sites and basic blocks within the module.
-pub fn discover_real16(
+/// Discover reachable sites and basic blocks within `code_base..code_base+code_len`.
+/// `stop_at_interrupt(vector, ah, eax)` lets the caller stop discovery after
+/// OS-specific terminating interrupts without embedding OS rules in `pil-cpu`.
+pub fn discover(
     image: &Image,
     ram: &Ram,
-    module_base: u32,
-    module_len: usize,
+    code_base: u32,
+    code_len: usize,
     entry_ip: u32,
+    stop_at_interrupt: impl Fn(u8, Option<u8>, Option<u32>) -> bool,
 ) -> DiscoveredCfg {
-    let cs_base = image.segments[SegmentRegister::Cs.index()].base;
-    let module_end = module_base as usize + module_len;
+    let cs = image.segments[SegmentRegister::Cs.index()];
+    let cs_base = cs.base;
+    let ip_limit = cs.limit;
+    let default_32 = cs.default_32();
+    let code_base_u64 = u64::from(code_base);
+    let code_end = code_base_u64 + code_len as u64;
     let mut sites: BTreeMap<u32, CompiledSite> = BTreeMap::new();
     let mut visited = BTreeSet::new();
     let mut queue = VecDeque::new();
-    queue.push_back((entry_ip, None::<u8>));
+    queue.push_back((entry_ip, Reg0Hint::default()));
 
-    while let Some((ip, ah)) = queue.pop_front() {
-        if !visited.insert((ip, ah)) || ip > 0xffff {
+    let mut scan_buf = [0u8; 15];
+    while let Some((ip, hint)) = queue.pop_front() {
+        if !visited.insert((ip, hint)) || ip > ip_limit {
             continue;
         }
         let Some(linear) = cs_base.checked_add(ip) else {
             continue;
         };
-        let linear_usize = linear as usize;
-        if linear_usize < module_base as usize || linear_usize >= module_end {
+        let lin_u64 = u64::from(linear);
+        if lin_u64 < code_base_u64 || lin_u64 >= code_end {
             continue;
         }
-        let available=(module_end-linear_usize).min(15);
-        let Some(scan)=ram.contiguous_slice(linear,available) else {continue;};
-        if let Some(length)=x87_instruction_length(scan,image.segments[SegmentRegister::Cs.index()].default_32()) {
-            if let Some(next)=ip.checked_add(length as u32) { queue.push_back((next,ah)); }
+        let available = (code_end - lin_u64).min(15) as usize;
+        let scan_len = read_code_bytes(ram, linear, available, &mut scan_buf);
+        if scan_len == 0 {
+            continue;
+        }
+        let scan = &scan_buf[..scan_len];
+        if let Some(length) = x87_instruction_length(scan, default_32) {
+            if let Some(next) = ip.checked_add(length as u32) {
+                queue.push_back((next, hint));
+            }
             continue;
         }
         let Ok(decoded) = image.decode(ram, ip) else {
             continue;
         };
-        let Some(end_linear) = linear_usize.checked_add(decoded.length as usize) else {
+        let Some(end_linear) = lin_u64.checked_add(u64::from(decoded.length)) else {
             continue;
         };
-        if end_linear > module_end {
+        if end_linear > code_end || (decoded.length as usize) > scan_len {
             continue;
         }
-        let Some(bytes) = ram.contiguous_slice(linear, decoded.length as usize) else {
-            continue;
-        };
-        let next_ip = ip + decoded.length;
+        let bytes = &scan[..decoded.length as usize];
+        let next_ip = ip.wrapping_add(decoded.length);
         match decoded.operation {
             Operation::Halt => continue,
-            Operation::Interrupt { vector: 0x20, .. } => continue,
-            Operation::Interrupt { vector: 0x21, .. }
-                if matches!(ah, Some(0x00) | Some(0x31) | Some(0x4c)) =>
-            {
+            Operation::Interrupt { vector, next, .. } => {
+                if !stop_at_interrupt(vector, hint.ah, hint.eax) {
+                    queue.push_back((next, Reg0Hint::default()));
+                }
                 continue;
             }
-            Operation::Interrupt { next, .. } => {
-                queue.push_back((next, None));
-                continue;
-            }
-            Operation::Input { next } | Operation::Output { next } | Operation::Cpuid { next } | Operation::Rdtsc { next } | Operation::Rdmsr { next } | Operation::Wrmsr { next } => {
-                queue.push_back((next, None));
+            Operation::Input { next }
+            | Operation::Output { next }
+            | Operation::Cpuid { next }
+            | Operation::Rdtsc { next }
+            | Operation::Rdmsr { next }
+            | Operation::Wrmsr { next } => {
+                queue.push_back((next, Reg0Hint::default()));
                 continue;
             }
             Operation::Pil { .. } => {}
         }
-        let next_ah = updated_ah(&decoded, bytes, ah);
+        let next_hint = updated_reg0(&decoded, bytes, default_32, hint);
         if super::engine::answered_by_loop(bytes) {
-            queue.push_back((next_ip, next_ah));
+            queue.push_back((next_ip, next_hint));
             continue;
         }
         let Operation::Pil {
@@ -268,28 +377,28 @@ pub fn discover_real16(
         else {
             continue;
         };
-        if !is_compilable(program) {
+        if !is_compilable_in(program, image.real_mode) {
             if !decoded.label.starts_with("RETF")
                 && !decoded.label.starts_with("IRET")
                 && !decoded.label.starts_with("JMP ")
             {
-                queue.push_back((flow.next_eip, next_ah));
+                queue.push_back((flow.next_eip, next_hint));
             }
             continue;
         }
         let terminator = classify_terminator(&decoded.label, program, flow);
         match terminator {
-            Terminator::Fallthrough => queue.push_back((flow.next_eip, next_ah)),
+            Terminator::Fallthrough => queue.push_back((flow.next_eip, next_hint)),
             Terminator::ConditionalBranch(t) => {
-                queue.push_back((t, next_ah));
-                queue.push_back((flow.next_eip, next_ah));
+                queue.push_back((t, next_hint));
+                queue.push_back((flow.next_eip, next_hint));
             }
-            Terminator::UnconditionalJump(t) => queue.push_back((t, next_ah)),
+            Terminator::UnconditionalJump(t) => queue.push_back((t, next_hint)),
             Terminator::Call(target) => {
                 if let Some(t) = target {
-                    queue.push_back((t, next_ah));
+                    queue.push_back((t, next_hint));
                 }
-                queue.push_back((flow.next_eip, None));
+                queue.push_back((flow.next_eip, Reg0Hint::default()));
             }
             Terminator::DynamicJump | Terminator::Return => {}
         }
@@ -381,20 +490,20 @@ pub fn discover_real16(
         blocks.insert(start, seq);
     }
 
-    let mut code_mask = vec![0u8; module_len];
+    let mut code_mask = vec![0u8; code_len];
     for site in sites.values() {
         let Some(linear) = cs_base.checked_add(site.ip) else {
             continue;
         };
-        let off = (linear - module_base) as usize;
-        for b in off..(off + site.length as usize).min(module_len) {
+        let off = (u64::from(linear) - code_base_u64) as usize;
+        for b in off..(off + site.length as usize).min(code_len) {
             code_mask[b] = 1;
         }
     }
     for &leader in blocks.keys() {
         if let Some(linear) = cs_base.checked_add(leader) {
-            let off = (linear - module_base) as usize;
-            if off < module_len && code_mask[off] != 0 {
+            let off = (u64::from(linear) - code_base_u64) as usize;
+            if off < code_len && code_mask[off] != 0 {
                 code_mask[off] = 2;
             }
         }
@@ -734,7 +843,7 @@ fn emit_site_body(
                 let bytes = w.bytes();
                 writeln!(
                     out,
-                    "let mut tmp_{o}: u32 = 0;\nif fast_read(host, &seg_bases, seg_fast_mask, ram_ptr, ram_fast_limit, {mem_seg}u8, v{a} as u32, {bytes}u8, {inst_ip}u32, &mut tmp_{o}) < 0 {{ ip = {inst_ip}u32; steps += {idx_in_block}u32; (*ctx).exit_kind = 3; (*ctx).fault_eip = {inst_ip}u32; break 'dispatch; }}\nlet v{o}: u64 = tmp_{o} as u64;"
+                    "let mut tmp_{o}: u32 = 0;\nif fast_read(host, &seg_bases, &seg_limits, seg_fast_mask, ram_ptr, ram_fast_limit, {mem_seg}u8, v{a} as u32, {bytes}u8, {inst_ip}u32, &mut tmp_{o}) < 0 {{ ip = {inst_ip}u32; steps += {idx_in_block}u32; (*ctx).exit_kind = 3; (*ctx).fault_eip = {inst_ip}u32; break 'dispatch; }}\nlet v{o}: u64 = tmp_{o} as u64;"
                 )
                 .unwrap();
             }
@@ -742,14 +851,14 @@ fn emit_site_body(
                 let bytes = w.bytes();
                 writeln!(
                     out,
-                    "let mut tmp_{o}: u32 = 0;\nif fast_read(host, &seg_bases, seg_fast_mask, ram_ptr, ram_fast_limit, {seg}u8, v{a} as u32, {bytes}u8, {inst_ip}u32, &mut tmp_{o}) < 0 {{ ip = {inst_ip}u32; steps += {idx_in_block}u32; (*ctx).exit_kind = 3; (*ctx).fault_eip = {inst_ip}u32; break 'dispatch; }}\nlet v{o}: u64 = tmp_{o} as u64;"
+                    "let mut tmp_{o}: u32 = 0;\nif fast_read(host, &seg_bases, &seg_limits, seg_fast_mask, ram_ptr, ram_fast_limit, {seg}u8, v{a} as u32, {bytes}u8, {inst_ip}u32, &mut tmp_{o}) < 0 {{ ip = {inst_ip}u32; steps += {idx_in_block}u32; (*ctx).exit_kind = 3; (*ctx).fault_eip = {inst_ip}u32; break 'dispatch; }}\nlet v{o}: u64 = tmp_{o} as u64;"
                 )
                 .unwrap();
             }
             Token::CheckSegment(seg, a, bytes) => {
                 writeln!(
                     out,
-                    "if fast_check_span(host, seg_fast_mask, {seg}u8, v{a}, {bytes}u32, {inst_ip}u32) < 0 {{ ip = {inst_ip}u32; steps += {idx_in_block}u32; (*ctx).exit_kind = 3; (*ctx).fault_eip = {inst_ip}u32; break 'dispatch; }}"
+                    "if fast_check_span(host, &seg_limits, seg_fast_mask, {seg}u8, v{a}, {bytes}u32, {inst_ip}u32) < 0 {{ ip = {inst_ip}u32; steps += {idx_in_block}u32; (*ctx).exit_kind = 3; (*ctx).fault_eip = {inst_ip}u32; break 'dispatch; }}"
                 )
                 .unwrap();
             }
@@ -757,7 +866,7 @@ fn emit_site_body(
                 let bytes = w.bytes();
                 writeln!(
                     out,
-                    "if fast_check_write(host, &seg_bases, seg_fast_mask, ram_fast_limit, {seg}u8, v{a} as u32, {bytes}u8, {inst_ip}u32) < 0 {{ ip = {inst_ip}u32; steps += {idx_in_block}u32; (*ctx).exit_kind = 3; (*ctx).fault_eip = {inst_ip}u32; break 'dispatch; }}"
+                    "if fast_check_write(host, &seg_bases, &seg_limits, seg_fast_mask, ram_fast_limit, {seg}u8, v{a} as u32, {bytes}u8, {inst_ip}u32) < 0 {{ ip = {inst_ip}u32; steps += {idx_in_block}u32; (*ctx).exit_kind = 3; (*ctx).fault_eip = {inst_ip}u32; break 'dispatch; }}"
                 )
                 .unwrap();
             }
@@ -765,7 +874,7 @@ fn emit_site_body(
                 let bytes = w.bytes();
                 writeln!(
                     out,
-                    "let store_addr_{index}: u32 = v{a} as u32;\nlet store_val_{index}: u32 = v{v} as u32;\nif fast_check_write(host, &seg_bases, seg_fast_mask, ram_fast_limit, {mem_seg}u8, store_addr_{index}, {bytes}u8, {inst_ip}u32) < 0 {{ ip = {inst_ip}u32; steps += {idx_in_block}u32; (*ctx).exit_kind = 3; (*ctx).fault_eip = {inst_ip}u32; break 'dispatch; }}"
+                    "let store_addr_{index}: u32 = v{a} as u32;\nlet store_val_{index}: u32 = v{v} as u32;\nif fast_check_write(host, &seg_bases, &seg_limits, seg_fast_mask, ram_fast_limit, {mem_seg}u8, store_addr_{index}, {bytes}u8, {inst_ip}u32) < 0 {{ ip = {inst_ip}u32; steps += {idx_in_block}u32; (*ctx).exit_kind = 3; (*ctx).fault_eip = {inst_ip}u32; break 'dispatch; }}"
                 )
                 .unwrap();
                 staged_stores.push((
@@ -780,7 +889,7 @@ fn emit_site_body(
                 let bytes = w.bytes();
                 writeln!(
                     out,
-                    "let store_cond_{index}: bool = v{c} != 0;\nlet store_addr_{index}: u32 = v{a} as u32;\nlet store_val_{index}: u32 = v{v} as u32;\nif store_cond_{index} && fast_check_write(host, &seg_bases, seg_fast_mask, ram_fast_limit, {mem_seg}u8, store_addr_{index}, {bytes}u8, {inst_ip}u32) < 0 {{ ip = {inst_ip}u32; steps += {idx_in_block}u32; (*ctx).exit_kind = 3; (*ctx).fault_eip = {inst_ip}u32; break 'dispatch; }}"
+                    "let store_cond_{index}: bool = v{c} != 0;\nlet store_addr_{index}: u32 = v{a} as u32;\nlet store_val_{index}: u32 = v{v} as u32;\nif store_cond_{index} && fast_check_write(host, &seg_bases, &seg_limits, seg_fast_mask, ram_fast_limit, {mem_seg}u8, store_addr_{index}, {bytes}u8, {inst_ip}u32) < 0 {{ ip = {inst_ip}u32; steps += {idx_in_block}u32; (*ctx).exit_kind = 3; (*ctx).fault_eip = {inst_ip}u32; break 'dispatch; }}"
                 )
                 .unwrap();
                 staged_stores.push((
@@ -795,7 +904,7 @@ fn emit_site_body(
                 let bytes = w.bytes();
                 writeln!(
                     out,
-                    "let store_addr_{index}: u32 = v{a} as u32;\nlet store_val_{index}: u32 = v{v} as u32;\nif fast_check_write(host, &seg_bases, seg_fast_mask, ram_fast_limit, {seg}u8, store_addr_{index}, {bytes}u8, {inst_ip}u32) < 0 {{ ip = {inst_ip}u32; steps += {idx_in_block}u32; (*ctx).exit_kind = 3; (*ctx).fault_eip = {inst_ip}u32; break 'dispatch; }}"
+                    "let store_addr_{index}: u32 = v{a} as u32;\nlet store_val_{index}: u32 = v{v} as u32;\nif fast_check_write(host, &seg_bases, &seg_limits, seg_fast_mask, ram_fast_limit, {seg}u8, store_addr_{index}, {bytes}u8, {inst_ip}u32) < 0 {{ ip = {inst_ip}u32; steps += {idx_in_block}u32; (*ctx).exit_kind = 3; (*ctx).fault_eip = {inst_ip}u32; break 'dispatch; }}"
                 )
                 .unwrap();
                 staged_stores.push((
@@ -832,7 +941,7 @@ fn emit_site_body(
                 }
                 for (seg, addr, val, bytes, cond) in &staged_stores {
                     let call = format!(
-                        "let rc = fast_write(host, &seg_bases, seg_fast_mask, ram_ptr, watch_ptr, ram_fast_limit, code_start, code_end, {seg}u8, {addr}, {bytes}u8, {val}, {inst_ip}u32);\nif rc < 0 {{ ip = {inst_ip}u32; steps += {idx_in_block}u32; (*ctx).exit_kind = 3; (*ctx).fault_eip = {inst_ip}u32; break 'dispatch; }}\nmodified |= rc == 1;"
+                        "let rc = fast_write(host, &seg_bases, &seg_limits, seg_fast_mask, ram_ptr, watch_ptr, ram_fast_limit, code_start, code_end, {seg}u8, {addr}, {bytes}u8, {val}, {inst_ip}u32);\nif rc < 0 {{ ip = {inst_ip}u32; steps += {idx_in_block}u32; (*ctx).exit_kind = 3; (*ctx).fault_eip = {inst_ip}u32; break 'dispatch; }}\nmodified |= rc == 1;"
                     );
                     if let Some(c) = cond {
                         writeln!(out, "if {c} {{\n{call}\n}}").unwrap();
@@ -892,7 +1001,7 @@ pub fn emit_application_rust(cfg: &DiscoveredCfg, img_include: &str, name: &str)
     let mut out = String::new();
     writeln!(
         out,
-        "// Generated PIL-lowered Rust blocks; DOS/BIOS/memory/fallback services stay in Dine.\n\
+        "// Generated PIL-lowered Rust blocks; OS, memory, and fallback services stay in the shared library.\n\
          use std::ffi::{{c_char, c_void, CString}};\n\
          #[repr(C)]\n\
          pub struct DinePilCtx {{\n\
@@ -902,6 +1011,7 @@ pub fn emit_application_rust(cfg: &DiscoveredCfg, img_include: &str, name: &str)
              pub eip: u32,\n\
              pub selectors: [u16; 6],\n\
              pub seg_bases: [u32; 6],\n\
+             pub seg_limits: [u32; 6],\n\
              pub seg_fast_mask: u8,\n\
              pub code_limit: u32,\n\
              pub ram_ptr: *mut u8,\n\
@@ -919,8 +1029,7 @@ pub fn emit_application_rust(cfg: &DiscoveredCfg, img_include: &str, name: &str)
          #[cfg_attr(not(windows), link(name = \"dine\"))]\n\
          #[allow(dead_code)]\n\
          extern \"C\" {{\n\
-             fn dine_run_pil_v1(data: *const u8, len: usize, name: *const c_char, tail: *const c_char, entry: unsafe extern \"C\" fn(*mut DinePilCtx, u32)) -> i32;\n\
-             fn dine_session_pil_v1(data: *const u8, len: usize, name: *const c_char, tail: *const c_char, entry: unsafe extern \"C\" fn(*mut DinePilCtx, u32)) -> i32;\n\
+             fn pil_run_application_v1(data: *const u8, len: usize, name: *const c_char, argc: usize, argv: *const *const c_char, entry: unsafe extern \"C\" fn(*mut DinePilCtx, u32)) -> i32;\n\
              fn dine_pil_read(host: *mut c_void, seg: u8, offset: u32, bytes: u8, eip: u32, out: *mut u32) -> i32;\n\
              fn dine_pil_write(host: *mut c_void, seg: u8, offset: u32, bytes: u8, value: u32, eip: u32) -> i32;\n\
              fn dine_pil_check_write(host: *mut c_void, seg: u8, offset: u32, bytes: u8, eip: u32) -> i32;\n\
@@ -952,63 +1061,78 @@ pub fn emit_application_rust(cfg: &DiscoveredCfg, img_include: &str, name: &str)
          }}\n\
          #[inline(always)]\n\
          #[allow(dead_code)]\n\
-         unsafe fn fast_read(host: *mut c_void, seg_bases: &[u32; 6], seg_fast_mask: u8, ram_ptr: *mut u8, ram_fast_limit: u32, seg: u8, offset: u32, bytes: u8, eip: u32, out: *mut u32) -> i32 {{\n\
-             if seg < 6 && (seg_fast_mask & (1u8 << seg)) != 0 && offset <= 0x10000u32 - bytes as u32 {{\n\
-                 let lin = seg_bases[seg as usize].wrapping_add(offset);\n\
-                 if lin.wrapping_add(bytes as u32) <= ram_fast_limit {{\n\
-                     let p = ram_ptr.add(lin as usize);\n\
-                     *out = match bytes {{\n\
-                         1 => *p as u32,\n\
-                         2 => (p as *const u16).read_unaligned().to_le() as u32,\n\
-                         4 => (p as *const u32).read_unaligned().to_le(),\n\
-                         _ => return slow_read(host, seg, offset, bytes, eip, out),\n\
-                     }};\n\
-                     return 0;\n\
+         unsafe fn fast_read(host: *mut c_void, seg_bases: &[u32; 6], seg_limits: &[u32; 6], seg_fast_mask: u8, ram_ptr: *mut u8, ram_fast_limit: u32, seg: u8, offset: u32, bytes: u8, eip: u32, out: *mut u32) -> i32 {{\n\
+             if seg < 6 && (seg_fast_mask & (1u8 << seg)) != 0 {{\n\
+                 let limit = seg_limits[seg as usize];\n\
+                 if bytes > 0 && offset <= limit && limit - offset >= (bytes as u32) - 1 {{\n\
+                     if let Some(end) = seg_bases[seg as usize].checked_add(offset).and_then(|l| l.checked_add(bytes as u32)) {{\n\
+                         if end <= ram_fast_limit {{\n\
+                             let p = ram_ptr.add((end - bytes as u32) as usize);\n\
+                             *out = match bytes {{\n\
+                                 1 => *p as u32,\n\
+                                 2 => (p as *const u16).read_unaligned().to_le() as u32,\n\
+                                 4 => (p as *const u32).read_unaligned().to_le(),\n\
+                                 _ => return slow_read(host, seg, offset, bytes, eip, out),\n\
+                             }};\n\
+                             return 0;\n\
+                         }}\n\
+                     }}\n\
                  }}\n\
              }}\n\
              slow_read(host, seg, offset, bytes, eip, out)\n\
          }}\n\
          #[inline(always)]\n\
          #[allow(dead_code)]\n\
-         unsafe fn fast_check_write(host: *mut c_void, seg_bases: &[u32; 6], seg_fast_mask: u8, ram_fast_limit: u32, seg: u8, offset: u32, bytes: u8, eip: u32) -> i32 {{\n\
-             if seg < 6 && (seg_fast_mask & (1u8 << seg)) != 0 && offset <= 0x10000u32 - bytes as u32 {{\n\
-                 let lin = seg_bases[seg as usize].wrapping_add(offset);\n\
-                 if lin.wrapping_add(bytes as u32) <= ram_fast_limit {{\n\
-                     return 0;\n\
+         unsafe fn fast_check_write(host: *mut c_void, seg_bases: &[u32; 6], seg_limits: &[u32; 6], seg_fast_mask: u8, ram_fast_limit: u32, seg: u8, offset: u32, bytes: u8, eip: u32) -> i32 {{\n\
+             if seg < 6 && (seg_fast_mask & (1u8 << seg)) != 0 {{\n\
+                 let limit = seg_limits[seg as usize];\n\
+                 if bytes > 0 && offset <= limit && limit - offset >= (bytes as u32) - 1 {{\n\
+                     if let Some(end) = seg_bases[seg as usize].checked_add(offset).and_then(|l| l.checked_add(bytes as u32)) {{\n\
+                         if end <= ram_fast_limit {{\n\
+                             return 0;\n\
+                         }}\n\
+                     }}\n\
                  }}\n\
              }}\n\
              slow_check_write(host, seg, offset, bytes, eip)\n\
          }}\n\
          #[inline(always)]\n\
          #[allow(dead_code)]\n\
-         unsafe fn fast_write(host: *mut c_void, seg_bases: &[u32; 6], seg_fast_mask: u8, ram_ptr: *mut u8, watch_ptr: *mut u64, ram_fast_limit: u32, code_start: u32, code_end: u32, seg: u8, offset: u32, bytes: u8, value: u32, eip: u32) -> i32 {{\n\
-             if seg < 6 && (seg_fast_mask & (1u8 << seg)) != 0 && offset <= 0x10000u32 - bytes as u32 {{\n\
-                 let lin = seg_bases[seg as usize].wrapping_add(offset);\n\
-                 let end = lin.wrapping_add(bytes as u32);\n\
-                 if end <= ram_fast_limit && (end <= code_start || lin >= code_end) {{\n\
-                     let p = ram_ptr.add(lin as usize);\n\
-                     match bytes {{\n\
-                         1 => *p = value as u8,\n\
-                         2 => (p as *mut u16).write_unaligned((value as u16).to_le()),\n\
-                         4 => (p as *mut u32).write_unaligned(value.to_le()),\n\
-                         _ => return slow_write(host, seg, offset, bytes, value, eip),\n\
+         unsafe fn fast_write(host: *mut c_void, seg_bases: &[u32; 6], seg_limits: &[u32; 6], seg_fast_mask: u8, ram_ptr: *mut u8, watch_ptr: *mut u64, ram_fast_limit: u32, code_start: u32, code_end: u32, seg: u8, offset: u32, bytes: u8, value: u32, eip: u32) -> i32 {{\n\
+             if seg < 6 && (seg_fast_mask & (1u8 << seg)) != 0 {{\n\
+                 let limit = seg_limits[seg as usize];\n\
+                 if bytes > 0 && offset <= limit && limit - offset >= (bytes as u32) - 1 {{\n\
+                     if let Some(end) = seg_bases[seg as usize].checked_add(offset).and_then(|l| l.checked_add(bytes as u32)) {{\n\
+                         let lin = end - bytes as u32;\n\
+                         if end <= ram_fast_limit && (end <= code_start || lin >= code_end) {{\n\
+                             let p = ram_ptr.add(lin as usize);\n\
+                             match bytes {{\n\
+                                 1 => *p = value as u8,\n\
+                                 2 => (p as *mut u16).write_unaligned((value as u16).to_le()),\n\
+                                 4 => (p as *mut u32).write_unaligned(value.to_le()),\n\
+                                 _ => return slow_write(host, seg, offset, bytes, value, eip),\n\
+                             }}\n\
+                             let l0 = (lin >> 6) as usize;\n\
+                             let l1 = ((end - 1) >> 6) as usize;\n\
+                             *watch_ptr.add(l0) = (*watch_ptr.add(l0)).wrapping_add(1);\n\
+                             if l1 != l0 {{\n\
+                                 *watch_ptr.add(l1) = (*watch_ptr.add(l1)).wrapping_add(1);\n\
+                             }}\n\
+                             return 0;\n\
+                         }}\n\
                      }}\n\
-                     let l0 = (lin >> 6) as usize;\n\
-                     let l1 = ((end - 1) >> 6) as usize;\n\
-                     *watch_ptr.add(l0) = (*watch_ptr.add(l0)).wrapping_add(1);\n\
-                     if l1 != l0 {{\n\
-                         *watch_ptr.add(l1) = (*watch_ptr.add(l1)).wrapping_add(1);\n\
-                     }}\n\
-                     return 0;\n\
                  }}\n\
              }}\n\
              slow_write(host, seg, offset, bytes, value, eip)\n\
          }}\n\
          #[inline(always)]\n\
          #[allow(dead_code)]\n\
-         unsafe fn fast_check_span(host: *mut c_void, seg_fast_mask: u8, seg: u8, offset: u64, bytes: u32, eip: u32) -> i32 {{\n\
-             if seg < 6 && (seg_fast_mask & (1u8 << seg)) != 0 && bytes > 0 && offset <= 0x10000u64 - bytes as u64 {{\n\
-                 return 0;\n\
+         unsafe fn fast_check_span(host: *mut c_void, seg_limits: &[u32; 6], seg_fast_mask: u8, seg: u8, offset: u64, bytes: u32, eip: u32) -> i32 {{\n\
+             if seg < 6 && (seg_fast_mask & (1u8 << seg)) != 0 {{\n\
+                 let limit = seg_limits[seg as usize] as u64;\n\
+                 if bytes > 0 && offset <= limit && limit - offset >= (bytes as u64) - 1 {{\n\
+                     return 0;\n\
+                 }}\n\
              }}\n\
              slow_check_span(host, seg, offset, bytes, eip)\n\
          }}"
@@ -1032,6 +1156,7 @@ pub fn emit_application_rust(cfg: &DiscoveredCfg, img_include: &str, name: &str)
              let mut ip = (*ctx).eip;\n\
              let selectors = (*ctx).selectors;\n\
              let seg_bases = (*ctx).seg_bases;\n\
+             let seg_limits = (*ctx).seg_limits;\n\
              let seg_fast_mask = (*ctx).seg_fast_mask;\n\
              let code_limit = (*ctx).code_limit;\n\
              let ram_ptr = (*ctx).ram_ptr;\n\
@@ -1087,17 +1212,10 @@ pub fn emit_application_rust(cfg: &DiscoveredCfg, img_include: &str, name: &str)
         "fn main() {{\n\
              let data = include_bytes!({img_include:?});\n\
              let name = CString::new({name:?}).unwrap();\n\
-             let protocol = std::env::var(\"DINE_PROTOCOL\").is_ok_and(|v| v == \"1\");\n\
-             let tail = std::env::args().skip(1).map(|arg| {{\n\
-                 if arg.is_empty() || arg.chars().any(char::is_whitespace) {{ format!(\"\\\"{{arg}}\\\"\") }} else {{ arg }}\n\
-             }}).collect::<Vec<_>>().join(\" \");\n\
-             let tail = CString::new(tail).expect(\"command tail contains NUL\");\n\
+             let args: Vec<CString> = std::env::args().map(|arg| CString::new(arg).expect(\"argument contains NUL\")).collect();\n\
+             let argv: Vec<*const c_char> = args.iter().map(|s| s.as_ptr()).collect();\n\
              let status = unsafe {{\n\
-                 if protocol {{\n\
-                     dine_session_pil_v1(data.as_ptr(), data.len(), name.as_ptr(), tail.as_ptr(), run_compiled)\n\
-                 }} else {{\n\
-                     dine_run_pil_v1(data.as_ptr(), data.len(), name.as_ptr(), tail.as_ptr(), run_compiled)\n\
-                 }}\n\
+                 pil_run_application_v1(data.as_ptr(), data.len(), name.as_ptr(), argv.len(), argv.as_ptr(), run_compiled)\n\
              }};\n\
              std::process::exit(if status < 0 {{ 1 }} else {{ status }});\n\
          }}"

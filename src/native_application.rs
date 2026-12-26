@@ -929,6 +929,16 @@ pub(crate) fn compile(bytes: &[u8], name: &str) -> Result<(Vec<u8>, Vec<u32>), S
 
 pub(crate) fn emit(input: &str, output: &str) -> Result<String, String> {
     let bytes = std::fs::read(input).map_err(|e| format!("input: {e}"))?;
+    if bytes.starts_with(b"\x7fELF") {
+        return Err(
+            "ELF32 executables require --emit-native-pil (PILAPP02 only supports 16-bit DOS)".into(),
+        );
+    }
+    if crate::win32_pe::is_pe(&bytes) {
+        return Err(
+            "Win32 PE32 executables require --emit-native-pil (PILAPP02 only supports 16-bit DOS)".into(),
+        );
+    }
     let name = Path::new(input)
         .file_name()
         .and_then(|n| n.to_str())
@@ -1011,6 +1021,16 @@ std::process::exit(if status<0{1}else{status});
 }
 
 const PIL_IMG_MAGIC: &[u8; 8] = b"PILIMG01";
+const PIL_IMG_MAGIC_V2: &[u8; 8] = b"PILIMG02";
+
+#[cfg(any(feature = "dine-library", test))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+pub(crate) enum GuestOs {
+    Dos16 = 1,
+    Linux32 = 2,
+    Win32Pe = 3,
+}
 
 #[cfg(any(feature = "dine-library", test))]
 #[repr(C)]
@@ -1021,6 +1041,7 @@ pub struct DinePilCtx {
     pub eip: u32,
     pub selectors: [u16; 6],
     pub seg_bases: [u32; 6],
+    pub seg_limits: [u32; 6],
     pub seg_fast_mask: u8,
     pub code_limit: u32,
     pub ram_ptr: *mut u8,
@@ -1040,9 +1061,14 @@ pub(crate) type PilEntryFn = unsafe extern "C" fn(*mut DinePilCtx, u32);
 
 #[cfg(any(feature = "dine-library", test))]
 pub(crate) struct PilImage {
-    image: Vec<u8>,
-    resource: Vec<u8>,
-    code_mask: Vec<u8>,
+    pub(crate) os: GuestOs,
+    #[allow(dead_code)]
+    pub(crate) code_base: u32,
+    #[allow(dead_code)]
+    pub(crate) name: String,
+    pub(crate) image: Vec<u8>,
+    pub(crate) resource: Vec<u8>,
+    pub(crate) code_mask: Vec<u8>,
 }
 
 #[cfg(any(feature = "dine-library", test))]
@@ -1052,9 +1078,20 @@ impl PilImage {
             return Err("PIL native image exceeds size bound".into());
         }
         let mut r = Reader { data: bytes, at: 0 };
-        if r.take(8)? != PIL_IMG_MAGIC {
+        let magic = r.take(8)?;
+        let (os, code_base) = if magic == PIL_IMG_MAGIC_V2 {
+            let os = match r.byte()? {
+                1 => GuestOs::Dos16,
+                2 => GuestOs::Linux32,
+                3 => GuestOs::Win32Pe,
+                other => return Err(format!("unsupported PIL native guest OS tag: {other}")),
+            };
+            (os, r.dword()?)
+        } else if magic == PIL_IMG_MAGIC {
+            (GuestOs::Dos16, 0)
+        } else {
             return Err("unsupported PIL native image format".into());
-        }
+        };
         let image_len = r.dword()? as usize;
         let resource_len = r.dword()? as usize;
         let mask_len = r.dword()? as usize;
@@ -1071,11 +1108,24 @@ impl PilImage {
         if r.at != bytes.len() {
             return Err("trailing PIL native image data".into());
         }
-        let initial = dos::load(&image, &name)?;
-        if initial.dos.relocations != 0 {
-            return Err("prepared startup must not contain relocation work".into());
+        match os {
+            GuestOs::Dos16 => {
+                let initial = dos::load(&image, &name)?;
+                if initial.dos.relocations != 0 {
+                    return Err("prepared startup must not contain relocation work".into());
+                }
+            }
+            GuestOs::Linux32 => {
+                crate::linux_elf::validate_elf32(&image)?;
+            }
+            GuestOs::Win32Pe => {
+                crate::win32_pe::validate_pe32(&image)?;
+            }
         }
         Ok(Self {
+            os,
+            code_base,
+            name,
             image,
             resource,
             code_mask,
@@ -1134,23 +1184,53 @@ pub(crate) fn compile_pil(
     bytes: &[u8],
     name: &str,
 ) -> Result<(Vec<u8>, crate::block_compiler::pil_rust::DiscoveredCfg), String> {
-    let (loaded, module, startup) = prepare_startup(bytes, name)?;
-    let mut image = loaded.image.clone();
-    image.end = image
-        .end
-        .max(loaded.dos.module_base + module.len() as u32);
-    let cfg = crate::block_compiler::pil_rust::discover_real16(
-        &image,
-        &loaded.ram,
-        loaded.dos.module_base,
-        module.len(),
-        loaded.cpu.eip,
-    );
+    let (os, code_base, image_bytes, cfg) = if bytes.starts_with(b"\x7fELF") {
+        let (image, ram, code_base, code_len, entry_ip) =
+            crate::linux_elf::prepare_for_compile(bytes)?;
+        let cfg = crate::block_compiler::pil_rust::discover(
+            &image,
+            &ram,
+            code_base,
+            code_len,
+            entry_ip,
+            |vec, _, eax| vec == 0x80 && matches!(eax, Some(1 | 252)),
+        );
+        (GuestOs::Linux32, code_base, bytes.to_vec(), cfg)
+    } else if crate::win32_pe::is_pe(bytes) {
+        let (image, ram, code_base, code_len, entry_ip) =
+            crate::win32_pe::prepare_for_compile(bytes)?;
+        let cfg = crate::block_compiler::pil_rust::discover(
+            &image,
+            &ram,
+            code_base,
+            code_len,
+            entry_ip,
+            |_, _, _| false,
+        );
+        (GuestOs::Win32Pe, code_base, bytes.to_vec(), cfg)
+    } else {
+        let (loaded, module, startup) = prepare_startup(bytes, name)?;
+        let mut image = loaded.image.clone();
+        image.end = image
+            .end
+            .max(loaded.dos.module_base + module.len() as u32);
+        let cfg = crate::block_compiler::pil_rust::discover(
+            &image,
+            &loaded.ram,
+            loaded.dos.module_base,
+            module.len(),
+            loaded.cpu.eip,
+            |vec, ah, _| vec == 0x20 || (vec == 0x21 && matches!(ah, Some(0x00 | 0x31 | 0x4c))),
+        );
+        (GuestOs::Dos16, loaded.dos.module_base, startup, cfg)
+    };
     if cfg.sites.is_empty() {
         return Err("input has no compilable PIL basic blocks".into());
     }
-    let mut out = PIL_IMG_MAGIC.to_vec();
-    put32(&mut out, startup.len() as u32);
+    let mut out = PIL_IMG_MAGIC_V2.to_vec();
+    out.push(os as u8);
+    put32(&mut out, code_base);
+    put32(&mut out, image_bytes.len() as u32);
     put32(&mut out, bytes.len() as u32);
     put32(&mut out, cfg.code_mask.len() as u32);
     put16(
@@ -1160,7 +1240,7 @@ pub(crate) fn compile_pil(
             .map_err(|_| "application name too long")?,
     );
     out.extend(name.as_bytes());
-    out.extend(&startup);
+    out.extend(&image_bytes);
     out.extend(bytes);
     out.extend(&cfg.code_mask);
     if out.len() > MAX_ARTIFACT_BYTES {
@@ -1198,14 +1278,15 @@ pub(crate) fn emit_pil(input: &str, output: &str) -> Result<String, String> {
 }
 
 #[cfg(any(feature = "dine-library", test))]
-struct HostMem<'a> {
-    ram: *mut Ram,
-    segments: &'a [address::SegmentCache; 6],
-    module_base: u32,
-    original: &'a [u8],
-    code_mask: &'a [u8],
-    code_dirty: &'a mut bool,
-    fault: Option<ExecError>,
+pub(crate) struct HostMem<'a> {
+    pub(crate) ram: *mut Ram,
+    pub(crate) segments: &'a [address::SegmentCache; 6],
+    pub(crate) code_base: u32,
+    pub(crate) paging: bool,
+    pub(crate) original: &'a [u8],
+    pub(crate) code_mask: &'a [u8],
+    pub(crate) code_dirty: &'a mut bool,
+    pub(crate) fault: Option<ExecError>,
 }
 
 #[cfg(any(feature = "dine-library", test))]
@@ -1341,18 +1422,32 @@ pub unsafe extern "C" fn dine_pil_write(
         }
     };
     for i in 0..u32::from(bytes) {
-        let p = ram.physical_address(addr.wrapping_add(i));
-        if ram.planar().is_some() && (0xa0000..0xb0000).contains(&(p as usize)) {
-            continue;
-        }
-        if let Some(rel) = p.checked_sub(host.module_base) {
-            let idx = rel as usize;
-            if idx < host.code_mask.len()
-                && host.code_mask[idx] != 0
-                && ram.bytes()[p as usize] != host.original[idx]
-            {
-                *host.code_dirty = true;
-                return 1;
+        if host.paging {
+            let lin = addr.wrapping_add(i);
+            if let Some(rel) = lin.checked_sub(host.code_base) {
+                let idx = rel as usize;
+                if idx < host.code_mask.len()
+                    && host.code_mask[idx] != 0
+                    && ram.diagnostic_ram_byte(lin) != Some(host.original[idx])
+                {
+                    *host.code_dirty = true;
+                    return 1;
+                }
+            }
+        } else {
+            let p = ram.physical_address(addr.wrapping_add(i));
+            if ram.planar().is_some() && (0xa0000..0xb0000).contains(&(p as usize)) {
+                continue;
+            }
+            if let Some(rel) = p.checked_sub(host.code_base) {
+                let idx = rel as usize;
+                if idx < host.code_mask.len()
+                    && host.code_mask[idx] != 0
+                    && ram.bytes()[p as usize] != host.original[idx]
+                {
+                    *host.code_dirty = true;
+                    return 1;
+                }
             }
         }
     }
@@ -1483,6 +1578,7 @@ impl dos::InstructionBackend for CompiledPilBackend {
         }
         let effective_budget = if chain { budget } else { 1 };
         let seg_bases = machine.segments.map(|s| s.base);
+        let seg_limits = machine.segments.map(|s| s.limit);
         let mut seg_fast_mask = 0u8;
         for (i, seg) in machine.segments.iter().enumerate() {
             if seg.base <= 0x10_0000
@@ -1503,7 +1599,8 @@ impl dos::InstructionBackend for CompiledPilBackend {
         let mut host = HostMem {
             ram: ram as *mut Ram,
             segments: &machine.segments,
-            module_base: self.module_base,
+            code_base: self.module_base,
+            paging: false,
             original: &self.original,
             code_mask: &self.code_mask,
             code_dirty: &mut self.code_dirty,
@@ -1516,6 +1613,7 @@ impl dos::InstructionBackend for CompiledPilBackend {
             eip: cpu.eip,
             selectors: machine.selectors,
             seg_bases,
+            seg_limits,
             seg_fast_mask,
             code_limit: machine.segments[1].limit,
             ram_ptr,
@@ -1564,6 +1662,98 @@ impl dos::InstructionBackend for CompiledPilBackend {
         _machine: &mut address::SegmentState,
     ) -> Option<Result<(), ExecError>> {
         None
+    }
+}
+
+/// OS-agnostic entry point for ahead-of-time compiled PIL applications.
+/// The library inspects the embedded image format, sets up the appropriate guest
+/// OS environment, attaches the compiled CPU blocks, and handles all OS calls.
+#[cfg(feature = "dine-library")]
+#[no_mangle]
+pub unsafe extern "C" fn pil_run_application_v1(
+    data: *const u8,
+    len: usize,
+    name: *const c_char,
+    argc: usize,
+    argv: *const *const c_char,
+    entry: Option<PilEntryFn>,
+) -> i32 {
+    let run = || -> Result<i32, String> {
+        if data.is_null() || name.is_null() || (argc > 0 && argv.is_null()) || len > MAX_ARTIFACT_BYTES
+        {
+            return Err("invalid PIL native application arguments".into());
+        }
+        let img = PilImage::read(unsafe { std::slice::from_raw_parts(data, len) })?;
+        let name = unsafe { std::ffi::CStr::from_ptr(name) }
+            .to_str()
+            .map_err(|e| e.to_string())?;
+        let entry = entry.ok_or("missing compiled PIL entry point")?;
+        let mut args = Vec::with_capacity(argc);
+        for i in 0..argc {
+            let p = unsafe { *argv.add(i) };
+            if p.is_null() {
+                return Err("null argv entry passed to pil_run_application_v1".into());
+            }
+            let s = unsafe { std::ffi::CStr::from_ptr(p) }
+                .to_str()
+                .map_err(|e| e.to_string())?;
+            args.push(s.to_owned());
+        }
+        let protocol = std::env::var("DINE_PROTOCOL").is_ok_and(|v| v == "1");
+        match img.os {
+            GuestOs::Dos16 => {
+                let tail = args
+                    .iter()
+                    .skip(1)
+                    .map(|arg| {
+                        if arg.is_empty() || arg.chars().any(char::is_whitespace) {
+                            format!("\"{arg}\"")
+                        } else {
+                            arg.clone()
+                        }
+                    })
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                let config = application_config_path();
+                let (mut session, mut options) =
+                    crate::dine_ffi::prepare(&img.image, name, &tail, config.as_deref())?;
+                options.window = cfg!(windows);
+                img.attach(&mut session, entry)?;
+                if protocol {
+                    dos::session::serve_native(session, name)?;
+                    Ok(0)
+                } else {
+                    crate::dos_text_io::run(&mut session, &options, false)
+                }
+            }
+            GuestOs::Linux32 => {
+                let guest_args = if args.is_empty() {
+                    vec![name.to_owned()]
+                } else {
+                    args
+                };
+                crate::linux_elf::run_compiled(&img.image, img.code_mask, &guest_args, entry, protocol)
+            }
+            GuestOs::Win32Pe => {
+                let guest_args = if args.is_empty() {
+                    vec![name.to_owned()]
+                } else {
+                    args
+                };
+                crate::win32_pe::run_compiled(&img.image, img.code_mask, &guest_args, entry, protocol)
+            }
+        }
+    };
+    match std::panic::catch_unwind(run) {
+        Ok(Ok(status)) => status,
+        Ok(Err(e)) => {
+            eprintln!("PIL native application: {e}");
+            -1
+        }
+        Err(_) => {
+            eprintln!("PIL native application panicked");
+            -1
+        }
     }
 }
 
@@ -2027,10 +2217,102 @@ mod tests {
             "PILCFG.COM",
         );
         assert!(rust.contains("pub unsafe extern \"C\" fn run_compiled"));
-        assert!(rust.contains("dine_run_pil_v1"));
+        assert!(rust.contains("pil_run_application_v1"));
+        assert!(!rust.contains("dine_run_pil_v1"));
+        assert!(!rust.contains("DINE_PROTOCOL"));
         assert!(rust.contains("dine_pil_read"));
         assert!(rust.contains("fast_read"));
         assert!(rust.contains("fast_write"));
+    }
+
+    #[test]
+    fn pil_elf32_compiles_with_os_agnostic_entry() {
+        // Minimal static i386 ELF32: mov eax, 252; mov ebx, 5; int 0x80
+        let code = [0xb8, 252, 0, 0, 0, 0xbb, 5, 0, 0, 0, 0xcd, 0x80];
+        let base = 0x0804_8000u32;
+        let code_off = 0x100usize;
+        let file_len = code_off + code.len();
+        let mut elf = vec![0u8; file_len];
+        elf[0..4].copy_from_slice(b"\x7fELF");
+        elf[4] = 1;
+        elf[5] = 1;
+        elf[6] = 1;
+        elf[16..18].copy_from_slice(&2u16.to_le_bytes());
+        elf[18..20].copy_from_slice(&3u16.to_le_bytes());
+        elf[20..24].copy_from_slice(&1u32.to_le_bytes());
+        elf[24..28].copy_from_slice(&(base + code_off as u32).to_le_bytes());
+        elf[28..32].copy_from_slice(&52u32.to_le_bytes());
+        elf[40..42].copy_from_slice(&52u16.to_le_bytes());
+        elf[42..44].copy_from_slice(&32u16.to_le_bytes());
+        elf[44..46].copy_from_slice(&1u16.to_le_bytes());
+        elf[52..56].copy_from_slice(&1u32.to_le_bytes()); // PT_LOAD
+        elf[56..60].copy_from_slice(&0u32.to_le_bytes());
+        elf[60..64].copy_from_slice(&base.to_le_bytes());
+        elf[64..68].copy_from_slice(&base.to_le_bytes());
+        elf[68..72].copy_from_slice(&(file_len as u32).to_le_bytes());
+        elf[72..76].copy_from_slice(&(file_len as u32).to_le_bytes());
+        elf[76..80].copy_from_slice(&5u32.to_le_bytes()); // PF_R | PF_X
+        elf[80..84].copy_from_slice(&0x1000u32.to_le_bytes());
+        elf[code_off..code_off + code.len()].copy_from_slice(&code);
+
+        let (img_bytes, cfg) = compile_pil(&elf, "hello_elf").unwrap();
+        let parsed = PilImage::read(&img_bytes).unwrap();
+        assert_eq!(parsed.os, GuestOs::Linux32);
+        assert_eq!(parsed.code_base, base);
+        assert!(cfg.sites.contains_key(&(base + code_off as u32)));
+        assert!(!cfg.sites.contains_key(&(base + code_off as u32 + 10))); // int 0x80
+        let rust = crate::block_compiler::pil_rust::emit_application_rust(
+            &cfg,
+            "app.pilimg",
+            "hello_elf",
+        );
+        assert!(rust.contains("pil_run_application_v1"));
+        assert!(!rust.contains("DINE_PROTOCOL"));
+        assert!(!rust.contains("dine_run_pil_v1"));
+    }
+
+    #[test]
+    fn pil_win32_pe_compiles_with_os_agnostic_entry() {
+        // Minimal i386 PE32: mov eax, 9; ret
+        let code = [0xb8, 9, 0, 0, 0, 0xc3];
+        let mut pe = vec![0u8; 0x200 + code.len()];
+        pe[0..2].copy_from_slice(b"MZ");
+        pe[0x3c..0x40].copy_from_slice(&0x40u32.to_le_bytes());
+        pe[0x40..0x44].copy_from_slice(b"PE\0\0");
+        pe[0x44..0x46].copy_from_slice(&0x014cu16.to_le_bytes()); // i386
+        pe[0x46..0x48].copy_from_slice(&1u16.to_le_bytes()); // 1 section
+        pe[0x54..0x56].copy_from_slice(&224u16.to_le_bytes()); // opt header size
+        pe[0x56..0x58].copy_from_slice(&0x0102u16.to_le_bytes());
+        let opt = 0x58;
+        pe[opt..opt + 2].copy_from_slice(&0x010bu16.to_le_bytes()); // PE32
+        pe[opt + 16..opt + 20].copy_from_slice(&0x1000u32.to_le_bytes()); // entry RVA
+        pe[opt + 28..opt + 32].copy_from_slice(&0x0040_0000u32.to_le_bytes()); // image base
+        pe[opt + 32..opt + 36].copy_from_slice(&0x1000u32.to_le_bytes());
+        pe[opt + 36..opt + 40].copy_from_slice(&0x200u32.to_le_bytes());
+        pe[opt + 56..opt + 60].copy_from_slice(&0x2000u32.to_le_bytes()); // size_of_image
+        pe[opt + 60..opt + 64].copy_from_slice(&0x200u32.to_le_bytes()); // size_of_headers
+        pe[opt + 92..opt + 96].copy_from_slice(&16u32.to_le_bytes());
+        let sh = opt + 224;
+        pe[sh + 8..sh + 12].copy_from_slice(&(code.len() as u32).to_le_bytes());
+        pe[sh + 12..sh + 16].copy_from_slice(&0x1000u32.to_le_bytes());
+        pe[sh + 16..sh + 20].copy_from_slice(&(code.len() as u32).to_le_bytes());
+        pe[sh + 20..sh + 24].copy_from_slice(&0x200u32.to_le_bytes());
+        pe[sh + 36..sh + 40].copy_from_slice(&0x6000_0020u32.to_le_bytes()); // code RX
+        pe[0x200..0x200 + code.len()].copy_from_slice(&code);
+
+        let (img_bytes, cfg) = compile_pil(&pe, "hello_pe").unwrap();
+        let parsed = PilImage::read(&img_bytes).unwrap();
+        assert_eq!(parsed.os, GuestOs::Win32Pe);
+        assert_eq!(parsed.code_base, 0x0040_1000);
+        assert!(cfg.sites.contains_key(&0x0040_1000));
+        let rust = crate::block_compiler::pil_rust::emit_application_rust(
+            &cfg,
+            "app.pilimg",
+            "hello_pe",
+        );
+        assert!(rust.contains("pil_run_application_v1"));
+        assert!(!rust.contains("DINE_PROTOCOL"));
+        assert!(!rust.contains("dine_run_pil_v1"));
     }
 
     #[test]
@@ -2225,7 +2507,8 @@ mod tests {
         let mut host = HostMem {
             ram: &mut ram as *mut Ram,
             segments: &segments,
-            module_base,
+            code_base: module_base,
+            paging: false,
             original: &original,
             code_mask: &code_mask,
             code_dirty: &mut dirty,
