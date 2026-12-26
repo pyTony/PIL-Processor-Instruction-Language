@@ -22,6 +22,7 @@ with tempfile.TemporaryDirectory() as temp:
     for src,dst in [('delivery/README.md','README.md'),
                     ('delivery/source/USAGE.md','USAGE.md'),
                     ('delivery/source/PYTHON_EXTRAS.md','PYTHON_EXTRAS.md'),
+                    ('delivery/source/PYTHON_EXAMPLES.md','PYTHON_EXAMPLES.md'),
                     ('delivery/source/EXAMPLES.md','EXAMPLES.md'),
                     ('delivery/source/CREDITS.md','CREDITS.md'),
                     ('delivery/debug.sh','debug.sh'),
