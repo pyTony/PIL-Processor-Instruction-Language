@@ -1023,7 +1023,6 @@ std::process::exit(if status<0{1}else{status});
 const PIL_IMG_MAGIC: &[u8; 8] = b"PILIMG01";
 const PIL_IMG_MAGIC_V2: &[u8; 8] = b"PILIMG02";
 
-#[cfg(any(feature = "dine-library", test))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u8)]
 pub(crate) enum GuestOs {
@@ -1032,7 +1031,7 @@ pub(crate) enum GuestOs {
     Win32Pe = 3,
 }
 
-#[cfg(any(feature = "dine-library", test))]
+// ELF and PE runners share this context even in CLI-only builds.
 #[repr(C)]
 pub struct DinePilCtx {
     pub regs: [u32; 8],
@@ -1056,7 +1055,6 @@ pub struct DinePilCtx {
     pub host: *mut std::ffi::c_void,
 }
 
-#[cfg(any(feature = "dine-library", test))]
 pub(crate) type PilEntryFn = unsafe extern "C" fn(*mut DinePilCtx, u32);
 
 #[cfg(any(feature = "dine-library", test))]
@@ -1277,7 +1275,6 @@ pub(crate) fn emit_pil(input: &str, output: &str) -> Result<String, String> {
     ))
 }
 
-#[cfg(any(feature = "dine-library", test))]
 pub(crate) struct HostMem<'a> {
     pub(crate) ram: *mut Ram,
     pub(crate) segments: &'a [address::SegmentCache; 6],
