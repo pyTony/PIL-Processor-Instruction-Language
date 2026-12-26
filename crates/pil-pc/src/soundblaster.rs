@@ -524,6 +524,10 @@ impl SoundBlaster{
         Ok(())
     }
 
+    pub fn dma_active(&self)->bool{
+        self.playback.is_some()
+    }
+
     /// Audio blocks already prepared for the host; removing them does not
     /// change DSP timing, DMA state, or the PIC.
     pub fn take_opl(&mut self)->(u32,Vec<i16>){

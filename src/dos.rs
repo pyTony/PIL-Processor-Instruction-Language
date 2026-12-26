@@ -1365,10 +1365,11 @@ fn run_with_backend_inner(mut p:Loaded,budget:usize,output:&mut impl crate::host
             Err(message)=>break Stop::Service(message),
         }
         }
-        // The host clock is checked every 256 steps (about 0.1 ms of work here),
+        // The host clock is checked adaptively (4096 steps when idle, 512 with
+        // active audio DMA, or exact 256 steps deterministically without a host clock),
         // or immediately while the CPU is halted waiting for an interrupt.
         if execution_steps>=next_timer_check||p.halted{
-            next_timer_check=execution_steps+256;
+            next_timer_check=execution_steps+poll_stride(p.clock_offset.is_some(),p.sb.dma_active()||(p.booted&&p.speaker.pci.audio.dma_active()));
             // An asynchronous hook observes the flags of the interrupted instruction.
             lazy.flush(&mut p.cpu.eflags,&mut p.cpu.undefined_flags);
             if let Err(message)=services::timer_interrupt(&mut p){break Stop::Service(message);}
@@ -1545,6 +1546,7 @@ fn run_with_backend_inner(mut p:Loaded,budget:usize,output:&mut impl crate::host
             }
         }
         // Dynamic PCI IRQ routing (default IRQ11, slave PIC IR3) from the RTL8139 Ethernet NIC.
+        if p.nic.as_ref().is_some_and(crate::pc::rtl8139::Rtl8139::has_work_hint){
         if p.nic.as_mut().is_some_and(crate::pc::rtl8139::Rtl8139::take_tx_needs_tick){
             if let Some(mut nic)=p.nic.take(){
                 nic.tick(&mut p.ram,false);
@@ -1590,6 +1592,7 @@ fn run_with_backend_inner(mut p:Loaded,budget:usize,output:&mut impl crate::host
                     }
                 }
             }
+        }
         }
         // Mouse callbacks behave as asynchronous far calls, not hardware IRQ12.
         // Defer them while IF is clear, the interrupt shadow is active, or a
@@ -1897,9 +1900,13 @@ fn run_with_backend_inner(mut p:Loaded,budget:usize,output:&mut impl crate::host
         if !stepping&&!history_enabled&&!watched{
             let mut machine=p.image.segment_state();
             if machine.ss_shadow==0&&machine.sti_shadow==0{
-                // Never step over a multiple of 256 steps: the timer check
-                // at the top of the loop runs there.
-                let block_budget=(budget-execution_steps).min(256-execution_steps%256);
+                // Never step past the next device poll boundary.
+                let to_poll=if p.clock_offset.is_none(){
+                    256-execution_steps%256
+                }else{
+                    next_timer_check.saturating_sub(execution_steps).max(1)
+                };
+                let block_budget=(budget-execution_steps).min(to_poll);
                 if let Some(b)=backend.as_deref_mut(){
                     let chain=!p.rom_mode&&!p.speaker.kbd.pending()&&!mouse::ready(&p)&&!p.sb.pending_irq();
                     let may_compiled=b.may_block(&p.image,&p.ram,p.cpu.eip);
@@ -2562,4 +2569,22 @@ mod vbe_tests;
 fn is_port_access(label:&str)->bool{
     let name=label.strip_prefix("REP ").unwrap_or(label);
     name.starts_with("IN ")||name.starts_with("OUT ")||name.starts_with("INS")||name.starts_with("OUTS")
+}
+
+/// Device poll stride in execution steps: deterministic 256 without a host clock,
+/// 512 while audio DMA is active, and 4096 during normal host-clock execution.
+#[inline]
+fn poll_stride(host_clock:bool,audio_dma_active:bool)->usize{
+    if !host_clock{256}else if audio_dma_active{512}else{4096}
+}
+
+#[cfg(test)]
+mod poll_stride_tests{
+    #[test]
+    fn adaptive_poll_stride_respects_clock_and_audio_dma(){
+        assert_eq!(super::poll_stride(false,false),256);
+        assert_eq!(super::poll_stride(false,true),256);
+        assert_eq!(super::poll_stride(true,true),512);
+        assert_eq!(super::poll_stride(true,false),4096);
+    }
 }

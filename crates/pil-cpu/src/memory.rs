@@ -146,7 +146,7 @@ impl Eq for PlanarTrace{}
 struct CodeOrigins{identity:Option<usize>,ranges:std::collections::BTreeMap<u32,(u32,u32)>}
 impl PartialEq for CodeOrigins{fn eq(&self,_:&Self)->bool{true}}
 impl Eq for CodeOrigins{}
-/// A translation lookaside buffer: 256 entries, direct-mapped by linear
+/// A translation lookaside buffer: 4096 entries, direct-mapped by linear
 /// page. An entry keeps the page frame, the permission bits of PDE AND PTE
 /// (bit 1 writable, bit 2 user) and whether the PTE is already dirty. It
 /// is flushed when the page directory changes, when paging goes off, and
@@ -154,14 +154,18 @@ impl Eq for CodeOrigins{}
 /// 386 does not watch its tables (software reloads CR3 after changing
 /// them), so this TLB is never staler than the tables, only less stale
 /// than the 386's.
+const TLB_ENTRIES: usize = 4096;
+const TLB_MASK: u32 = (TLB_ENTRIES as u32) - 1;
+const MICRO_TLB_SLOTS: usize = 64;
+const MICRO_TLB_MASK: u32 = (MICRO_TLB_SLOTS as u32) - 1;
 #[derive(Clone,Debug)]
-struct Tlb{tags:Box<[u32;256]>,frames:Box<[u32;256]>,bits:Box<[u8;256]>,tables:Box<[u64]>,directory:Option<u32>,used:bool}
+struct Tlb{tags:Box<[u32]>,frames:Box<[u32]>,bits:Box<[u8]>,tables:Box<[u64]>,directory:Option<u32>,used:bool}
 impl Default for Tlb{fn default()->Self{Self::new(16*1024*1024)}}
 impl PartialEq for Tlb{fn eq(&self,_:&Self)->bool{true}}
 impl Eq for Tlb{}
 impl Tlb{
     fn table_words(bytes:usize)->usize{bytes.div_ceil(4096).div_ceil(64).max(1)}
-    fn new(bytes:usize)->Self{Self{tags:Box::new([0;256]),frames:Box::new([0;256]),bits:Box::new([0;256]),tables:vec![0u64;Self::table_words(bytes)].into_boxed_slice(),directory:None,used:false}}
+    fn new(bytes:usize)->Self{Self{tags:vec![0;TLB_ENTRIES].into_boxed_slice(),frames:vec![0;TLB_ENTRIES].into_boxed_slice(),bits:vec![0;TLB_ENTRIES].into_boxed_slice(),tables:vec![0u64;Self::table_words(bytes)].into_boxed_slice(),directory:None,used:false}}
     fn flush(&mut self){if self.used{self.tags.fill(0);self.tables.fill(0);self.used=false;}}
     fn resize(&mut self,bytes:usize){
         self.flush();
@@ -191,19 +195,19 @@ struct MicroTlb {
 }
 #[derive(Clone, Debug)]
 struct MicroTlbCache {
-    slots: [std::cell::Cell<Option<MicroTlb>>; 32],
+    slots: [std::cell::Cell<Option<MicroTlb>>; MICRO_TLB_SLOTS],
     epoch: std::cell::Cell<u64>,
 }
 impl Default for MicroTlbCache {
     fn default() -> Self {
-        Self { slots: Default::default(), epoch: std::cell::Cell::new(0) }
+        Self { slots: [const { std::cell::Cell::new(None) }; MICRO_TLB_SLOTS], epoch: std::cell::Cell::new(0) }
     }
 }
 impl PartialEq for MicroTlbCache { fn eq(&self, _: &Self) -> bool { true } }
 impl Eq for MicroTlbCache {}
 impl MicroTlbCache {
     #[inline]
-    fn slot(page: u32) -> usize { ((page ^ (page >> 5)) & 31) as usize }
+    fn slot(page: u32) -> usize { ((page ^ (page >> 6)) & MICRO_TLB_MASK) as usize }
     #[inline]
     fn get(&self, page: u32) -> Option<MicroTlb> { self.slots[Self::slot(page)].get() }
     #[inline]
@@ -268,7 +272,7 @@ pub struct Ram {
     /// A Cell so that `as_level` can make one access supervisor-level (a
     /// descriptor or TSS read at CPL 3) through `&self`.
     paging:std::cell::Cell<Option<Paging>>,
-    /// 32-slot lock-free fast-path cache for recently translated pages + TLB flush epoch.
+    /// 64-slot lock-free fast-path cache for recently translated pages + TLB flush epoch.
     micro_tlb:MicroTlbCache,
     /// Accessed and dirty bits a page walk has set but `&self` methods could
     /// not yet write: (physical byte, bits to OR). Reads see them at once;
@@ -441,22 +445,22 @@ impl Ram {
     /// A CPU write to a frame holding a page table the TLB has used.
     fn table_write(&mut self,index:usize){let tlb=self.tlb.get_mut();if tlb.used&&tlb.holds_table(index){tlb.flush();self.micro_tlb.clear();}}
     /// Evicts the single linear page containing `linear` from both the
-    /// micro-TLB and the 256-entry TLB, without faulting or walking page tables.
+    /// micro-TLB and the 4096-entry TLB, without faulting or walking page tables.
     pub fn invlpg(&mut self,linear:u32){
         if self.has_marks.get(){self.settle();}
         let page=linear>>12;
         self.micro_tlb.invalidate(page);
         self.micro_tlb.bump_epoch();
-        let slot=(page&255)as usize;
+        let slot=(page&TLB_MASK)as usize;
         let tlb=self.tlb.get_mut();
         if tlb.tags[slot]==(page<<1|1){tlb.tags[slot]=0;}
     }
     /// Returns whether the page containing `linear` is currently cached in
-    /// the micro-TLB or 256-entry TLB.
+    /// the micro-TLB or 4096-entry TLB.
     pub fn tlb_contains(&self,linear:u32)->bool{
         let page=linear>>12;
         if self.micro_tlb.get(page).is_some_and(|m|m.page==page){return true;}
-        let slot=(page&255)as usize;
+        let slot=(page&TLB_MASK)as usize;
         self.tlb.borrow().tags[slot]==(page<<1|1)
     }
     /// Turns paging on or off (CR0.PG, CR3, CPL). Paging off, or another
@@ -549,7 +553,7 @@ impl Ram {
                 if !write||m.bits&0x40!=0{return Ok(m.frame|(linear&0xfff));}
             }
         }
-        let slot=(page&255)as usize;
+        let slot=(page&TLB_MASK)as usize;
         {
             let tlb=self.tlb.borrow();
             if tlb.directory==Some(paging.directory)&&tlb.tags[slot]==(page<<1|1){
@@ -597,7 +601,7 @@ impl Ram {
                 Some((m.frame,m.bits))
             }else{
                 let tlb=self.tlb.borrow();
-                let slot=(page&255)as usize;
+                let slot=(page&TLB_MASK)as usize;
                 if tlb.directory==Some(paging.directory)&&tlb.tags[slot]==(page<<1|1){
                     Some((tlb.frames[slot],tlb.bits[slot]))
                 }else{None}
@@ -1637,5 +1641,41 @@ mod planar_bulk_tests {
         assert_ne!(a.video_generation(),b.video_generation());
         assert_eq!(a,b);
         assert_ne!(ram,base_ram);
+    }
+    #[test]
+    fn large_tlb_holds_over_256_pages_and_invalidates_cleanly(){
+        // 512 distinct 4 KiB pages (2 MiB) plus page directory/table pages.
+        let mut ram=Ram::new(0x21_0000);
+        let pd=0x1000u32;
+        let pt=0x2000u32;
+        let pages=512u32;
+        ram.store(pd,MemWidth::Dword,pt|0x07).unwrap();
+        for p in 0..pages{
+            let frame=(0x10000+p*0x1000)|0x07;
+            ram.store(pt+p*4,MemWidth::Dword,frame).unwrap();
+        }
+        ram.set_paging(Some(Paging{directory:pd,user:true,wp:true}));
+        for p in 0..pages{
+            let lin=p*0x1000;
+            assert_eq!(ram.translate(lin,false).unwrap(),0x10000+p*0x1000);
+        }
+        for p in 0..pages{
+            assert!(ram.tlb_contains(p*0x1000),"page {p} evicted early");
+        }
+        // invlpg drops only the targeted page.
+        ram.invlpg(100*0x1000);
+        assert!(!ram.tlb_contains(100*0x1000));
+        assert!(ram.tlb_contains(99*0x1000));
+        assert!(ram.tlb_contains(101*0x1000));
+        // Writing to a page-table frame flushes the whole TLB.
+        ram.settle();
+        ram.physical(|r|r.store(pt+4,MemWidth::Dword,0x10000|0x07).unwrap());
+        assert!(!ram.tlb_contains(0));
+        assert!(!ram.tlb_contains(99*0x1000));
+        // Repopulate and verify CR3 switch flushes the TLB.
+        assert_eq!(ram.translate(0,false).unwrap(),0x10000);
+        assert!(ram.tlb_contains(0));
+        ram.set_paging(Some(Paging{directory:0x3000,user:true,wp:true}));
+        assert!(!ram.tlb_contains(0));
     }
 }

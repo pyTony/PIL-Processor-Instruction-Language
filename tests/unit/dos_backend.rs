@@ -19,15 +19,27 @@ fn clocked_native_block_budget_stops_at_each_irq_poll_boundary() {
     p.clock_offset=Some(0);
     let mut backend=Observe::default();
     let mut output=crate::host_io::CaptureOutput::new(crate::host_io::DOS_OUTPUT_LIMIT);
-    let result=run_with_backend(p,600,&mut output,Some(&mut backend)).unwrap();
+    let result=run_with_backend(p,5000,&mut output,Some(&mut backend)).unwrap();
     assert_eq!(result.stop,Stop::Budget);
-    assert_eq!(backend.0.len(),600);
-    assert_eq!(backend.0[0],256);
-    assert_eq!(backend.0[255],1);
-    assert_eq!(backend.0[256],256);
-    assert_eq!(backend.0[511],1);
-    assert_eq!(backend.0[512],88);
-    assert_eq!(backend.0[599],1);
+    assert_eq!(backend.0.len(),5000);
+    assert_eq!(backend.0[0],4096);
+    assert_eq!(backend.0[4095],1);
+    assert_eq!(backend.0[4096],904);
+    assert_eq!(backend.0[4999],1);
+
+    // Without a host clock, polling stays on the exact 256-step boundary.
+    let p_det=load(&[0xeb,0xfe],"SPIN.COM").unwrap();
+    let mut backend_det=Observe::default();
+    let mut output_det=crate::host_io::CaptureOutput::new(crate::host_io::DOS_OUTPUT_LIMIT);
+    let result_det=run_with_backend(p_det,600,&mut output_det,Some(&mut backend_det)).unwrap();
+    assert_eq!(result_det.stop,Stop::Budget);
+    assert_eq!(backend_det.0.len(),600);
+    assert_eq!(backend_det.0[0],256);
+    assert_eq!(backend_det.0[255],1);
+    assert_eq!(backend_det.0[256],256);
+    assert_eq!(backend_det.0[511],1);
+    assert_eq!(backend_det.0[512],88);
+    assert_eq!(backend_det.0[599],1);
 }
 
 

@@ -7,6 +7,7 @@
 //!   default 0xC000), IRQ 11 (slave PIC IR3).
 use pil_cpu::{memory::MmioDevice, MemWidth, Ram};
 use crate::net_nat::{NatStack, GUEST_MAC};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 pub const DEFAULT_IO_BASE: u16 = 0xc000;
@@ -161,15 +162,23 @@ struct Rtl8139State {
     pic_raised: Option<u8>,
     /// Set by MMIO TX descriptor writes so the run loop pumps NAT replies immediately.
     tx_needs_tick: bool,
+    /// Lock-free hint mirrored from `tx_needs_tick || pic_raised.is_some() || irq_active()`.
+    work_hint: Arc<AtomicBool>,
     pub nat: NatStack,
 }
 
 #[derive(Debug)]
-pub struct Rtl8139(Arc<Mutex<Rtl8139State>>);
+pub struct Rtl8139 {
+    state: Arc<Mutex<Rtl8139State>>,
+    work_hint: Arc<AtomicBool>,
+}
 
 impl Clone for Rtl8139 {
     fn clone(&self) -> Self {
-        Self(Arc::new(Mutex::new(self.0.lock().unwrap().clone())))
+        let mut cloned = self.state.lock().unwrap().clone();
+        let hint = Arc::new(AtomicBool::new(cloned.work_needed()));
+        cloned.work_hint = hint.clone();
+        Self { state: Arc::new(Mutex::new(cloned)), work_hint: hint }
     }
 }
 
@@ -210,29 +219,36 @@ macro_rules! trace {
 
 impl Rtl8139 {
     pub fn new(allow_host_io: bool) -> Self {
-        Self(Arc::new(Mutex::new(Rtl8139State::new(allow_host_io))))
+        let work_hint = Arc::new(AtomicBool::new(false));
+        let state = Rtl8139State::new(allow_host_io, work_hint.clone());
+        Self { state: Arc::new(Mutex::new(state)), work_hint }
+    }
+
+    #[inline]
+    pub fn has_work_hint(&self) -> bool {
+        self.work_hint.load(Ordering::Acquire)
     }
 
     pub fn reset_hardware(&mut self) {
-        self.0.lock().unwrap().reset_hardware();
+        self.state.lock().unwrap().reset_hardware();
     }
 
     pub fn io_base(&self) -> u16 {
-        self.0.lock().unwrap().io_base()
+        self.state.lock().unwrap().io_base()
     }
 
     pub fn mmio_base(&self) -> u32 {
-        self.0.lock().unwrap().bar1
+        self.state.lock().unwrap().bar1
     }
 
     pub fn mmio_enabled(&self) -> bool {
-        self.0.lock().unwrap().mmio_enabled()
+        self.state.lock().unwrap().mmio_enabled()
     }
 
     pub fn sync_mmio(&self, ram: &mut Ram) {
         if self.mmio_enabled() {
             let base = self.mmio_base();
-            let dev: Arc<Mutex<dyn MmioDevice + Send>> = self.0.clone();
+            let dev: Arc<Mutex<dyn MmioDevice + Send>> = self.state.clone();
             ram.map_mmio(Some((base, 0x100, dev)));
         } else {
             ram.map_mmio(None);
@@ -240,34 +256,42 @@ impl Rtl8139 {
     }
 
     pub fn take_tx_needs_tick(&mut self) -> bool {
-        std::mem::take(&mut self.0.lock().unwrap().tx_needs_tick)
+        let mut s = self.state.lock().unwrap();
+        let needed = std::mem::take(&mut s.tx_needs_tick);
+        if needed {
+            s.update_work_hint();
+        }
+        needed
     }
 
     pub fn irq_line(&self) -> u8 {
-        self.0.lock().unwrap().irq_line
+        self.state.lock().unwrap().irq_line
     }
 
     pub fn handles_io(&self, port: u16) -> bool {
-        self.0.lock().unwrap().handles_io(port)
+        self.state.lock().unwrap().handles_io(port)
     }
 
     pub fn irq_active(&self) -> bool {
-        self.0.lock().unwrap().irq_active()
+        self.state.lock().unwrap().irq_active()
     }
 
     pub fn irq_pending(&self) -> bool {
-        self.0.lock().unwrap().irq_pending()
+        self.state.lock().unwrap().irq_pending()
     }
 
     pub fn note_pic_raised(&mut self, irq: u8) {
-        self.0.lock().unwrap().pic_raised = Some(irq);
+        let mut s = self.state.lock().unwrap();
+        s.pic_raised = Some(irq);
+        s.update_work_hint();
     }
 
     pub fn sync_pic_lower(&mut self, pic: &mut crate::ports::pic::Pair, audio_irq_asserted: bool) {
-        let mut s = self.0.lock().unwrap();
+        let mut s = self.state.lock().unwrap();
         if let Some(raised) = s.pic_raised {
             if !s.irq_active() || s.irq_line != raised {
                 s.pic_raised = None;
+                s.update_work_hint();
                 if (8..=15).contains(&raised) {
                     if !(raised == 10 && audio_irq_asserted) {
                         pic.lower_slave(raised - 8);
@@ -280,44 +304,44 @@ impl Rtl8139 {
     }
 
     pub fn mark_irq_signalled(&mut self) {
-        self.0.lock().unwrap().mark_irq_signalled();
+        self.state.lock().unwrap().mark_irq_signalled();
     }
 
     pub fn tick(&mut self, ram: &mut Ram, force_poll: bool) {
-        self.0.lock().unwrap().tick(ram, force_poll);
+        self.state.lock().unwrap().tick(ram, force_poll);
     }
 
     pub fn pci_read(&self, port: u16, width: u8) -> u32 {
-        self.0.lock().unwrap().pci_read(port, width)
+        self.state.lock().unwrap().pci_read(port, width)
     }
 
     pub fn pci_write(&mut self, port: u16, width: u8, value: u32) {
-        self.0.lock().unwrap().pci_write(port, width, value);
+        self.state.lock().unwrap().pci_write(port, width, value);
     }
 
     pub(crate) fn trace_pci_read(&self, reg: u8, width: u8, value: u32) {
-        self.0.lock().unwrap().trace_pci_read(reg, width, value);
+        self.state.lock().unwrap().trace_pci_read(reg, width, value);
     }
 
     pub(crate) fn write_config(&mut self, address: u32, port: u16, width: u8, value: u32) {
-        self.0.lock().unwrap().write_config(address, port, width, value);
+        self.state.lock().unwrap().write_config(address, port, width, value);
     }
 
     pub(crate) fn pci_config_read_dword(&self, bus: u8, dev: u8, func: u8, reg: u8) -> u32 {
-        self.0.lock().unwrap().pci_config_read_dword(bus, dev, func, reg)
+        self.state.lock().unwrap().pci_config_read_dword(bus, dev, func, reg)
     }
 
     pub fn io_read(&mut self, port: u16, width: u8) -> u32 {
-        self.0.lock().unwrap().io_read(port, width)
+        self.state.lock().unwrap().io_read(port, width)
     }
 
     pub fn io_write(&mut self, port: u16, width: u8, value: u32, ram: &mut Ram) {
-        self.0.lock().unwrap().io_write(port, width, value, ram);
+        self.state.lock().unwrap().io_write(port, width, value, ram);
     }
 }
 
 impl Rtl8139State {
-    fn new(allow_host_io: bool) -> Self {
+    fn new(allow_host_io: bool, work_hint: Arc<AtomicBool>) -> Self {
         let mut dev = Self {
             pci_addr: 0,
             trace: std::env::var_os("PIL_NET_LOG").map(|_| Default::default()),
@@ -359,6 +383,7 @@ impl Rtl8139State {
             irq_signalled: false,
             pic_raised: None,
             tx_needs_tick: false,
+            work_hint,
             nat: NatStack::new(allow_host_io),
         };
         trace!(dev, State, "attached 00:03.0 id=10ec:8139 cmd={:04x} BAR0={:04x} BAR1={:08x} IRQ{} host_io={allow_host_io}", dev.pci_command, dev.io_base(), dev.bar1, dev.irq_line);
@@ -402,6 +427,14 @@ impl Rtl8139State {
         self.nat.reset();
     }
 
+    fn work_needed(&self) -> bool {
+        self.tx_needs_tick || self.pic_raised.is_some() || self.irq_active()
+    }
+
+    fn update_work_hint(&self) {
+        self.work_hint.store(self.work_needed(), Ordering::Release);
+    }
+
     fn soft_reset(&mut self) {
         self.tsd = [0x2000; 4];
         self.cr = 0x01; // BUFE=1, TE=0, RE=0, RST=0
@@ -411,6 +444,7 @@ impl Rtl8139State {
         self.isr = 0;
         self.irq_signalled = false;
         self.pic_raised = None;
+        self.update_work_hint();
     }
 
     fn tsad_status(&self) -> u16 {
@@ -458,6 +492,7 @@ impl Rtl8139State {
     fn mark_irq_signalled(&mut self) {
         self.irq_signalled = true;
         self.pic_raised = None;
+        self.update_work_hint();
         trace!(self, Irq, "IRQ{} delivered ISR={:04x} IMR={:04x}", self.irq_line, self.isr, self.imr);
     }
 
@@ -467,6 +502,7 @@ impl Rtl8139State {
         if (self.isr & self.imr) != 0 {
             self.irq_signalled = false;
         }
+        self.update_work_hint();
     }
 
     fn refresh_irq(&mut self) {
@@ -474,6 +510,7 @@ impl Rtl8139State {
         // PCI interrupts are level-triggered: whenever ISR/IMR is written,
         // allow a new IRQ edge if any unmasked status bits remain active.
         self.irq_signalled = false;
+        self.update_work_hint();
     }
 
     fn rx_ring_size(&self) -> usize {
@@ -960,6 +997,7 @@ impl MmioDevice for Rtl8139State {
         let tx = self.write_reg(off, width, value, |addr| phys_ram.get(addr as usize).copied().unwrap_or(0));
         if tx {
             self.tx_needs_tick = true;
+            self.update_work_hint();
         }
     }
 }
@@ -992,10 +1030,10 @@ mod tests {
     fn rtl8139_trace_is_passive_and_budgets_are_independent() {
         use std::sync::atomic::Ordering::Relaxed;
         let mut plain = Rtl8139::new(false);
-        plain.0.lock().unwrap().trace = None;
+        plain.state.lock().unwrap().trace = None;
         let mut traced = plain.clone();
         let trace = std::sync::Arc::new(Trace::default());
-        traced.0.lock().unwrap().trace = Some(trace.clone());
+        traced.state.lock().unwrap().trace = Some(trace.clone());
         let mut ram = Ram::new(65536);
         let base = plain.io_base();
         for nic in [&mut plain, &mut traced] {
@@ -1007,7 +1045,7 @@ mod tests {
             nic.io_write(base + 0x50, 1, 0x8e, &mut ram);
             assert_eq!(nic.io_read(base + 0x50, 1), 0x8e);
             nic.io_write(base + 0x3c, 2, 1, &mut ram);
-            nic.0.lock().unwrap().raise_isr(1);
+            nic.state.lock().unwrap().raise_isr(1);
             assert!(nic.irq_pending());
             nic.mark_irq_signalled();
             assert!(!nic.irq_pending());
@@ -1136,7 +1174,7 @@ mod tests {
         // Position CBR near the end of the 64K ring so the next 68-byte DMA
         // frame crosses the 65536-byte boundary.
         {
-            let mut s = nic.0.lock().unwrap();
+            let mut s = nic.state.lock().unwrap();
             s.cbr = 0xffe0;
             s.capr = 0xffd0;
         }
@@ -1232,7 +1270,7 @@ mod tests {
         nic.io_write(base + 0x3d, 1, 0x80, &mut ram);
         assert_eq!(nic.io_read(base + 0x3c, 2), 0x8005);
         assert_eq!(nic.io_read(base + 0x3d, 1), 0x80);
-        nic.0.lock().unwrap().raise_isr(0x0005);
+        nic.state.lock().unwrap().raise_isr(0x0005);
         nic.io_write(base + 0x3e, 1, 0x04, &mut ram);
         assert_eq!(nic.io_read(base + 0x3e, 2), 0x0001);
         nic.io_write(base + 0x3c, 4, 0x0001_000f, &mut ram);
@@ -1247,7 +1285,7 @@ mod tests {
         // Clearing RE in CR resets CAPR and CBR and restores BUFE=1.
         nic.io_write(base + 0x37, 1, 0x0c, &mut ram);
         {
-            let mut s = nic.0.lock().unwrap();
+            let mut s = nic.state.lock().unwrap();
             s.cbr = 0x100;
             s.capr = 0x0020;
         }
@@ -1398,7 +1436,7 @@ mod tests {
         assert!(pic.slave_ready(4));
 
         // Masking IMR also withdraws unacknowledged IRR, but preserves ISR after INTA.
-        nic.0.lock().unwrap().raise_isr(1);
+        nic.state.lock().unwrap().raise_isr(1);
         pic.raise_slave(3);
         nic.note_pic_raised(11);
         ram.store(mmio + 0x3c, MemWidth::Word, 0x0000).unwrap();
@@ -1418,11 +1456,47 @@ mod tests {
         // Shared IRQ10 is never lowered while AC'97 asserts it.
         nic.pci_write(0x0cf8, 4, 0x8000_183c);
         nic.pci_write(0x0cfc, 1, 10);
-        nic.0.lock().unwrap().raise_isr(1);
+        nic.state.lock().unwrap().raise_isr(1);
         pic.raise_slave(2);
         nic.note_pic_raised(10);
         ram.store(mmio + 0x3e, MemWidth::Word, 0x0001).unwrap();
         nic.sync_pic_lower(&mut pic, true);
         assert_eq!(pic.diagnostic()[1].2 & (1 << 2), 1 << 2);
+    }
+
+    #[test]
+    fn work_hint_tracks_tx_irq_pic_reset_and_clone() {
+        let mut nic = Rtl8139::new(false);
+        assert!(!nic.has_work_hint());
+        let mut ram = Ram::new(0x40000);
+        let mmio = nic.mmio_base();
+        nic.sync_mmio(&mut ram);
+        ram.store(mmio + 0x37, MemWidth::Byte, 0x0c).unwrap();
+        ram.store(mmio + 0x3c, MemWidth::Word, 0x0005).unwrap();
+        assert!(!nic.has_work_hint());
+        // TX via MMIO sets tx_needs_tick + raises TOK.
+        ram.store(mmio + 0x20, MemWidth::Dword, 0x20000).unwrap();
+        ram.store(mmio + 0x10, MemWidth::Dword, 60).unwrap();
+        assert!(nic.has_work_hint());
+        assert!(nic.take_tx_needs_tick());
+        // TOK is still active in ISR & IMR.
+        assert!(nic.has_work_hint());
+        let mut pic = crate::ports::pic::Pair::default();
+        nic.note_pic_raised(11);
+        assert!(nic.has_work_hint());
+        // Clone gets an independent work_hint initialized from cloned state.
+        let mut cloned = nic.clone();
+        assert!(cloned.has_work_hint());
+        // Acknowledge ISR on original -> pic_raised still keeps hint true until sync_pic_lower.
+        ram.store(mmio + 0x3e, MemWidth::Word, 0x0005).unwrap();
+        assert!(nic.has_work_hint());
+        assert!(cloned.has_work_hint());
+        nic.sync_pic_lower(&mut pic, false);
+        assert!(!nic.has_work_hint());
+        assert!(cloned.has_work_hint());
+        cloned.mark_irq_signalled();
+        assert!(cloned.has_work_hint()); // cloned ISR is still active
+        cloned.reset_hardware();
+        assert!(!cloned.has_work_hint());
     }
 }
