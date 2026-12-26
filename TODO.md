@@ -79,9 +79,10 @@ See [docs/development/486DX_SVGA_WINDOWS_PLAN.md](docs/development/486DX_SVGA_WI
 - **Phase 1 (this PR):**
   - [x] Raise `DecodeCache` and `Blocks` capacities (`32K` -> `128K`, lazily allocated) and preserve distinct physical-frame variants across `CR3` context switches in paged OSes.
   - [x] Track `Ram::video_generation()` + `Vga::render_hash()` so `WindowFront::present()` skips unchanged graphics frames without pixel conversion, allocation, full-frame compare, or clone; use slice-zipped scanline loops in `desktop_vbe_frame`.
-- **Phase 2 (next):**
+- **Phase 2 (in progress):**
   - [ ] Off-thread framebuffer pixel conversion & scaling on the window thread (2nd host core) and helper-thread NAT/audio I/O polling.
-  - [ ] Deadline-driven device polling in `run_with_backend_inner` (replace fixed 256-step forced block exits when no timer/RTC/audio IRQ is due soon).
-  - [ ] Compact flat `ResolvedStep` instruction array inside `Blocks` (eliminate per-step `Rc<Decoded>` / `Operation::Pil` indirection in `Blocks::enter()`).
+  - [x] Deadline-driven/adaptive device polling in `run_with_backend_inner` (4096-step stride on host clock when audio is idle, 512 when audio DMA is active, 256 deterministic without host clock).
+  - [x] Compact flat `NativeStep` instruction array inside `Blocks` (eliminate per-step `Rc<Decoded>` / `Operation::Pil` indirection in `Blocks::enter()`).
+  - [x] Larger TLB (`256` -> `4096`) / MicroTLB (`32` -> `64`) and lock-free `Rtl8139::has_work_hint()` idle check.
 - **Phase 3 (longer term):**
   - [ ] Program-independent tiered runtime JIT lowering hot PIL blocks to native host machine code on a background thread while the main thread runs precompiled forms.

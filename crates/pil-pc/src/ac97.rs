@@ -207,6 +207,9 @@ impl Audio {
         }
         self.irq(pic)
     }
+    pub fn dma_active(&self) -> bool {
+        self.command & 4 != 0 && self.global & 2 != 0 && self.streams[1][6] & HALT == 0
+    }
     pub fn take_pcm(&mut self) -> Vec<i16> {
         std::mem::take(&mut self.pcm)
     }

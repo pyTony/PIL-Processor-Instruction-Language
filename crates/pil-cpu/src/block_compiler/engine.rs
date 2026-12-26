@@ -34,6 +34,20 @@ use super::sites::MAX_BLOCK_INSTRUCTIONS;
 /// Blocks kept before incremental slot recycling.
 pub const CAPACITY:usize=131_072;
 
+/// Compact flat representation of a precompiled PIL instruction inside a block.
+/// Eliminates per-step `Rc<Decoded>`, `OnceCell`, and `Operation::Pil` indirection.
+#[derive(Clone,Copy)]
+struct NativeStep {
+    form:crate::precompiled::FormFn,
+    dst:(usize,u8),
+    src:(usize,u8),
+    flow:crate::FlowContext,
+    address:Option<crate::address::AddressContext>,
+    const_start:u16,
+    const_len:u8,
+    writes_mem:bool,
+}
+
 enum Step {
     Pil(Rc<Decoded>,bool),
     Fpu(Box<crate::fpu::Instruction>),
@@ -57,6 +71,10 @@ struct Block {
     bytes:Vec<u8>,
     stamp:Option<crate::memory::CodeStamp>,
     steps:Vec<Step>,
+    /// Populated when every step in `steps` is a precompiled PIL form whose
+    /// constants fit in `u8` / `u16` offsets.
+    native_steps:Box<[NativeStep]>,
+    consts:Box<[u64]>,
     /// runs[n]: entries that retired exactly n instructions.
     runs:Vec<u64>,
     /// The last instruction leaves segments, control state and the flags
@@ -313,7 +331,31 @@ impl Blocks {
             [.., Step::Pil(a, _), Step::Pil(b, _)] => super::compare_branch::CompareBranch::suffix(&[a.clone(), b.clone()]),
             _ => None,
         };
-        Some(Block{jump_end,compare_branch,register_only,eip,code_context:image.code_context(),window:window(image),fpu_present,linear,bytes,stamp,runs:vec![0;steps.len()+1],steps,chains,links:[None;2]})
+        let (native_steps, consts) = {
+            let mut flat = Vec::with_capacity(steps.len());
+            let mut pool = Vec::new();
+            let mut ok = true;
+            for step in &steps {
+                let Step::Pil(decoded, writes_mem) = step else { ok = false; break; };
+                let Operation::Pil { dst, src, flow, address, .. } = &decoded.operation else { ok = false; break; };
+                let Some(native) = decoded.native() else { ok = false; break; };
+                let (Ok(const_start), Ok(const_len)) = (u16::try_from(pool.len()), u8::try_from(native.consts.len())) else { ok = false; break; };
+                if pool.len() + native.consts.len() > u16::MAX as usize { ok = false; break; }
+                pool.extend_from_slice(&native.consts);
+                flat.push(NativeStep {
+                    form: native.form,
+                    dst: (dst.register, dst.low),
+                    src: (src.register, src.low),
+                    flow: *flow,
+                    address: *address,
+                    const_start,
+                    const_len,
+                    writes_mem: *writes_mem,
+                });
+            }
+            if ok { (flat.into_boxed_slice(), pool.into_boxed_slice()) } else { (Box::default(), Box::default()) }
+        };
+        Some(Block{jump_end,compare_branch,register_only,eip,code_context:image.code_context(),window:window(image),fpu_present,linear,bytes,stamp,runs:vec![0;steps.len()+1],steps,native_steps,consts,chains,links:[None;2]})
     }
 
     /// Run blocks from `cpu.eip`, at most `budget` instructions in all.
@@ -499,6 +541,34 @@ impl Blocks {
                 // and INC/DEC must keep that block's CF.
                 flags.flush_cf_only(&mut cpu.eflags, &mut cpu.undefined_flags);
             }
+            if !block.native_steps.is_empty() {
+                let consts = &block.consts;
+                for step in &block.native_steps[..prefix] {
+                    let c_start = usize::from(step.const_start);
+                    let c_end = c_start + usize::from(step.const_len);
+                    let result = (step.form)(
+                        &mut cpu.regs,
+                        &mut cpu.eflags,
+                        &mut cpu.undefined_flags,
+                        &mut cpu.eip,
+                        step.dst,
+                        step.src,
+                        step.flow,
+                        ram,
+                        step.address,
+                        machine,
+                        &consts[c_start..c_end],
+                    );
+                    if let Err(e) = result { failure = Some(e); break; }
+                    native_total += 1;
+                    n += 1;
+                    pil_n += 1;
+                    if step.writes_mem && n < available && !b_stamp.is_some_and(|s| ram.stamp_intact(s)) {
+                        early_exit = true;
+                        break;
+                    }
+                }
+            } else {
             for step in &block.steps[..prefix]{
                 match step {
                     Step::Pil(decoded,writes_mem)=>{
@@ -537,6 +607,7 @@ impl Blocks {
                         }
                     }
                 }
+            }
             }
             if failure.is_none() && !error_signalled && !fpu_stop && !early_exit {
                 if let Some(pair) = pair {
@@ -712,6 +783,8 @@ mod mnemonic_policy_tests{
                 bytes:sample.bytes.clone(),
                 stamp:sample.stamp,
                 steps:Vec::new(),
+                native_steps:Box::default(),
+                consts:Box::default(),
                 runs:vec![0;1],
                 chains:true,
                 register_only:true,
@@ -786,5 +859,60 @@ mod mnemonic_policy_tests{
         assert_eq!(slot_a3, slot_a);
         assert_ne!(blocks.slots[slot_a].0, ver_a);
         assert_eq!(blocks.slots[slot_b].0, ver_b);
+    }
+
+    #[test]
+    fn flat_native_steps_execute_stores_smc_and_reports_mnemonics() {
+        // MOV [BX], AL (store to code byte); INC AX; DEC CX; JNZ 0100h; HLT
+        let bytes = [0x88, 0x07, 0x40, 0x49, 0x75, 0xfa, 0xf4];
+        let (mut image, _) = Image::load(&bytes).unwrap();
+        image.segments[1].base = 0x1000;
+        image.system[0] = (0x1100, 0x1107);
+        let mut ram = Ram::new(0x2000);
+        ram.write_bytes(0x1100, &bytes).unwrap();
+        let mut cache = DecodeCache::default();
+        let mut blocks = Blocks::default();
+        let mut fpu = crate::fpu::Fpu::default();
+        // Plan while mnemonic collection is disabled, then re-enable and report.
+        blocks.set_collect_mnemonics(false);
+        let mut cpu = Cpu { eip: 0x100, ..Default::default() };
+        cpu.regs[0] = 0x00; // AL
+        cpu.regs[1] = 3;    // CX
+        cpu.regs[3] = 0x0500; // BX (non-code data address)
+        let r = blocks.run(&mut cache, &image, &mut cpu, &mut ram, &mut fpu, &mut image.segment_state(), 20, true).unwrap();
+        assert!(r.result.is_ok());
+        assert_eq!(r.steps, 12); // 3 iterations * 4 instructions
+        assert_eq!(cpu.regs[0], 3);
+        assert_eq!(cpu.regs[1], 0);
+        assert_eq!(cpu.eip, 0x106);
+        assert_eq!(ram.load(0x600, crate::MemWidth::Byte).unwrap(), 2); // DS.base (0100h) + BX (0500h)
+        // When native forms are built into this binary, the block uses flat native_steps.
+        if !crate::precompiled::forms::FORMS.is_empty() {
+            let slot = blocks.find(&mut cache, &image, &ram, false, &image.segment_state(), 0x100, None).unwrap();
+            let block = &blocks.slots[slot].1;
+            assert_eq!(block.native_steps.len(), block.steps.len());
+            assert!(block.compare_branch.is_some());
+        }
+        // Re-enable collection and execute again: mnemonics come from `steps`.
+        blocks.set_collect_mnemonics(true);
+        let mut cpu2 = Cpu { eip: 0x100, ..Default::default() };
+        cpu2.regs[0] = 0x42; // INC DX (overwrites INC AX at 0x1102)
+        cpu2.regs[1] = 1;
+        cpu2.regs[3] = 0x1002; // DS.base (0100h) + 1002h = 1102h (code byte inside block)
+        let blocks_before = blocks.blocks;
+        let r2 = blocks.run(&mut cache, &image, &mut cpu2, &mut ram, &mut fpu, &mut image.segment_state(), 4, true).unwrap();
+        assert!(r2.result.is_ok());
+        // Step 1 writes 0x42 (INC DX) to 0x1102 and exits early at 0x102;
+        // chaining then plans and executes INC DX; DEC CX; JNZ (3 steps).
+        assert_eq!(r2.steps, 4);
+        assert_eq!(blocks.blocks - blocks_before, 2);
+        assert_eq!(cpu2.regs[0], 0x42); // AL untouched (INC AX was overwritten)
+        assert_eq!(cpu2.regs[2], 1);    // DX incremented by patched INC DX
+        assert_eq!(cpu2.regs[1], 0);
+        assert_eq!(cpu2.eip, 0x106);
+        assert_eq!(ram.load(0x1102, crate::MemWidth::Byte).unwrap(), 0x42);
+        let mut mix = BTreeMap::new();
+        blocks.report(&mut mix);
+        assert!(mix.values().copied().sum::<usize>() >= 1);
     }
 }
