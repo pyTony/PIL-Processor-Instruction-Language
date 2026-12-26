@@ -5,10 +5,12 @@
 //! - PCI 00:00.0: Intel 440FX host bridge (8086:1237)
 //! - PCI 00:03.0: Realtek RTL8139D NIC (10EC:8139), I/O BAR0 (256 bytes,
 //!   default 0xC000), IRQ 11 (slave PIC IR3).
-use pil_cpu::{MemWidth, Ram};
+use pil_cpu::{memory::MmioDevice, MemWidth, Ram};
 use crate::net_nat::{NatStack, GUEST_MAC};
+use std::sync::{Arc, Mutex};
 
 pub const DEFAULT_IO_BASE: u16 = 0xc000;
+pub const DEFAULT_MMIO_BASE: u32 = 0xfea0_0000;
 pub const DEFAULT_IRQ_LINE: u8 = 11;
 /// Slave PIC line for IRQ 11 (`11 - 8 = 3`).
 pub const SLAVE_IRQ_LINE: u8 = DEFAULT_IRQ_LINE - 8;
@@ -105,7 +107,7 @@ impl Eeprom9346 {
 }
 
 #[derive(Clone, Debug)]
-pub struct Rtl8139 {
+struct Rtl8139State {
     /// PCI configuration address register (port 0CF8h).
     pci_addr: u32,
     trace: Option<std::sync::Arc<Trace>>,
@@ -113,6 +115,8 @@ pub struct Rtl8139 {
     pci_command: u16,
     /// PCI BAR0 I/O base address (256-byte aligned, raw register bits excluding bit 0).
     bar0: u32,
+    /// PCI BAR1 32-bit MMIO base address (256-byte aligned, non-prefetchable).
+    bar1: u32,
     /// PCI Cache Line Size register (offset 0Ch).
     cache_line_size: u8,
     /// PCI Latency Timer register (offset 0Dh).
@@ -153,7 +157,20 @@ pub struct Rtl8139 {
 
     /// Edge tracker so the PIC is raised once per rising IRQ edge.
     irq_signalled: bool,
+    /// IRQ line currently latched in the PIC by this device until acknowledged or lowered.
+    pic_raised: Option<u8>,
+    /// Set by MMIO TX descriptor writes so the run loop pumps NAT replies immediately.
+    tx_needs_tick: bool,
     pub nat: NatStack,
+}
+
+#[derive(Debug)]
+pub struct Rtl8139(Arc<Mutex<Rtl8139State>>);
+
+impl Clone for Rtl8139 {
+    fn clone(&self) -> Self {
+        Self(Arc::new(Mutex::new(self.0.lock().unwrap().clone())))
+    }
 }
 
 // Keep noisy EEPROM bit-banging and polling from hiding later setup or IRQs.
@@ -193,11 +210,120 @@ macro_rules! trace {
 
 impl Rtl8139 {
     pub fn new(allow_host_io: bool) -> Self {
+        Self(Arc::new(Mutex::new(Rtl8139State::new(allow_host_io))))
+    }
+
+    pub fn reset_hardware(&mut self) {
+        self.0.lock().unwrap().reset_hardware();
+    }
+
+    pub fn io_base(&self) -> u16 {
+        self.0.lock().unwrap().io_base()
+    }
+
+    pub fn mmio_base(&self) -> u32 {
+        self.0.lock().unwrap().bar1
+    }
+
+    pub fn mmio_enabled(&self) -> bool {
+        self.0.lock().unwrap().mmio_enabled()
+    }
+
+    pub fn sync_mmio(&self, ram: &mut Ram) {
+        if self.mmio_enabled() {
+            let base = self.mmio_base();
+            let dev: Arc<Mutex<dyn MmioDevice + Send>> = self.0.clone();
+            ram.map_mmio(Some((base, 0x100, dev)));
+        } else {
+            ram.map_mmio(None);
+        }
+    }
+
+    pub fn take_tx_needs_tick(&mut self) -> bool {
+        std::mem::take(&mut self.0.lock().unwrap().tx_needs_tick)
+    }
+
+    pub fn irq_line(&self) -> u8 {
+        self.0.lock().unwrap().irq_line
+    }
+
+    pub fn handles_io(&self, port: u16) -> bool {
+        self.0.lock().unwrap().handles_io(port)
+    }
+
+    pub fn irq_active(&self) -> bool {
+        self.0.lock().unwrap().irq_active()
+    }
+
+    pub fn irq_pending(&self) -> bool {
+        self.0.lock().unwrap().irq_pending()
+    }
+
+    pub fn note_pic_raised(&mut self, irq: u8) {
+        self.0.lock().unwrap().pic_raised = Some(irq);
+    }
+
+    pub fn sync_pic_lower(&mut self, pic: &mut crate::ports::pic::Pair, audio_irq_asserted: bool) {
+        let mut s = self.0.lock().unwrap();
+        if let Some(raised) = s.pic_raised {
+            if !s.irq_active() || s.irq_line != raised {
+                s.pic_raised = None;
+                if (8..=15).contains(&raised) {
+                    if !(raised == 10 && audio_irq_asserted) {
+                        pic.lower_slave(raised - 8);
+                    }
+                } else if (3..=7).contains(&raised) {
+                    pic.lower_master(raised);
+                }
+            }
+        }
+    }
+
+    pub fn mark_irq_signalled(&mut self) {
+        self.0.lock().unwrap().mark_irq_signalled();
+    }
+
+    pub fn tick(&mut self, ram: &mut Ram, force_poll: bool) {
+        self.0.lock().unwrap().tick(ram, force_poll);
+    }
+
+    pub fn pci_read(&self, port: u16, width: u8) -> u32 {
+        self.0.lock().unwrap().pci_read(port, width)
+    }
+
+    pub fn pci_write(&mut self, port: u16, width: u8, value: u32) {
+        self.0.lock().unwrap().pci_write(port, width, value);
+    }
+
+    pub(crate) fn trace_pci_read(&self, reg: u8, width: u8, value: u32) {
+        self.0.lock().unwrap().trace_pci_read(reg, width, value);
+    }
+
+    pub(crate) fn write_config(&mut self, address: u32, port: u16, width: u8, value: u32) {
+        self.0.lock().unwrap().write_config(address, port, width, value);
+    }
+
+    pub(crate) fn pci_config_read_dword(&self, bus: u8, dev: u8, func: u8, reg: u8) -> u32 {
+        self.0.lock().unwrap().pci_config_read_dword(bus, dev, func, reg)
+    }
+
+    pub fn io_read(&mut self, port: u16, width: u8) -> u32 {
+        self.0.lock().unwrap().io_read(port, width)
+    }
+
+    pub fn io_write(&mut self, port: u16, width: u8, value: u32, ram: &mut Ram) {
+        self.0.lock().unwrap().io_write(port, width, value, ram);
+    }
+}
+
+impl Rtl8139State {
+    fn new(allow_host_io: bool) -> Self {
         let mut dev = Self {
             pci_addr: 0,
             trace: std::env::var_os("PIL_NET_LOG").map(|_| Default::default()),
-            pci_command: 0x0005, // I/O space + bus master enabled
+            pci_command: 0x0007, // I/O + Memory + bus master enabled
             bar0: u32::from(DEFAULT_IO_BASE),
+            bar1: DEFAULT_MMIO_BASE,
             cache_line_size: 0,
             latency_timer: 0,
             irq_line: DEFAULT_IRQ_LINE,
@@ -231,17 +357,20 @@ impl Rtl8139 {
             config5: 0,
             eeprom: Eeprom9346::new(GUEST_MAC),
             irq_signalled: false,
+            pic_raised: None,
+            tx_needs_tick: false,
             nat: NatStack::new(allow_host_io),
         };
-        trace!(dev, State, "attached 00:03.0 id=10ec:8139 cmd={:04x} BAR0={:04x} IRQ{} host_io={allow_host_io}", dev.pci_command, dev.io_base(), dev.irq_line);
+        trace!(dev, State, "attached 00:03.0 id=10ec:8139 cmd={:04x} BAR0={:04x} BAR1={:08x} IRQ{} host_io={allow_host_io}", dev.pci_command, dev.io_base(), dev.bar1, dev.irq_line);
         dev.soft_reset();
         dev
     }
 
-    pub fn reset_hardware(&mut self) {
+    fn reset_hardware(&mut self) {
         self.pci_addr = 0;
-        self.pci_command = 0x0005;
+        self.pci_command = 0x0007;
         self.bar0 = u32::from(DEFAULT_IO_BASE);
+        self.bar1 = DEFAULT_MMIO_BASE;
         self.cache_line_size = 0;
         self.latency_timer = 0;
         self.irq_line = DEFAULT_IRQ_LINE;
@@ -268,6 +397,7 @@ impl Rtl8139 {
         self.pm_regs = [0; PM_REGS_LEN];
         self.config5 = 0;
         self.eeprom = Eeprom9346::new(GUEST_MAC);
+        self.tx_needs_tick = false;
         self.soft_reset();
         self.nat.reset();
     }
@@ -280,6 +410,7 @@ impl Rtl8139 {
         self.imr = 0;
         self.isr = 0;
         self.irq_signalled = false;
+        self.pic_raised = None;
     }
 
     fn tsad_status(&self) -> u16 {
@@ -302,31 +433,32 @@ impl Rtl8139 {
         status
     }
 
-    pub fn io_base(&self) -> u16 {
+    fn io_base(&self) -> u16 {
         self.bar0 as u16
     }
 
-    pub fn irq_line(&self) -> u8 {
-        self.irq_line
+    fn mmio_enabled(&self) -> bool {
+        (self.pci_command & 2 != 0) && (0x4000_0000..0xfef0_0000).contains(&self.bar1)
     }
 
-    pub fn handles_io(&self, port: u16) -> bool {
+    fn handles_io(&self, port: u16) -> bool {
         (self.pci_command & 1 != 0)
             && (0x0400..=0xff00).contains(&self.bar0)
             && u32::from(port).wrapping_sub(self.bar0) < 0x100
     }
 
-    pub fn irq_active(&self) -> bool {
+    fn irq_active(&self) -> bool {
         (self.isr & self.imr) != 0
     }
 
-    pub fn irq_pending(&self) -> bool {
+    fn irq_pending(&self) -> bool {
         self.irq_active() && !self.irq_signalled
     }
 
-    pub fn mark_irq_signalled(&mut self) {
+    fn mark_irq_signalled(&mut self) {
         self.irq_signalled = true;
-        trace!(self, Irq, "IRQ11 delivered ISR={:04x} IMR={:04x}", self.isr, self.imr);
+        self.pic_raised = None;
+        trace!(self, Irq, "IRQ{} delivered ISR={:04x} IMR={:04x}", self.irq_line, self.isr, self.imr);
     }
 
     fn raise_isr(&mut self, bits: u16) {
@@ -496,6 +628,13 @@ impl Rtl8139 {
                 }
                 self.bar0 = next;
             }
+            0x14 => {
+                let next = merged & !0xff;
+                if next != self.bar1 {
+                    trace!(self, State, "PCI BAR1 write {next:08x}");
+                }
+                self.bar1 = next;
+            }
             0x3c => {
                 self.irq_line = merged as u8;
                 trace!(self, Irq, "PCI line={} wired=11", self.irq_line);
@@ -518,6 +657,7 @@ impl Rtl8139 {
                 0x08 => 0x0200_0000 | u32::from(RTL8139D_REVISION), // Ethernet controller
                 0x0c => u32::from(self.cache_line_size) | (u32::from(self.latency_timer) << 8),
                 0x10 => self.bar0 | 1,
+                0x14 => self.bar1,
                 0x2c => 0x8139_10ec, // Subsystem ID/Vendor
                 0x3c => 0x0000_0100 | u32::from(self.irq_line), // INTA#, IRQ line
                 _ => 0,
@@ -604,12 +744,17 @@ impl Rtl8139 {
         }
     }
 
-    pub fn io_read(&mut self, port: u16, width: u8) -> u32 {
-        let off = port.wrapping_sub(self.io_base());
+    fn read_reg(&self, off: u16, width: u8) -> u32 {
         let mut out = 0u32;
         for i in 0..u16::from(width) {
             out |= u32::from(self.read_reg_byte(off.wrapping_add(i))) << (i * 8);
         }
+        out
+    }
+
+    fn io_read(&mut self, port: u16, width: u8) -> u32 {
+        let off = port.wrapping_sub(self.io_base());
+        let out = self.read_reg(off, width);
         self.trace_port(port, width, out, true);
         out
     }
@@ -709,9 +854,7 @@ impl Rtl8139 {
         }
     }
 
-    pub fn io_write(&mut self, port: u16, width: u8, value: u32, ram: &mut Ram) {
-        let off = port.wrapping_sub(self.io_base());
-        self.trace_port(port, width, value, false);
+    fn write_reg(&mut self, off: u16, width: u8, value: u32, read_phys: impl Fn(u32) -> u8) -> bool {
         let mut irq_touched = false;
         let mut tcr_touched = false;
         let prev_imr = self.imr;
@@ -743,6 +886,7 @@ impl Rtl8139 {
             }
             self.refresh_irq();
         }
+        let mut tx_triggered = false;
         if (0x10..=0x1f).contains(&off) {
             let idx = usize::from((off - 0x10) / 4);
             let start = usize::from((off - 0x10) % 4);
@@ -755,17 +899,67 @@ impl Rtl8139 {
                     let addr = self.tsad[idx];
                     trace!(self, State, "TX desc={idx} addr={addr:08x} size={size}");
                     let mut frame = vec![0u8; size];
-                    ram.physical(|phys_ram| {
-                        for (i, slot) in frame.iter_mut().enumerate() {
-                            *slot = phys_ram.load(addr.wrapping_add(i as u32), MemWidth::Byte).unwrap_or(0) as u8;
-                        }
-                    });
+                    for (i, slot) in frame.iter_mut().enumerate() {
+                        *slot = read_phys(addr.wrapping_add(i as u32));
+                    }
                     self.nat.tx_frame(&frame);
                     // Preserve ERTXTH (bits 21:16) and size (bits 12:0), set OWN=1 | TOK=1.
                     self.tsd[idx] = (tsd & 0x003f_1fff) | 0xa000;
                     self.raise_isr(0x0004); // TOK
+                    tx_triggered = true;
                 }
             }
+        }
+        tx_triggered
+    }
+
+    fn io_write(&mut self, port: u16, width: u8, value: u32, ram: &mut Ram) {
+        let off = port.wrapping_sub(self.io_base());
+        self.trace_port(port, width, value, false);
+        let tx = if (0x10..=0x1f).contains(&off) {
+            ram.physical(|phys_ram| {
+                self.write_reg(off, width, value, |addr| {
+                    phys_ram.load(addr, MemWidth::Byte).unwrap_or(0) as u8
+                })
+            })
+        } else {
+            self.write_reg(off, width, value, |_| 0)
+        };
+        let _ = tx;
+    }
+}
+
+impl MmioDevice for Rtl8139State {
+    fn mmio_read(&mut self, offset: u32, width: u8) -> u32 {
+        let off = offset as u16;
+        let out = self.read_reg(off, width);
+        if let Some(t) = &self.trace {
+            if off == 0x50 && width == 1 {
+                t.log(Group::Eeprom, format_args!("MMIO-R addr={:08x} CFG9346={out:02x} mode={} CS={} CLK={} DI={} DO={}",
+                    self.bar1.wrapping_add(offset), out >> 6, (out >> 3) & 1, (out >> 2) & 1, (out >> 1) & 1, out & 1));
+            } else {
+                t.log(Group::Read, format_args!("MMIO-R addr={:08x} reg={off:02x} bytes={width} value={out:08x}",
+                    self.bar1.wrapping_add(offset)));
+            }
+        }
+        out
+    }
+
+    fn mmio_write(&mut self, offset: u32, width: u8, value: u32, phys_ram: &[u8]) {
+        let off = offset as u16;
+        let value = value & width_mask(width);
+        if let Some(t) = &self.trace {
+            if off == 0x50 && width == 1 {
+                t.log(Group::Eeprom, format_args!("MMIO-W addr={:08x} CFG9346={value:02x} mode={} CS={} CLK={} DI={} DO={}",
+                    self.bar1.wrapping_add(offset), value >> 6, (value >> 3) & 1, (value >> 2) & 1, (value >> 1) & 1, value & 1));
+            } else {
+                t.log(Group::Write, format_args!("MMIO-W addr={:08x} reg={off:02x} bytes={width} value={value:08x}",
+                    self.bar1.wrapping_add(offset)));
+            }
+        }
+        let tx = self.write_reg(off, width, value, |addr| phys_ram.get(addr as usize).copied().unwrap_or(0));
+        if tx {
+            self.tx_needs_tick = true;
         }
     }
 }
@@ -798,10 +992,10 @@ mod tests {
     fn rtl8139_trace_is_passive_and_budgets_are_independent() {
         use std::sync::atomic::Ordering::Relaxed;
         let mut plain = Rtl8139::new(false);
-        plain.trace = None;
+        plain.0.lock().unwrap().trace = None;
         let mut traced = plain.clone();
         let trace = std::sync::Arc::new(Trace::default());
-        traced.trace = Some(trace.clone());
+        traced.0.lock().unwrap().trace = Some(trace.clone());
         let mut ram = Ram::new(65536);
         let base = plain.io_base();
         for nic in [&mut plain, &mut traced] {
@@ -813,7 +1007,7 @@ mod tests {
             nic.io_write(base + 0x50, 1, 0x8e, &mut ram);
             assert_eq!(nic.io_read(base + 0x50, 1), 0x8e);
             nic.io_write(base + 0x3c, 2, 1, &mut ram);
-            nic.raise_isr(1);
+            nic.0.lock().unwrap().raise_isr(1);
             assert!(nic.irq_pending());
             nic.mark_irq_signalled();
             assert!(!nic.irq_pending());
@@ -941,8 +1135,11 @@ mod tests {
 
         // Position CBR near the end of the 64K ring so the next 68-byte DMA
         // frame crosses the 65536-byte boundary.
-        nic.cbr = 0xffe0;
-        nic.capr = 0xffd0;
+        {
+            let mut s = nic.0.lock().unwrap();
+            s.cbr = 0xffe0;
+            s.capr = 0xffd0;
+        }
         // Inject a 60-byte ARP reply via an ARP request TX.
         let mut arp = [0u8; 42];
         arp[0..6].copy_from_slice(&[0xff; 6]);
@@ -1035,7 +1232,7 @@ mod tests {
         nic.io_write(base + 0x3d, 1, 0x80, &mut ram);
         assert_eq!(nic.io_read(base + 0x3c, 2), 0x8005);
         assert_eq!(nic.io_read(base + 0x3d, 1), 0x80);
-        nic.raise_isr(0x0005);
+        nic.0.lock().unwrap().raise_isr(0x0005);
         nic.io_write(base + 0x3e, 1, 0x04, &mut ram);
         assert_eq!(nic.io_read(base + 0x3e, 2), 0x0001);
         nic.io_write(base + 0x3c, 4, 0x0001_000f, &mut ram);
@@ -1049,8 +1246,11 @@ mod tests {
         assert_eq!(nic.io_read(base + 0x00, 2), 0xaa02);
         // Clearing RE in CR resets CAPR and CBR and restores BUFE=1.
         nic.io_write(base + 0x37, 1, 0x0c, &mut ram);
-        nic.cbr = 0x100;
-        nic.capr = 0x0020;
+        {
+            let mut s = nic.0.lock().unwrap();
+            s.cbr = 0x100;
+            s.capr = 0x0020;
+        }
         assert_eq!(nic.io_read(base + 0x37, 1) & 1, 0);
         nic.io_write(base + 0x37, 1, 0x04, &mut ram); // TE=1, RE=0
         assert_eq!(nic.io_read(base + 0x38, 2), 0xfff0);
@@ -1094,10 +1294,12 @@ mod tests {
     fn pci_config_byte_writes_and_flexible_bar0_probing() {
         let mut nic = Rtl8139::new(false);
         let mut ram = Ram::new(64 * 1024);
-        // Status bit 4 (Capabilities List) must be clear.
+        // Status bit 4 (Capabilities List) must be clear; I/O, Mem and Bus Master enabled.
         nic.pci_write(0x0cf8, 4, 0x8000_1804);
-        assert_eq!(nic.pci_read(0x0cfc, 4), 0x0280_0005);
+        assert_eq!(nic.pci_read(0x0cfc, 4), 0x0280_0007);
         // Byte write to Command (04h) preserves high status bits and masks command bits.
+        nic.pci_write(0x0cfc, 1, 0x05);
+        assert_eq!(nic.pci_read(0x0cfc, 4), 0x0280_0005);
         nic.pci_write(0x0cfc, 1, 0x07);
         assert_eq!(nic.pci_read(0x0cfc, 4), 0x0280_0007);
         // Byte write to Latency Timer (0Dh).
@@ -1128,5 +1330,99 @@ mod tests {
         assert_eq!(nic.io_read(DEFAULT_IO_BASE + 0x3c, 2), 0);
         nic.pci_write(0x0cf8, 4, 0x8000_180c);
         assert_eq!(nic.pci_read(0x0cfc, 4), 0);
+    }
+
+    #[test]
+    fn bar1_mmio_roundtrip_and_sync_pic_lower() {
+        let mut nic = Rtl8139::new(false);
+        let mut ram = Ram::new(256 * 1024);
+        // BAR1 default and size probe (256 bytes, non-prefetchable).
+        nic.pci_write(0x0cf8, 4, 0x8000_1814);
+        assert_eq!(nic.pci_read(0x0cfc, 4), DEFAULT_MMIO_BASE);
+        nic.pci_write(0x0cfc, 4, 0xffff_ffff);
+        assert_eq!(nic.pci_read(0x0cfc, 4), 0xffff_ff00);
+        nic.sync_mmio(&mut ram);
+        assert!(ram.load(DEFAULT_MMIO_BASE, MemWidth::Byte).is_err());
+        // Relocate BAR1 and enable Memory space decoding.
+        let mmio = 0xfea8_0000u32;
+        nic.pci_write(0x0cfc, 4, mmio);
+        nic.sync_mmio(&mut ram);
+        assert_eq!(nic.mmio_base(), mmio);
+        assert!(ram.load(mmio, MemWidth::Byte).is_ok());
+        // Disabling PCI command bit 1 unmaps MMIO.
+        nic.pci_write(0x0cf8, 4, 0x8000_1804);
+        nic.pci_write(0x0cfc, 1, 0x05);
+        nic.sync_mmio(&mut ram);
+        assert!(ram.load(mmio, MemWidth::Byte).is_err());
+        nic.pci_write(0x0cfc, 1, 0x07);
+        nic.sync_mmio(&mut ram);
+        assert!(ram.load(mmio, MemWidth::Byte).is_ok());
+
+        // Full MMIO-driven ARP TX/RX roundtrip.
+        ram.store(mmio + 0x37, MemWidth::Byte, 0x10).unwrap();
+        ram.store(mmio + 0x30, MemWidth::Dword, 0x10000).unwrap();
+        ram.store(mmio + 0x44, MemWidth::Dword, 0x0000_000f).unwrap();
+        ram.store(mmio + 0x3c, MemWidth::Word, 0x0005).unwrap();
+        ram.store(mmio + 0x37, MemWidth::Byte, 0x0c).unwrap();
+        let mut arp = [0u8; 42];
+        arp[0..6].copy_from_slice(&[0xff; 6]);
+        arp[6..12].copy_from_slice(&GUEST_MAC);
+        arp[12..14].copy_from_slice(&0x0806u16.to_be_bytes());
+        arp[14..16].copy_from_slice(&1u16.to_be_bytes());
+        arp[16..18].copy_from_slice(&0x0800u16.to_be_bytes());
+        arp[18] = 6;
+        arp[19] = 4;
+        arp[20..22].copy_from_slice(&1u16.to_be_bytes());
+        arp[22..28].copy_from_slice(&GUEST_MAC);
+        arp[28..32].copy_from_slice(&GUEST_IP);
+        arp[38..42].copy_from_slice(&GATEWAY_IP);
+        ram.write_bytes(0x20000, &arp).unwrap();
+        ram.store(mmio + 0x20, MemWidth::Dword, 0x20000).unwrap();
+        ram.store(mmio + 0x10, MemWidth::Dword, arp.len() as u32).unwrap();
+        assert!(nic.take_tx_needs_tick());
+        assert!(!nic.take_tx_needs_tick());
+        nic.tick(&mut ram, true);
+        assert_eq!(ram.load(mmio + 0x3e, MemWidth::Word).unwrap() & 0x0005, 0x0005);
+        assert_eq!(&ram.bytes()[0x10004 + 6..0x10004 + 12], &GATEWAY_MAC);
+
+        // sync_pic_lower clears unacknowledged IRR bit 3 (IRQ11) so slave IRQ12 is not starved.
+        let mut pic = crate::ports::pic::Pair::default();
+        pic.raise_slave(3); // IRQ11
+        nic.note_pic_raised(11);
+        pic.raise_slave(4); // IRQ12
+        assert!(!pic.slave_ready(4));
+        // Clearing ISR via MMIO drops irq_active() -> lowers slave IRR bit 3.
+        ram.store(mmio + 0x3e, MemWidth::Word, 0x0005).unwrap();
+        nic.sync_pic_lower(&mut pic, false);
+        assert_eq!(pic.diagnostic()[1].2 & (1 << 3), 0);
+        assert!(pic.slave_ready(4));
+
+        // Masking IMR also withdraws unacknowledged IRR, but preserves ISR after INTA.
+        nic.0.lock().unwrap().raise_isr(1);
+        pic.raise_slave(3);
+        nic.note_pic_raised(11);
+        ram.store(mmio + 0x3c, MemWidth::Word, 0x0000).unwrap();
+        nic.sync_pic_lower(&mut pic, false);
+        assert_eq!(pic.diagnostic()[1].2 & (1 << 3), 0);
+
+        // After acknowledge, sync_pic_lower never clears slave ISR.
+        ram.store(mmio + 0x3c, MemWidth::Word, 0x0001).unwrap();
+        pic.raise_slave(3);
+        nic.note_pic_raised(11);
+        pic.acknowledge_slave(3);
+        nic.mark_irq_signalled();
+        ram.store(mmio + 0x3e, MemWidth::Word, 0x0001).unwrap();
+        nic.sync_pic_lower(&mut pic, false);
+        assert_eq!(pic.diagnostic()[1].3 & (1 << 3), 1 << 3);
+
+        // Shared IRQ10 is never lowered while AC'97 asserts it.
+        nic.pci_write(0x0cf8, 4, 0x8000_183c);
+        nic.pci_write(0x0cfc, 1, 10);
+        nic.0.lock().unwrap().raise_isr(1);
+        pic.raise_slave(2);
+        nic.note_pic_raised(10);
+        ram.store(mmio + 0x3e, MemWidth::Word, 0x0001).unwrap();
+        nic.sync_pic_lower(&mut pic, true);
+        assert_eq!(pic.diagnostic()[1].2 & (1 << 2), 1 << 2);
     }
 }

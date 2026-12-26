@@ -172,7 +172,7 @@ pub(crate) fn cli(args:&[String],text_alias:bool,log_path:&str)->Result<i32,Stri
                 if let Some(mode)=fpu{
                     match mode{"none"=>machine.select_fpu(false)?,"80387"=>machine.select_fpu(true)?,_=>return Err("FPU must be none or 80387".into())}
                 }
-                if net{machine.nic=Some(crate::pc::rtl8139::Rtl8139::new(true));}
+                if net{let nic=crate::pc::rtl8139::Rtl8139::new(true);nic.sync_mmio(&mut machine.ram);machine.nic=Some(nic);}
                 let mut session=dos::session::Session::new(machine);
                 if !cow&&((drive==0x80)^hard_disk.is_some()){
                     session.folder_menu=if folder.is_some(){FolderMenu::Mounted}else{FolderMenu::Available};
@@ -210,7 +210,7 @@ pub(crate) fn cli(args:&[String],text_alias:bool,log_path:&str)->Result<i32,Stri
     // A fixed disk for the program's own INT 13h and ATA probes; DOS keeps
     // its mounted drives.
     if let Some(disk)=&hard_disk{session.attach_fixed_disk(crate::pc::disks::Disk::fixed_file(std::path::Path::new(disk))?)?;}
-    if net{if let Some(m)=session.machine_mut(){m.nic=Some(crate::pc::rtl8139::Rtl8139::new(true));}}
+    if net{if let Some(m)=session.machine_mut(){let nic=crate::pc::rtl8139::Rtl8139::new(true);nic.sync_mmio(&mut m.ram);m.nic=Some(nic);}}
     let result=run(&mut session,&options,plain);
     session.log_stop(&mut dos::stoplog::Logger::new(log_path,path));
     result

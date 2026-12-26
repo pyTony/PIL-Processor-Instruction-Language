@@ -1,14 +1,14 @@
 """Create Windows (.lnk) and Linux/X11 (.desktop) shortcuts for booting OS images in PIL.
 
 Uses the general tools/PILboot.vbs (Windows) and tools/PILboot.sh (Linux/X11) launchers,
-which start `pil --dos-console --window --boot <image> --cpu <cpu> --ram <mb> [--net]`.
+which start `pil --dos-console --window --boot|--boot-hd <image> [--hd-image <disk>] --cpu <cpu> --ram <mb> [--net]`.
 
 Usage:
   python tools/make_os_shortcuts.py              # create KolibriOS + Linux + ReactOS shortcuts
   python tools/make_os_shortcuts.py --kolibri    # KolibriOS shortcut only
-  python tools/make_os_shortcuts.py --linux      # Linux ISO shortcut only
-  python tools/make_os_shortcuts.py --reactos    # ReactOS ISO shortcut only
-  python tools/make_os_shortcuts.py --name "PIL Custom" --image images/foo.iso --ram 512 --net
+  python tools/make_os_shortcuts.py --linux      # Linux ISO shortcut with companion HDD
+  python tools/make_os_shortcuts.py --reactos    # ReactOS HDD (or ISO fallback) shortcut
+  python tools/make_os_shortcuts.py --name "PIL Custom" --image images/foo.iso --hd-image images/disk.img --ram 512 --net
 """
 import argparse
 import os
@@ -165,9 +165,24 @@ def icons_for(slug):
     return ROOT / ico_rel, ROOT / png_rel
 
 
-def make_shortcut(slug, name, description, image, cpu, ram, net):
-    rel_image = os.path.relpath(image, ROOT).replace("\\", "/") if image.is_relative_to(ROOT) else str(image)
-    boot_args = ["--boot", rel_image, "--cpu", cpu, "--ram", str(ram)]
+def ensure_hd_image(engine, path, size_mb):
+    if path.is_file():
+        return path
+    path.parent.mkdir(parents=True, exist_ok=True)
+    subprocess.run([str(engine), "--new-hd-image", str(path), str(size_mb)], check=True)
+    return path
+
+
+def rel_path(path):
+    return os.path.relpath(path, ROOT).replace("\\", "/") if path.is_relative_to(ROOT) else str(path)
+
+
+def make_shortcut(slug, name, description, image, cpu, ram, net, boot_hd=False, hd_image=None):
+    boot_flag = "--boot-hd" if boot_hd else "--boot"
+    boot_args = [boot_flag, rel_path(image)]
+    if hd_image is not None:
+        boot_args.extend(["--hd-image", rel_path(hd_image)])
+    boot_args.extend(["--cpu", cpu, "--ram", str(ram)])
     if net:
         boot_args.append("--net")
     ico_path, png_path = icons_for(slug)
@@ -181,15 +196,17 @@ def main():
     parser = argparse.ArgumentParser(description="Create Windows/X11 shortcuts for booting OS images in PIL.")
     parser.add_argument("--kolibri", action="store_true", help="Create the KolibriOS shortcut")
     parser.add_argument("--linux", action="store_true", help="Create the Linux ISO shortcut")
-    parser.add_argument("--reactos", action="store_true", help="Create the ReactOS ISO shortcut")
+    parser.add_argument("--reactos", action="store_true", help="Create the ReactOS shortcut")
     parser.add_argument("--name", help="Custom shortcut display name")
     parser.add_argument("--image", help="Custom boot image path (floppy, disk, or ISO)")
+    parser.add_argument("--boot-hd", action="store_true", help="Boot custom --image as fixed disk (--boot-hd)")
+    parser.add_argument("--hd-image", help="Companion fixed-disk image path (--hd-image)")
     parser.add_argument("--cpu", default="686", help="CPU profile (default: 686)")
     parser.add_argument("--ram", type=int, default=128, help="RAM in MiB for custom shortcut (default: 128)")
     parser.add_argument("--no-net", action="store_true", help="Disable virtual RTL8139 NAT networking")
     args = parser.parse_args()
 
-    find_engine()
+    engine = find_engine()
     net = not args.no_net
 
     if args.image:
@@ -198,10 +215,17 @@ def main():
             img = ROOT / img
         if not img.is_file():
             raise SystemExit(f"Image not found: {img}")
+        hd_img = None
+        if args.hd_image:
+            hd_img = Path(args.hd_image).expanduser()
+            if not hd_img.is_absolute():
+                hd_img = ROOT / hd_img
+            if not hd_img.is_file():
+                raise SystemExit(f"Hard disk image not found: {hd_img}")
         name = args.name or f"PIL {img.stem}"
         raw_slug = "".join(c.lower() if c.isalnum() else "-" for c in name).strip("-")
         slug = raw_slug if raw_slug.startswith("pil-") else f"pil-{raw_slug}"
-        make_shortcut(slug, name, f"Boot {img.name} in PIL", img, args.cpu, args.ram, net)
+        make_shortcut(slug, name, f"Boot {img.name} in PIL", img, args.cpu, args.ram, net, boot_hd=args.boot_hd, hd_image=hd_img)
         return
 
     any_selected = args.kolibri or args.linux or args.reactos
@@ -221,18 +245,28 @@ def main():
     if want_linux:
         img = find_image("PIL_LINUX_IMAGE", ["*Core*.iso", "*core*.iso", "*.iso"])
         if img:
-            make_shortcut("pil-linux", "PIL Linux", "Boot Linux ISO in PIL (i686, 1024 MB, NAT)", img, "686", 1024, net)
+            hd_img = find_image("PIL_LINUX_HD", ["tinycore*.img", "linux*.img"])
+            if hd_img is None:
+                hd_img = ensure_hd_image(engine, ROOT / "images/tinycore-hd.img", 500)
+            make_shortcut("pil-linux", "PIL Linux", "Boot Linux ISO with HDD in PIL (i686, 1024 MB, NAT)", img, "686", 1024, net, hd_image=hd_img)
             created += 1
         elif args.linux:
             raise SystemExit("No Linux ISO image found in images/ (set PIL_LINUX_IMAGE or pass --image).")
 
     if want_reactos:
-        img = find_image("PIL_REACTOS_IMAGE", ["*reactos*dev-*.iso", "reactos*.iso", "*reactos*.iso"])
+        img = find_image("PIL_REACTOS_IMAGE", ["reactos*.img", "*reactos*.img"])
         if img:
-            make_shortcut("pil-reactos", "PIL ReactOS", "Boot ReactOS ISO in PIL (i686, 256 MB, NAT)", img, "686", 256, net)
+            boot_hd = img.suffix.lower() != ".iso"
+            desc = "Boot ReactOS HDD in PIL (i686, 256 MB, NAT)" if boot_hd else "Boot ReactOS ISO in PIL (i686, 256 MB, NAT)"
+            make_shortcut("pil-reactos", "PIL ReactOS", desc, img, "686", 256, net, boot_hd=boot_hd)
             created += 1
-        elif args.reactos:
-            raise SystemExit("No ReactOS ISO image found in images/ (set PIL_REACTOS_IMAGE or pass --image).")
+        else:
+            img = find_image("PIL_REACTOS_IMAGE", ["*reactos*dev-*.iso", "reactos*.iso", "*reactos*.iso"])
+            if img:
+                make_shortcut("pil-reactos", "PIL ReactOS", "Boot ReactOS ISO in PIL (i686, 256 MB, NAT)", img, "686", 256, net)
+                created += 1
+            elif args.reactos:
+                raise SystemExit("No ReactOS image found in images/ (set PIL_REACTOS_IMAGE or pass --image).")
 
     if created == 0:
         raise SystemExit("No matching OS images found in images/. Pass --image PATH to create a custom shortcut.")
