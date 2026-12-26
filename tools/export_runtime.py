@@ -7,13 +7,11 @@ ROOT=Path(__file__).resolve().parents[1]
 # through a broad repository copy. These patterns are intentionally narrow.
 PATTERNS=('src/*.rs','src/dos/*.rs','src/host/*.rs','src/block_compiler/*.rs','crates/pil-ir/Cargo.toml','crates/pil-ir/src/*.rs','crates/pil-cpu/Cargo.toml','crates/pil-cpu/src/*.rs','crates/pil-cpu/src/block_compiler/*.rs','crates/pil-cpu/src/precompiled/*.rs','crates/pil-pc/Cargo.toml','crates/pil-pc/src/*.rs','crates/pil-bios/Cargo.toml','crates/pil-bios/src/*.rs','crates/pil-bios/src/font8x8.txt','crates/pil-bios/src/font8x16.txt','crates/pil-z80/Cargo.toml','crates/pil-z80/src/*.rs','crates/pil-z80/examples/pil_cpm.rs','isa/i386/*.pil','isa/i486/*.pil','isa/i586/*.pil','isa/i686/*.pil','isa/z80/*.pil',
           'Cargo.toml','Cargo.lock','.gitattributes','pildos.conf.example','win95.conf','tools/PILdos.vbs','tools/PILdos.ico','tools/PILdos.sh','tools/PILdos.png','tools/PILmedia.vbs','tools/PILmedia.cmd','tools/PILimages.cmd','tools/PILbuild.cmd','tools/make_retro_shortcut.py','tools/dos_terminal.py','tools/termux_web.py','tools/termux_web.html','tools/runtime_startup.py','tools/build_termux.sh','tools/makeshortcut.py','tools/pil_debugger.py','tools/build.sh','tools/build.ps1',
-          'tools/debug.sh','tools/debug.ps1','tools/compile_application.py')
-DOCUMENTS={'README.md':'README.md','DEBUGGER.md':'docs/DEBUGGER.md',
-           'DOS_PROBE.md':'docs/DOS_PROBE.md',
-           'REFERENCES_AND_CREDITS.md':'docs/REFERENCES_AND_CREDITS.md',
-           'RELEASE_NOTES.md':'docs/RELEASE_NOTES.md','FEATURE_MATRIX.md':'docs/FEATURE_MATRIX.md'}
+          'tools/debug.sh','tools/debug.ps1','tools/compile_application.py','tools/install_env.py')
+DOCUMENTS={'README.md':'README.md','USAGE.md':'docs/USAGE.md',
+           'EXAMPLES.md':'docs/EXAMPLES.md','CREDITS.md':'docs/CREDITS.md'}
 PATTERNS += ('tools/plot_perf.py', 'tools/download_software.py', 'tools/makecpmshortcut.py',
-             'docs/software/catalog.json', 'docs/SOFTWARE_DOWNLOADS.md')
+             'docs/software/catalog.json')
 # No demonstration images, benchmark drivers, test modules or development tools.
 DEV_FILES = {"src/native.rs", "src/mandelbrot.rs", "crates/pil-z80/src/tests.rs"}
 DEV_ATTR = re.compile(rb'(?m)^\s*#\[(?:test\]|cfg\((?:test\)|all\(test,|.*"(?:development|test-support)"))')
@@ -95,16 +93,7 @@ def export(destination,source_ref,source_branch='dev'):
             files[relative]=data
     filter_sources(files)
     for source,target in DOCUMENTS.items():files[target]=(ROOT/'delivery/source'/source).read_bytes()
-    files['docs/PIL_REFERENCE.md']=(ROOT/'docs/LANGUAGE.md').read_bytes()
-    files['docs/CONTAINERS.md']=(ROOT/'docs/CONTAINERS.md').read_bytes()
-    files['docs/DOS_CONFIG.md']=(ROOT/'docs/DOS_CONFIG.md').read_bytes()
-    files['docs/DOS_CONSOLE.md']=(ROOT/'docs/DOS_CONSOLE.md').read_bytes()
-    files['docs/DOS_INSTALL_MEDIA.md']=(ROOT/'docs/DOS_INSTALL_MEDIA.md').read_bytes()
-    files['docs/TERMUX_WEB.md']=(ROOT/'docs/TERMUX_WEB.md').read_bytes()
-    files['docs/NATIVE_APPLICATIONS.md']=(ROOT/'docs/NATIVE_APPLICATIONS.md').read_bytes()
-    # Keep historical entries in the development documentation.
-    files['docs/RELEASE_NOTES.md'] = release_notes()
-    files['.gitignore']=b'/PILdos-perf-*.csv\n/PILdos-perf-*.svg\n/target/\n/images/\n/driveD/\n/cpm_disks/\n/pildos.conf\n'
+    files['.gitignore']=b'/PILdos-perf-*.csv\n/PILdos-perf-*.svg\n/target/\n/images/\n/driveD/\n/cpm_disks/\n/envs/\n/pildos.conf\n'
     version=re.search(r'^version = "([^"]+)"',(ROOT/'Cargo.toml').read_text(),re.M)[1]
     files['DELIVERY.json']=(json.dumps({'version':version,'source_commit':source_ref,
         'source_branch':source_branch,'layout':'runtime-source','build':'sh tools/build.sh',

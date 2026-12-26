@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Package a tested native release build, retaining documentation and provenance."""
+"""Package a tested native release build, retaining clean user documentation."""
 from pathlib import Path
-from export_runtime import release_notes, runtime_frontend
+from export_runtime import runtime_frontend
 from verify_runtime import verify_runtime
 import hashlib,os,platform,re,subprocess,sys,tempfile,zipfile
 root=Path(__file__).resolve().parents[1]
@@ -18,26 +18,21 @@ dist=root/'dist';dist.mkdir(exist_ok=True)
 with tempfile.TemporaryDirectory() as temp:
     frontend = Path(temp)/'pil_debugger.py'
     frontend.write_bytes(runtime_frontend((root/'tools/pil_debugger.py').read_bytes()))
-    notes = Path(temp)/'RELEASE_NOTES.md'
-    notes.write_bytes(release_notes())
-    files={binary:binary.name, frontend:'pil_debugger.py', notes:'RELEASE_NOTES.md'}
-    for src,dst in [('delivery/README.md','README.md'),('docs/LANGUAGE.md','PIL_REFERENCE.md'),
-                    ('delivery/source/DOS_PROBE.md','DOS_PROBE.md'),('docs/CONTAINERS.md','CONTAINERS.md'),
-                    ('delivery/debug.sh','debug.sh'),('delivery/debug.ps1','debug.ps1'),
-                    ('delivery/source/DEBUGGER.md','DEBUGGER.md'),
-                    ('delivery/source/REFERENCES_AND_CREDITS.md','REFERENCES_AND_CREDITS.md'),
-                    ('delivery/source/FEATURE_MATRIX.md','FEATURE_MATRIX.md')]:
+    files={binary:binary.name, frontend:'pil_debugger.py'}
+    for src,dst in [('delivery/README.md','README.md'),
+                    ('delivery/source/USAGE.md','USAGE.md'),
+                    ('delivery/source/EXAMPLES.md','EXAMPLES.md'),
+                    ('delivery/source/CREDITS.md','CREDITS.md'),
+                    ('delivery/debug.sh','debug.sh'),
+                    ('delivery/debug.ps1','debug.ps1')]:
         files[root/src]=dst
     files[root/'pildos.conf.example']='pildos.conf.example'
-    for path in ('tools/download_software.py', 'tools/makecpmshortcut.py',
-                 'docs/software/catalog.json', 'docs/SOFTWARE_DOWNLOADS.md',
-                 'docs/DOS_CONFIG.md', 'docs/DOS_INSTALL_MEDIA.md',
-                 'docs/DOS_CONSOLE.md', 'docs/TERMUX_WEB.md'):
+    for path in ('tools/download_software.py', 'tools/install_env.py',
+                 'tools/makecpmshortcut.py', 'docs/software/catalog.json'):
         files[root/path]=path
     with zipfile.ZipFile(dist/(name+'.zip'),'w',zipfile.ZIP_DEFLATED) as archive:
         manifest=[]
-        # Keep the existing top-level configuration guide alongside the linked docs.
-        for source,target in [*files.items(), (root/'docs/DOS_CONFIG.md','DOS_CONFIG.md')]:
+        for source,target in files.items():
             archive.write(source,'pil/'+target)
             manifest.append(hashlib.sha256(source.read_bytes()).hexdigest()+'  '+target)
         archive.writestr('pil/SHA256SUMS','\n'.join(sorted(manifest))+'\n')

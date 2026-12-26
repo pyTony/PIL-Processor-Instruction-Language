@@ -1,13 +1,9 @@
-# PIL runtime
+# PIL runtime package
 
-Unpack the complete archive. Run `pil --help` to list commands. Use
-`pil --dos-console PROGRAM` to launch a DOS executable. The
-[DOS configuration guide](DOS_CONFIG.md) describes drives and input.
+Unpack the complete archive and run `pil --help` to list commands.
 
-To inspect a raw binary, run `pil --repl --load PATH` or pass the path to
-`debug.sh` or `debug.ps1`. The [debugger guide](DEBUGGER.md) also covers
-the JSON service and DOS programs. The graphical debugger is available
-with `python pil_debugger.py`.
+- [Usage reference](USAGE.md) — DOS, PC boot, Linux ELF32, Win32 PE32, native compiler, guest environments, and debugger.
+- [Runnable examples](EXAMPLES.md) — quick self-contained examples.
+- [Credits and provenance](CREDITS.md) — references and integrity metadata (`SHA256SUMS`).
 
-See the [release notes](RELEASE_NOTES.md), [feature matrix](FEATURE_MATRIX.md)
-and [credits](REFERENCES_AND_CREDITS.md).
+Run `python pil_debugger.py` for the optional graphical debugger.

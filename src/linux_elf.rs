@@ -7,7 +7,7 @@
 use std::collections::BTreeMap;
 use std::fs::{File, OpenOptions};
 use std::io::{self, Read, Seek, SeekFrom, Write};
-use std::path::Path;
+use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::address::{CpuModel, SegmentAccess, SegmentCache, SegmentRegister, DEBUG_RESET, TR_RESET};
@@ -234,7 +234,13 @@ enum Fd {
     Stdin,
     Stdout,
     Stderr,
+    Null,
     File(File),
+}
+
+enum ResolvedPath {
+    NullDevice,
+    Host(PathBuf),
 }
 
 enum OutputSink {
@@ -281,6 +287,7 @@ pub(crate) struct LinuxProcess {
     mmap_next: u32,
     fds: BTreeMap<i32, Fd>,
     next_fd: i32,
+    sysroot: Option<PathBuf>,
     exit_code: Option<i32>,
     output: OutputSink,
     compiled: Option<CompiledState>,
@@ -549,6 +556,9 @@ impl LinuxProcess {
             mmap_next: MMAP_START,
             fds: BTreeMap::new(),
             next_fd: 3,
+            sysroot: std::env::var_os("PIL_LINUX_SYSROOT")
+                .filter(|v| !v.is_empty())
+                .map(PathBuf::from),
             exit_code: None,
             output: OutputSink::Stdio,
             compiled: None,
@@ -1249,6 +1259,7 @@ impl LinuxProcess {
         }
         let mut tmp = vec![0u8; len];
         let n = match self.fds.get_mut(&fd) {
+            Some(Fd::Null) => return 0,
             Some(Fd::Stdin) => match io::stdin().read(&mut tmp) {
                 Ok(n) => n,
                 Err(_) => return EINVAL,
@@ -1273,6 +1284,7 @@ impl LinuxProcess {
             return EFAULT;
         };
         match self.fds.get_mut(&fd) {
+            Some(Fd::Null) => data.len() as i32,
             Some(Fd::Stdout) => {
                 if self.output.write_all(&data).is_err() {
                     return EINVAL;
@@ -1342,29 +1354,65 @@ impl LinuxProcess {
         total
     }
 
+    fn resolve_guest_path(&self, raw: &str) -> Result<ResolvedPath, i32> {
+        if raw.contains('\0') {
+            return Err(EINVAL);
+        }
+        if raw == "/dev/null" {
+            return Ok(ResolvedPath::NullDevice);
+        }
+        if raw.starts_with('/') {
+            if let Some(root) = &self.sysroot {
+                let mut stack: Vec<&str> = Vec::new();
+                for part in raw.split('/') {
+                    match part {
+                        "" | "." => {}
+                        ".." => {
+                            stack.pop();
+                        }
+                        other => stack.push(other),
+                    }
+                }
+                let mut joined = root.clone();
+                for part in stack {
+                    joined.push(part);
+                }
+                return Ok(ResolvedPath::Host(joined));
+            }
+        }
+        Ok(ResolvedPath::Host(PathBuf::from(raw)))
+    }
+
     fn sys_open(&mut self, path_addr: u32, flags: u32, _mode: u32) -> i32 {
         let path = match self.read_user_cstr(path_addr, 4096) {
             Ok(p) => p,
             Err(e) => return e,
         };
-        let acc = flags & 3;
-        let create = flags & 0x40 != 0;
-        let trunc = flags & 0x200 != 0;
-        let append = flags & 0x400 != 0;
-        let file = match OpenOptions::new()
-            .read(acc == 0 || acc == 2)
-            .write(acc == 1 || acc == 2)
-            .create(create)
-            .truncate(trunc)
-            .append(append)
-            .open(Path::new(&path))
-        {
-            Ok(f) => f,
-            Err(_) => return ENOENT,
+        let fd_obj = match self.resolve_guest_path(&path) {
+            Ok(ResolvedPath::NullDevice) => Fd::Null,
+            Ok(ResolvedPath::Host(host_path)) => {
+                let acc = flags & 3;
+                let create = flags & 0x40 != 0;
+                let trunc = flags & 0x200 != 0;
+                let append = flags & 0x400 != 0;
+                let file = match OpenOptions::new()
+                    .read(acc == 0 || acc == 2)
+                    .write(acc == 1 || acc == 2)
+                    .create(create)
+                    .truncate(trunc)
+                    .append(append)
+                    .open(&host_path)
+                {
+                    Ok(f) => f,
+                    Err(_) => return ENOENT,
+                };
+                Fd::File(file)
+            }
+            Err(e) => return e,
         };
         let fd = self.next_fd;
         self.next_fd += 1;
-        self.fds.insert(fd, Fd::File(file));
+        self.fds.insert(fd, fd_obj);
         fd
     }
 
@@ -1757,5 +1805,38 @@ mod tests {
         let exit2 = proc2.run_budget(100).unwrap();
         assert_eq!(exit2, Some(99));
         assert_eq!(proc2.compiled_blocks, 0);
+    }
+
+    #[test]
+    fn elf32_sysroot_resolves_safely_and_handles_dev_null() {
+        let base = 0x0804_8000u32;
+        let code = [0xb8, 252, 0, 0, 0, 0xbb, 0, 0, 0, 0, 0xcd, 0x80];
+        let elf = build_elf32(base, &code, false);
+        let mut proc = LinuxProcess::load(&elf, &["sysroot".into()]).unwrap();
+
+        let tmp = std::env::temp_dir().join(format!("pil-linux-sysroot-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        std::fs::create_dir_all(tmp.join("etc")).unwrap();
+        std::fs::write(tmp.join("etc/hello"), b"hi").unwrap();
+        proc.sysroot = Some(tmp.clone());
+
+        match proc.resolve_guest_path("/dev/null") {
+            Ok(ResolvedPath::NullDevice) => {}
+            _ => panic!("expected /dev/null to resolve to NullDevice"),
+        }
+        match proc.resolve_guest_path("/etc/hello") {
+            Ok(ResolvedPath::Host(p)) => assert_eq!(p, tmp.join("etc").join("hello")),
+            _ => panic!("expected /etc/hello inside sysroot"),
+        }
+        match proc.resolve_guest_path("/../../outside") {
+            Ok(ResolvedPath::Host(p)) => assert_eq!(p, tmp.join("outside")),
+            _ => panic!("traversal must clamp inside sysroot"),
+        }
+
+        // Exercise Fd::Null read (EOF 0) and write (discards, returns len).
+        proc.fds.insert(7, Fd::Null);
+        assert_eq!(proc.sys_read(7, base + 0x100, 4), 0);
+        assert_eq!(proc.sys_write(7, base + 0x100, 4), 4);
+        let _ = std::fs::remove_dir_all(&tmp);
     }
 }

@@ -35,7 +35,7 @@ drives, and selected PC-compatible devices. The emulator remains a
 bounded compatibility environment, not a complete PC or DOS kernel.
 For commands and current limits see the [project README](../README.md),
 [Rust DOS console](DOS_CONSOLE.md), [DOS configuration](DOS_CONFIG.md),
-and [delivery feature matrix](../delivery/source/FEATURE_MATRIX.md).
+and [delivery feature matrix](history/archive/delivery_source/FEATURE_MATRIX.md).
 The `dev` tree and exported `main` runtime remain separate.
 
 ## Historical development increments
@@ -47,7 +47,7 @@ The entries below record earlier milestones, not the current project status.
 AH02 character capture, AX3700 switch query and real-mode LES are implemented;
 Windows/Linux CI40624671136 passed328 tests and199 backend cases. Reports now identify version and step budget.
 See [current status](development/STATUS.md) and the
-[feature matrix](../delivery/source/FEATURE_MATRIX.md) for contracts and limits.
+[feature matrix](history/archive/delivery_source/FEATURE_MATRIX.md) for contracts and limits.
 
 ## Previous delivery: 0.33.0-alpha.1
 
@@ -57,7 +57,7 @@ services and ordinary-RAM memory XCHG86/87, including explicit memory LOCK.
 passed319 Rust tests,185 full-state cases (7,224,306 trace bytes), standalone
 build/package checks and full Mandelbrot comparisons. No new full FreeDOS-image,
 ARM or legacy hardware run is claimed. Details: [current status](development/STATUS.md),
-[DOS service contracts](DOS_PROBE.md), [feature matrix](../delivery/source/FEATURE_MATRIX.md).
+[DOS service contracts](DOS_PROBE.md), [feature matrix](history/archive/delivery_source/FEATURE_MATRIX.md).
 
 ## What PIL does
 
@@ -77,7 +77,7 @@ operands and context; devices and the surrounding PC platform are separate.
 | Where do my own DOS programs go (drive D:)? | [Drive D: guide](DRIVE_D.md) |
 | Where can I download software for a new installation? | [Software downloads](SOFTWARE_DOWNLOADS.md) — DOS, CP/M, KolibriOS, ReactOS and historical DOS; shared folders and existing CP/M disks |
 | How do I run the Z80 canary and CP/M 2.2 tests on another machine? | [Z80 canary and CP/M 2.2 testing](Z80_CPM.md) — standalone `pil-ir`/`pil-z80` tests, fresh disk setup, `ZEXDOC`/`ZEXALL`, and Z180 status |
-| Which x86 instructions and emulator features work? | [Delivery feature matrix](../delivery/source/FEATURE_MATRIX.md) and the instruction-profile sections of the [debugger guide](DEBUGGER.md) |
+| Which x86 instructions and emulator features work? | [Delivery feature matrix](history/archive/delivery_source/FEATURE_MATRIX.md) and the instruction-profile sections of the [debugger guide](DEBUGGER.md) |
 | What is the larger design? | [Original language design proposal](design/processor_instruction_language_v01.md) — architectural goals and proposed syntax, including features not implemented |
 
 The **language reference** defines what the current parser accepts. The
@@ -111,8 +111,10 @@ questions; proposed syntax and plans are not implementation claims.
 | [DOS COM/EXE probe](DOS_PROBE.md) | Import DOS executables, run original hello examples and rank first instruction/service blockers |
 | [Block compiler](development/BLOCK_COMPILER.md) | What was kept of the precompilers, the full blocks design status and the integration route |
 | [Debugger guide](DEBUGGER.md) | Launchers, commands, demos, memory inspection, serial, comparisons and supported instruction forms |
-| [Feature matrix](../delivery/source/FEATURE_MATRIX.md) | Supported, partial and planned delivery features |
-| [Release notes](../delivery/source/RELEASE_NOTES.md) | User-facing changes by delivered version |
+| [Feature matrix](history/archive/delivery_source/FEATURE_MATRIX.md) | Supported, partial and planned delivery features (archived) |
+| [Release notes](history/archive/delivery_source/RELEASE_NOTES.md) | User-facing changes by delivered version (archived) |
+| [Guest environments](GUEST_ENVIRONMENTS.md) | Extracting portable Tiny Linux and Win95 target-side environments |
+| [Cross-OS native targets plan](development/CROSS_OS_NATIVE_TARGETS_PLAN.md) | Roadmap for dynamic ELF32, Win32, Win16, Termux, and standalone Android |
 | [Native package guide](../delivery/README.md) | Running packaged binaries and their launchers |
 | [Runtime-source README](../delivery/source/README.md) | Documentation prepared for the exported source delivery |
 | [GitHub and delivery workflow](GITHUB.md) | dev/main separation, runtime exports and contribution procedures |
@@ -134,7 +136,7 @@ questions; proposed syntax and plans are not implementation claims.
 | [Host CPU oracle](development/HOST_CPU_ORACLE.md) | Native x86-64 hardware comparisons, flag policies, and planned v2 trampoline |
 | [Modular CI](development/CI.md) | Affected-path CI routing and check jobs |
 | [DOS games](development/DOS_GAMES.md) | Bounded DOS game compatibility notes (exported to `docs/DOS_GAMES.md`) |
-| [Roadmap](ROADMAP.md) | Runtime delivery policy and historical planning notes |
+| [Roadmap](history/archive/ROADMAP.md) | Runtime delivery policy and historical planning notes |
 | [Tiny386 adapter plan](platform/tiny386-adapter.md) | Proposed device/platform boundary and reuse considerations |
 
 ## History, sources and handoff
@@ -144,9 +146,9 @@ questions; proposed syntax and plans are not implementation claims.
 | [Archived status log](history/STATUS_2026-10_to_2026-11-21.md) | Older `STATUS.md` entries from October through 21 November 2026 |
 | [Archived development docs](history/development/) | Completed phase notes, dated investigations, FreeDOS/benchmark reports, and early plans (e.g. `ISA_COMPLETION_PLAN.md`, `ISA_BACKLOG.json`, `X86_64_VERIFICATION_PLAN.md`, `FREEDOS_PROBE_RESULTS.md`, `IDE_PLAN.md`, `IO_SERVICE_AND_DEBUGGER_DESIGN.md`) |
 | [Archived precompiled docs](history/precompiled/) | Removed per-program compiler docs and design references (`NATIVE_DOS_ARCHITECTURE.md`, `COMPILER_REUSE.md`, `BLOCK_EXECUTION_UPGRADE.md`) |
-| [Changelog](CHANGELOG.md) | Development changes by version |
-| [Revision history](REVISION_HISTORY.md) | Detailed changes, verification evidence and user-reported results |
-| [Machine-readable revision history](revision_history.json) | Structured releases, checks and measurements |
+| [Changelog](history/archive/CHANGELOG.md) | Development changes by version |
+| [Revision history](history/archive/REVISION_HISTORY.md) | Detailed changes, verification evidence and user-reported results |
+| [Machine-readable revision history](history/archive/revision_history.json) | Structured releases, checks and measurements |
 | [References and credits](REFERENCES_AND_CREDITS.md) | Manuals, attribution, third-party material and licensing findings |
 | [Source checksums](SHA256SUMS) | Integrity manifest for tracked project sources and documentation |
 | [Historical v0.4 README](history/v04_README.md) | Archived milestone snapshot; not the current reference |

@@ -1,127 +1,63 @@
-# PIL / Dine runtime 0.51.0-alpha.1
+# PIL / Dine
 
-For useful software downloads, run `python tools/download_software.py --list`.
-The [software guide](docs/SOFTWARE_DOWNLOADS.md) covers DOS, CP/M, KolibriOS,
-ReactOS and the publisher's historical MS-DOS archive, existing CP/M disks,
-and `--hd-folder` sharing with booted guests.
+**PIL** (Processor Instruction Language) is a portable Rust CPU engine and runtime described by `.pil` ISA definitions (x86 386–686 and Z80). **Dine** is the shared, program-independent library exposing DOS, Linux ELF32, Win32 PE32, and bootable PC services to the `pil` CLI and ahead-of-time compiled native applications.
 
-PIL runs DOS COM/MZ programs through a shared CPU and DOS/BIOS implementation.
-Dine exposes the same program-independent runtime as a shared library. This
-is a bounded compatibility environment, not a complete bootable PC or DOS kernel.
+This `main` branch contains the clean runtime source and essential documentation. Full development history, tests, and design plans live on the [`dev` branch](https://github.com/pyTony/PIL-Processor-Instruction-Language/tree/dev).
 
-## Dependencies
+## Build
 
-Build the source with a Rust toolchain and Cargo. Running the built Rust DOS
-console needs no Python. The terminal adapter uses the locked Crossterm crate.
-Windows provides a separate native graphics window; other hosts provide the
-terminal console. Native packages run without a Rust toolchain.
+Requires Rust and Cargo (`edition 2021`). Python 3.10+ is optional for helper scripts (`compile_application.py`, `install_env.py`, `download_software.py`).
 
-Python remains optional for the legacy graphical debugger, Tk/COM1 frontend,
-shortcut-generation helpers, and development/packaging utilities. The default
-PILdos shortcut opens the Rust setup screen (`pil --pildos`); `--python`
-selects the legacy Tk terminal and `--rust-text` selects `pil --dos-text`.
-
-For prepared native applications calling the shared library, see
-[Native applications](docs/NATIVE_APPLICATIONS.md). The compiler prepares
-initial relocation and native CPU calls, retains executable resources, and
-reports modified/generated-code interpretation separately.
-
-## Build and run DOS
-
-From this directory:
+**Windows (PowerShell):**
 
 ```powershell
 cargo build --release --locked
-Copy-Item pildos.conf.example pildos.conf
-.\target\release\pil.exe --dos-text
+.\target\release\pil.exe --help
 ```
 
-On Linux/Termux:
+**Linux / macOS / Termux:**
 
 ```sh
 cargo build --release --locked
-cp pildos.conf.example pildos.conf
-./target/release/pil --dos-text
+./target/release/pil --help
 ```
 
-Edit the example configuration before running. It refers to your own local
-DOS image and drive folder, which are not included. `PILDOS_CONFIG` or
-`--config FILE` selects another configuration. Paths are relative to its folder.
-With an explicit program:
+## Current functionality
 
-```text
-pil --dos-text --mount driveD --fpu 80387 images/FD14LITE.img::COMMAND.COM
+| Area | What works |
+|---|---|
+| **DOS (16-bit real mode)** | Run `.COM` / MZ `.EXE` programs and FreeCOM sessions (`--dos-text`, `--dos-console`, `--pildos`) with mounted drives, mouse, ANSI, PC speaker, and Sound Blaster PCM. |
+| **Bootable PC** | Boot floppy, hard disk, or El Torito ISO images (`--boot`, `--boot-hd`, `--cdrom`, `--hd-folder`, `--boot-probe`) with VGA/VBE, IDE/ATAPI, PCI, RTC, and optional RTL8139 networking. |
+| **Linux i386 (ELF32)** | Run static `ET_EXEC` / `EM_386` binaries (`--run-elf`) with 2-level paging, `int 0x80` syscalls, `PIL_LINUX_SYSROOT`, and virtual `/dev/null`. |
+| **Win32 (PE32)** | Run i386 PE32 binaries (`--run-pe`) with builtin Rust `kernel32`/`user32`/`advapi32` handlers and hybrid guest DLL loading (`PIL_WIN32_DLL_PATH`). |
+| **AOT native compiler** | Compile DOS, static Linux ELF32, or Win32 PE32 binaries to OS-agnostic native executables calling `pil_run_application_v1` in the shared `dine` library (`tools/compile_application.py`). |
+| **Guest environments** | Analyze, extract, and verify portable Tiny Linux and Win95 user-mode files (`tools/install_env.py`). |
+| **Z80 / CP/M 2.2** | Run Z80/Z180 `.COM` programs and the built-in CCP shell (`cargo run --release -p pil-z80 --example pil_cpm`). |
+| **Containers & debugger** | Inspect/extract FAT16 and ZIP files (`--dos-list`, `--dos-extract`, `--dos-probe`) and debug binaries interactively (`--repl`, `--debug-service`). |
+
+## Quick start
+
+```powershell
+# Interactive DOS setup screen and launcher
+Copy-Item pildos.conf.example pildos.conf
+.\target\release\pil.exe --pildos
+
+# Run a static i386 Linux ELF32 binary
+.\target\release\pil.exe --run-elf path\to\static_i386_elf arg1
+
+# Run a 32-bit Win32 PE32 binary (with optional guest DLL folder)
+$env:PIL_WIN32_DLL_PATH = "path\to\win95_env\dlls"
+.\target\release\pil.exe --run-pe path\to\app.exe
+
+# Compile DOS / ELF32 / PE32 to a native executable + shared library
+python tools/compile_application.py path\to\program.exe
+
+# Run the built-in debugger on a raw binary or hex file
+.\target\release\pil.exe --repl --load path\to\code.bin
 ```
 
-`tools/PILdos.vbs --rust-text` and `sh tools/PILdos.sh --rust-text` are equivalent shortcuts;
-`PILDOS_ENGINE` can select a different built executable. Windows terminal mode
-opens the separate native graphics window as needed. `--dos-console --window`
-selects the Windows text/graphics window frontend. Ctrl+] exits terminal mode.
+## Documentation
 
-`--ansi` loads the shared ANSI.SYS-style guest console driver. `--mouse` enables
-the optional DOS mouse driver. Guest screen rendering and BIOS keys are shared
-with the interpreter/backend session; no program-specific engine is generated.
-
-Redirected input/output automatically selects a UTF-8 transcript with bounded
-line input. `--plain` or `DINE_TEXT=headless` forces it. Characters are translated
-to CP437, LF/CRLF becomes DOS Enter, and EOF during a guest read is an error.
-Control sequences are escaped in transcript output. It captures DOS output,
-not direct video-memory writes, BIOS drawings or graphics.
-
-## Other runtime entry points
-
-- `pil --pildos` opens the Rust configuration editor and launcher.
-- `pil --dos-session ...` serves the existing JSON frontend protocol.
-- `pil --dos-probe PROGRAM` reports a bounded diagnostic run.
-- `pil --dos-list IMAGE` and `--dos-extract IMAGE NEW_DIRECTORY` inspect
-  supported FAT16/ZIP containers.
-- `pil --repl` opens the built-in text debugger without Python.
-- `pil --repl --load PATH` opens a raw binary or hex file in the debugger.
-- `pil --help` lists commands and options.
-
-Build the shared Dine library with:
-
-```text
-cargo build --release --locked --lib --features dine-library
-```
-
-The C ABI accepts guest bytes at runtime and uses the same Rust console adapter.
-A Dine launcher is a loader plus guest bytes on that shared library, not a copy
-of the CPU or DOS implementation. `DINE_TEXT=auto`, `terminal` or `headless`
-selects its host I/O behavior.
-
-## Documentation and provenance
-
-- [Rust DOS console](docs/DOS_CONSOLE.md)
-- [DOS configuration](docs/DOS_CONFIG.md)
-- [Feature matrix](docs/FEATURE_MATRIX.md)
-- [Release notes](docs/RELEASE_NOTES.md)
-- [Debugger](docs/DEBUGGER.md)
-- [DOS probe](docs/DOS_PROBE.md)
-- [Containers](docs/CONTAINERS.md)
-- [PIL language reference](docs/PIL_REFERENCE.md)
-- [References and credits](docs/REFERENCES_AND_CREDITS.md)
-
-`DELIVERY.json` records the exact source revision and version; `SHA256SUMS`
-records exported file contents. Development, fixtures and CI stay on dev;
-main receives only this runtime export through a separate reviewed PR.
-
-## Windows 95 OSR2 MS-DOS Prompt (18 December 2026)
-
-A local test opened a windowed MS-DOS Prompt, ran commands and returned
-to the desktop. See the [release notes](docs/RELEASE_NOTES.md) for the scope of
-this test.
-
-## Windows 95 OSR2 milestone (15 December 2026)
-
-User-verified on the local Windows host: Windows 95 OSR2 installation completed,
-Normal Mode reached the desktop with instruction history disabled, Calculator
-returned 2 for 1+1, Notepad accepted typing, and shutdown reached the
-safe-to-turn-off screen. These are manual observations, not automated CI
-coverage or a general Windows compatibility guarantee.
-
-Known limitations: VGA cursor trails and bitmap corruption, defective boot-logo
-display, and warm restart and file persistence not yet verified. The full
-486DX platform milestone remains open. This is an alpha development milestone,
-not a published runtime release. Proprietary installation media, disk images
-and private diagnostic logs are not included.
+- [Usage reference](docs/USAGE.md) — CLI commands, configuration, environment variables, and helper tools.
+- [Runnable examples](docs/EXAMPLES.md) — self-contained examples for DOS, Linux ELF32, Win32 PE32, guest environments, CP/M, and the debugger.
+- [Credits and provenance](docs/CREDITS.md) — references, licensing status, and `DELIVERY.json` / `SHA256SUMS` metadata.
