@@ -59,5 +59,5 @@ $env:PIL_WIN32_DLL_PATH = "path\to\win95_env\dlls"
 
 - [Usage reference](docs/USAGE.md) — CLI commands, configuration, environment variables, and helper tools.
 - [Python extras](docs/PYTHON_EXTRAS.md) — optional Python tools (native app builder, guest environment installer, software downloader, Tk/web frontends, and shortcut scripts).
-- [Runnable examples](docs/EXAMPLES.md) — self-contained examples for DOS, Linux ELF32, Win32 PE32, guest environments, CP/M, and the debugger.
+- [Runnable examples](docs/EXAMPLES.md) — self-contained examples without Python for DOS, PC boot, ELF32/PE32, containers, CP/M, and the debugger.
 - [Credits and provenance](docs/CREDITS.md) — references, licensing status, and `DELIVERY.json` / `SHA256SUMS` metadata.
