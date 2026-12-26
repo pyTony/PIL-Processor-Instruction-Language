@@ -88,6 +88,64 @@ fn storage_range(data:&dyn Storage,at:usize,n:usize)->Result<Vec<u8>,String>{
     if end as u64>data.len(){return Err("container span outside file".into());}
     let mut bytes=vec![0;n];data.read_at(at as u64,&mut bytes).map_err(|e|e.to_string())?;Ok(bytes)
 }
+fn vfat_checksum(short_raw:&[u8;11])->u8{
+    short_raw.iter().fold(0u8,|sum,&b|sum.rotate_right(1).wrapping_add(b))
+}
+#[derive(Default)]
+struct VfatLfn{expected_seq:u8,checksum:u8,chunks:Vec<(u8,[u16;13])>}
+impl VfatLfn{
+    fn reset(&mut self){self.expected_seq=0;self.checksum=0;self.chunks.clear();}
+    fn push(&mut self,e:&[u8]){
+        if e[11]&0x3f!=0x0f||e[12]!=0||e[26]!=0||e[27]!=0{self.reset();return;}
+        let ord=e[0];let seq=ord&0x1f;let last=ord&0x40!=0;
+        if !(1..=20).contains(&seq){self.reset();return;}
+        if last{
+            self.reset();
+            self.checksum=e[13];
+            self.expected_seq=seq;
+        }else if self.expected_seq==0||seq!=self.expected_seq||e[13]!=self.checksum{
+            self.reset();return;
+        }
+        let mut units=[0u16;13];
+        let mut at=0;
+        for span in [1..11,14..26,28..32]{
+            for pair in e[span].chunks_exact(2){
+                units[at]=u16::from_le_bytes([pair[0],pair[1]]);at+=1;
+            }
+        }
+        self.chunks.push((seq,units));
+        self.expected_seq=seq-1;
+    }
+    fn take(&mut self,short_raw:&[u8;11])->Option<String>{
+        if self.chunks.is_empty()||self.expected_seq!=0||self.checksum!=vfat_checksum(short_raw){
+            self.reset();return None;
+        }
+        let mut chunks=std::mem::take(&mut self.chunks);
+        self.reset();
+        chunks.sort_by_key(|(seq,_)|*seq);
+        let mut utf16=Vec::with_capacity(chunks.len()*13);
+        'outer: for (_,units) in chunks{
+            for u in units{
+                if u==0{break 'outer;}
+                utf16.push(u);
+            }
+        }
+        while utf16.last()==Some(&0xffff){utf16.pop();}
+        let name=String::from_utf16(&utf16).ok()?;
+        let name=name.trim_end_matches([' ','.']).to_string();
+        if name.is_empty()||matches!(name.as_str(),"."|"..")||name.contains('/')||name.contains('\\'){
+            return None;
+        }
+        Some(name)
+    }
+}
+fn short_display(raw:&[u8;11])->Option<String>{
+    if !raw.is_ascii(){return None;}
+    let base=std::str::from_utf8(&raw[..8]).ok()?.trim_end();
+    let ext=std::str::from_utf8(&raw[8..11]).ok()?.trim_end();
+    if base=="."||base==".."{return None;}
+    Some(if ext.is_empty(){base.to_string()}else{format!("{base}.{ext}")})
+}
 struct Fat<'a>{data:&'a dyn Storage,fat:Vec<u8>,cluster_base:usize,unit:usize,clusters:usize,fat16:bool,dirs:BTreeSet<usize>,archive:Archive}
 impl Fat<'_>{
     fn chain(&self,c:usize)->Result<Vec<u8>,String>{self.limited_chain(c,MAX_ENTRY)}
@@ -103,12 +161,21 @@ impl Fat<'_>{
     }
     fn walk(&mut self,raw:&[u8],prefix:&str,depth:usize)->Result<(),String>{
         if depth>32{return Err("FAT16 directory depth limit exceeded".into());}
+        let mut lfn=VfatLfn::default();
         for e in raw.chunks_exact(32){
-            if e[0]==0{break;}if e[0]==0xe5||e[11]==0x0f||e[11]&8!=0{continue;}
-            if !e[..11].is_ascii(){return Err("non-ASCII FAT short names are not supported".into());}
-            let base=std::str::from_utf8(&e[..8]).unwrap().trim_end();let ext=std::str::from_utf8(&e[8..11]).unwrap().trim_end();
-            if base=="."||base==".."{continue;}
-            let name=if ext.is_empty(){base.into()}else{format!("{base}.{ext}")};let path=safe_name(&format!("{prefix}{name}"))?;
+            if e[0]==0{break;}
+            if e[0]==0xe5{lfn.reset();continue;}
+            if e[11]&0x3f==0x0f{lfn.push(e);continue;}
+            if e[11]&8!=0{lfn.reset();continue;}
+            let mut short_raw=[0u8;11];short_raw.copy_from_slice(&e[..11]);
+            let long_name=lfn.take(&short_raw);
+            if short_raw[0]==5{short_raw[0]=0xe5;}
+            if short_raw[0]==b'.'{continue;}
+            let name=match long_name.filter(|n|safe_name(n).is_ok()){
+                Some(long)=>long,
+                None=>short_display(&short_raw).ok_or("non-ASCII FAT short names are not supported")?,
+            };
+            let path=safe_name(&format!("{prefix}{name}"))?;
             let cluster=usize::from(u16(e,26)?);let size=u32(e,28)?as usize;
             if e[11]&16!=0{
                 if self.dirs.len()>=MAX_FILES||!self.dirs.insert(cluster){return Err("FAT16 directory loop/count limit".into());}
@@ -159,7 +226,7 @@ fn fat16(data:&[u8])->Result<Archive,String>{
 }
 /// One directory entry of a FAT volume as DOS returns it from a search.
 #[derive(Clone,Debug)]
-pub struct FatEntry{pub name:[u8;11],pub attr:u8,pub time:u16,pub date:u16,pub size:u32,pub node:FatNode}
+pub struct FatEntry{pub name:[u8;11],pub long_name:Option<String>,pub attr:u8,pub time:u16,pub date:u16,pub size:u32,pub node:FatNode}
 /// A subdirectory (index into `FatTree::dirs`) or a file (into `FatTree::files`).
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
 pub enum FatNode{Dir(usize),File(usize)}
@@ -186,6 +253,10 @@ impl FatTree{
         }
         self.files.get(index).cloned().ok_or_else(||"missing FAT file data".into())
     }
+    /// Whether any directory entry in the mounted tree carries a VFAT long name.
+    pub fn has_lfn(&self)->bool{
+        self.dirs.iter().any(|dir|dir.iter().any(|e|e.long_name.is_some()))
+    }
     /// Read from an already-validated mounted tree without reopening the image.
     pub(crate) fn read_entry(&self,path:&str)->Result<std::sync::Arc<Vec<u8>>,String>{
         let path=safe_name(path)?;
@@ -195,7 +266,7 @@ impl FatTree{
                 let base=String::from_utf8_lossy(&entry.name[..8]);
                 let ext=String::from_utf8_lossy(&entry.name[8..]);
                 let name=if ext.trim_end().is_empty(){base.trim_end().to_string()}else{format!("{}.{}",base.trim_end(),ext.trim_end())};
-                name.eq_ignore_ascii_case(part)
+                name.eq_ignore_ascii_case(part)||entry.long_name.as_deref().is_some_and(|l|l.eq_ignore_ascii_case(part))
             })).ok_or_else(||format!("file not found in container: {path}"))?;
             match entry.node{
                 FatNode::Dir(child) if parts.peek().is_some()=>directory=child,
@@ -233,9 +304,14 @@ fn build_tree(data:&dyn Storage,file_limit:usize,total_limit:usize,mut lazy:Opti
     let(mut pending,mut seen,mut total)=(vec![(storage_range(data,root_start,root_len)?,0usize)],BTreeSet::new(),0usize);
     tree.dirs.push(Vec::new());
     while let Some((raw,index))=pending.pop(){
+        let mut lfn=VfatLfn::default();
         for e in raw.chunks_exact(32){
-            if e[0]==0{break;}if e[0]==0xe5||e[11]&0x0f==0x0f{continue;}
-            let mut name=[0u8;11];name.copy_from_slice(&e[..11]);if name[0]==5{name[0]=0xe5;}
+            if e[0]==0{break;}
+            if e[0]==0xe5{lfn.reset();continue;}
+            if e[11]&0x3f==0x0f{lfn.push(e);continue;}
+            let mut short_raw=[0u8;11];short_raw.copy_from_slice(&e[..11]);
+            let long_name=lfn.take(&short_raw);
+            let mut name=short_raw;if name[0]==5{name[0]=0xe5;}
             if e[11]&8!=0{if index==0&&tree.label.is_none(){tree.label=Some(name);}continue;}
             if name[0]==b'.'{continue;}
             let(attr,time,date,cluster,size)=(e[11],u16(e,22)?,u16(e,24)?,usize::from(u16(e,26)?),u32(e,28)?);
@@ -252,7 +328,7 @@ fn build_tree(data:&dyn Storage,file_limit:usize,total_limit:usize,mut lazy:Opti
                 total+=bytes.len();if total>total_limit{return Err("FAT16 volume exceeds total size limit".into());}
                 tree.files.push(std::sync::Arc::new(bytes));FatNode::File(tree.files.len()-1)
             };
-            tree.dirs[index].push(FatEntry{name,attr,time,date,size:if attr&16!=0{0}else{size},node});
+            tree.dirs[index].push(FatEntry{name,long_name,attr,time,date,size:if attr&16!=0{0}else{size},node});
         }
     }
     Ok(tree)
@@ -300,6 +376,14 @@ pub fn read_entry(container:&Path,inner_path:&str)->Result<Vec<u8>,String>{
     for e in a.files{
         if e.path.eq_ignore_ascii_case(&target){return Ok(e.bytes);}
     }
+    // For FAT images, fall back to tree lookup so 8.3 aliases still resolve when VFAT LFNs are present.
+    if container.extension().and_then(|e|e.to_str()).is_some_and(|e|
+        e.eq_ignore_ascii_case("img")||e.eq_ignore_ascii_case("ima")){
+        let data=read_image(container)?;
+        if let Ok(bytes)=fat16_tree(&data).and_then(|t|t.read_entry(inner_path)){
+            return Ok(std::sync::Arc::unwrap_or_clone(bytes));
+        }
+    }
     Err(format!("file not found in container: {inner_path}"))
 }
 pub fn listing(path:&Path)->Result<String,String>{listing_filtered(path,true)}
@@ -329,12 +413,17 @@ pub fn extract_drive(path:&Path,destination:&Path)->Result<String,String>{
     let mut pending=vec![(0usize,String::new())];
     while let Some((index,prefix))=pending.pop(){
         for entry in &tree.dirs[index]{
-            if !entry.name.is_ascii(){return Err("non-ASCII FAT short names cannot be copied to a host drive".into());}
-            let base=std::str::from_utf8(&entry.name[..8]).unwrap().trim_end();
-            let ext=std::str::from_utf8(&entry.name[8..]).unwrap().trim_end();
-            let name=if ext.is_empty(){base.to_string()}else{format!("{base}.{ext}")};
-            if name.contains('/')||name.contains('\\'){return Err("invalid FAT short name".into());}
-            let name=safe_name(&name)?;
+            let name=match entry.long_name.as_deref().filter(|n|!n.contains('/')&&!n.contains('\\')&&safe_name(n).is_ok()){
+                Some(long)=>long.to_string(),
+                None=>{
+                    if !entry.name.is_ascii(){return Err("non-ASCII FAT short names cannot be copied to a host drive".into());}
+                    let base=std::str::from_utf8(&entry.name[..8]).unwrap().trim_end();
+                    let ext=std::str::from_utf8(&entry.name[8..]).unwrap().trim_end();
+                    let short=if ext.is_empty(){base.to_string()}else{format!("{base}.{ext}")};
+                    if short.contains('/')||short.contains('\\'){return Err("invalid FAT short name".into());}
+                    safe_name(&short)?
+                }
+            };
             let relative=if prefix.is_empty(){name}else{format!("{prefix}/{name}")};
             safe_name(&relative)?;
             if !seen.insert(relative.to_ascii_lowercase()){return Err(format!("duplicate/case-aliased FAT path: {relative}"));}
