@@ -11,6 +11,9 @@ with tempfile.TemporaryDirectory() as work:
     for data, expected in [
         (b'# Test\r\n**Hi** [link](path)\n', b'Test\r\n====\r\nHi link\r\n'),
         (b'```sh\n**literal**\n```\n', b'**literal**\r\n'),
+        (b'| <img src="a"> | <img src="b"> |\n| **DOS** | Win |\n',
+         b'| DOS | Win |\r\n'),
+        (b'| <img src="a"> | text |\n', b'|  | text |\r\n'),
         (b'', b''),
         ((root / 'README.md').read_bytes(), None),
         (b'x' * 16385, b'MDView: supply a readable Markdown file up to 16 KiB.\r\n'),

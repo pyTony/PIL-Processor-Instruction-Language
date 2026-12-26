@@ -6,13 +6,20 @@ open README.MD by default or accept one filename. Use a short DOS name.
 - DOS 386 or later: `MDVIEW.COM README.MD | MORE` for one screen at a time.
 - Windows 95 console: `MDTEXT.EXE README.MD | MORE`.
 - Windows 95 desktop: open `MDWIN.EXE` with that directory as the working
-  directory, or pass a filename. The experimental read-only EDIT window
-  uses the system scrollbar and text selection. Check Page Down, Ctrl+Home,
-  selection and closing the window in a guest.
+  directory, or pass a filename. The frame title should read
+  **PIL Markdown Viewer**. The document is read-only.
+  Check resizing, Page Down, Ctrl+Home, selection and closing in a guest.
 
-The shared viewer handles a small Markdown subset. It underlines ATX
-headings, removes double-star emphasis markers, displays link labels,
-preserves fenced code and wraps at 76 columns. It does not navigate links,
+MDWIN tries the system copy of RICHED32.DLL. Expect a large blue title,
+smaller section headings, bold emphasis, monospaced teal code and blue
+underlined link labels. Links are visual only. Resize to check wrapping.
+If RichEdit is missing or the RTF stream fails, MDWIN falls back to a
+plain EDIT view. No additional DLL is bundled.
+
+The console readers handle a small Markdown subset. They underline ATX
+headings, remove double-star emphasis markers, display link labels,
+skip image-only HTML table rows, preserve fenced code and wrap at 76 columns.
+The readers do not navigate links,
 render images or implement full CommonMark. Use ASCII text without embedded
 NULs. Non-ASCII characters generally become question marks. Input is limited
 to 16 KiB, with up to 29,998 output bytes including CRLF. Split larger
@@ -35,6 +42,7 @@ for guest in MDVIEW.COM MDTEXT.EXE; do
         --runtime target/debug/libdine.so --output-dir target/readers "target/mdview/$guest"
 done
 python3 programs/mdview/check.py
+python3 programs/mdview/check_rtf.py
 target/readers/Native_MDVIEW README.md
 target/readers/Native_MDTEXT README.md
 ```
@@ -51,5 +59,6 @@ from target/mdview.
 The PE console run and both Linux native readers produced identical README
 output. The comparison also covers CRLF, inline formatting, fenced code,
 empty input and oversized input. MDWIN targets Windows subsystem 4.0 and
-requires USER32 calls beyond PIL's current native PE support. Its GUI has
-not been tested on Windows 95.
+requires USER32 calls beyond PIL's current native PE support. The plain frame was tried on Windows 95.
+The RTF generator was tested on Linux. The RichEdit window still needs
+a Windows 95 guest test.

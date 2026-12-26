@@ -47,9 +47,11 @@ for gui in (False, True):
     name = 'MDWIN' if gui else 'MDTEXT'
     imports = {'KERNEL32': 'GetCommandLineA CreateFileA ReadFile CloseHandle ExitProcess'}
     if gui:
-        imports['KERNEL32'] += ' GetModuleHandleA'
-        imports['USER32'] = ('CreateWindowExA IsWindow GetMessageA TranslateMessage '
-                             'DispatchMessageA MessageBoxA')
+        imports['KERNEL32'] += ' GetModuleHandleA LoadLibraryA GetSystemDirectoryA'
+        imports['USER32'] = ('RegisterClassA LoadCursorA CreateWindowExA GetClientRect '
+                             'MoveWindow SetFocus ShowWindow DefWindowProcA PostQuitMessage '
+                             'GetMessageA TranslateMessage '
+                             'DispatchMessageA MessageBoxA SendMessageA DestroyWindow')
     else:
         imports['KERNEL32'] += ' GetStdHandle WriteFile'
     header = []
