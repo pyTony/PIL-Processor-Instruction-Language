@@ -71,10 +71,12 @@ impl Serial{
     pub fn diagnostic(&self)->(u8,u8,u8,u8,usize,bool,bool){
         (self.mcr,self.ier,self.iir_peek(),self.lsr(),self.rx.len(),self.irq_active(),self.irq_line)
     }
-    /// Drive master PIC IRQ4 on a rising edge of the UART's interrupt output.
+    /// Drive master PIC IRQ4 on a rising edge of the UART's interrupt output,
+    /// and clear an unacknowledged PIC request when the output drops.
     pub fn update_irq(&mut self,pic:&mut crate::ports::pic::Pair){
         let active=self.irq_active();
         if active&&!self.irq_line{pic.raise(4);}
+        else if !active&&self.irq_line{pic.lower_master(4);}
         self.irq_line=active;
     }
     /// Receive one byte from the emulated 16450 holding register.
@@ -85,11 +87,11 @@ impl Serial{
     /// byte per IRQ4 can see only the first byte of a three-byte mouse
     /// packet, because the 8259 PIC is edge-triggered.
     fn read_rbr(&mut self)->u8{
-        let byte=self.rx.pop_front().unwrap_or(0);
-        if !self.rx.is_empty()&&self.ier&1!=0{
+        let popped=self.rx.pop_front();
+        if popped.is_some()&&self.irq_active(){
             self.irq_line=false;
         }
-        byte
+        popped.unwrap_or(0)
     }
     /// Attach a Microsoft 2-button serial mouse to COM1.
     pub fn attach_mouse(&mut self){self.mouse=true;}
@@ -181,6 +183,7 @@ pub fn io<F>(p:&mut Machine<F>,port_number:u16,input:bool,value:u8)->Result<Opti
             if s.mouse&&(s.mcr&0x10)==0&&(old&0x03)!=0x03&&(s.mcr&0x03)==0x03{
                 s.rx.clear();
                 s.rx.push_back(b'M');
+                s.irq_line=false;
             }
             0
         },
@@ -306,5 +309,48 @@ mod tests{
         assert_eq!((i32::from(dx1),i32::from(dx2)),(127,73));
         // Closing interrupts or OUT2 deactivates mouse_active immediately.
         s.ier=0;assert!(!s.mouse_active());
+    }
+    #[test]
+    fn unacknowledged_irq4_lowers_when_source_clears(){
+        let mut pic=crate::ports::pic::Pair::default();
+        let mut s=Serial{info:0xc0,msr_state:MSR,..Serial::default()};
+        s.attach_mouse();
+        s.mcr=0x0b;
+        s.ier=0x01;
+        s.mouse_motion(4,0,0,&mut pic);
+        assert!(pic.master_ready(4));
+        // Clearing IER drops the UART interrupt line and lowers unacknowledged IRR bit 4.
+        s.ier=0x00;
+        s.update_irq(&mut pic);
+        assert!(!pic.master_ready(4));
+
+        // Draining the last RX byte drops the UART interrupt line and lowers unacknowledged IRR bit 4.
+        s.rx.clear();
+        s.ier=0x01;
+        s.rx.push_back(0x41);
+        s.update_irq(&mut pic);
+        assert!(pic.master_ready(4));
+        assert_eq!(s.read_rbr(),0x41);
+        s.update_irq(&mut pic);
+        assert!(!pic.master_ready(4));
+    }
+    #[test]
+    fn acknowledged_irq4_with_unread_rx_does_not_retrigger_until_rbr_read(){
+        let mut pic=crate::ports::pic::Pair::default();
+        let mut s=Serial{info:0xc0,msr_state:MSR,..Serial::default()};
+        s.attach_mouse();
+        s.mcr=0x0b;
+        s.ier=0x01;
+        s.mouse_motion(10,-5,1,&mut pic);
+        assert!(pic.master_ready(4));
+        // Acknowledge IRQ 4 and issue EOI without reading RBR: no new rising edge.
+        pic.acknowledge_master(4);
+        pic.write(0x20,0x20).unwrap();
+        s.update_irq(&mut pic);
+        assert!(!pic.master_ready(4));
+        // Reading one byte re-arms the edge for the next queued byte.
+        assert_eq!(s.read_rbr(),0x6c);
+        s.update_irq(&mut pic);
+        assert!(pic.master_ready(4));
     }
 }
