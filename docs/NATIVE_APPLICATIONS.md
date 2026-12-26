@@ -36,6 +36,12 @@ Supported guest formats:
   executed as guest x86 code from the executable folder, `PIL_WIN32_DLL_PATH`,
   or the current working directory.
 
+See [Guest environments](GUEST_ENVIRONMENTS.md) for extracting portable Tiny
+Linux and Win95 target-side files, and
+[Cross-OS native targets plan](development/CROSS_OS_NATIVE_TARGETS_PLAN.md)
+for the roadmap (dynamic ELF32, Win32 expansion, Win16 `NE`, Termux, and
+standalone Android).
+
 ```powershell
 python tools/compile_application.py path/to/application.exe
 python tools/compile_application.py path/to/static_i386_elf
