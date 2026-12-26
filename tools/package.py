@@ -21,6 +21,7 @@ with tempfile.TemporaryDirectory() as temp:
     files={binary:binary.name, frontend:'pil_debugger.py'}
     for src,dst in [('delivery/README.md','README.md'),
                     ('delivery/source/USAGE.md','USAGE.md'),
+                    ('delivery/source/PYTHON_EXTRAS.md','PYTHON_EXTRAS.md'),
                     ('delivery/source/EXAMPLES.md','EXAMPLES.md'),
                     ('delivery/source/CREDITS.md','CREDITS.md'),
                     ('delivery/debug.sh','debug.sh'),

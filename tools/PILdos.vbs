@@ -32,7 +32,7 @@ If route <> "python" Then
         If route = "pildos" And Len(configArg) = 0 And Left(arg, 1) <> "-" Then configArg = arg
         If route = "text" And i > first And WScript.Arguments(i - 1) = "--config" Then configArg = arg
     Next
-    If fso.FileExists(dir & "\tools\runtime_startup.py") Then
+    If fso.FileExists(dir & "\tools\runtime_startup.py") And HasPython() Then
         checkCmd = "python " & Chr(34) & dir & "\tools\runtime_startup.py" & Chr(34) & " --engine " & Chr(34) & engine & Chr(34) & " --gui"
         If Len(configArg) > 0 Then checkCmd = checkCmd & " --config " & Chr(34) & Replace(configArg, Chr(34), Chr(34) & Chr(34)) & Chr(34)
         checkResult = WshShell.Run(checkCmd, 0, True)
@@ -102,3 +102,12 @@ End If
 On Error GoTo 0
 Set WshShell = Nothing
 Set fso = Nothing
+
+Function HasPython()
+    Dim rc
+    On Error Resume Next
+    rc = WshShell.Run("python --version", 0, True)
+    HasPython = (Err.Number = 0 And rc = 0)
+    Err.Clear
+    On Error GoTo 0
+End Function
