@@ -2368,3 +2368,250 @@ fn present_80387_qnan_and_infinity_arithmetic_and_m80_roundtrip() {
     assert_eq!(fpu.state.st(0), Some(math::QNAN_INDEFINITE));
     assert_eq!(fpu.state.status & 0x0201, 0x0001);
 }
+
+#[test]
+fn i686_fcomi_fucomi_and_fcomip_fucomip_update_eflags_and_handle_nans() {
+    let mut p = dos::load(&[0x90], "x87-fcomi.com").unwrap();
+    p.image.cpu_model = crate::address::CpuModel::I686;
+    let zero = Extended80::default();
+    let neg_zero = Extended80::from_bits(0, 0x8000);
+    let one = convert::from_i32(1);
+    let two_63 = Extended80::from_bits(0x8000_0000_0000_0000, 0x403e); // exact 2^63
+    let qnan = Extended80::from_bits(0xc000_0000_0000_0001, 0x7fff);
+    let snan = Extended80::from_bits(0x8000_0000_0000_0001, 0x7fff);
+
+    // Ordered comparisons across all four encodings: ST(0) <, ==, > ST(1),
+    // including +0.0 == -0.0 and ST(0)=0, ST(1)=2^63.
+    let forms = [
+        (&[0xdb, 0xe9][..], false), // FUCOMI ST(0), ST(1)
+        (&[0xdf, 0xe9][..], true),  // FUCOMIP ST(0), ST(1)
+        (&[0xdb, 0xf1][..], false), // FCOMI ST(0), ST(1)
+        (&[0xdf, 0xf1][..], true),  // FCOMIP ST(0), ST(1)
+    ];
+    for (op, pops) in forms {
+        for (a, b, expected_arith) in [
+            (zero, two_63, 0x0001u32), // < : CF=1, PF=0, ZF=0
+            (two_63, zero, 0x0000u32), // > : CF=0, PF=0, ZF=0
+            (one, one, 0x0040u32),     // ==: CF=0, PF=0, ZF=1
+            (zero, neg_zero, 0x0040u32),
+        ] {
+            let mut fpu = PresentFpu::default();
+            fpu.state.control = 0x027f;
+            fpu.state.status = 0x3700; // sentinel C0..C3 bits must remain untouched
+            fpu.state.push(b).unwrap();
+            fpu.state.push(a).unwrap();
+            let mut cpu = p.cpu.clone();
+            // Set OF, SF, AF, DF, IF plus arbitrary ZF/PF/CF.
+            cpu.eflags = 0x0000_0fd7;
+            cpu.undefined_flags = 0x08d5;
+            let outcome = fpu.execute(&instruction(op), &mut cpu, &mut p.ram.clone(), &p.image);
+            assert_eq!(outcome, Outcome::Completed);
+            // OF, SF, AF cleared; ZF/PF/CF set; DF (0x400) and IF (0x200) preserved.
+            assert_eq!(cpu.eflags & 0x0ed5, 0x0600 | expected_arith, "op={op:02x?}");
+            assert_eq!(cpu.undefined_flags & 0x08d5, 0);
+            assert_eq!(fpu.state.status & 0x4701, 0x0700, "FPU condition codes must be untouched");
+            if pops {
+                assert_eq!(fpu.state.st(0), Some(b));
+                assert_eq!(fpu.state.st(1), None);
+            } else {
+                assert_eq!(fpu.state.st(0), Some(a));
+                assert_eq!(fpu.state.st(1), Some(b));
+            }
+        }
+    }
+
+    // Quiet NaN: FUCOMI/FUCOMIP set ZF|PF|CF with IE=0; FCOMI/FCOMIP set IE=1 when masked.
+    for (op, unordered, pops) in [
+        (&[0xdb, 0xe9][..], true, false),
+        (&[0xdf, 0xe9][..], true, true),
+        (&[0xdb, 0xf1][..], false, false),
+        (&[0xdf, 0xf1][..], false, true),
+    ] {
+        let mut fpu = PresentFpu::default();
+        fpu.state.control = 0x027f;
+        fpu.state.push(qnan).unwrap();
+        fpu.state.push(one).unwrap();
+        let mut cpu = p.cpu.clone();
+        cpu.eflags = 0x0000_0e92;
+        assert_eq!(fpu.execute(&instruction(op), &mut cpu, &mut p.ram.clone(), &p.image), Outcome::Completed);
+        assert_eq!(cpu.eflags & 0x0ed5, 0x0645, "unordered sets ZF|PF|CF and clears OF|SF|AF");
+        assert_eq!(fpu.state.status & 0x0001, if unordered { 0 } else { 1 });
+        assert_eq!(fpu.state.st(0), Some(if pops { qnan } else { one }));
+
+        // Unmasked FCOMI/FCOMIP on QNaN signals #IA without changing EFLAGS or popping.
+        if !unordered {
+            let mut um = PresentFpu { error_irq: true, ..Default::default() };
+            um.state.control = 0x027e;
+            um.state.push(qnan).unwrap();
+            um.state.push(one).unwrap();
+            let mut cpu = p.cpu.clone();
+            cpu.eflags = 0x0000_0202;
+            assert_eq!(um.execute(&instruction(op), &mut cpu, &mut p.ram.clone(), &p.image), Outcome::ErrorSignalled);
+            assert_eq!(cpu.eflags, 0x0000_0202);
+            assert_eq!(um.state.st(0), Some(one));
+            assert_eq!(um.state.status & 0x8081, 0x8081);
+        }
+    }
+
+    // Signalling NaN: both FUCOMI and FCOMI set IE=1 when masked and signal #IA when unmasked.
+    for (op, pops) in forms {
+        let mut masked = PresentFpu::default();
+        masked.state.control = 0x027f;
+        masked.state.push(snan).unwrap();
+        masked.state.push(one).unwrap();
+        let mut cpu = p.cpu.clone();
+        cpu.eflags = 0x0000_0200;
+        assert_eq!(masked.execute(&instruction(op), &mut cpu, &mut p.ram.clone(), &p.image), Outcome::Completed);
+        assert_eq!(cpu.eflags & 0x08d5, 0x0045);
+        assert_eq!(masked.state.status & 0x0001, 1);
+        assert_eq!(masked.state.st(0), Some(if pops { snan } else { one }));
+
+        let mut um = PresentFpu { error_irq: true, ..Default::default() };
+        um.state.control = 0x027e;
+        um.state.push(snan).unwrap();
+        um.state.push(one).unwrap();
+        let mut cpu = p.cpu.clone();
+        cpu.eflags = 0x0000_0202;
+        assert_eq!(um.execute(&instruction(op), &mut cpu, &mut p.ram.clone(), &p.image), Outcome::ErrorSignalled);
+        assert_eq!(cpu.eflags, 0x0000_0202);
+        assert_eq!(um.state.st(0), Some(one));
+        assert_eq!(um.state.status & 0x8081, 0x8081);
+    }
+}
+
+#[test]
+fn i686_fcmovcc_moves_conditionally_and_preserves_flags() {
+    let mut p = dos::load(&[0x90], "x87-fcmov.com").unwrap();
+    p.image.cpu_model = crate::address::CpuModel::I686;
+    let a = convert::from_i32(7);
+    let qnan = Extended80::from_bits(0xc000_0000_0000_0009, 0x7fff);
+
+    let cases: &[([u8; 2], u32, bool)] = &[
+        ([0xda, 0xc1], 0x0001, true),  // FCMOVB  with CF=1
+        ([0xda, 0xc1], 0x0000, false), // FCMOVB  with CF=0
+        ([0xda, 0xc9], 0x0040, true),  // FCMOVE  with ZF=1
+        ([0xda, 0xc9], 0x0000, false), // FCMOVE  with ZF=0
+        ([0xda, 0xd1], 0x0001, true),  // FCMOVBE with CF=1
+        ([0xda, 0xd1], 0x0040, true),  // FCMOVBE with ZF=1
+        ([0xda, 0xd1], 0x0000, false), // FCMOVBE with CF=0,ZF=0
+        ([0xda, 0xd9], 0x0004, true),  // FCMOVU  with PF=1
+        ([0xda, 0xd9], 0x0000, false), // FCMOVU  with PF=0
+        ([0xdb, 0xc1], 0x0000, true),  // FCMOVNB with CF=0
+        ([0xdb, 0xc1], 0x0001, false), // FCMOVNB with CF=1
+        ([0xdb, 0xc9], 0x0000, true),  // FCMOVNE with ZF=0
+        ([0xdb, 0xc9], 0x0040, false), // FCMOVNE with ZF=1
+        ([0xdb, 0xd1], 0x0000, true),  // FCMOVNBE with CF=0,ZF=0
+        ([0xdb, 0xd1], 0x0001, false), // FCMOVNBE with CF=1
+        ([0xdb, 0xd1], 0x0040, false), // FCMOVNBE with ZF=1
+        ([0xdb, 0xd9], 0x0000, true),  // FCMOVNU with PF=0
+        ([0xdb, 0xd9], 0x0004, false), // FCMOVNU with PF=1
+    ];
+    for &(op, flags, taken) in cases {
+        let mut fpu = PresentFpu::default();
+        fpu.state.status = 0x1200;
+        fpu.state.push(qnan).unwrap();
+        fpu.state.push(a).unwrap();
+        let mut cpu = p.cpu.clone();
+        cpu.eflags = 0x0202 | flags;
+        assert_eq!(fpu.execute(&instruction(&op), &mut cpu, &mut p.ram.clone(), &p.image), Outcome::Completed);
+        assert_eq!(fpu.state.st(0), Some(if taken { qnan } else { a }), "op={op:02x?} flags={flags:04x}");
+        assert_eq!(fpu.state.st(1), Some(qnan));
+        assert_eq!(cpu.eflags, 0x0202 | flags);
+        assert_eq!(fpu.state.status, 0x0200);
+    }
+
+    // Not-taken FCMOVB does not fault even when ST(1) is empty.
+    let mut fpu = PresentFpu::default();
+    fpu.state.push(a).unwrap();
+    let mut cpu = p.cpu.clone();
+    cpu.eflags = 0x0202;
+    assert_eq!(fpu.execute(&instruction(&[0xda, 0xc1]), &mut cpu, &mut p.ram.clone(), &p.image), Outcome::Completed);
+    assert_eq!(fpu.state.st(0), Some(a));
+}
+
+#[test]
+fn i686_fucomi_and_fcmov_require_686_and_chain_in_blocks() {
+    // Non-686 CPUs must raise #UD (vector 6) for FUCOMI and FCMOVB.
+    for model in [
+        crate::address::CpuModel::I386,
+        crate::address::CpuModel::I486Dx,
+        crate::address::CpuModel::I586,
+    ] {
+        for op in [&[0xdb, 0xe9][..], &[0xda, 0xc1][..]] {
+            let mut p = dos::load(&[0x90], "x87-ud.com").unwrap();
+            p.image.cpu_model = model;
+            let mut fpu = PresentFpu::default();
+            fpu.state.push(convert::from_i32(2)).unwrap();
+            fpu.state.push(convert::from_i32(1)).unwrap();
+            assert_eq!(
+                fpu.execute(&instruction(op), &mut p.cpu.clone(), &mut p.ram.clone(), &p.image),
+                Outcome::Fault(crate::flow::ExecError::Exception { eip: p.cpu.eip, vector: 6 }),
+                "model={model:?} op={op:02x?}"
+            );
+        }
+    }
+
+    // Real-mode block vs interpreter lockstep: FLDZ; FLD1; FUCOMI ST(0),ST(1); JB taken; HLT
+    // (1.0 > 0.0 -> JB not taken -> AL=1; then FLD1; FLDZ; FUCOMI; JB taken -> AL|=2).
+    let code = [
+        0xd9, 0xee,             // FLDZ (ST0=0)
+        0xd9, 0xe8,             // FLD1 (ST0=1, ST1=0)
+        0xdb, 0xe9,             // FUCOMI ST(0), ST(1) -> > (CF=0)
+        0x72, 0x02,             // JB +2
+        0xb0, 0x01,             // MOV AL, 1
+        0xd9, 0xe8,             // FLD1 (ST0=1)
+        0xd9, 0xee,             // FLDZ (ST0=0, ST1=1)
+        0xdb, 0xe9,             // FUCOMI ST(0), ST(1) -> < (CF=1)
+        0x72, 0x02,             // JB +2
+        0xeb, 0x02,             // JMP +2 (past OR AL, 2)
+        0x0c, 0x02,             // OR AL, 2
+        0xd9, 0xc0,             // FLD ST(0) (0)
+        0xdb, 0xe9,             // FUCOMI ST(0), ST(1) -> == (ZF=1)
+        0x75, 0x02,             // JNE +2
+        0x0c, 0x04,             // OR AL, 4
+        0xcd, 0x20,             // INT 20h
+    ];
+    let mut interp = dos::load(&code, "fucomi-block.com").unwrap();
+    interp.image.cpu_model = crate::address::CpuModel::I686;
+    interp.fpu = Fpu::present();
+    interp.blocks.mode = Some(crate::precompiled::Mode::Off);
+    let mut blocked = interp.clone();
+    blocked.blocks.mode = Some(crate::precompiled::Mode::On);
+    let r_interp = dos::run(interp, 64).unwrap();
+    let r_block = dos::run(blocked, 64).unwrap();
+    assert!(matches!(r_interp.stop, dos::Stop::Exit(0)), "{:?}", r_interp.stop);
+    assert!(matches!(r_block.stop, dos::Stop::Exit(0)), "{:?}", r_block.stop);
+    assert_eq!(r_interp.loaded.cpu.regs[0] & 0xff, 7);
+    assert_eq!(r_block.loaded.cpu.regs[0] & 0xff, 7);
+
+    // 32-bit protected-mode block vs interpreter lockstep (ends with CLI; HLT).
+    use crate::address::{SegmentAccess, SegmentCache};
+    let mut pm_code = code.to_vec();
+    let n = pm_code.len();
+    pm_code[n - 2..].copy_from_slice(&[0xfa, 0xf4]);
+    let mut pm = dos::load(&[0x90], "fucomi-pm32.com").unwrap();
+    pm.image.cpu_model = crate::address::CpuModel::I686;
+    pm.fpu = Fpu::present();
+    pm.image.real_mode = false;
+    pm.image.msw = 0x0001;
+    let c32 = SegmentCache { base: 0, limit: u32::MAX, access: SegmentAccess::Code { readable: true, conforming: false, big: true, dpl: 0 } };
+    let d32 = SegmentCache { base: 0, limit: u32::MAX, access: SegmentAccess::Data { writable: true, expand_down: false, big: true, dpl: 0 } };
+    pm.image.selectors = [0x10, 0x08, 0x10, 0x10, 0x10, 0x10];
+    pm.selectors = pm.image.selectors;
+    pm.image.segments = [d32, c32, d32, d32, d32, d32];
+    pm.image.fetch_base = 0;
+    pm.image.start = 0;
+    pm.image.end = 0x20000;
+    pm.ram.write_bytes(0x1000, &pm_code).unwrap();
+    pm.cpu.eip = 0x1000;
+    pm.cpu.regs[0] = 0;
+    pm.blocks.mode = Some(crate::precompiled::Mode::Off);
+    let mut pm_block = pm.clone();
+    pm_block.blocks.mode = Some(crate::precompiled::Mode::On);
+    let rp_interp = dos::run(pm, 64).unwrap();
+    let rp_block = dos::run(pm_block, 64).unwrap();
+    assert!(matches!(rp_interp.stop, dos::Stop::Monitor(_)), "{:?}", rp_interp.stop);
+    assert!(matches!(rp_block.stop, dos::Stop::Monitor(_)), "{:?}", rp_block.stop);
+    assert_eq!(rp_interp.loaded.cpu.regs[0] & 0xff, 7);
+    assert_eq!(rp_block.loaded.cpu.regs[0] & 0xff, 7);
+}

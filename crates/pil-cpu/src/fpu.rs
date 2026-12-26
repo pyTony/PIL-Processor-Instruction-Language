@@ -4,7 +4,7 @@ use crate::{Cpu, guest::Image, memory::Ram};
 #[path = "fpu_decode.rs"]
 mod operations;
 #[allow(unused_imports)]
-pub use operations::{classify, Arithmetic, DecodeError, Operation};
+pub use operations::{classify, Arithmetic, DecodeError, FcmovCond, Operation};
 #[path = "fpu_state.rs"]
 mod state;
 #[allow(unused_imports)]
