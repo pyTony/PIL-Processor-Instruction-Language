@@ -1,12 +1,45 @@
 # Prepared native applications
 
-The application compiler prepares native CPU calls and completes initial DOS
-relocation ahead of time. Its output imports the shared Dine library. The
+The application compiler prepares native CPU calls or PIL-lowered Rust basic
+blocks ahead of time. Its output imports the shared Dine library. The
 compiler and library are the same for every program; generated applications
-contain no CPU, flag, DOS, BIOS or device implementation.
+contain no CPU, flag, OS, BIOS, or device implementation.
+
+## OS-agnostic application boundary (`--pil` / `PILIMG02`)
+
+With `--emit-native-pil` (or `tools/compile_application.py --pil`, selected
+automatically for ELF inputs), the generated executable contains only:
+
+- the embedded `PILIMG02` image (guest OS tag, code base, initial image,
+  original resource bytes, and compiled code mask),
+- PIL-lowered Rust basic blocks operating on `DinePilCtx`, and
+- a single call into the shared library:
+  `pil_run_application_v1(data, len, name, argc, argv, entry)`.
+
+It has zero DOS, Linux, Windows, or host-protocol logic. The shared library
+inspects the guest OS tag, sets up the address space (16-bit real-mode DOS or
+paged 32-bit flat Linux), runs the compiled CPU blocks, and handles all OS
+calls (`INT 21h`/BIOS for DOS, `int 80h` syscalls for static i386 Linux ELF32)
+as well as memory, exceptions, and modified/uncompiled-code fallback.
+
+Supported guest formats:
+
+- **16-bit real-mode DOS** (`.COM` and MZ `.EXE`), both `PILAPP02` metadata
+  and `--pil` (`PILIMG02`) blocks.
+- **Static i386 Linux ELF32** (`ET_EXEC`, `EM_386`, no `PT_INTERP`) via `--pil`
+  (`PILIMG02`), also runnable directly with `pil --run-elf PATH [ARGS...]`.
+- **Win32 PE32** (i386, hybrid builtin + guest DLL loading) via `--pil`
+  (`PILIMG02`), also runnable directly with `pil --run-pe PATH [ARGS...]`.
+  Core system DLLs (`kernel32.dll`, `user32.dll`, `advapi32.dll`) dispatch to
+  portable Rust implementations over `INT 0x81` thunks; non-builtin DLLs (such
+  as original Win95 helper DLLs or application DLLs) are loaded, relocated, and
+  executed as guest x86 code from the executable folder, `PIL_WIN32_DLL_PATH`,
+  or the current working directory.
 
 ```powershell
 python tools/compile_application.py path/to/application.exe
+python tools/compile_application.py path/to/static_i386_elf
+python tools/compile_application.py path/to/win32_app.exe
 ```
 
 The default output is `programs/compiled/Native_application.exe` on Windows
