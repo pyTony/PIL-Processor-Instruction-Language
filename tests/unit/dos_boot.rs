@@ -1653,6 +1653,37 @@ fn vm86_rtc_time_and_date_calls_use_session_clock_and_return_through_iret(){
 }
 
 #[test]
+fn int1a_ah07_resets_rtc_alarm_in_real_and_vm86_modes(){
+    // Real mode: AH=07h clears AH and CF, preserves AL/upper halves/other regs,
+    // and leaves CMOS Status Register B bit 5 (AIE) clear.
+    let mut p=load(&[0xcd,0x1a,0xf4],"alarm.com").unwrap();
+    p.cpu.regs[0]=0x1234_0755;
+    p.cpu.regs[1]=0x3333_4444;
+    p.cpu.regs[2]=0x5555_6666;
+    p.cpu.regs[3]=0x1111_2222;
+    p.cpu.eflags|=1;
+    let r=run(p,10).unwrap();
+    assert!(matches!(r.stop,Stop::Budget),"{:?}",r.stop);
+    assert!(r.exceptions.is_empty(),"{:?}",r.exceptions);
+    assert_eq!(r.loaded.cpu.regs[0],0x1234_0055);
+    assert_eq!(r.loaded.cpu.regs[1],0x3333_4444);
+    assert_eq!(r.loaded.cpu.regs[2],0x5555_6666);
+    assert_eq!(r.loaded.cpu.regs[3],0x1111_2222);
+    assert_eq!(r.loaded.cpu.eflags&1,0);
+    assert_eq!(r.loaded.rtc.status_b()&0x20,0);
+
+    // VM86 callback entry: clears AH and CF in the caller's IRET frame.
+    let mut vp=vm86_disk_frame();
+    vp.cpu.eip=0xf04e;
+    vp.cpu.regs[0]=0xdead_07aa;
+    vp.cpu.eflags|=1;
+    vp.ram.store(0x9004,MemWidth::Word,0x3243).unwrap();
+    assert!(crate::bios::services::vm86_rtc_entry(&mut vp).unwrap());
+    assert_eq!(vp.cpu.regs[0],0xdead_00aa);
+    assert_eq!(vp.ram.load(0x9004,MemWidth::Word).unwrap()&1,0);
+}
+
+#[test]
 fn vm86_rtc_callback_does_not_claim_unmodelled_functions_or_replacement_rom(){
     let mut p=vm86_disk_frame();
     p.cpu.eip=0xf04e;p.cpu.regs[0]=0x0600;

@@ -216,6 +216,13 @@ pub fn dispatch<F>(p:&mut Machine<F>,vector:u8)->Result<Option<Option<u8>>,Strin
             p.cpu.regs[2]=(p.cpu.regs[2]&0xffff0000)|dx;
             p.cpu.eflags&=!1;p.cpu.undefined_flags&=!1;None
         },
+        // Reset Real-Time Clock alarm (IBM PC/AT BIOS): clear Status Register B
+        // bit 5 (AIE), already clear because alarm interrupts are disabled, and
+        // report success (AH=00h, CF=0) while preserving AL and other registers.
+        (0x1a,0x07)=>{
+            p.cpu.regs[0]&=!0xff00;
+            p.cpu.eflags&=!1;p.cpu.undefined_flags&=!1;None
+        },
         _=>return Ok(None),
     };
     Ok(Some(handled))
@@ -290,7 +297,7 @@ pub fn vm86_keyboard_entry<F>(p:&mut Machine<F>)->Result<bool,String>{
 /// VM86 interrupt frame. Leave other INT 1Ah functions to their existing paths
 /// until their VM86 semantics are implemented.
 pub fn vm86_rtc_entry<F>(p:&mut Machine<F>)->Result<bool,String>{
-    if !matches!((p.cpu.regs[0]>>8)&255,0x02..=0x05|0xb1){return Ok(false);}
+    if !matches!((p.cpu.regs[0]>>8)&255,0x02..=0x05|0x07|0xb1){return Ok(false);}
     let Some(frame)=vectors::vm86_callback_frame(p,0x1a)? else{return Ok(false);};
     match dispatch(p,0x1a)?{
         Some(None)=>{},
