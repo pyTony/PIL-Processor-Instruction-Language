@@ -1116,10 +1116,73 @@ fn drive(session:&mut Session,front:&mut Front,rx:&mpsc::Receiver<Event>,sound:&
                 }
             },
             "exit"=>{front.present(session,None)?;trace_snapshot_at_end(session);return Ok(format!("DOS program ended: {detail}"));},
-            _=>{front.present(session,None)?;trace_snapshot_at_end(session);return Ok(format!("DOS session stopped after {} steps: {detail}",session.steps()));},
+            _=>{
+                if hold_window_on_halt(front.has_window(),session.machine().is_some_and(|p|p.booted),status,&detail){
+                    wait_halted_window(session,front,rx,com1_log,capture.is_some())?;
+                }else{
+                    front.present(session,None)?;
+                    trace_snapshot_at_end(session);
+                }
+                return Ok(format!("DOS session stopped after {} steps: {detail}",session.steps()));
+            },
         }
         if front.closed(){trace_snapshot_at_end(session);return Ok("DOS console window closed".into());}
     }
+}
+
+fn hold_window_on_halt(has_window:bool,booted:bool,status:&str,detail:&str)->bool{
+    has_window && booted && status=="stopped" && detail.contains("HLT with IF=0")
+}
+
+/// Keep a graphical window open after a booted system halts with interrupts
+/// disabled so the final screen remains visible and capturable until closed.
+fn wait_halted_window(session:&mut Session,front:&mut Front,rx:&mpsc::Receiver<Event>,com1_log:&mut Option<serial_capture::Log>,capture_on:bool)->Result<(),String>{
+    const BASE_TITLE:&str="PIL PC console | HALTED (IF=0) - close window to exit";
+    if com1_log.is_some(){let _=drain_com1(session,com1_log);}
+    front.host_pointer=HostPointer::Show;
+    front.present(session,None)?;
+    trace_snapshot_at_end(session);
+    front.title(BASE_TITLE);
+    let mut right_down=false;
+    while !front.closed(){
+        let mut events:Vec<Event>=rx.try_iter().collect();
+        front.poll(&mut events)?;
+        if events.is_empty(){
+            if let Ok(event)=rx.recv_timeout(Duration::from_millis(10)){front.unpoll(event);}
+            continue;
+        }
+        let mut note=None::<String>;
+        for event in events{
+            match event{
+                Event::Quit=>return Ok(()),
+                Event::Copy|Event::HostCommand(1)=>{
+                    match front.copy(session){
+                        Ok(msg)=>note=msg,
+                        Err(e)=>note=Some(e),
+                    }
+                },
+                Event::HostCommand(3)=>{
+                    note=Some(save_live_snapshot(session,0).unwrap_or_else(|e|e));
+                },
+                Event::HostCommand(14)=>{
+                    note=Some(save_guest_frame(session).unwrap_or_else(|e|e));
+                },
+                Event::HostMenu=>{
+                    let _=front.media_menu(session,capture_on);
+                },
+                Event::Mouse{buttons,..}=>{
+                    let pressed=buttons&2!=0&&!right_down;
+                    right_down=buttons&2!=0;
+                    if pressed{let _=front.media_menu(session,capture_on);}
+                },
+                _=>{},
+            }
+        }
+        if let Some(msg)=note{
+            front.title(&format!("{BASE_TITLE} - {msg}"));
+        }
+    }
+    Ok(())
 }
 
 /// The host side: a terminal, a window, or both (Windows terminal with
@@ -1146,6 +1209,14 @@ pub(crate) struct Front{
     host_pointer:HostPointer,
     /// Optional CPU speed throttle in kHz (`None` = max host speed).
     cpu_khz:Option<u32>,
+}
+impl Front{
+    fn has_window(&self)->bool{
+        #[cfg(any(windows,all(unix,feature="x11")))]
+        {self.window.is_some()}
+        #[cfg(not(any(windows,all(unix,feature="x11"))))]
+        {false}
+    }
 }
 /// Append one consistent guest-state sample; never stop or step the guest here.
 /// The host input event loop invokes this between its bounded run slices.

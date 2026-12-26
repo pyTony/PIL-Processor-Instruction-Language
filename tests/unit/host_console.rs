@@ -1256,6 +1256,18 @@ fn serial_mouse_routes_to_ps2_only_when_ps2_mouse_is_active(){
 }
 
 #[test]
+fn halt_with_if_clear_holds_only_booted_window(){
+    let halt="monitor stop: HLT with IF=0 never resumes; monitor stop is not DOS process termination";
+    assert!(hold_window_on_halt(true,true,"stopped",halt));
+    assert!(!hold_window_on_halt(false,true,"stopped",halt));
+    assert!(!hold_window_on_halt(true,false,"stopped",halt));
+    assert!(!hold_window_on_halt(true,true,"exit",halt));
+    assert!(!hold_window_on_halt(true,true,"running",halt));
+    assert!(!hold_window_on_halt(true,true,"stopped","unimplemented service: dword I/O at port 01f0h"));
+    assert!(!hold_window_on_halt(true,true,"stopped","fault: unhandled #GP"));
+}
+
+#[test]
 fn text_capture_shortcut_toggles_once_and_leaves_plain_f11_alone(){
     let mut mapping=host_keys::WindowKeys::default();
     let both=Mods{ctrl:true,shift:true,alt:false};
