@@ -81,7 +81,7 @@ pub(super) enum Dir{Empty,Host(PathBuf),Image(usize),Memory(Vec<Name>)}
 #[derive(Clone,Debug)]
 pub(super) enum Node{Host(PathBuf),Image(FatNode),Memory(Vec<Name>)}
 #[derive(Clone,Debug)]
-pub(super) struct Entry{pub(super) name:Name,pub(super) attr:u8,pub(super) size:u32,pub(super) time:u16,pub(super) date:u16,pub(super) node:Node}
+pub(super) struct Entry{pub(super) name:Name,pub(super) long_name:Option<String>,pub(super) attr:u8,pub(super) size:u32,pub(super) time:u16,pub(super) date:u16,pub(super) node:Node}
 impl Entry{
     pub(super) fn dir(&self)->Option<Dir>{
         if self.attr&0x10==0{return None;}
@@ -107,7 +107,10 @@ impl Drives{
         Self{list,current:0,files:Vec::new(),searches:Vec::new(),next_search:0,lfn_searches:Vec::new()}
     }
     pub(super) fn lfn_available(&self)->bool{
-        self.list.iter().any(|d|matches!(d.source,Source::Host(_)))
+        self.list.iter().any(|d|{
+            matches!(d.source,Source::Host(_))
+                || matches!(&d.source,Source::Image(tree) if tree.has_lfn())
+        })
     }
     /// The default drive's letter.
     pub fn letter(&self)->u8{self.list[self.current].letter}
@@ -299,19 +302,19 @@ pub(super) fn host_listing(dir:&Path)->Result<Vec<Entry>,u16>{
     for(slot,(name,..))in names.iter_mut().zip(&hosts){
         if slot.is_none(){*slot=alias(name,&taken);if let Some(n)=slot{taken.insert(*n);}}
     }
-    Ok(hosts.into_iter().zip(names).filter_map(|((_,host,meta),name)|{
+    Ok(hosts.into_iter().zip(names).filter_map(|((long,host,meta),name)|{
         let(time,date)=stamp(meta.modified().ok());
-        Some(Entry{name:name?,attr:if meta.is_dir(){0x10}else{0x20},size:if meta.is_dir(){0}else{meta.len().min(u64::from(u32::MAX))as u32},time,date,node:Node::Host(host)})
+        Some(Entry{name:name?,long_name:Some(long),attr:if meta.is_dir(){0x10}else{0x20},size:if meta.is_dir(){0}else{meta.len().min(u64::from(u32::MAX))as u32},time,date,node:Node::Host(host)})
     }).collect())
 }
 pub(super) fn listing(d:&Drive,dir:&Dir)->Result<Vec<Entry>,u16>{
     match(dir,&d.source){
         (Dir::Host(path),_)=>host_listing(path),
-        (Dir::Image(i),Source::Image(tree))=>Ok(tree.dirs.get(*i).ok_or(3u16)?.iter().map(|e|Entry{name:e.name,attr:e.attr,size:e.size,time:e.time,date:e.date,node:Node::Image(e.node)}).collect()),
+        (Dir::Image(i),Source::Image(tree))=>Ok(tree.dirs.get(*i).ok_or(3u16)?.iter().map(|e|Entry{name:e.name,long_name:e.long_name.clone(),attr:e.attr,size:e.size,time:e.time,date:e.date,node:Node::Image(e.node)}).collect()),
         (Dir::Memory(path),Source::Memory(m))=>Ok(m.dir(path).ok_or(3u16)?.entries.iter().map(|(name,node)|{
             let mut full=path.clone();full.push(*name);
             let(attr,size,time,date)=match node{MemNode::File{data,time,date}=>(0x20,data.len()as u32,*time,*date),MemNode::Dir{time,date,..}=>(0x10,0,*time,*date)};
-            Entry{name:*name,attr,size,time,date,node:Node::Memory(full)}
+            Entry{name:*name,long_name:None,attr,size,time,date,node:Node::Memory(full)}
         }).collect()),
         _=>Ok(Vec::new()),
     }
@@ -438,7 +441,7 @@ fn find_next(p:&mut Loaded)->Result<(),String>{
     let entries=match dir_of(d,&path){
         Ok((dir,time,date))=>{
             let mut all=Vec::new();
-            if !path.is_empty(){for dots in [&b"."[..],b".."]{all.push(Entry{name:fcb(dots),attr:0x10,size:0,time,date,node:Node::Host(PathBuf::new())});}}
+            if !path.is_empty(){for dots in [&b"."[..],b".."]{all.push(Entry{name:fcb(dots),long_name:None,attr:0x10,size:0,time,date,node:Node::Host(PathBuf::new())});}}
             all.extend(listing(d,&dir).unwrap_or_default());
             all
         },
@@ -456,12 +459,33 @@ fn find_next(p:&mut Loaded)->Result<(),String>{
     }
     fail(p,0x12);Ok(())
 }
+fn path_bytes(p:&Loaded,offset:u32)->Result<Vec<u8>,String>{
+    if p.dos.drive.lfn_available(){super::lfn::lfn_asciiz(p,ds(),offset)}else{asciiz(p,offset)}
+}
 fn find_first(p:&mut Loaded)->Result<(),String>{
-    let raw=asciiz(p,p.cpu.regs[2]&0xffff)?;let attr=p.cpu.regs[1]as u8;
-    let(drive,path)=match components(&p.dos.drive,&raw){Ok(found)=>found,Err(code)=>{fail(p,code);return Ok(())}};
-    let Some((pattern,parent))=path.split_last()else{fail(p,3);return Ok(())};
-    if dir_of(&p.dos.drive.list[drive],parent).is_err(){fail(p,3);return Ok(());}
-    let mut state=[0u8;0x15];state[0]=p.dos.drive.list[drive].letter-b'A'+1;state[1..12].copy_from_slice(pattern);state[12]=attr;
+    let raw=path_bytes(p,p.cpu.regs[2]&0xffff)?;let attr=p.cpu.regs[1]as u8;
+    let(drive,parent,pattern)=match components(&p.dos.drive,&raw).and_then(|(drive,path)|{
+        let(pattern,parent)=path.split_last().ok_or(3u16)?;
+        dir_of(&p.dos.drive.list[drive],parent)?;
+        Ok((drive,parent.to_vec(),*pattern))
+    }){
+        Ok(found)=>found,
+        Err(code) if p.dos.drive.lfn_available()=>{
+            let Ok((resolved,last))=super::lfn::resolve_lfn_find_parent(&p.dos.drive,&raw)else{fail(p,code);return Ok(())};
+            let pat=if last.contains(&b'*')||last.contains(&b'?'){
+                fcb(last)
+            }else{
+                let decoded=crate::dos_encoding::decode(last);
+                match listing(&p.dos.drive.list[resolved.drive],&resolved.dir).ok().and_then(|entries|super::lfn::find_lfn_entry(&entries,&decoded).map(|e|e.name)){
+                    Some(name)=>name,
+                    None=>fcb(last),
+                }
+            };
+            (resolved.drive,resolved.dos_path,pat)
+        }
+        Err(code)=>{fail(p,code);return Ok(())}
+    };
+    let mut state=[0u8;0x15];state[0]=p.dos.drive.list[drive].letter-b'A'+1;state[1..12].copy_from_slice(&pattern);state[12]=attr;
     if attr==0x08{
         // A label-only search finds the volume label, as 11 characters with
         // a dot after the eighth, like MS-DOS and FreeDOS.
@@ -469,12 +493,12 @@ fn find_first(p:&mut Loaded)->Result<(),String>{
         let Some(label)=label else{fail(p,0x12);return Ok(())};
         let mut name=label[..8].to_vec();if label[8..].iter().any(|&c|c!=b' '){name.push(b'.');name.extend(&label[8..]);}
         while name.last()==Some(&b' '){name.pop();}
-        let entry=Entry{name:label,attr:0x08,size:0,time:0,date:0x21,node:Node::Host(PathBuf::new())};
+        let entry=Entry{name:label,long_name:None,attr:0x08,size:0,time:0,date:0x21,node:Node::Host(PathBuf::new())};
         state[13..15].copy_from_slice(&0xffffu16.to_le_bytes());
         return found(p,&state,0xffff,&entry,&name);
     }
     let slot=p.dos.drive.next_search;p.dos.drive.next_search=(slot+1)%MAX_SEARCHES;
-    let search=Search{drive,path:parent.to_vec(),last:None};
+    let search=Search{drive,path:parent,last:None};
     if slot<p.dos.drive.searches.len(){p.dos.drive.searches[slot]=search;}else{p.dos.drive.searches.push(search);}
     state[15..17].copy_from_slice(&(slot as u16).to_le_bytes());
     dta_write(p,0,&state)?;
@@ -711,20 +735,52 @@ pub(super) fn redirected_output(p:&Loaded)->Result<Option<u8>,String>{
 /// AH41 deletes a file, AH56 renames a file or directory (DS:DX to ES:DI on
 /// the same drive), AH39 makes and AH3A removes an empty directory.
 fn change(p:&mut Loaded,ah:u8)->Result<(),String>{
-    let raw=asciiz(p,p.cpu.regs[2]&0xffff)?;
+    let raw=path_bytes(p,p.cpu.regs[2]&0xffff)?;
     if raw.is_empty(){fail(p,3);return Ok(());}
     let result=match ah{
-        0x39=>place(&p.dos.drive,&raw).and_then(|(_,loc,_,existing)|{
-            if existing.is_some(){return Err(5);}
-            p.dos.drive.make_dir(&loc)
-        }),
-        0x3a=>lookup(&p.dos.drive,&raw).and_then(|(drive,entry)|{
-            let loc=entry.loc(drive).filter(|_|entry.attr&0x10!=0).ok_or(5u16)?;
-            // The current directory of a drive cannot go: error 10h.
-            let(_,names)=components(&p.dos.drive,&raw)?;
-            if p.dos.drive.list[drive].cwd.starts_with(&names){return Err(0x10);}
-            p.dos.drive.remove(&loc,true)
-        }),
+        0x39=>{
+            let classic_83=p.dos.drive.lfn_available() && {
+                let rest=if raw.len()>=2&&raw[1]==b':'{&raw[2..]}else{&raw[..]};
+                let last=rest.split(|&c|c==b'\\'||c==b'/').rfind(|s|!s.is_empty()).unwrap_or(&[]);
+                short(&crate::dos_encoding::decode(last)).is_some()
+            };
+            if !p.dos.drive.lfn_available()||classic_83{
+                match place(&p.dos.drive,&raw){
+                    Ok((_,loc,_,existing))=>{
+                        if existing.is_some(){Err(5)}else{p.dos.drive.make_dir(&loc)}
+                    }
+                    Err(code) if p.dos.drive.lfn_available()=>super::lfn::place_lfn(&p.dos.drive,&raw).and_then(|(_,loc,existing)|{
+                        if existing.is_some(){return Err(5);}
+                        p.dos.drive.make_dir(&loc)
+                    }).map_err(|_|code),
+                    Err(code)=>Err(code),
+                }
+            }else{
+                super::lfn::place_lfn(&p.dos.drive,&raw).and_then(|(_,loc,existing)|{
+                    if existing.is_some(){return Err(5);}
+                    p.dos.drive.make_dir(&loc)
+                })
+            }
+        }
+        0x3a=>{
+            let classic=lookup(&p.dos.drive,&raw).and_then(|(drive,entry)|{
+                let loc=entry.loc(drive).filter(|_|entry.attr&0x10!=0).ok_or(5u16)?;
+                let(_,names)=components(&p.dos.drive,&raw)?;
+                if p.dos.drive.list[drive].cwd.starts_with(&names){return Err(0x10);}
+                p.dos.drive.remove(&loc,true)
+            });
+            match classic{
+                Err(2|3) if p.dos.drive.lfn_available()=>{
+                    super::lfn::lookup_lfn(&p.dos.drive,&raw).and_then(|(drive,mut parent,entry)|{
+                        let loc=entry.loc(drive).filter(|_|entry.attr&0x10!=0).ok_or(5u16)?;
+                        parent.dos_path.push(entry.name);
+                        if p.dos.drive.list[drive].cwd.starts_with(&parent.dos_path){return Err(0x10);}
+                        p.dos.drive.remove(&loc,true)
+                    })
+                }
+                other=>other,
+            }
+        }
         0x41=>lookup(&p.dos.drive,&raw).and_then(|(drive,entry)|{
             let loc=entry.loc(drive).filter(|_|entry.attr&0x19==0).ok_or(5u16)?;
             p.dos.drive.remove(&loc,false)
@@ -919,20 +975,34 @@ pub(super) fn service(p:&mut Loaded,ah:u8)->Result<(),String>{
             store_ds(p,p.cpu.regs[6]&0xffff,&text)?;set_ax(p,0x0100);ok(p);
         },
         0x3b=>{
-            let raw=asciiz(p,p.cpu.regs[2]&0xffff)?;
-            match components(&p.dos.drive,&raw).and_then(|(drive,path)|dir_of(&p.dos.drive.list[drive],&path).map(|_|(drive,path))){
-                Ok((drive,path)) if !raw.is_empty()=>{p.dos.drive.list[drive].cwd=path;ok(p);},
-                _=>fail(p,3),
+            let raw=path_bytes(p,p.cpu.regs[2]&0xffff)?;
+            if raw.is_empty(){fail(p,3);return Ok(());}
+            let resolved=if p.dos.drive.lfn_available(){
+                super::lfn::resolve_lfn_dir(&p.dos.drive,&raw).map(|r|(r.drive,r.dos_path)).ok()
+            }else{None};
+            let target=resolved.or_else(||{
+                components(&p.dos.drive,&raw).and_then(|(drive,path)|dir_of(&p.dos.drive.list[drive],&path).map(|_|(drive,path))).ok()
+            });
+            match target{
+                Some((drive,path))=>{p.dos.drive.list[drive].cwd=path;ok(p);},
+                None=>fail(p,3),
             }
         },
         0x43=>{
-            let raw=asciiz(p,p.cpu.regs[2]&0xffff)?;
+            let raw=path_bytes(p,p.cpu.regs[2]&0xffff)?;
             // The program's own file answers by name, as AH3D opens it.
             let own=!raw.is_empty()&&base_name(&raw)==p.dos.own_name;
             let found=if own{Ok(0x20)}else if raw.is_empty(){Err(3)}else{
-                match components(&p.dos.drive,&raw){
+                let classic=match components(&p.dos.drive,&raw){
                     Ok((_,path)) if path.is_empty()=>Ok(0x10),
                     _=>lookup(&p.dos.drive,&raw).map(|(_,e)|e.attr),
+                };
+                match classic{
+                    Err(2|3) if p.dos.drive.lfn_available()=>{
+                        if super::lfn::resolve_lfn_dir(&p.dos.drive,&raw).is_ok(){Ok(0x10)}
+                        else{super::lfn::lookup_lfn(&p.dos.drive,&raw).map(|(_,_,e)|e.attr)}
+                    }
+                    other=>other,
                 }
             };
             match(al,found){
