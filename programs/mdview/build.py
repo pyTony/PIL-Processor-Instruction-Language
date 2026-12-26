@@ -48,7 +48,9 @@ for gui in (False, True):
     imports = {'KERNEL32': 'GetCommandLineA CreateFileA ReadFile CloseHandle ExitProcess'}
     if gui:
         imports['KERNEL32'] += ' GetModuleHandleA'
-        imports['USER32'] = ('CreateWindowExA IsWindow GetMessageA TranslateMessage '
+        imports['USER32'] = ('RegisterClassA LoadCursorA CreateWindowExA GetClientRect '
+                             'MoveWindow SetFocus ShowWindow DefWindowProcA PostQuitMessage '
+                             'GetMessageA TranslateMessage '
                              'DispatchMessageA MessageBoxA')
     else:
         imports['KERNEL32'] += ' GetStdHandle WriteFile'
