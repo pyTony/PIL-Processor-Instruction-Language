@@ -301,6 +301,44 @@ impl Vga {
         };
         if in_vblank||frame!=written{self.start()}else{self.display_start}
     }
+    /// Hash of all register/palette state that affects graphics scanout.
+    pub fn render_hash(&self,visible_start:u16)->u64{
+        let mut h:u64=0xcbf2_9ce4_8422_2325;
+        let mix=|h:&mut u64,b:u8|{*h=(*h^u64::from(b)).wrapping_mul(0x100_0000_01b3);};
+        let mix_bytes=|h:&mut u64,bs:&[u8]|{for &b in bs{mix(h,b);}};
+        mix(&mut h,self.display.mode);
+        let hash_dac=match self.vbe.active{
+            None=>{mix(&mut h,0);true},
+            Some(v)=>{
+                mix(&mut h,1);
+                mix_bytes(&mut h,&v.mode.to_le_bytes());
+                mix_bytes(&mut h,&v.width.to_le_bytes());
+                mix_bytes(&mut h,&v.height.to_le_bytes());
+                mix(&mut h,v.bpp);
+                mix(&mut h,v.format as u8);
+                mix_bytes(&mut h,&v.bytes_per_scanline.to_le_bytes());
+                mix_bytes(&mut h,&v.display_start_x.to_le_bytes());
+                mix_bytes(&mut h,&v.display_start_y.to_le_bytes());
+                mix(&mut h,u8::from(v.linear));
+                matches!(v.format,PixelFormat::Planar4|PixelFormat::Indexed8)
+            },
+        };
+        mix(&mut h,self.vbe.dac_bits);
+        mix(&mut h,self.dac_mask);
+        mix(&mut h,self.cga_mode);
+        mix(&mut h,self.cga_color);
+        mix(&mut h,self.misc_output);
+        mix_bytes(&mut h,&self.mode_sets.to_le_bytes());
+        mix_bytes(&mut h,&visible_start.to_le_bytes());
+        mix_bytes(&mut h,&self.attr);
+        mix_bytes(&mut h,&self.regs);
+        mix_bytes(&mut h,&self.idle.seq);
+        mix_bytes(&mut h,&self.idle.gc);
+        if hash_dac{
+            for entry in &self.dac{mix_bytes(&mut h,entry);}
+        }
+        h
+    }
     pub fn cursor(&self)->u16{u16::from_be_bytes([self.regs[14],self.regs[15]])}
     /// CRTC cursor start (0Ah, bit 5 off) and end (0Bh) registers.
     pub fn cursor_registers(&self)->(u8,u8){(self.regs[10],self.regs[11])}
