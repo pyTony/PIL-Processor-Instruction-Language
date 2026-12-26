@@ -7,13 +7,25 @@ cd "$root"
 mode=debug
 compact=false
 common=false
-for arg in "$@"; do
-  case "$arg" in
+x11=false
+usage() {
+  echo 'usage: sh tools/build_termux.sh [--release] [--compact|--common] [--x11 | --feature x11 | --features x11]' >&2
+  exit 2
+}
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --x11) x11=true ;;
+    --feature|--features)
+      [ "${2-}" = x11 ] || usage
+      x11=true
+      shift
+      ;;
     --release) mode=release ;;
     --compact) compact=true ;;
     --common) common=true ;;
-    *) echo 'usage: sh tools/build_termux.sh [--release] [--compact|--common]' >&2; exit 2 ;;
+    *) usage ;;
   esac
+  shift
 done
 
 if [ "$compact" = true ] && [ "$common" = true ]; then
@@ -29,6 +41,10 @@ elif [ "$common" = true ]; then
   set -- --no-default-features --features common-forms
 else
   set -- --no-default-features
+fi
+
+if [ "$x11" = true ]; then
+  set -- "$@" --features x11
 fi
 
 # One rustc at a time; no incremental cache or large DWARF debug sections.
