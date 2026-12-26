@@ -24,11 +24,20 @@ class RuntimeExportTests(unittest.TestCase):
 
     def test_gui_has_no_demo_or_case_controls(self):
         data = exporter.runtime_frontend((exporter.ROOT / "tools/pil_debugger.py").read_bytes())
-        for marker in (b"demo hello", b"self.demo", b"cases.json", b"self.case_", b"load_case_index"):
+        for marker in (b"demo hello", b"self.demo", b"cases.json", b"self.case_", b"load_case_index",
+                       b"--dos-probe", b"Run DOS Probe"):
             self.assertNotIn(marker, data)
         self.assertIn(b"dos_mode=True", data)
         with self.assertRaises(ValueError):
             exporter.runtime_frontend(b"# dev-only begin\n")
+
+    def test_terminal_has_no_diagnostic_flags(self):
+        data = exporter.runtime_frontend(
+            (exporter.ROOT / "tools/dos_terminal.py").read_bytes(),
+            "tools/dos_terminal.py",
+        )
+        for marker in (b"'--stop-log'", b"'--profile'", b"'--ignore-unassigned-out'"):
+            self.assertNotIn(marker, data)
 
     def test_delivery_matches_exactly_except_for_workflow(self):
         with tempfile.TemporaryDirectory() as temp:

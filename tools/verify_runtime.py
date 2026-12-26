@@ -13,7 +13,9 @@ def verify_runtime(exe, destination, script, env):
                               capture_output=True, check=True, timeout=180).stdout
 
     help_text = run(exe, '--help')
-    for flag in ('--bench', '--selftest', '--write-loop', '--write-dos-hello', '--verify-backends'):
+    for flag in ('--bench', '--selftest', '--write-loop', '--write-dos-hello', '--verify-backends',
+                 '--boot-probe', '--dos-probe', '--run-rom', '--emit-rust',
+                 '--stop-log', '--profile', '--ignore-unassigned-out'):
         if flag in help_text or subprocess.run([exe, flag], cwd=destination, env=env,
                                                capture_output=True).returncode == 0:
             raise SystemExit(f'development command leaked: {flag}')
@@ -41,21 +43,29 @@ def verify_runtime(exe, destination, script, env):
         for offset, value in [(2, 32+len(code)), (4, 1), (8, 2), (12, 65535), (16, 65534), (24, 28)]:
             header[offset:offset+2] = value.to_bytes(2, 'little')
         mz.write_bytes(header+code)
-        dos = run(exe, '--dos-probe', com, mz)
-        if 'SUMMARY imported=2/2 exited=2' not in dos or dos.count('OUTPUT (escaped bytes): OK\\r\\n') != 2:
-            raise SystemExit('standalone DOS probe failed:\n'+dos)
         _, step, stop = service('--dos', com, commands='step\nrun\n')
         if not step['ok'] or stop['status'] != 'halt' or stop['guest_output'] != list(b'OK\r\n'):
-            raise SystemExit(f'DOS debugging failed: {stop["status"]}, {stop["text"]}')
+            raise SystemExit(f'DOS COM debugging failed: {stop["status"]}, {stop["text"]}')
+        _, step, stop = service('--dos', mz, commands='step\nrun\n')
+        if not step['ok'] or stop['status'] != 'halt' or stop['guest_output'] != list(b'OK\r\n'):
+            raise SystemExit(f'DOS MZ debugging failed: {stop["status"]}, {stop["text"]}')
         archive = Path(temp)/'dos.zip'
         with zipfile.ZipFile(archive,'w',zipfile.ZIP_DEFLATED) as z:
             z.write(com,'BIN/OUTPUT.COM')
             z.write(mz,'BIN/OUTPUT.EXE')
         listed = run(exe, '--dos-list', archive)
-        probed = run(exe, '--dos-probe', archive)
+        _, step, stop = service('--dos', f'{archive}::BIN/OUTPUT.COM', commands='step\nrun\n')
+        if not step['ok'] or stop['status'] != 'halt' or stop['guest_output'] != list(b'OK\r\n'):
+            raise SystemExit(f'ZIP DOS debugging failed: {stop["status"]}, {stop["text"]}')
         extracted = Path(temp)/'extracted'
         run(exe, '--dos-extract', archive, extracted)
-        if ('2 executable candidates' not in listed or 'SUMMARY imported=2/2 exited=2' not in probed
+        if ('2 executable candidates' not in listed
                 or (extracted/'BIN/OUTPUT.COM').read_bytes() != code):
-            raise SystemExit('standalone ZIP list/probe/extract failed')
+            raise SystemExit('standalone ZIP list/extract failed')
+        out_rs = Path(temp)/'native_pil.rs'
+        run(exe, '--emit-native-pil', com, out_rs)
+        generated = out_rs.read_text()
+        image = out_rs.with_suffix('.pilimg').read_bytes()
+        if not image.startswith(b'PILIMG02') or 'pil_run_application_v1' not in generated:
+            raise SystemExit('unexpected --emit-native-pil output')
     print('Runtime CLI, debugger, raw input, COM/MZ and ZIP checks passed')
