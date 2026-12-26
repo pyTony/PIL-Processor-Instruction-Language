@@ -163,6 +163,34 @@ fn res_io(base: u16, length: u8) -> [u8; 8] {
     [0x47, 0x01, lo, hi, lo, hi, 0x01, length]
 }
 
+/// ACPI 1.0b §6.4.3.5.3 Word Address Space Descriptor (Producer, PosDecode, MinFixed, MaxFixed).
+fn res_word_space(res_type: u8, type_flags: u8, min: u16, max: u16, len: u16) -> [u8; 16] {
+    let mut b = [0u8; 16];
+    b[0] = 0x88;
+    b[1..3].copy_from_slice(&13u16.to_le_bytes());
+    b[3] = res_type;
+    b[4] = 0x0c;
+    b[5] = type_flags;
+    b[8..10].copy_from_slice(&min.to_le_bytes());
+    b[10..12].copy_from_slice(&max.to_le_bytes());
+    b[14..16].copy_from_slice(&len.to_le_bytes());
+    b
+}
+
+/// ACPI 1.0b §6.4.3.5.2 DWord Memory Address Space Descriptor (Producer, PosDecode, MinFixed, MaxFixed).
+fn res_dword_memory(type_flags: u8, min: u32, max: u32, len: u32) -> [u8; 26] {
+    let mut b = [0u8; 26];
+    b[0] = 0x87;
+    b[1..3].copy_from_slice(&23u16.to_le_bytes());
+    b[3] = 0x00;
+    b[4] = 0x0c;
+    b[5] = type_flags;
+    b[10..14].copy_from_slice(&min.to_le_bytes());
+    b[14..18].copy_from_slice(&max.to_le_bytes());
+    b[22..26].copy_from_slice(&len.to_le_bytes());
+    b
+}
+
 fn res_irq(irq: u8) -> [u8; 3] {
     let mask = 1u16 << irq;
     [0x22, (mask & 0xff) as u8, (mask >> 8) as u8]
@@ -227,6 +255,20 @@ fn build_dsdt() -> Vec<u8> {
         })
         .collect();
     pci.extend_from_slice(&aml_name(b"_PRT", &aml_package(&prt_entries)));
+    // Standard PCI host-bridge resource windows covering legacy I/O (including
+    // compatibility-mode IDE ports 1F0h/3F6h/170h/376h), PCI I/O BARs, the
+    // VGA memory aperture, and 32-bit PCI MMIO BARs below local APIC/ROM.
+    pci.extend_from_slice(&aml_name(
+        b"_CRS",
+        &resource_template(&[
+            &res_word_space(0x02, 0x00, 0x0000, 0x00ff, 0x0100),
+            &res_io(0x0cf8, 8),
+            &res_word_space(0x01, 0x03, 0x0000, 0x0cf7, 0x0cf8),
+            &res_word_space(0x01, 0x03, 0x0d00, 0xffff, 0xf300),
+            &res_dword_memory(0x01, 0x000a_0000, 0x000b_ffff, 0x0002_0000),
+            &res_dword_memory(0x01, 0xc000_0000, 0xfebf_ffff, 0x3ec0_0000),
+        ]),
+    ));
     sb.extend_from_slice(&aml_device(b"PCI0", &pci));
 
     // Core AT platform devices.
@@ -475,6 +517,27 @@ mod tests {
                 dsdt.windows(4).any(|w| w == token),
                 "DSDT missing {}",
                 String::from_utf8_lossy(token)
+            );
+        }
+
+        // Verify PCI0 declares _CRS with bus, I/O and memory bridge windows.
+        let pci_pos = dsdt.windows(4).position(|w| w == b"PCI0").unwrap();
+        assert_eq!(&dsdt[pci_pos - 4..pci_pos - 2], &[0x5b, 0x82]);
+        let (pci_total, _) = decode_pkg_len(&dsdt[pci_pos - 2..]);
+        let pci_body = &dsdt[pci_pos - 2..pci_pos - 2 + pci_total];
+        let pci_crs_pos = pci_body.windows(4).position(|w| w == b"_CRS").unwrap();
+        let pci_crs = &pci_body[pci_crs_pos + 4..];
+        for expected in [
+            res_word_space(0x02, 0x00, 0x0000, 0x00ff, 0x0100).as_slice(),
+            res_io(0x0cf8, 8).as_slice(),
+            res_word_space(0x01, 0x03, 0x0000, 0x0cf7, 0x0cf8).as_slice(),
+            res_word_space(0x01, 0x03, 0x0d00, 0xffff, 0xf300).as_slice(),
+            res_dword_memory(0x01, 0x000a_0000, 0x000b_ffff, 0x0002_0000).as_slice(),
+            res_dword_memory(0x01, 0xc000_0000, 0xfebf_ffff, 0x3ec0_0000).as_slice(),
+        ] {
+            assert!(
+                pci_crs.windows(expected.len()).any(|w| w == expected),
+                "PCI0 _CRS missing descriptor {expected:02x?}"
             );
         }
 
