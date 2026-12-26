@@ -99,6 +99,9 @@ impl Audio {
         let s = self.streams[1];
         s[6] & ((s[11] & 4) | ((s[11] & 16) >> 1) | ((s[11] & 8) << 1)) != 0
     }
+    pub fn irq_asserted(&self) -> bool {
+        self.asserted
+    }
     fn irq(&mut self, pic: &mut Pair) {
         let high = self.pending();
         if high && !self.asserted {

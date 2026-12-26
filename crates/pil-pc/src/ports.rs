@@ -462,6 +462,7 @@ fn transfer_device<F:Firmware>(p:&mut Machine<F>,first:u8,port:u16,width:u8)->Re
             if (0x10..=0x1f).contains(&off){
                 nic.tick(&mut p.ram,false);
             }
+            nic.sync_pic_lower(&mut p.speaker.pic,p.speaker.pci.audio.irq_asserted());
         }
         p.nic=Some(nic);
         return Ok(());

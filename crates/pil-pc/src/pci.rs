@@ -3,7 +3,7 @@
 use crate::Machine;
 use pil_cpu::svga_vram::{LFB_BASE, VRAM_BYTES};
 const VGA_ID: u32 = 0x5049_fffe;
-const IDE_ID: u32 = 0x504a_fffe;
+const IDE_ID: u32 = 0x7010_8086;
 const BAR_MASK: u32 = !(VRAM_BYTES as u32 - 1);
 const IDE: u16 = 1 << 3;
 const VGA: u16 = 2 << 3;
@@ -16,6 +16,9 @@ pub struct Bus {
     address: u32,
     command: u16,
     ide_command: u16,
+    ide_tim0: Option<u16>,
+    ide_tim1: Option<u16>,
+    ide_sidetim: u8,
     base: u32,
     probing: bool,
 }
@@ -26,6 +29,9 @@ impl Default for Bus {
             address: 0,
             command: 3,
             ide_command: 1,
+            ide_tim0: None,
+            ide_tim1: None,
+            ide_sidetim: 0,
             base: LFB_BASE,
             probing: false,
         }
@@ -35,15 +41,21 @@ impl Bus {
     pub fn framebuffer(&self) -> u32 {
         self.base
     }
-    fn ide(&self, reg: u8) -> u32 {
+    fn ide(&self, reg: u8, has_fixed: bool, has_cdrom: bool) -> u32 {
         match reg {
             0 | 0x2c => IDE_ID,
             4 => self.ide_command.into(),
-            // Mass storage / IDE, ProgIf 00h: primary and secondary fixed in
-            // legacy compatibility mode (1F0h/3F6h/IRQ14, 170h/376h/IRQ15),
-            // PIO-only (no Bus Master DMA).
+            // Mass storage / IDE, ProgIf 00h: Intel 82371SB PIIX3 IDE with
+            // primary and secondary fixed in legacy compatibility mode
+            // (1F0h/3F6h/IRQ14, 170h/376h/IRQ15), PIO-only (BAR4 = 0, no DMA).
             8 => 0x0101_0001,
             0x3c => 0xff, // compatibility mode uses ISA IRQ14/IRQ15 directly
+            0x40 => {
+                let t0 = self.ide_tim0.unwrap_or(if has_fixed { 0x8000 } else { 0 });
+                let t1 = self.ide_tim1.unwrap_or(if has_cdrom { 0x8000 } else { 0 });
+                u32::from(t0) | (u32::from(t1) << 16)
+            }
+            0x44 => u32::from(self.ide_sidetim),
             _ => 0,
         }
     }
@@ -78,7 +90,10 @@ pub fn read<F>(p: &Machine<F>, bdf: u16, offset: u8, width: u8) -> u32 {
     let reg = offset & 0xfc;
     let value = match bdf {
         0 => bridge(reg),
-        IDE if p.disks.fixed().is_some() || p.disks.cdrom.is_some() => p.speaker.pci.ide(reg),
+        IDE if p.disks.fixed().is_some() || p.disks.cdrom.is_some() => p
+            .speaker
+            .pci
+            .ide(reg, p.disks.fixed().is_some(), p.disks.cdrom.is_some()),
         AUDIO => p.speaker.pci.audio.config(reg),
         VGA => p.speaker.pci.video(reg),
         NIC => p
@@ -104,21 +119,40 @@ pub fn write<F>(p: &mut Machine<F>, bdf: u16, offset: u8, width: u8, value: u32)
         let bits = mask(width) << shift;
         audio.configure(reg, (audio.config(reg) & !bits) | ((value << shift) & bits));
     } else if bdf == IDE && (p.disks.fixed().is_some() || p.disks.cdrom.is_some()) {
-        if reg == 4 {
-            let bus = &mut p.speaker.pci;
-            let shift = (offset & 3) * 8;
-            let bits = mask(width) << shift;
-            let merged = (bus.ide(reg) & !bits) | ((value << shift) & bits);
-            bus.ide_command = merged as u16 & 1;
+        let has_fixed = p.disks.fixed().is_some();
+        let has_cdrom = p.disks.cdrom.is_some();
+        let bus = &mut p.speaker.pci;
+        let shift = (offset & 3) * 8;
+        let bits = mask(width) << shift;
+        let merged = (bus.ide(reg, has_fixed, has_cdrom) & !bits) | ((value << shift) & bits);
+        match reg {
+            4 => bus.ide_command = merged as u16 & 1,
+            0x40 => {
+                if bits & 0xffff != 0 {
+                    bus.ide_tim0 = Some(merged as u16);
+                }
+                if bits & 0xffff_0000 != 0 {
+                    bus.ide_tim1 = Some((merged >> 16) as u16);
+                }
+            }
+            0x44 => {
+                if bits & 0xff != 0 {
+                    bus.ide_sidetim = merged as u8;
+                }
+            }
+            _ => {}
         }
     } else if bdf == NIC {
-        if let Some(nic) = p.nic.as_mut() {
+        if let Some(mut nic) = p.nic.take() {
             nic.write_config(
                 (u32::from(NIC) << 8) | u32::from(reg),
                 0xcfc + u16::from(offset & 3),
                 width,
                 value & mask(width),
             );
+            nic.sync_pic_lower(&mut p.speaker.pic, p.speaker.pci.audio.irq_asserted());
+            nic.sync_mmio(&mut p.ram);
+            p.nic = Some(nic);
         }
     } else if bdf == VGA {
         let bus = &mut p.speaker.pci;

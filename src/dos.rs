@@ -1286,6 +1286,7 @@ fn run_with_backend_inner(mut p:Loaded,budget:usize,output:&mut impl crate::host
     // Between runs RAM is in host view (see Ram::host_access); the CPU's
     // paging comes back here.
     p.ram.set_paging(p.image.segment_state().ram_paging());
+    if let Some(nic)=&p.nic{nic.sync_mmio(&mut p.ram);}
     let(mut completed,mut pil_steps,mut dos_calls)=(0,0,0);let mut execution_steps=0;let mut next_timer_check=0usize;let mut instructions=BTreeMap::new();let mut native_block_count=0usize;
     let mut exceptions=Vec::new();let mut exception_count=0;
     let mut lazy=super::LazyFlags::None;
@@ -1518,11 +1519,22 @@ fn run_with_backend_inner(mut p:Loaded,budget:usize,output:&mut impl crate::host
             }
         }
         // Dynamic PCI IRQ routing (default IRQ11, slave PIC IR3) from the RTL8139 Ethernet NIC.
+        if p.nic.as_mut().is_some_and(crate::pc::rtl8139::Rtl8139::take_tx_needs_tick){
+            if let Some(mut nic)=p.nic.take(){
+                nic.tick(&mut p.ram,false);
+                p.nic=Some(nic);
+            }
+        }
+        if let Some(nic)=p.nic.as_mut(){
+            nic.sync_pic_lower(&mut p.speaker.pic,p.speaker.pci.audio.irq_asserted());
+        }
         if let Some(irq)=p.nic.as_ref().filter(|n|n.irq_pending()).map(crate::pc::rtl8139::Rtl8139::irq_line){
             if (8..=15).contains(&irq){
                 p.speaker.pic.raise_slave(irq-8);
+                p.nic.as_mut().unwrap().note_pic_raised(irq);
             }else if (3..=7).contains(&irq){
                 p.speaker.pic.raise(irq);
+                p.nic.as_mut().unwrap().note_pic_raised(irq);
             }
             if p.cpu.eflags&0x200!=0&&p.image.sti_shadow==0&&p.image.ss_shadow==0{
                 let (ready,vector)=if (8..=15).contains(&irq){

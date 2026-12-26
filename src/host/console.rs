@@ -991,6 +991,7 @@ fn drive(session:&mut Session,front:&mut Front,rx:&mpsc::Receiver<Event>,sound:&
         let hold_caps=capslock_sync.sync(session,now)?;
         let guest_idle=session.status().0=="waiting_input";
         let guest_steps=session.steps();
+        let mut sent_key=false;
         while let Some(&key)=pending.front(){
             if hold_keypad&&NumLockSync::is_keypad(&key){break;}
             if hold_caps&&CapsLockSync::is_affected(&key){break;}
@@ -1000,6 +1001,7 @@ fn drive(session:&mut Session,front:&mut Front,rx:&mpsc::Receiver<Event>,sound:&
             if key.send(session)?{
                 pending.pop_front();
                 paste_pacer.sent(key,now,guest_steps);
+                sent_key=true;
             }else{break;}
         }
         // Run for about one frame (throttled when a target MHz is selected).
@@ -1108,8 +1110,8 @@ fn drive(session:&mut Session,front:&mut Front,rx:&mpsc::Receiver<Event>,sound:&
             "waiting_input"=>{
                 cpu_pacer.reset(Instant::now());
                 // Nothing to do until a key/mouse event arrives or the host timer advances.
-                if pending.is_empty()||hold_keypad||hold_caps{
-                    let wait_ms=if halted{2}else{10};
+                if pending.is_empty()||!sent_key{
+                    let wait_ms=if halted||!pending.is_empty(){2}else{10};
                     let start=perf.map(|_|Instant::now());
                     if let Ok(event)=rx.recv_timeout(Duration::from_millis(wait_ms)){front.unpoll(event);}
                     if let Some(start)=start{timing.wait+=start.elapsed();}

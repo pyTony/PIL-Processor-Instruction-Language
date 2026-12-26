@@ -351,14 +351,21 @@ mod tests {
         nic.io_write(pil_pc::rtl8139::DEFAULT_IO_BASE + 0x3c, 2, 0x0005, &mut ram);
         p.nic = Some(nic);
         pci::write(&mut p, 24, 0x10, 4, 0xd401);
+        pci::write(&mut p, 24, 0x14, 4, 0xfe80_0000);
         pci::write(&mut p, 24, 0x3c, 1, 10);
         assert_eq!(p.nic.as_ref().unwrap().io_base(), 0xd400);
+        assert_eq!(p.nic.as_ref().unwrap().mmio_base(), 0xfe80_0000);
         assert_eq!(p.nic.as_ref().unwrap().irq_line(), 10);
+        assert!(p.ram.load(0xfe80_0000, MemWidth::Byte).is_ok());
+        assert!(p.ram.load(pil_pc::rtl8139::DEFAULT_MMIO_BASE, MemWidth::Byte).is_err());
         crate::boot::reset(&mut p).unwrap();
         let nic = p.nic.as_mut().unwrap();
         assert_eq!(nic.io_base(), pil_pc::rtl8139::DEFAULT_IO_BASE);
+        assert_eq!(nic.mmio_base(), pil_pc::rtl8139::DEFAULT_MMIO_BASE);
         assert_eq!(nic.irq_line(), pil_pc::rtl8139::DEFAULT_IRQ_LINE);
         assert_eq!(nic.io_read(pil_pc::rtl8139::DEFAULT_IO_BASE + 0x3c, 2), 0);
+        assert!(p.ram.load(0xfe80_0000, MemWidth::Byte).is_err());
+        assert!(p.ram.load(pil_pc::rtl8139::DEFAULT_MMIO_BASE, MemWidth::Byte).is_ok());
     }
 
     #[test]
@@ -378,8 +385,8 @@ mod tests {
         };
         let check_ide = |p: &mut Machine<crate::Bios>| {
             let bdf = 1u16 << 3;
-            assert_eq!(pci::read(p, bdf, 0x00, 4), 0x504a_fffe);
-            assert_eq!(pci::read(p, bdf, 0x2c, 4), 0x504a_fffe);
+            assert_eq!(pci::read(p, bdf, 0x00, 4), 0x7010_8086);
+            assert_eq!(pci::read(p, bdf, 0x2c, 4), 0x7010_8086);
             assert_eq!(pci::read(p, bdf, 0x08, 4), 0x0101_0001);
             assert_eq!(pci::read(p, bdf, 0x04, 2), 0x0001);
             assert_eq!(pci::read(p, bdf, 0x3c, 2), 0x00ff);
@@ -401,17 +408,52 @@ mod tests {
         assert_eq!(find_ide(&mut p).0, true);
         assert_eq!(find_ide(&mut p).1, 0x86);
 
-        // Fixed disk only.
+        // Fixed disk only: primary IDETIM enabled (8000h), secondary disabled.
         let fixed = pil_pc::disks::Disk::fixed(vec![0; 16 * 63 * 512]).unwrap();
         p.disks.attach(0x80, fixed).unwrap();
+        assert_eq!(pci::read(&p, 1 << 3, 0x40, 2), 0x8000);
+        assert_eq!(pci::read(&p, 1 << 3, 0x42, 2), 0x0000);
         check_ide(&mut p);
 
-        // CD-ROM only.
+        // CD-ROM only: primary IDETIM disabled, secondary enabled (8000h).
         let mut p_cd = pc();
         let mut iso = vec![0u8; 18 * 2048];
         iso[16 * 2048 + 1..16 * 2048 + 6].copy_from_slice(b"CD001");
-        let cd = pil_pc::disks::Disk::data_cdrom(iso).unwrap();
+        let cd = pil_pc::disks::Disk::data_cdrom(iso.clone()).unwrap();
         p_cd.disks.attach(0xe0, cd).unwrap();
+        assert_eq!(pci::read(&p_cd, 1 << 3, 0x40, 2), 0x0000);
+        assert_eq!(pci::read(&p_cd, 1 << 3, 0x42, 2), 0x8000);
         check_ide(&mut p_cd);
+
+        // Both attached: both IDETIM halves enabled; partial writes preserve the other half.
+        let mut p_both = pc();
+        let fixed2 = pil_pc::disks::Disk::fixed(vec![0; 16 * 63 * 512]).unwrap();
+        p_both.disks.attach(0x80, fixed2).unwrap();
+        // Writing only 0x40 before CD-ROM is attached must not freeze 0x42.
+        pci::write(&mut p_both, 1 << 3, 0x40, 2, 0x8023);
+        let cd2 = pil_pc::disks::Disk::data_cdrom(iso).unwrap();
+        p_both.disks.attach(0xe0, cd2).unwrap();
+        assert_eq!(pci::read(&p_both, 1 << 3, 0x40, 2), 0x8023);
+        assert_eq!(pci::read(&p_both, 1 << 3, 0x42, 2), 0x8000);
+        pci::write(&mut p_both, 1 << 3, 0x42, 2, 0x8031);
+        assert_eq!(pci::read(&p_both, 1 << 3, 0x40, 2), 0x8023);
+        assert_eq!(pci::read(&p_both, 1 << 3, 0x42, 2), 0x8031);
+        pci::write(&mut p_both, 1 << 3, 0x44, 1, 0x5a);
+        assert_eq!(pci::read(&p_both, 1 << 3, 0x44, 1), 0x5a);
+        check_ide(&mut p_both);
+    }
+
+    #[test]
+    fn machine_clone_isolates_rtl8139_mmio_mapping() {
+        let mut p = pc();
+        let nic = pil_pc::rtl8139::Rtl8139::new(false);
+        nic.sync_mmio(&mut p.ram);
+        p.nic = Some(nic);
+        let base = pil_pc::rtl8139::DEFAULT_MMIO_BASE;
+        p.ram.store(base + 0x3c, MemWidth::Word, 0x0005).unwrap();
+        let mut cloned = p.clone();
+        cloned.ram.store(base + 0x3c, MemWidth::Word, 0x000f).unwrap();
+        assert_eq!(p.ram.load(base + 0x3c, MemWidth::Word).unwrap(), 0x0005);
+        assert_eq!(cloned.ram.load(base + 0x3c, MemWidth::Word).unwrap(), 0x000f);
     }
 }
