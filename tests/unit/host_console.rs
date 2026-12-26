@@ -1224,6 +1224,38 @@ fn win95_vga12_uses_com1_serial_mouse_not_ps2_and_hides_host_pointer(){
 }
 
 #[test]
+fn serial_mouse_routes_to_ps2_only_when_ps2_mouse_is_active(){
+    let mut p=crate::dos::load(&[0x90],"PS2-AND-COM1.COM").unwrap();
+    p.booted=true;
+    crate::pc::serial::attach(&mut p).unwrap();
+    p.com1.as_mut().unwrap().attach_mouse();
+    crate::pc::serial::io(&mut p,0x3fc,false,0x0b).unwrap(); // RTS, DTR, OUT2
+    assert_eq!(crate::pc::serial::io(&mut p,0x3f8,true,0).unwrap(),Some(b'M'));
+    crate::pc::serial::io(&mut p,0x3f9,false,0x01).unwrap(); // RX interrupt enable
+    // Enable 8042 AUX interrupt and PS/2 mouse data reporting (F4h).
+    let port_io=|m:&mut Loaded,first:u8,port:u16,value:u32|->u32{
+        m.cpu.regs[0]=value;
+        crate::pc::ports::transfer(m,first,port,1).unwrap();
+        m.cpu.regs[0]&0xff
+    };
+    port_io(&mut p,0xee,0x64,0x60);
+    port_io(&mut p,0xee,0x60,0x47);
+    port_io(&mut p,0xee,0x64,0xd4);
+    port_io(&mut p,0xee,0x60,0xf4);
+    assert_eq!(port_io(&mut p,0xec,0x60,0),0xfa);
+    assert!(p.com1.as_ref().unwrap().mouse_active());
+    assert!(p.speaker.ps2_mouse_active());
+
+    let mut session=Session::new(p);
+    session.serial_mouse(12,-8,1).unwrap();
+    let m=session.machine().unwrap();
+    assert!(m.com1.as_ref().unwrap().rx.is_empty(),"PS/2 active must not flood COM1 RX");
+    assert!(m.speaker.ps2_mouse_irq_pending(),"PS/2 mouse must receive the motion packet");
+    let status=port_io(session.machine_mut().unwrap(),0xec,0x64,0);
+    assert_eq!(status&0x21,0x21);
+}
+
+#[test]
 fn text_capture_shortcut_toggles_once_and_leaves_plain_f11_alone(){
     let mut mapping=host_keys::WindowKeys::default();
     let both=Mods{ctrl:true,shift:true,alt:false};
