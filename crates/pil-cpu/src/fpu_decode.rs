@@ -82,6 +82,10 @@ pub enum Operation {
     UnorderedComparePop2,
     /// FUCOM/FUCOMP: quiet unordered compare ST(0) with ST(i), optionally pop.
     CompareMemory { bytes: u32, pop: bool },
+    /// Pentium Pro (i686) FCOMI/FCOMIP/FUCOMI/FUCOMIP: compare ST(0) with ST(i) into EFLAGS.
+    CompareFlags { index: u8, unordered: bool, pop: bool },
+    /// Pentium Pro (i686) FCMOVcc: copy ST(i) to ST(0) when EFLAGS matches `cond`.
+    Fcmov { cond: FcmovCond, index: u8 },
     /// Register arithmetic, either ST(0) op ST(i) or ST(i) op ST(0), pop.
     Arithmetic { kind: Arithmetic, index: u8, pop: bool },
     /// DC register forms: ST(i) op ST(0) into ST(i), no pop.
@@ -93,6 +97,9 @@ pub enum Operation {
     /// FICOM/FICOMP: compare ST(0) to a signed m16int/m32int, optionally pop.
     IntegerCompareMemory { bytes: u32, pop: bool },
 }
+/// Condition selector for Pentium Pro (i686) FCMOVcc instructions.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FcmovCond { B, E, Be, U, Nb, Ne, Nbe, Nu }
 /// Order is explicit: Subtract is destination-source, ReverseSubtract is source-destination.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Arithmetic { Add, Multiply, Subtract, ReverseSubtract, Divide, ReverseDivide }
@@ -159,6 +166,19 @@ pub fn classify(opcode: u8, modrm: u8) -> Result<Operation, DecodeError> {
             (0xd8, 0xd8..=0xdf) => Some(Operation::Compare { index: rm, pop: true }),
             (0xde, 0xd9) => Some(Operation::ComparePop2),
             (0xda, 0xe9) => Some(Operation::UnorderedComparePop2),
+            // Pentium Pro (i686) conditional moves and EFLAGS comparisons.
+            (0xda, 0xc0..=0xc7) => Some(Operation::Fcmov { cond: FcmovCond::B, index: rm }),
+            (0xda, 0xc8..=0xcf) => Some(Operation::Fcmov { cond: FcmovCond::E, index: rm }),
+            (0xda, 0xd0..=0xd7) => Some(Operation::Fcmov { cond: FcmovCond::Be, index: rm }),
+            (0xda, 0xd8..=0xdf) => Some(Operation::Fcmov { cond: FcmovCond::U, index: rm }),
+            (0xdb, 0xc0..=0xc7) => Some(Operation::Fcmov { cond: FcmovCond::Nb, index: rm }),
+            (0xdb, 0xc8..=0xcf) => Some(Operation::Fcmov { cond: FcmovCond::Ne, index: rm }),
+            (0xdb, 0xd0..=0xd7) => Some(Operation::Fcmov { cond: FcmovCond::Nbe, index: rm }),
+            (0xdb, 0xd8..=0xdf) => Some(Operation::Fcmov { cond: FcmovCond::Nu, index: rm }),
+            (0xdb, 0xe8..=0xef) => Some(Operation::CompareFlags { index: rm, unordered: true, pop: false }),
+            (0xdf, 0xe8..=0xef) => Some(Operation::CompareFlags { index: rm, unordered: true, pop: true }),
+            (0xdb, 0xf0..=0xf7) => Some(Operation::CompareFlags { index: rm, unordered: false, pop: false }),
+            (0xdf, 0xf0..=0xf7) => Some(Operation::CompareFlags { index: rm, unordered: false, pop: true }),
             // DC: the destination is ST(i), as DE without the pop (Intel's
             // FSUB/FSUBR and FDIV/FDIVR ST(i),ST(0) encodings).
             (0xdc, 0xc0..=0xc7) => Some(Operation::ArithmeticTo { kind: Arithmetic::Add, index: rm }),
@@ -345,14 +365,31 @@ mod tests {
                         Ok(Operation::IntegerCompareMemory { bytes: width, pop }));
                 }
             }
-            // Register forms of DA/DE are not these memory instructions.
-            assert_eq!(classify(opcode, 0xd6),
-                Err(DecodeError::Unsupported { opcode, modrm: 0xd6 }));
+            // Undefined register forms of DA/DE are rejected.
+            assert_eq!(classify(opcode, if opcode == 0xda { 0xe0 } else { 0xd6 }),
+                Err(DecodeError::Unsupported { opcode, modrm: if opcode == 0xda { 0xe0 } else { 0xd6 } }));
         }
         // The actual general CS-relative FIDIV m32int encoding.
         assert_eq!(classify(0xda, 0x36), Ok(Operation::IntegerMemoryArithmetic {
             kind: Arithmetic::Divide, bytes: 4
         }));
+    }
+    #[test]
+    fn compare_flags_and_fcmov_encodings() {
+        for i in 0..8u8 {
+            assert_eq!(classify(0xdb, 0xe8 + i), Ok(Operation::CompareFlags { index: i, unordered: true, pop: false }));
+            assert_eq!(classify(0xdf, 0xe8 + i), Ok(Operation::CompareFlags { index: i, unordered: true, pop: true }));
+            assert_eq!(classify(0xdb, 0xf0 + i), Ok(Operation::CompareFlags { index: i, unordered: false, pop: false }));
+            assert_eq!(classify(0xdf, 0xf0 + i), Ok(Operation::CompareFlags { index: i, unordered: false, pop: true }));
+            assert_eq!(classify(0xda, 0xc0 + i), Ok(Operation::Fcmov { cond: FcmovCond::B, index: i }));
+            assert_eq!(classify(0xda, 0xc8 + i), Ok(Operation::Fcmov { cond: FcmovCond::E, index: i }));
+            assert_eq!(classify(0xda, 0xd0 + i), Ok(Operation::Fcmov { cond: FcmovCond::Be, index: i }));
+            assert_eq!(classify(0xda, 0xd8 + i), Ok(Operation::Fcmov { cond: FcmovCond::U, index: i }));
+            assert_eq!(classify(0xdb, 0xc0 + i), Ok(Operation::Fcmov { cond: FcmovCond::Nb, index: i }));
+            assert_eq!(classify(0xdb, 0xc8 + i), Ok(Operation::Fcmov { cond: FcmovCond::Ne, index: i }));
+            assert_eq!(classify(0xdb, 0xd0 + i), Ok(Operation::Fcmov { cond: FcmovCond::Nbe, index: i }));
+            assert_eq!(classify(0xdb, 0xd8 + i), Ok(Operation::Fcmov { cond: FcmovCond::Nu, index: i }));
+        }
     }
     #[test]
     fn remaining_x87_opcodes_are_classified() {

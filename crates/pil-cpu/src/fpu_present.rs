@@ -1,7 +1,7 @@
 //! Partial opt-in 80387 backend: register stack, IEEE loads/stores,
 //! and finite register/memory arithmetic. Unsupported exceptional/rounding
 //! behaviours stop explicitly rather than fabricating successful execution.
-use super::{address, classify, convert, math, Arithmetic, Cpu, Extended80, Instruction, Operation, Outcome, Ram, StackError, X87State};
+use super::{address, classify, convert, math, Arithmetic, Cpu, Extended80, FcmovCond, Instruction, Operation, Outcome, Ram, StackError, X87State};
 use crate::{flow::ExecError, guest::Image, memory::{AccessFault, MemWidth}};
 use std::cmp::Ordering;
 
@@ -95,6 +95,11 @@ impl PresentFpu {
         let Ok(operation) = classify(instruction.opcode, modrm) else {
             return Outcome::Unsupported;
         };
+        if matches!(operation, Operation::CompareFlags { .. } | Operation::Fcmov { .. })
+            && !image.cpu_model.is_686()
+        {
+            return Outcome::Fault(ExecError::Exception { eip: cpu.eip, vector: 6 });
+        }
         // The 386/486 does not sample ERROR#/BUSY# on the no-wait
         // control/store-status forms (FNINIT, FNCLEX, FNSTSW, FNSTCW, FNSTENV,
         // FNSAVE), so a fault handler can save or clear x87 status first.
@@ -504,6 +509,10 @@ impl PresentFpu {
                 return self.compare_unordered_register(index, u8::from(pop)),
             Operation::UnorderedComparePop2 =>
                 return self.compare_unordered_register(1, 2),
+            Operation::CompareFlags { index, unordered, pop } =>
+                return self.compare_flags(index, unordered, pop, cpu),
+            Operation::Fcmov { cond, index } =>
+                return self.execute_fcmov(cond, index, cpu),
             Operation::Ftst => {
                 let Some(value)=self.state.st(0) else{return self.stack_fault(StackError::Underflow);};
                 return self.commit_compare(value,Extended80::default(),0);
@@ -1011,6 +1020,77 @@ impl PresentFpu {
             return Outcome::Completed;
         }
         self.commit_compare(lhs,rhs,pops)
+    }
+
+    /// Pentium Pro (i686) FCOMI/FCOMIP/FUCOMI/FUCOMIP: compare ST(0) and ST(i)
+    /// directly into EFLAGS (ZF, PF, CF; OF, SF, AF cleared) without touching
+    /// FPU condition codes C0..C3.
+    fn compare_flags(&mut self, index: u8, unordered: bool, pop: bool, cpu: &mut Cpu) -> Outcome {
+        const ARITH_MASK: u32 = 0x08d5;
+        let (Some(lhs), Some(rhs)) = (self.state.st(0), self.state.st(usize::from(index))) else {
+            return self.stack_fault(StackError::Underflow);
+        };
+        let commit = |cpu: &mut Cpu, state: &mut X87State, bits: u32| {
+            cpu.eflags = (cpu.eflags & !ARITH_MASK) | bits;
+            cpu.undefined_flags &= !ARITH_MASK;
+            if pop { state.pop().expect("FCOMIP/FUCOMIP checked ST(0) and ST(i)"); }
+            Outcome::Completed
+        };
+        if Self::is_snan_or_unnormal(lhs) || Self::is_snan_or_unnormal(rhs) {
+            if self.state.control & 0x0001 != 0 {
+                self.state.status |= 0x0001;
+                return commit(cpu, &mut self.state, 0x0045);
+            }
+            return self.invalid_operation();
+        }
+        if math::is_qnan(lhs) || math::is_qnan(rhs) {
+            if unordered {
+                return commit(cpu, &mut self.state, 0x0045);
+            }
+            if self.state.control & 0x0001 != 0 {
+                self.state.status |= 0x0001;
+                return commit(cpu, &mut self.state, 0x0045);
+            }
+            return self.invalid_operation();
+        }
+        let order = match math::compare(lhs, rhs) {
+            Ok(o) => o,
+            Err(math::MathError::Denormal) => return self.denormal_operand(),
+            Err(math::MathError::InvalidOperation) => return self.invalid_operation(),
+            Err(_) => return Outcome::Unsupported,
+        };
+        let bits = match order {
+            Ordering::Greater => 0x0000,
+            Ordering::Less => 0x0001,
+            Ordering::Equal => 0x0040,
+        };
+        commit(cpu, &mut self.state, bits)
+    }
+
+    /// Pentium Pro (i686) FCMOVcc: copy ST(i) into ST(0) when EFLAGS matches
+    /// `cond`; when not taken, ST(0) and the stack are untouched.
+    fn execute_fcmov(&mut self, cond: FcmovCond, index: u8, cpu: &Cpu) -> Outcome {
+        let cf = cpu.eflags & 0x01 != 0;
+        let pf = cpu.eflags & 0x04 != 0;
+        let zf = cpu.eflags & 0x40 != 0;
+        let taken = match cond {
+            FcmovCond::B => cf,
+            FcmovCond::E => zf,
+            FcmovCond::Be => cf || zf,
+            FcmovCond::U => pf,
+            FcmovCond::Nb => !cf,
+            FcmovCond::Ne => !zf,
+            FcmovCond::Nbe => !cf && !zf,
+            FcmovCond::Nu => !pf,
+        };
+        if !taken {
+            return Outcome::Completed;
+        }
+        let (Some(_), Some(value)) = (self.state.st(0), self.state.st(usize::from(index))) else {
+            return self.stack_fault(StackError::Underflow);
+        };
+        self.state.store(0, value);
+        Outcome::Completed
     }
 
     fn compare_register(&mut self, index:u8, pops:u8) -> Outcome {
