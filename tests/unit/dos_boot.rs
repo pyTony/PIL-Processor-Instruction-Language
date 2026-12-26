@@ -2819,3 +2819,55 @@ fn com1_irq4_does_not_retrigger_while_isr_defers_rbr_read(){
     assert_eq!(count(&session),3);
     assert!(session.machine().unwrap().com1.as_ref().unwrap().rx.is_empty());
 }
+
+#[test]
+fn ata_dword_pio_splits_into_two_little_endian_words(){
+    let mut disk=vec![0u8;16*63*512];
+    disk[..8].copy_from_slice(&[0x11,0x22,0x33,0x44,0x55,0x66,0x77,0x88]);
+    let mut p=boot(&disk,0x80).unwrap();
+    let pio=|m:&mut Loaded,first:u8,port:u16,width:u8,value:u32|->u32{
+        m.cpu.regs[0]=value;
+        ports::transfer(m,first,port,width).unwrap();
+        m.cpu.regs[0]
+    };
+
+    // Unattached secondary ATA data port floats high for dword reads.
+    assert_eq!(pio(&mut p,0xed,0x170,4,0),0xffff_ffff);
+
+    // Issue ATA READ SECTORS (20h) for LBA 0, 1 sector.
+    pio(&mut p,0xee,0x1f6,1,0xe0);
+    pio(&mut p,0xee,0x1f2,1,1);
+    pio(&mut p,0xee,0x1f3,1,0);
+    pio(&mut p,0xee,0x1f4,1,0);
+    pio(&mut p,0xee,0x1f5,1,0);
+    pio(&mut p,0xee,0x1f7,1,0x20);
+    assert_eq!(pio(&mut p,0xed,0x1f0,4,0),0x4433_2211);
+    assert_eq!(pio(&mut p,0xed,0x1f0,4,0),0x8877_6655);
+    for _ in 2..128{pio(&mut p,0xed,0x1f0,4,0);}
+
+    // Issue ATA WRITE SECTORS (30h) for LBA 1, 1 sector via 128 dword writes.
+    pio(&mut p,0xee,0x1f6,1,0xe0);
+    pio(&mut p,0xee,0x1f2,1,1);
+    pio(&mut p,0xee,0x1f3,1,1);
+    pio(&mut p,0xee,0x1f4,1,0);
+    pio(&mut p,0xee,0x1f5,1,0);
+    pio(&mut p,0xee,0x1f7,1,0x30);
+    for i in 0..128u32{
+        let word=0x1020_3040u32.wrapping_add(i.wrapping_mul(0x0101_0101));
+        pio(&mut p,0xef,0x1f0,4,word);
+    }
+
+    // Read LBA 1 back using 16-bit word PIO and confirm little-endian word order.
+    pio(&mut p,0xee,0x1f6,1,0xe0);
+    pio(&mut p,0xee,0x1f2,1,1);
+    pio(&mut p,0xee,0x1f3,1,1);
+    pio(&mut p,0xee,0x1f4,1,0);
+    pio(&mut p,0xee,0x1f5,1,0);
+    pio(&mut p,0xee,0x1f7,1,0x20);
+    for i in 0..128u32{
+        let expected=0x1020_3040u32.wrapping_add(i.wrapping_mul(0x0101_0101));
+        let lo=pio(&mut p,0xed,0x1f0,2,0)&0xffff;
+        let hi=pio(&mut p,0xed,0x1f0,2,0)&0xffff;
+        assert_eq!(lo|(hi<<16),expected,"dword {i}");
+    }
+}

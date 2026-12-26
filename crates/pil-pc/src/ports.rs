@@ -498,6 +498,25 @@ fn transfer_device<F:Firmware>(p:&mut Machine<F>,first:u8,port:u16,width:u8)->Re
         }
         return Ok(());
     }
+    // 32-bit PIO at the ATA data ports (primary 1F0h, secondary 170h, and
+    // unattached tertiary/quaternary 1E8h/168h): split each dword transfer into
+    // two consecutive 16-bit little-endian data-port accesses (low word first).
+    if width==4 && matches!(port,0x1f0|0x170|0x1e8|0x168){
+        if input{
+            if let Some(lo)=ata::Ata::io(p,port,true,true,0)?{
+                let hi=ata::Ata::io(p,port,true,true,0)?.unwrap_or(0xffff);
+                p.cpu.regs[0]=u32::from(lo)|(u32::from(hi)<<16);
+            }else{
+                p.cpu.regs[0]=u32::MAX;
+            }
+        }else{
+            let raw=p.cpu.regs[0];
+            if ata::Ata::io(p,port,false,true,raw as u16)?.is_some(){
+                ata::Ata::io(p,port,false,true,(raw>>16) as u16)?;
+            }
+        }
+        return Ok(());
+    }
     if width==4{return Err(format!("dword I/O at port {port:04x}h is not modelled in Dine"));}
     if matches!(port,0x3c0|0x3c1|0x3c4|0x3c5|0x3ce|0x3cf){
         let word=first&1!=0;
