@@ -18,6 +18,21 @@ static int starts(char *s, const char *prefix) {
     return 1;
 }
 
+/* Skip only table rows whose cells contain nothing but image tags. */
+static int image_row(char *p) {
+    if (*p != '|') return 0;
+    int seen = 0;
+    while (*p) {
+        if (*p == ' ' || *p == '|' || *p == '\t') { p++; continue; }
+        if (!starts(p, "<img ")) return 0;
+        while (*p && *p != '>') p++;
+        if (!*p) return 0;
+        p++;
+        seen = 1;
+    }
+    return seen;
+}
+
 static void render(void) {
     char *p = input;
     int block = 0;
@@ -32,7 +47,7 @@ static void render(void) {
             char *q = line;
             while (*q == '#') q++;
             if (q != line && *q == ' ') { title = 1; line = q + 1; }
-            if (starts(line, "| :---") || starts(line, "|---")) continue;
+            if (image_row(line) || starts(line, "| :---") || starts(line, "|---")) continue;
         }
         while (*line) {
             if (!block && *line == '`') { code = !code; line++; continue; }
@@ -122,16 +137,48 @@ static int load(void) {
     return ok ? (int)n : -1;
 }
 #ifdef GUI
-/* A top-level read-only multiline EDIT supplies scrolling and selection. */
+/* 32-bit WNDCLASSA layout. The frame owns the caption, the child owns text. */
+static int edit;
+static int __attribute__((stdcall)) frame_proc(int hwnd, Word msg, Word wp, Word lp) {
+    if (msg == 5 && edit) { /* WM_SIZE */
+        MoveWindow(edit, 0, 0, lp & 65535, lp >> 16, 1);
+        return 0;
+    }
+    if (msg == 7 && edit) { /* WM_SETFOCUS */
+        SetFocus(edit);
+        return 0;
+    }
+    if (msg == 2) { /* WM_DESTROY */
+        PostQuitMessage(0);
+        return 0;
+    }
+    return DefWindowProcA(hwnd, msg, wp, lp);
+}
+
 static void show(char *s, int n) {
-    int w = CreateWindowExA(0, "EDIT", s, 0x10cf0000 | 0x200000 | 0x804,
-                            24, 24, 560, 400, 0, 0, GetModuleHandleA(0), 0);
-    if (!w) { MessageBoxA(0, "Cannot open text window", "MDView", 16); ExitProcess(1); }
+    int instance = GetModuleHandleA(0);
+    Word wc[10] = {0, (Word)frame_proc, 0, 0, instance, 0,
+                   LoadCursorA(0, 32512), 6, 0, (Word)"MDViewFrame"};
+    if (!RegisterClassA(wc)) goto failed;
+    int w = CreateWindowExA(0, "MDViewFrame", "PIL Markdown Viewer", 0x00cf0000,
+                            24, 24, 560, 400, 0, 0, instance, 0);
+    Word rect[4];
+    if (!w || !GetClientRect(w, rect)) goto failed;
+    /* WS_CHILD | WS_VISIBLE | WS_VSCROLL | ES_READONLY | ES_MULTILINE */
+    edit = CreateWindowExA(0, "EDIT", s, 0x50200804, 0, 0, rect[2], rect[3],
+                           w, 1, instance, 0);
+    if (!edit) goto failed;
+    ShowWindow(w, 1);
+    SetFocus(edit);
     Word msg[8];
-    while (IsWindow(w) && GetMessageA(msg, 0, 0, 0) > 0) {
+    while (GetMessageA(msg, 0, 0, 0) > 0) {
         TranslateMessage(msg);
         DispatchMessageA(msg);
     }
+    return;
+failed:
+    MessageBoxA(0, "Cannot open text window", "MDView", 16);
+    ExitProcess(1);
 }
 #else
 static void show(char *s, int n) {
