@@ -43,7 +43,7 @@ else
         esac
     done
 fi
-if [ -f tools/runtime_startup.py ]; then
+if [ -f tools/runtime_startup.py ] && command -v python3 >/dev/null 2>&1 && python3 --version >/dev/null 2>&1; then
     if [ -n "$config_arg" ]; then
         python3 tools/runtime_startup.py --engine "$engine" --config "$config_arg" || exit $?
     else

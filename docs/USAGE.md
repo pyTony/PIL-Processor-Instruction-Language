@@ -1,6 +1,6 @@
 # Usage reference
 
-Use `pil --help` for the complete flag summary. Replace `pil` with `.\target\release\pil.exe` on Windows or `./target/release/pil` on Linux/macOS/Termux.
+Use `pil --help` for the complete flag summary. Replace `pil` with `.\target\release\pil.exe` on Windows or `./target/release/pil` on Linux/macOS/Termux. Running `pil` itself requires no Python; optional Python helpers are summarized below and detailed in [Python extras](PYTHON_EXTRAS.md).
 
 ## 1. DOS sessions & configuration
 
@@ -67,4 +67,4 @@ python tools/install_env.py check DIR
 | `pil --repl [--load PATH]` | Interactive text debugger (`step`, `run`, `break`, `regs`, `mem`, `serial tx`, `quit`). |
 | `pil --debug-service [--load PATH\|--dos PATH]` | Line-delimited JSON debugger service (used by `python tools/pil_debugger.py`). |
 
-See [Runnable examples](EXAMPLES.md) and [Credits and provenance](CREDITS.md).
+See [Python extras](PYTHON_EXTRAS.md), [Runnable examples](EXAMPLES.md), and [Credits and provenance](CREDITS.md).

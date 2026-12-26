@@ -9,14 +9,19 @@ engine = root & "\target\release\pil.exe"
 shellImage = root & "\images\FD14LITE.img"
 checkOnly = False
 If WScript.Arguments.Count > 0 Then checkOnly = (WScript.Arguments(0) = "--check")
-checkCommand = "python " & Chr(34) & root & "\tools\runtime_startup.py" & Chr(34) & " --engine " & Chr(34) & engine & Chr(34)
-If checkOnly Then
-    checkCommand = checkCommand & " --check-only"
-Else
-    checkCommand = checkCommand & " --gui"
+If files.FileExists(root & "\tools\runtime_startup.py") And HasPython() Then
+    checkCommand = "python " & Chr(34) & root & "\tools\runtime_startup.py" & Chr(34) & " --engine " & Chr(34) & engine & Chr(34)
+    If checkOnly Then
+        checkCommand = checkCommand & " --check-only"
+    Else
+        checkCommand = checkCommand & " --gui"
+    End If
+    result = shell.Run(checkCommand, 0, True)
+    If result <> 0 Then Fail "Runtime startup check failed. Run: " & checkCommand, "Retro browser"
 End If
-result = shell.Run(checkCommand, 0, True)
-If result <> 0 Then Fail "Runtime startup check failed. Run: " & checkCommand, "Retro browser"
+If Not files.FileExists(engine) Then
+    Fail "No PIL engine in " & root & ". Build it first: cargo build --release --locked", "Retro browser"
+End If
 If Not files.FileExists(shellImage) Then
     Fail "The DOS shell image " & shellImage & " is missing. The browser starts COMMAND.COM from it.", "Retro browser"
 End If
@@ -73,4 +78,13 @@ Function FindCatalog()
             Exit Function
         End If
     Next
+End Function
+
+Function HasPython()
+    Dim rc
+    On Error Resume Next
+    rc = shell.Run("python --version", 0, True)
+    HasPython = (Err.Number = 0 And rc = 0)
+    Err.Clear
+    On Error GoTo 0
 End Function
