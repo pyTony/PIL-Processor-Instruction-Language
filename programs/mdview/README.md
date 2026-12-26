@@ -6,13 +6,13 @@ open README.MD by default or accept one filename. Use a short DOS name.
 - DOS 386 or later: `MDVIEW.COM README.MD | MORE` for one screen at a time.
 - Windows 95 console: `MDTEXT.EXE README.MD | MORE`.
 - Windows 95 desktop: open `MDWIN.EXE` with that directory as the working
-  directory, or pass a filename. The experimental read-only EDIT window
-  uses the system scrollbar and text selection. Check Page Down, Ctrl+Home,
-  selection and closing the window in a guest.
+  directory, or pass a filename. The frame title should read
+  **PIL Markdown Viewer**. The read-only EDIT child holds the document.
+  Check resizing, Page Down, Ctrl+Home, selection and closing in a guest.
 
 The shared viewer handles a small Markdown subset. It underlines ATX
 headings, removes double-star emphasis markers, displays link labels,
-preserves fenced code and wraps at 76 columns. It does not navigate links,
+skips image-only HTML table rows, preserves fenced code and wraps at 76 columns. It does not navigate links,
 render images or implement full CommonMark. Use ASCII text without embedded
 NULs. Non-ASCII characters generally become question marks. Input is limited
 to 16 KiB, with up to 29,998 output bytes including CRLF. Split larger
@@ -51,5 +51,6 @@ from target/mdview.
 The PE console run and both Linux native readers produced identical README
 output. The comparison also covers CRLF, inline formatting, fenced code,
 empty input and oversized input. MDWIN targets Windows subsystem 4.0 and
-requires USER32 calls beyond PIL's current native PE support. Its GUI has
-not been tested on Windows 95.
+requires USER32 calls beyond PIL's current native PE support. The original
+Windows 95 run displayed the README but repeated its contents in the
+caption. The revised frame still needs a Windows 95 guest retest.
