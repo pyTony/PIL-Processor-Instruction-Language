@@ -141,8 +141,6 @@ Options (before COMMAND):
   --profile JSON_PATH               Write DOS host timings on normal exit
   --ignore-unassigned-out           Ignore/log unassigned OUT ports
   --help, -h                        Show this help
-
-For a DOS window use: python tools/dos_terminal.py --help
 ";
 #[cfg(not(any(test, feature = "development")))]
 const CLI_HELP:&str = "PIL - Processor Instruction Language
@@ -203,8 +201,6 @@ Native compiler:
 
 Options:
   --help, -h                         Show this help
-
-For a DOS window use: python tools/dos_terminal.py --help
 ";
 /// Run the PIL command line using the shared CPU and DOS implementation.
 pub fn run_cli() -> Result<(), String> {
