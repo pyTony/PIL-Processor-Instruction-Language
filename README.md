@@ -10,6 +10,9 @@ This `dev` branch holds the full source, tests, verification scripts, design pla
 
 ## Quick start
 
+Before building PIL, [install Rust and Cargo](https://rust-lang.org/tools/install/).
+On Termux, run `pkg install rust`.
+
 ```powershell
 cargo build --release --locked
 cargo test --locked
