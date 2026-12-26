@@ -1546,7 +1546,7 @@ fn allocation_info_default_explicit_and_invalid_drive(){
 #[test]
 fn image_is_drive_c_with_its_label_and_the_host_folder_is_drive_d(){
  use crate::containers::{FatEntry,FatNode,FatTree};use std::sync::Arc;
- let entry=|name:&[u8;11],attr,size,node|FatEntry{name:*name,attr,time:0x8000,date:0x5d5e,size,node};
+ let entry=|name:&[u8;11],attr,size,node|FatEntry{name:*name,long_name:None,attr,time:0x8000,date:0x5d5e,size,node};
  let tree=FatTree::from_memory(vec![vec![entry(b"COMMAND COM",0x20,3,FatNode::File(0)),entry(b"KERNEL  SYS",0x27,4,FatNode::File(1)),entry(b"DOCS       ",0x10,0,FatNode::Dir(1))],vec![entry(b"NOTE    TXT",0x20,4,FatNode::File(2))]],vec![Arc::new(b"abc".to_vec()),Arc::new(b"kern".to_vec()),Arc::new(b"note".to_vec())],Some(*b"FD14-LITE  "),4,5000);
  use std::time::{SystemTime,UNIX_EPOCH};
  let dir=std::env::temp_dir().join(format!("pil-drives-{}-{}",std::process::id(),SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos()));

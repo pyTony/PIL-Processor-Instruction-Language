@@ -58,10 +58,10 @@ fn folder_becomes_a_partitioned_fat16_disk(){
     let b=&image[63*512..64*512];
     assert_eq!(&b[54..62],b"FAT16   ");assert_eq!(u16::from_le_bytes([b[11],b[12]]),512);
     assert_eq!(u32::from_le_bytes(b[28..32].try_into().unwrap()),63);
-    // An independent reader finds every file under its 8.3 name.
+    // The container reader decodes VFAT long names (and keeps exact 8.3 names when none exist).
     let archive=crate::containers::parse(image,false).unwrap();
     let mut names:Vec<(&str,usize)>=archive.files.iter().map(|f|(f.path.as_str(),f.bytes.len())).collect();names.sort();
-    assert_eq!(names,vec![("ALONGN~1.TEX",5000),("EMPTY",0),("HELLO.TXT",6),("MANDEL.C",22),("SRC/X.S",4)]);
+    assert_eq!(names,vec![("HELLO.TXT",6),("a long name.text",5000),("empty",0),("mandel.c",22),("src/x.s",4)]);
     assert_eq!(archive.files.iter().find(|f|f.path=="HELLO.TXT").unwrap().bytes,b"hello\n");
     // Nothing to copy back from an untouched disk.
     assert_eq!(write_back(image,&built.snapshot).unwrap(),"0 changed and 0 new files copied back, 0 new directories");

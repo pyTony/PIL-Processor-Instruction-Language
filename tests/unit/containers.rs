@@ -157,3 +157,135 @@ fn fat12_floppy_reads_odd_and_even_cluster_chains_and_tree(){
     assert_eq!(archive.files[0].path,"FLOPPY.BIN");
     assert_eq!(archive.files[0].bytes,payload);
 }
+
+fn lfn_slots(long: &str, short_raw: &[u8; 11]) -> Vec<[u8; 32]> {
+    let checksum = short_raw
+        .iter()
+        .fold(0u8, |sum, &b| sum.rotate_right(1).wrapping_add(b));
+    let mut utf16: Vec<u16> = long.encode_utf16().collect();
+    utf16.push(0);
+    while utf16.len() % 13 != 0 {
+        utf16.push(0xffff);
+    }
+    let count = utf16.len() / 13;
+    let mut slots = Vec::with_capacity(count);
+    for idx in (0..count).rev() {
+        let mut e = [0u8; 32];
+        e[0] = (idx as u8 + 1) | if idx + 1 == count { 0x40 } else { 0 };
+        e[11] = 0x0f;
+        e[13] = checksum;
+        let chunk = &utf16[idx * 13..(idx + 1) * 13];
+        let mut at = 0;
+        for span in [1..11, 14..26, 28..32] {
+            for off in span.step_by(2) {
+                e[off..off + 2].copy_from_slice(&chunk[at].to_le_bytes());
+                at += 1;
+            }
+        }
+        slots.push(e);
+    }
+    slots
+}
+
+#[test]
+fn vfat_lfn_tree_archive_read_entry_and_drive_unpack() {
+    use std::time::{SystemTime, UNIX_EPOCH};
+    let sectors = 4133;
+    let mut b = vec![0u8; sectors * 512];
+    let boot = &mut b[..512];
+    boot[..3].copy_from_slice(&[0xeb, 0x3c, 0x90]);
+    w16(boot, 11, 512);
+    boot[13] = 1;
+    w16(boot, 14, 1);
+    boot[16] = 2;
+    w16(boot, 17, 32);
+    w16(boot, 19, sectors as u16);
+    boot[21] = 0xf8;
+    w16(boot, 22, 17);
+    boot[510..512].copy_from_slice(&[0x55, 0xaa]);
+    for f in 0..2 {
+        let at = 512 + f * 17 * 512;
+        for (c, n) in [(0, 0xfff8), (1, 0xffff), (2, 0xffff), (3, 0xffff), (4, 0xffff)] {
+            w16(&mut b, at + c * 2, n);
+        }
+    }
+
+    let root = 35 * 512;
+    let mut pos = root;
+    let dir_name = "My Very Long Subdirectory Name";
+    let dir_short = *b"MYVERY~1   ";
+    for slot in lfn_slots(dir_name, &dir_short) {
+        b[pos..pos + 32].copy_from_slice(&slot);
+        pos += 32;
+    }
+    b[pos..pos + 32].copy_from_slice(&dirent(&dir_short, 0x10, 2, 0));
+    pos += 32;
+
+    // Bad-checksum LFN entry must be ignored and fall back to its 8.3 short name.
+    let bad_short = *b"BADCHK~1TXT";
+    let mut bad_slot = lfn_slots("Ignored Bad Checksum.txt", &bad_short).pop().unwrap();
+    bad_slot[13] ^= 0xff;
+    b[pos..pos + 32].copy_from_slice(&bad_slot);
+    pos += 32;
+    let bad_data = b"fallback";
+    b[pos..pos + 32].copy_from_slice(&dirent(&bad_short, 0x20, 4, bad_data.len()));
+
+    let sub = 37 * 512;
+    let mut sub_pos = sub;
+    b[sub_pos..sub_pos + 32].copy_from_slice(&dirent(b".          ", 0x10, 2, 0));
+    sub_pos += 32;
+    b[sub_pos..sub_pos + 32].copy_from_slice(&dirent(b"..         ", 0x10, 0, 0));
+    sub_pos += 32;
+    let file_name = "Quarterly Project Summary 2026.txt";
+    let file_short = *b"QUARTE~1TXT";
+    for slot in lfn_slots(file_name, &file_short) {
+        b[sub_pos..sub_pos + 32].copy_from_slice(&slot);
+        sub_pos += 32;
+    }
+    let file_data = b"hello vfat lfn!";
+    b[sub_pos..sub_pos + 32].copy_from_slice(&dirent(&file_short, 0x20, 3, file_data.len()));
+
+    let c3 = 38 * 512;
+    b[c3..c3 + file_data.len()].copy_from_slice(file_data);
+    let c4 = 39 * 512;
+    b[c4..c4 + bad_data.len()].copy_from_slice(bad_data);
+
+    let tree = fat16_tree(&b).unwrap();
+    assert!(tree.has_lfn());
+    assert_eq!(tree.dirs[0][0].long_name.as_deref(), Some(dir_name));
+    assert_eq!(tree.dirs[0][1].long_name, None);
+    assert_eq!(tree.dirs[1][0].long_name.as_deref(), Some(file_name));
+
+    let long_path = format!("{dir_name}/{file_name}");
+    assert_eq!(tree.read_entry(&long_path).unwrap().as_slice(), file_data);
+    assert_eq!(tree.read_entry("MYVERY~1/QUARTE~1.TXT").unwrap().as_slice(), file_data);
+
+    let archive = parse(&b, false).unwrap();
+    assert!(archive.files.iter().any(|e| e.path == long_path && e.bytes == file_data));
+    assert!(archive.files.iter().any(|e| e.path == "BADCHK~1.TXT" && e.bytes == bad_data));
+
+    let dir = std::env::temp_dir().join(format!(
+        "pil-vfat-lfn-{}-{}",
+        std::process::id(),
+        SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos()
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    let img = dir.join("vfat.img");
+    std::fs::write(&img, &b).unwrap();
+
+    assert_eq!(read_entry(&img, &long_path).unwrap(), file_data);
+    assert_eq!(read_entry(&img, "MYVERY~1/QUARTE~1.TXT").unwrap(), file_data);
+    let list = listing_all(&img).unwrap();
+    assert!(list.contains(&long_path), "{list}");
+
+    let unpacked = dir.join("unpacked");
+    extract(&img, &unpacked).unwrap();
+    assert_eq!(std::fs::read(unpacked.join(dir_name).join(file_name)).unwrap(), file_data);
+
+    let drive = dir.join("drive");
+    extract_drive(&img, &drive).unwrap();
+    assert_eq!(std::fs::read(drive.join(dir_name).join(file_name)).unwrap(), file_data);
+    assert_eq!(std::fs::read(drive.join("BADCHK~1.TXT")).unwrap(), bad_data);
+
+    std::fs::remove_dir_all(dir).unwrap();
+}
