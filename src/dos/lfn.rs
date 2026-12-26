@@ -3,7 +3,7 @@
 //! one host folder is mounted; when none is mounted, DOS reports AX=7100h CF=1.
 use super::*;
 use super::files::{
-    self, device, dir_of, display, fcb, fail, host_listing, install, listing, ok, read_entry,
+    self, device, dir_of, display, fcb, fail, install, listing, ok, read_entry,
     set_ax, short, stamp, store, store_ds, unstamp, Dir, Drive, Drives, Entry, Loc, Name, Node,
     OpenFile, NUL,
 };
@@ -65,7 +65,7 @@ pub(super) fn service(p: &mut Loaded) -> Result<(), String> {
     }
 }
 
-fn lfn_asciiz(p: &Loaded, segment: SegmentRegister, offset: u32) -> Result<Vec<u8>, String> {
+pub(super) fn lfn_asciiz(p: &Loaded, segment: SegmentRegister, offset: u32) -> Result<Vec<u8>, String> {
     let context = MemoryContext {
         segment,
         cache: p.image.segments[segment.index()],
@@ -133,25 +133,20 @@ fn encode_cp437(text: &str) -> Vec<u8> {
     text.chars().map(cp437_byte).collect()
 }
 
-fn host_entry_name(entry: &Entry) -> Option<String> {
-    match &entry.node {
-        Node::Host(path) => path.file_name()?.to_str().map(str::to_owned),
-        _ => None,
-    }
+fn entry_long_name(entry: &Entry) -> Option<&str> {
+    entry.long_name.as_deref()
 }
 
 fn entry_long_bytes(entry: &Entry) -> Vec<u8> {
-    match host_entry_name(entry) {
-        Some(name) => encode_cp437(&name),
+    match entry_long_name(entry) {
+        Some(name) => encode_cp437(name),
         None => display(&entry.name),
     }
 }
 
 fn entry_short_alt(entry: &Entry) -> Option<Vec<u8>> {
-    let Some(long_name) = host_entry_name(entry) else {
-        return None;
-    };
-    if short(&long_name) == Some(entry.name) {
+    let long_name = entry_long_name(entry)?;
+    if short(long_name) == Some(entry.name) {
         None
     } else {
         Some(display(&entry.name))
@@ -213,26 +208,26 @@ fn drive_and_rest<'a>(d: &Drives, raw: &'a [u8]) -> Result<(usize, bool, &'a [u8
 }
 
 #[derive(Clone, Debug)]
-struct ResolvedPath {
-    drive: usize,
-    dos_path: Vec<Name>,
+pub(super) struct ResolvedPath {
+    pub(super) drive: usize,
+    pub(super) dos_path: Vec<Name>,
     long_parts: Vec<Vec<u8>>,
-    dir: Dir,
+    pub(super) dir: Dir,
     dir_stamp: (u16, u16),
 }
 
-fn find_host_entry<'a>(entries: &'a [Entry], part: &str) -> Option<&'a Entry> {
+pub(super) fn find_lfn_entry<'a>(entries: &'a [Entry], part: &str) -> Option<&'a Entry> {
     // Prefer exact long name, then case-insensitive long name, then 8.3 alias/short name.
     if let Some(hit) = entries
         .iter()
-        .find(|e| host_entry_name(e).as_deref() == Some(part))
+        .find(|e| entry_long_name(e) == Some(part))
     {
         return Some(hit);
     }
     let lower = part.to_lowercase();
     if let Some(hit) = entries
         .iter()
-        .find(|e| host_entry_name(e).is_some_and(|n| n.to_lowercase() == lower))
+        .find(|e| entry_long_name(e).is_some_and(|n| n.to_lowercase() == lower))
     {
         return Some(hit);
     }
@@ -243,80 +238,87 @@ fn find_host_entry<'a>(entries: &'a [Entry], part: &str) -> Option<&'a Entry> {
     })
 }
 
+fn drive_has_lfn(d: &Drive) -> bool {
+    matches!(d.source, Source::Host(_))
+        || matches!(&d.source, Source::Image(tree) if tree.has_lfn())
+}
+
+fn root_dir(d: &Drive) -> Dir {
+    match &d.source {
+        Source::Empty => Dir::Empty,
+        Source::Host(root) => Dir::Host(root.clone()),
+        Source::Image(_) => Dir::Image(0),
+        Source::Memory(_) => Dir::Memory(Vec::new()),
+    }
+}
+
 fn resolve_dir_parts(
     d: &Drive,
     start_cwd: bool,
     parts: &[&[u8]],
 ) -> Result<(Vec<Name>, Vec<Vec<u8>>, Dir, (u16, u16)), u16> {
-    match &d.source {
-        Source::Host(root) => {
-            let mut stack: Vec<(Option<Name>, Vec<u8>, PathBuf, (u16, u16))> =
-                vec![(None, Vec::new(), root.clone(), (0, 0x21))];
-            if start_cwd {
-                for &seg in &d.cwd {
-                    let cur = &stack.last().unwrap().2;
-                    let entries = host_listing(cur)?;
-                    let entry = entries
-                        .into_iter()
-                        .find(|e| e.name == seg && e.attr & 0x10 != 0)
-                        .ok_or(3u16)?;
-                    let Some(Dir::Host(next)) = entry.dir() else {
+    if drive_has_lfn(d) {
+        let mut stack: Vec<(Option<Name>, Vec<u8>, Dir, (u16, u16))> =
+            vec![(None, Vec::new(), root_dir(d), (0, 0x21))];
+        if start_cwd {
+            for &seg in &d.cwd {
+                let cur = stack.last().unwrap().2.clone();
+                let entries = listing(d, &cur)?;
+                let entry = entries
+                    .into_iter()
+                    .find(|e| e.name == seg && e.attr & 0x10 != 0)
+                    .ok_or(3u16)?;
+                let next = entry.dir().ok_or(3u16)?;
+                let name = entry_long_bytes(&entry);
+                stack.push((Some(entry.name), name, next, (entry.time, entry.date)));
+            }
+        }
+        for &raw_part in parts {
+            match raw_part {
+                b"" | b"." => {}
+                b".." => {
+                    if stack.len() <= 1 {
                         return Err(3);
-                    };
-                    let name = entry_long_bytes(&entry);
+                    }
+                    stack.pop();
+                }
+                _ => {
+                    let decoded = crate::dos_encoding::decode(raw_part);
+                    let cur = stack.last().unwrap().2.clone();
+                    let entries = listing(d, &cur)?;
+                    let entry = find_lfn_entry(&entries, &decoded).ok_or(3u16)?;
+                    let next = entry.dir().ok_or(3u16)?;
+                    let name = entry_long_bytes(entry);
                     stack.push((Some(entry.name), name, next, (entry.time, entry.date)));
                 }
             }
-            for &raw_part in parts {
-                match raw_part {
-                    b"" | b"." => {}
-                    b".." => {
-                        if stack.len() <= 1 {
-                            return Err(3);
-                        }
-                        stack.pop();
-                    }
-                    _ => {
-                        let decoded = crate::dos_encoding::decode(raw_part);
-                        let cur = &stack.last().unwrap().2;
-                        let entries = host_listing(cur)?;
-                        let entry = find_host_entry(&entries, &decoded).ok_or(3u16)?;
-                        let Some(Dir::Host(next)) = entry.dir() else {
-                            return Err(3);
-                        };
-                        let name = entry_long_bytes(entry);
-                        stack.push((Some(entry.name), name, next, (entry.time, entry.date)));
+        }
+        let top = stack.last().unwrap();
+        let dir = top.2.clone();
+        let dir_stamp = top.3;
+        let mut dos_path = Vec::new();
+        let mut long_parts = Vec::new();
+        for (dos, long, _, _) in stack.into_iter().skip(1) {
+            dos_path.push(dos.unwrap());
+            long_parts.push(long);
+        }
+        Ok((dos_path, long_parts, dir, dir_stamp))
+    } else {
+        let mut dos_path = if start_cwd { d.cwd.clone() } else { Vec::new() };
+        for &part in parts {
+            match part {
+                b"" | b"." => {}
+                b".." => {
+                    if dos_path.pop().is_none() {
+                        return Err(3);
                     }
                 }
+                _ => dos_path.push(fcb(part)),
             }
-            let top = stack.last().unwrap();
-            let dir = Dir::Host(top.2.clone());
-            let dir_stamp = top.3;
-            let mut dos_path = Vec::new();
-            let mut long_parts = Vec::new();
-            for (dos, long, _, _) in stack.into_iter().skip(1) {
-                dos_path.push(dos.unwrap());
-                long_parts.push(long);
-            }
-            Ok((dos_path, long_parts, dir, dir_stamp))
         }
-        Source::Empty | Source::Image(_) | Source::Memory(_) => {
-            let mut dos_path = if start_cwd { d.cwd.clone() } else { Vec::new() };
-            for &part in parts {
-                match part {
-                    b"" | b"." => {}
-                    b".." => {
-                        if dos_path.pop().is_none() {
-                            return Err(3);
-                        }
-                    }
-                    _ => dos_path.push(fcb(part)),
-                }
-            }
-            let (dir, t, dt) = dir_of(d, &dos_path)?;
-            let long_parts = dos_path.iter().map(display).collect();
-            Ok((dos_path, long_parts, dir, (t, dt)))
-        }
+        let (dir, t, dt) = dir_of(d, &dos_path)?;
+        let long_parts = dos_path.iter().map(display).collect();
+        Ok((dos_path, long_parts, dir, (t, dt)))
     }
 }
 
@@ -326,7 +328,7 @@ fn split_lfn_parts(rest: &[u8]) -> Vec<&[u8]> {
         .collect()
 }
 
-fn resolve_lfn_dir(d: &Drives, raw: &[u8]) -> Result<ResolvedPath, u16> {
+pub(super) fn resolve_lfn_dir(d: &Drives, raw: &[u8]) -> Result<ResolvedPath, u16> {
     let (drive, abs, rest) = drive_and_rest(d, raw)?;
     let parts = split_lfn_parts(rest);
     let (dos_path, long_parts, dir, dir_stamp) = resolve_dir_parts(&d.list[drive], !abs, &parts)?;
@@ -339,7 +341,7 @@ fn resolve_lfn_dir(d: &Drives, raw: &[u8]) -> Result<ResolvedPath, u16> {
     })
 }
 
-fn resolve_lfn_parent<'a>(
+pub(super) fn resolve_lfn_find_parent<'a>(
     d: &Drives,
     raw: &'a [u8],
 ) -> Result<(ResolvedPath, &'a [u8]), u16> {
@@ -351,9 +353,6 @@ fn resolve_lfn_parent<'a>(
     let Some((&last, parent_parts)) = parts.split_last() else {
         return Err(3);
     };
-    if matches!(last, b"." | b"..") {
-        return Err(3);
-    }
     let (dos_path, long_parts, dir, dir_stamp) =
         resolve_dir_parts(&d.list[drive], !abs, parent_parts)?;
     Ok((
@@ -368,31 +367,39 @@ fn resolve_lfn_parent<'a>(
     ))
 }
 
-fn lookup_lfn(d: &Drives, raw: &[u8]) -> Result<(usize, ResolvedPath, Entry), u16> {
+fn resolve_lfn_parent<'a>(
+    d: &Drives,
+    raw: &'a [u8],
+) -> Result<(ResolvedPath, &'a [u8]), u16> {
+    let (parent, last) = resolve_lfn_find_parent(d, raw)?;
+    if matches!(last, b"." | b"..") {
+        return Err(3);
+    }
+    Ok((parent, last))
+}
+
+pub(super) fn lookup_lfn(d: &Drives, raw: &[u8]) -> Result<(usize, ResolvedPath, Entry), u16> {
     let (parent, last) = resolve_lfn_parent(d, raw)?;
     let drv = &d.list[parent.drive];
-    match &drv.source {
-        Source::Host(_) => {
-            let decoded = crate::dos_encoding::decode(last);
-            if decoded.contains('*') || decoded.contains('?') {
-                return Err(2);
-            }
-            let entries = listing(drv, &parent.dir)?;
-            let entry = find_host_entry(&entries, &decoded).cloned().ok_or(2u16)?;
-            Ok((parent.drive, parent, entry))
+    if drive_has_lfn(drv) {
+        let decoded = crate::dos_encoding::decode(last);
+        if decoded.contains('*') || decoded.contains('?') {
+            return Err(2);
         }
-        Source::Empty | Source::Image(_) | Source::Memory(_) => {
-            let pattern = fcb(last);
-            if pattern.contains(&b'?') {
-                return Err(2);
-            }
-            let entries = listing(drv, &parent.dir)?;
-            let entry = entries
-                .into_iter()
-                .find(|e| e.name == pattern)
-                .ok_or(2u16)?;
-            Ok((parent.drive, parent, entry))
+        let entries = listing(drv, &parent.dir)?;
+        let entry = find_lfn_entry(&entries, &decoded).cloned().ok_or(2u16)?;
+        Ok((parent.drive, parent, entry))
+    } else {
+        let pattern = fcb(last);
+        if pattern.contains(&b'?') {
+            return Err(2);
         }
+        let entries = listing(drv, &parent.dir)?;
+        let entry = entries
+            .into_iter()
+            .find(|e| e.name == pattern)
+            .ok_or(2u16)?;
+        Ok((parent.drive, parent, entry))
     }
 }
 
@@ -411,14 +418,14 @@ fn validate_new_host_name(raw: &[u8]) -> Result<String, u16> {
     Ok(trimmed.to_string())
 }
 
-fn place_lfn(d: &Drives, raw: &[u8]) -> Result<(usize, Loc, Option<Entry>), u16> {
+pub(super) fn place_lfn(d: &Drives, raw: &[u8]) -> Result<(usize, Loc, Option<Entry>), u16> {
     let (parent, last) = resolve_lfn_parent(d, raw)?;
     let drv = &d.list[parent.drive];
     match &parent.dir {
         Dir::Host(folder) => {
             let name = validate_new_host_name(last)?;
             let entries = listing(drv, &parent.dir)?;
-            let existing = find_host_entry(&entries, &name).cloned();
+            let existing = find_lfn_entry(&entries, &name).cloned();
             let loc = existing
                 .as_ref()
                 .and_then(|e| e.loc(parent.drive))
@@ -532,7 +539,7 @@ fn find_first(p: &mut Loaded) -> Result<(), String> {
     let ch = ((p.cpu.regs[1] >> 8) & 0xff) as u8;
     let time_fmt = (p.cpu.regs[6] & 0xffff) as u16;
 
-    let (parent, pattern) = match resolve_lfn_parent(&p.dos.drive, &raw) {
+    let (parent, pattern) = match resolve_lfn_find_parent(&p.dos.drive, &raw) {
         Ok(found) => found,
         Err(code) => {
             fail(p, code);
@@ -573,6 +580,7 @@ fn find_first(p: &mut Loaded) -> Result<(), String> {
             for dots in [&b"."[..], b".."] {
                 let e = Entry {
                     name: fcb(dots),
+                    long_name: None,
                     attr: 0x10,
                     size: 0,
                     time: parent.dir_stamp.0,
@@ -706,7 +714,7 @@ fn volume_info(p: &mut Loaded) -> Result<(), String> {
         fail(p, 3);
         return Ok(());
     };
-    let host_drive = matches!(p.dos.drive.list[drive].source, Source::Host(_));
+    let lfn_drive = drive_has_lfn(&p.dos.drive.list[drive]);
     let fs_name = b"FAT\0";
     if buf_len > 0 {
         let mut written = fs_name[..fs_name.len().min(buf_len)].to_vec();
@@ -715,7 +723,7 @@ fn volume_info(p: &mut Loaded) -> Result<(), String> {
         }
         store(p, SegmentRegister::Es, p.cpu.regs[7] & 0xffff, &written)?;
     }
-    let (bx, cx, dx) = if host_drive {
+    let (bx, cx, dx) = if lfn_drive {
         (0x4006u32, 255u32, 260u32)
     } else {
         (0x0000u32, 12u32, 67u32)
@@ -734,29 +742,26 @@ fn get_cwd(p: &mut Loaded) -> Result<(), String> {
         return Ok(());
     };
     let d = &p.dos.drive.list[drive];
-    let text = match &d.source {
-        Source::Host(_) => {
-            let Ok((dos_path, long_parts, ..)) = resolve_dir_parts(d, true, &[]) else {
-                fail(p, 3);
-                return Ok(());
-            };
-            let _ = dos_path;
-            let mut out = long_parts.join(&b'\\');
-            out.push(0);
-            out
-        }
-        _ => {
-            let mut out = d
-                .cwd
-                .iter()
-                .map(display)
-                .collect::<Vec<_>>()
-                .join(&b'\\');
-            out.push(0);
-            out
-        }
+    let text = if drive_has_lfn(d) {
+        let Ok((_, long_parts, ..)) = resolve_dir_parts(d, true, &[]) else {
+            fail(p, 3);
+            return Ok(());
+        };
+        let mut out = long_parts.join(&b'\\');
+        out.push(0);
+        out
+    } else {
+        let mut out = d
+            .cwd
+            .iter()
+            .map(display)
+            .collect::<Vec<_>>()
+            .join(&b'\\');
+        out.push(0);
+        out
     };
     store_ds(p, p.cpu.regs[6] & 0xffff, &text)?;
+    set_ax(p, 0x0100);
     ok(p);
     Ok(())
 }
@@ -833,21 +838,18 @@ fn canonical(p: &mut Loaded) -> Result<(), String> {
                     other => logical.push(other.to_vec()),
                 }
             }
-            // If existing components match real host entries on a Host drive, use their exact casing/names.
+            // If existing components match real entries on an LFN drive, use their exact casing/names.
             let mut full_parts: Vec<Vec<u8>> = Vec::with_capacity(logical.len());
-            if let Source::Host(root) = &drv.source {
-                let mut cur_dir = Some(root.clone());
+            if drive_has_lfn(drv) {
+                let mut cur_dir = Some(root_dir(drv));
                 for seg in &logical {
                     let mut chosen = None;
                     if let Some(ref dir) = cur_dir {
-                        if let Ok(entries) = host_listing(dir) {
+                        if let Ok(entries) = listing(drv, dir) {
                             let decoded = crate::dos_encoding::decode(seg);
-                            if let Some(entry) = find_host_entry(&entries, &decoded) {
+                            if let Some(entry) = find_lfn_entry(&entries, &decoded) {
                                 chosen = Some(entry_long_bytes(entry));
-                                cur_dir = entry.dir().and_then(|d| match d {
-                                    Dir::Host(p) => Some(p),
-                                    _ => None,
-                                });
+                                cur_dir = entry.dir();
                             } else {
                                 cur_dir = None;
                             }
@@ -922,27 +924,18 @@ fn file_attr(p: &mut Loaded) -> Result<(), String> {
         return Ok(());
     }
     let (drive, entry_opt) = if let Ok(dir_res) = resolve_lfn_dir(&p.dos.drive, &raw) {
-        if dir_res.dos_path.is_empty() {
-            (
-                dir_res.drive,
-                Some(Entry {
-                    name: [b' '; 11],
-                    attr: 0x10,
-                    size: 0,
-                    time: 0,
-                    date: 0x21,
-                    node: Node::Host(PathBuf::new()),
-                }),
-            )
-        } else {
-            match lookup_lfn(&p.dos.drive, &raw) {
-                Ok((d, _, e)) => (d, Some(e)),
-                Err(code) => {
-                    fail(p, code);
-                    return Ok(());
-                }
-            }
-        }
+        (
+            dir_res.drive,
+            Some(Entry {
+                name: [b' '; 11],
+                long_name: None,
+                attr: 0x10,
+                size: 0,
+                time: dir_res.dir_stamp.0,
+                date: dir_res.dir_stamp.1,
+                node: Node::Host(PathBuf::new()),
+            }),
+        )
     } else {
         match lookup_lfn(&p.dos.drive, &raw) {
             Ok((d, _, e)) => (d, Some(e)),

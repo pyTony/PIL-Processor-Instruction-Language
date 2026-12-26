@@ -316,3 +316,192 @@ fn lfn_attributes_size_and_filetime_conversion_roundtrip() {
 
     std::fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn lfn_find_first_allows_dot_and_dotdot_in_subdirectory() {
+    let root = temp_dir("dots");
+    let sub = root.join("My Long Subdir");
+    std::fs::create_dir_all(&sub).unwrap();
+    std::fs::write(sub.join("Inside File.txt"), b"ok").unwrap();
+
+    let mut p =
+        crate::dos::load_with_drives(&[0xf4], "DOTS.COM", vec![Source::Host(root.clone())], None)
+            .unwrap();
+    write_ds(&mut p, 0x1000, b"My Long Subdir\0");
+    p.cpu.regs[2] = 0x1000;
+    call71(&mut p, 0x3b);
+    assert_eq!(p.cpu.eflags & 1, 0);
+
+    for target in [&b".\0"[..], b"..\0"] {
+        write_ds(&mut p, 0x1000, target);
+        p.cpu.regs[2] = 0x1000;
+        p.cpu.regs[1] = 0x0010;
+        p.cpu.regs[6] = 1;
+        p.cpu.regs[7] = 0x2000;
+        call71(&mut p, 0x4e);
+        assert_eq!(p.cpu.eflags & 1, 0, "{target:?}");
+        let handle = p.cpu.regs[0] & 0xffff;
+        let data = read_es(&p, 0x2000, 318);
+        let expected = std::str::from_utf8(&target[..target.len() - 1]).unwrap();
+        assert_eq!(cstr(&data[44..304]), expected);
+        assert_eq!(cstr(&data[304..318]), "");
+        p.cpu.regs[3] = handle;
+        call71(&mut p, 0xa1);
+    }
+
+    // 7147h returns AX=0100h and the long CWD name.
+    p.cpu.regs[2] = 0;
+    p.cpu.regs[6] = 0x1200;
+    call71(&mut p, 0x47);
+    assert_eq!(p.cpu.eflags & 1, 0);
+    assert_eq!(p.cpu.regs[0] & 0xffff, 0x0100);
+    assert_eq!(cstr(&read_ds(&p, 0x1200, 64)), "My Long Subdir");
+
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn lfn_services_work_read_only_on_vfat_image() {
+    use crate::containers::{FatEntry, FatNode, FatTree};
+    let entry = |name: &[u8; 11], long: Option<&str>, attr, size, node| FatEntry {
+        name: *name,
+        long_name: long.map(str::to_owned),
+        attr,
+        time: 0x8000,
+        date: 0x5d5e,
+        size,
+        node,
+    };
+    let tree = FatTree::from_memory(
+        vec![
+            vec![entry(
+                b"DOCUME~1   ",
+                Some("Long Documents Folder"),
+                0x10,
+                0,
+                FatNode::Dir(1),
+            )],
+            vec![entry(
+                b"README~1TXT",
+                Some("Read Me First 2026.txt"),
+                0x20,
+                11,
+                FatNode::File(0),
+            )],
+        ],
+        vec![Arc::new(b"vfat hello!".to_vec())],
+        None,
+        1,
+        100,
+    );
+    let mut p = crate::dos::load_with_drives(
+        &[0xf4],
+        "VFAT.COM",
+        vec![Source::Image(Arc::new(tree))],
+        None,
+    )
+    .unwrap();
+    assert!(p.dos.drive.lfn_available());
+
+    write_ds(&mut p, 0x1000, b"C:\\\0");
+    p.cpu.regs[2] = 0x1000;
+    p.cpu.regs[7] = 0x2000;
+    p.cpu.regs[1] = 16;
+    call71(&mut p, 0xa0);
+    assert_eq!(p.cpu.eflags & 1, 0);
+    assert_eq!(p.cpu.regs[3] & 0xffff, 0x4006);
+    assert_eq!(p.cpu.regs[1] & 0xffff, 255);
+    assert_eq!(p.cpu.regs[2] & 0xffff, 260);
+
+    write_ds(&mut p, 0x1000, b"Long Documents Folder\0");
+    p.cpu.regs[2] = 0x1000;
+    call71(&mut p, 0x3b);
+    assert_eq!(p.cpu.eflags & 1, 0);
+
+    p.cpu.regs[2] = 0;
+    p.cpu.regs[6] = 0x1200;
+    call71(&mut p, 0x47);
+    assert_eq!(p.cpu.eflags & 1, 0);
+    assert_eq!(cstr(&read_ds(&p, 0x1200, 64)), "Long Documents Folder");
+
+    write_ds(&mut p, 0x1000, b"*.*\0");
+    p.cpu.regs[2] = 0x1000;
+    p.cpu.regs[1] = 0x0027;
+    p.cpu.regs[6] = 1;
+    p.cpu.regs[7] = 0x2000;
+    call71(&mut p, 0x4e);
+    assert_eq!(p.cpu.eflags & 1, 0);
+    let handle = p.cpu.regs[0] & 0xffff;
+    let mut names = Vec::new();
+    loop {
+        let data = read_es(&p, 0x2000, 318);
+        names.push((cstr(&data[44..304]), cstr(&data[304..318])));
+        p.cpu.regs[3] = handle;
+        p.cpu.regs[6] = 1;
+        p.cpu.regs[7] = 0x2000;
+        call71(&mut p, 0x4f);
+        if p.cpu.eflags & 1 != 0 {
+            break;
+        }
+    }
+    assert!(names.contains(&("Read Me First 2026.txt".into(), "README~1.TXT".into())), "{names:?}");
+    p.cpu.regs[3] = handle;
+    call71(&mut p, 0xa1);
+
+    // Read-only image still rejects LFN mkdir with error 5.
+    write_ds(&mut p, 0x1000, b"C:\\New Long Folder\0");
+    p.cpu.regs[2] = 0x1000;
+    call71(&mut p, 0x39);
+    assert_eq!(p.cpu.eflags & 1, 1);
+    assert_eq!(p.cpu.regs[0] & 0xffff, 5);
+}
+
+#[test]
+fn classic_int21_directory_calls_support_long_names_and_keep_83_uppercase() {
+    let root = temp_dir("classic");
+    let mut p =
+        crate::dos::load_with_drives(&[0xf4], "CLASSIC.COM", vec![Source::Host(root.clone())], None)
+            .unwrap();
+    let call21 = |p: &mut Loaded, ax: u16, cx: u16, path: &[u8]| -> (u16, u32) {
+        let mut buf = path.to_vec();
+        buf.push(0);
+        write_ds(p, 0x1000, &buf);
+        p.cpu.regs[0] = u32::from(ax);
+        p.cpu.regs[1] = u32::from(cx);
+        p.cpu.regs[2] = 0x1000;
+        files::service(p, (ax >> 8) as u8).unwrap();
+        ((p.cpu.regs[0] & 0xffff) as u16, p.cpu.eflags & 1)
+    };
+
+    // Valid 8.3 name still creates uppercase SUB.
+    assert_eq!(call21(&mut p, 0x3900, 0, b"sub").1, 0);
+    assert!(root.join("SUB").is_dir());
+
+    // Long name with spaces creates the exact long directory name.
+    assert_eq!(call21(&mut p, 0x3900, 0, b"My Long Directory").1, 0);
+    assert!(root.join("My Long Directory").is_dir());
+    std::fs::write(root.join("My Long Directory").join("Long Note.txt"), b"hi").unwrap();
+
+    // Classic AH=43h GetAttr resolves long directory name.
+    assert_eq!(call21(&mut p, 0x4300, 0, b"My Long Directory").1, 0);
+    assert_eq!(p.cpu.regs[1] & 0xffff, 0x10);
+
+    // Classic AH=4Eh FindFirst resolves long parent directory.
+    assert_eq!(call21(&mut p, 0x4e00, 0x10, b"My Long Directory\\*.TXT").1, 0);
+
+    // Classic AH=3Bh CHDIR enters long directory name.
+    assert_eq!(call21(&mut p, 0x3b00, 0, b"My Long Directory").1, 0);
+    p.cpu.regs[2] = 0;
+    p.cpu.regs[6] = 0x1200;
+    call71(&mut p, 0x47);
+    assert_eq!(cstr(&read_ds(&p, 0x1200, 64)), "My Long Directory");
+
+    // Classic AH=3Ah RMDIR fails with 10h while inside it, succeeds after leaving and removing file.
+    assert_eq!(call21(&mut p, 0x3a00, 0, b"\\My Long Directory"), (0x10, 1));
+    assert_eq!(call21(&mut p, 0x3b00, 0, b"..").1, 0);
+    std::fs::remove_file(root.join("My Long Directory").join("Long Note.txt")).unwrap();
+    assert_eq!(call21(&mut p, 0x3a00, 0, b"My Long Directory").1, 0);
+    assert!(!root.join("My Long Directory").exists());
+
+    std::fs::remove_dir_all(root).unwrap();
+}
