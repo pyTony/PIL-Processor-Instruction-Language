@@ -1710,6 +1710,7 @@ struct WindowFront{
     font:Vec<u8>,
     started:Instant,
     last:Option<(usize,usize,Vec<u32>)>,
+    last_graphics_stamp:Option<(u64,u64,u8,Option<(u16,u16,u16,u16,u64)>)>,
 }
 #[cfg(any(windows,all(unix,feature="x11")))]
 impl WindowFront{
@@ -1723,7 +1724,7 @@ impl WindowFront{
             }
         }).ok();
         let font=super::vga_text::font().unwrap_or_else(|_|vec![0;256*super::vga_text::CELL_HEIGHT]);
-        Self{window:crate::dine_window::Window::interactive("PIL console",input),font,started:Instant::now(),last:None}
+        Self{window:crate::dine_window::Window::interactive("PIL console",input),font,started:Instant::now(),last:None,last_graphics_stamp:None}
     }
     fn closed(&self)->bool{self.window.closed()}
     fn present_text(&mut self,cells:&[u8],cursor:Option<(u32,u32)>){
@@ -1735,7 +1736,22 @@ impl WindowFront{
     }
     fn present(&mut self,session:&Session,selection:Option<(select::Selection,u32,u32)>)->Result<(),String>{
         let p=session.machine().ok_or("session state lost")?;
-        let frame=if graphics_mode(p){desktop_vga_frame(p)}else{
+        if graphics_mode(p){
+            let stamp=crate::dos::desktop_graphics_stamp(p);
+            if self.last_graphics_stamp.as_ref()==Some(&stamp){return Ok(());}
+            let Some((width,height,pixels))=desktop_vga_frame(p) else{
+                self.last_graphics_stamp=None;
+                self.last=None;
+                self.window.no_frame();
+                return Ok(());
+            };
+            self.last_graphics_stamp=Some(stamp);
+            self.last=None;
+            self.window.present(crate::dine_window::Frame{width:width as i32,height:height as i32,pixels});
+            return Ok(());
+        }
+        self.last_graphics_stamp=None;
+        let frame={
             let cell_width=if p.vga.idle.seq[1]&1!=0{8}else{super::vga_text::CELL_WIDTH};
             let cell_height=(usize::from(p.vga.crtc()[9]&0x1f)+1).clamp(1,super::vga_text::CELL_HEIGHT);
             let bright_bg=p.vga.attr[16]&8==0;

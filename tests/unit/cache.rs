@@ -274,3 +274,55 @@ fn incremental_eviction_retains_recent_entries() {
         assert!(Rc::ptr_eq(&prev, &now));
     }
 }
+
+#[test]
+fn paged_cr3_switches_preserve_distinct_physical_frame_entries() {
+    use super::super::address::{SegmentAccess, SegmentCache};
+    use super::super::memory::Paging;
+    let mut ram = Ram::new(0x10000);
+    // PD_A (0x1000) -> PT_A (0x2000) maps linear 0x4000 -> phys 0x5000 (INC EAX; HLT)
+    // PD_B (0x3000) -> PT_B (0x6000) maps linear 0x4000 -> phys 0x7000 (INC ECX; HLT)
+    ram.store(0x1000, crate::MemWidth::Dword, 0x2007).unwrap();
+    ram.store(0x2010, crate::MemWidth::Dword, 0x5007).unwrap();
+    ram.store(0x3000, crate::MemWidth::Dword, 0x6007).unwrap();
+    ram.store(0x6010, crate::MemWidth::Dword, 0x7007).unwrap();
+    ram.write_bytes(0x5000, &[0x40, 0xf4]).unwrap();
+    ram.write_bytes(0x7000, &[0x41, 0xf4]).unwrap();
+    let (mut image, _) = Image::load(&[0x90]).unwrap();
+    image.real_mode = false;
+    image.paging = true;
+    image.cr0_hi = 0x8000;
+    image.start = 0;
+    image.end = 0x10000;
+    let c32 = SegmentCache { base: 0, limit: u32::MAX, access: SegmentAccess::Code { readable: true, conforming: false, big: true, dpl: 0 } };
+    image.segments[1] = c32;
+    let mut cache = DecodeCache::default();
+
+    image.controls[1] = 0x1000;
+    ram.set_paging(Some(Paging { directory: 0x1000, user: false, wp: false }));
+    let a = cache.fetch(&image, &ram, 0x4000).unwrap();
+    assert_eq!(a.label, "INC EAX");
+
+    image.controls[1] = 0x3000;
+    ram.set_paging(Some(Paging { directory: 0x3000, user: false, wp: false }));
+    let b = cache.fetch(&image, &ram, 0x4000).unwrap();
+    assert_eq!(b.label, "INC ECX");
+    assert_eq!(cache.stats().invalidations, 0);
+
+    // Switching back to CR3_A hits without re-decoding or invalidating B.
+    image.controls[1] = 0x1000;
+    ram.set_paging(Some(Paging { directory: 0x1000, user: false, wp: false }));
+    let a2 = cache.fetch(&image, &ram, 0x4000).unwrap();
+    assert!(Rc::ptr_eq(&a, &a2));
+    assert_eq!(cache.stats().misses, 2);
+    assert_eq!(cache.stats().hits, 1);
+    assert_eq!(cache.stats().invalidations, 0);
+
+    // Modifying CR3_A's physical page invalidates A only.
+    ram.physical(|r| r.write_bytes(0x5000, &[0x42, 0xf4]).unwrap());
+    let a3 = cache.fetch(&image, &ram, 0x4000).unwrap();
+    assert_eq!(a3.label, "INC EDX");
+    image.controls[1] = 0x3000;
+    ram.set_paging(Some(Paging { directory: 0x3000, user: false, wp: false }));
+    assert!(Rc::ptr_eq(&b, &cache.fetch(&image, &ram, 0x4000).unwrap()));
+}

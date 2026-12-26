@@ -1474,3 +1474,40 @@ fn vbe_copy_reads_mapped_text_buffer_passively_and_falls_back_in_gui_mode(){
     let bmp=guest_frame_bmp(width,height,&pixels).unwrap();
     assert_eq!(u32::from_le_bytes(bmp[14..18].try_into().unwrap()),40);
 }
+
+#[test]
+fn desktop_graphics_stamp_tracks_vram_palette_and_mouse_only(){
+    // INT 33h AX=0 (reset), AX=1 (show cursor), JMP $.
+    let mut p=crate::dos::load(&[
+        0xb8,0x00,0x00,0xcd,0x33,
+        0xb8,0x01,0x00,0xcd,0x33,
+        0xeb,0xfe,
+    ],"stamp.com").unwrap();
+    p.ram.set_svga(Some(crate::svga_vram::SvgaVram::new()));
+    let s0=crate::dos::desktop_graphics_stamp(&p);
+    assert_eq!(crate::dos::desktop_graphics_stamp(&p),s0);
+    // Non-video RAM write must not change the graphics stamp.
+    p.ram.store(0x2000,MemWidth::Dword,0xdead_beef).unwrap();
+    assert_eq!(crate::dos::desktop_graphics_stamp(&p),s0);
+    // Video memory write changes video_generation().
+    p.ram.store(crate::svga_vram::LFB_BASE,MemWidth::Dword,0x0011_2233).unwrap();
+    let s1=crate::dos::desktop_graphics_stamp(&p);
+    assert_ne!(s1,s0);
+    // Palette/DAC write changes render_hash().
+    let _=p.vga.io(0x3c8,false,1).unwrap();
+    let _=p.vga.io(0x3c9,false,63).unwrap();
+    let s2=crate::dos::desktop_graphics_stamp(&p);
+    assert_ne!(s2,s1);
+    // Enabling and showing the DOS software mouse changes the mouse stamp.
+    let mut session=Session::new(p);
+    assert!(session.command(1,"mouse on").unwrap().0.contains("DOS mouse enabled"));
+    session.run(10).unwrap();
+    let s3=crate::dos::desktop_graphics_stamp(session.machine().unwrap());
+    assert_ne!(s3,s2);
+    // Moving the cursor via INT 33h AX=4 changes the mouse stamp again.
+    let p=session.machine_mut().unwrap();
+    p.ram.write_bytes(p.image.segments[1].base+0x100,&[0xb8,0x04,0x00,0xb9,0x78,0x00,0xba,0x50,0x00,0xcd,0x33,0xeb,0xfe]).unwrap();
+    p.cpu.eip=0x100;
+    session.run(10).unwrap();
+    assert_ne!(crate::dos::desktop_graphics_stamp(session.machine().unwrap()),s3);
+}
