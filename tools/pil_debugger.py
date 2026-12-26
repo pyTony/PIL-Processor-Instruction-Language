@@ -977,7 +977,7 @@ def make_app(root, engine, raw_path=None, snapshot_path=None, *, dos_mode=False)
                 if known_size is not None and not 1 <= known_size <= MAX_MONITOR_BYTES:
                     messagebox.showerror(
                         'Load Error',
-                        f'File contains {known_size} bytes (monitor max is {MAX_MONITOR_BYTES:,} bytes). Use Run DOS Probe instead.',
+                        f'File contains {known_size} bytes (monitor max is {MAX_MONITOR_BYTES:,} bytes). Use Debug in DOS Mode instead.',
                         parent=win,
                     )
                     return
@@ -995,7 +995,7 @@ def make_app(root, engine, raw_path=None, snapshot_path=None, *, dos_mode=False)
                         )
                         size = Path(tmp.name).stat().st_size
                         if not 1 <= size <= MAX_MONITOR_BYTES:
-                            raise ValueError(f'File contains {size} bytes (monitor max is {MAX_MONITOR_BYTES:,} bytes). Use Run DOS Probe instead.')
+                            raise ValueError(f'File contains {size} bytes (monitor max is {MAX_MONITOR_BYTES:,} bytes). Use Debug in DOS Mode instead.')
                         return tmp.name, size
                     except Exception:
                         Path(tmp.name).unlink(missing_ok=True)
@@ -1017,34 +1017,6 @@ def make_app(root, engine, raw_path=None, snapshot_path=None, *, dos_mode=False)
                 if not self.jobs.submit(work, on_done):
                     self.status.set('Another container task is already running…')
 
-            def run_probe():
-                sel = get_selected()
-                if not sel:
-                    return
-                if win.winfo_exists():
-                    win.destroy()
-                self.log(f'pil> dosprobe {img_path}::{sel}')
-                self.status.set(f'Running DOS probe on {sel}…')
-
-                def work():
-                    res = subprocess.run(
-                        [str(self.engine), '--dos-probe', f'{img_path}::{sel}'],
-                        capture_output=True, text=True, check=True, timeout=15,
-                        creationflags=NO_WINDOW_FLAGS,
-                    )
-                    return res.stdout
-
-                def on_done(stdout, error):
-                    if error is not None:
-                        self.log(f'DOS probe error: {error}')
-                        self.status.set(f'DOS probe error: {error}')
-                        return
-                    for line in stdout.splitlines():
-                        self.log(line)
-                    self.status.set(f'DOS probe finished for {sel}')
-
-                if not self.jobs.submit(work, on_done):
-                    self.status.set('Another container task is already running…')
 
             def extract_file():
                 sel = get_selected()
@@ -1084,7 +1056,6 @@ def make_app(root, engine, raw_path=None, snapshot_path=None, *, dos_mode=False)
             action_buttons = [
                 ttk.Button(btn_frame, text='Debug in DOS Mode', command=debug_in_dos, state='disabled'),
                 ttk.Button(btn_frame, text='Load into Monitor', command=load_to_monitor, state='disabled'),
-                ttk.Button(btn_frame, text='Run DOS Probe', command=run_probe, state='disabled'),
                 ttk.Button(btn_frame, text='Extract…', command=extract_file, state='disabled'),
             ]
             for btn in action_buttons:

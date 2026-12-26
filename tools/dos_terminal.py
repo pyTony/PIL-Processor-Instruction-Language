@@ -546,7 +546,8 @@ class Session:
             env = {**os.environ, 'DINE_VIDEO': 'window'}
         elif os.environ.get('DINE_VIDEO', '').strip().lower() in ('window', 'desktop'):
             env = {**os.environ, 'DINE_VIDEO': 'off'}
-        self.process = subprocess.Popen([str(engine), *(['--profile', str(profile)] if profile else []), *(['--ignore-unassigned-out'] if ignore_unassigned_out else []), '--stop-log', str(stop_log) if stop_log else '', '--dos-session', *options, str(program)], stdin=subprocess.PIPE,
+        diag_flags = []
+        self.process = subprocess.Popen([str(engine), *diag_flags, '--dos-session', *options, str(program)], stdin=subprocess.PIPE,
                                         stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding='utf-8',
                                         creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0),
                                         **({'env': env} if env is not None else {}))
@@ -1840,9 +1841,6 @@ def main(argv=None):
     parser.add_argument('--auto-graphics-key', action='store_true',
                         help='send Enter at a graphics program key wait (useful for timing runs)')
     parser.add_argument('--engine', help='pil executable (default: newest build)')
-    parser.add_argument('--ignore-unassigned-out', action='store_true', help='ignore and log OUT to unassigned ports; known devices still stop')
-    parser.add_argument('--stop-log', default='PILdos-stops.jsonl', metavar='PATH', help='append stop diagnostics (default: PILdos-stops.jsonl)')
-    parser.add_argument('--profile', metavar='JSON_PATH', help='write engine timings when the session closes')
     parser.add_argument('--native-stats', action='store_true', help='print native block/single execution coverage when the DOS window closes')
     parser.add_argument('--keylog', action='store_true',
                         help='print each key event the window gets (name, character, state) to the console')
@@ -1888,8 +1886,8 @@ def main(argv=None):
     if args.headless:
         session = None
         try:
-            session = Session(find_dos_engine(args.engine), args.program, args.mount, args.args, profile=args.profile,
-                              stop_log=args.stop_log, ignore_unassigned_out=args.ignore_unassigned_out, ansi=args.ansi, drives=args.drive, config=args.config, fpu=args.fpu, mouse=args.mouse, rust_graphics=args.rust_graphics)
+            session = Session(find_dos_engine(args.engine), args.program, args.mount, args.args, profile=getattr(args, 'profile', None),
+                              stop_log=getattr(args, 'stop_log', ''), ignore_unassigned_out=getattr(args, 'ignore_unassigned_out', False), ansi=args.ansi, drives=args.drive, config=args.config, fpu=args.fpu, mouse=args.mouse, rust_graphics=args.rust_graphics)
             reply = run_headless(session, com1, local_offset() if args.utc_offset is None else args.utc_offset, args.country, is_shell=args.shell, auto_graphics_key=args.auto_graphics_key, rust_graphics=args.rust_graphics, mouse=args.mouse)
             if reply['status'] not in ('exit', 'window_closed'):
                 print(f"\nPIL stopped: {reply.get('detail', reply['status'])}", file=sys.stderr)
@@ -1903,7 +1901,7 @@ def main(argv=None):
         return
     import tkinter as tk
     root = tk.Tk()
-    session = make_app(root, find_dos_engine(args.engine), args.program, args.mount, args.utc_offset, args.args, args.country, com1, args.keylog, args.profile, args.stop_log, args.ignore_unassigned_out, args.ansi, args.speaker_volume, args.drive, args.config, args.auto_graphics_key, fpu=args.fpu, mouse=args.mouse)
+    session = make_app(root, find_dos_engine(args.engine), args.program, args.mount, args.utc_offset, args.args, args.country, com1, args.keylog, getattr(args, 'profile', None), getattr(args, 'stop_log', ''), getattr(args, 'ignore_unassigned_out', False), args.ansi, args.speaker_volume, args.drive, args.config, args.auto_graphics_key, fpu=args.fpu, mouse=args.mouse)
     root.mainloop()
     if args.native_stats:
         print(format_native_stats(session.last))

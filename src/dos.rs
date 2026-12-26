@@ -64,8 +64,8 @@ pub(crate) use folder_disk::FolderDisk;
 mod boot;
 #[path="host/guest_keymap.rs"]
 pub(crate) mod guest_keymap;
-pub use boot::{probe as boot_probe,parse_script as boot_script,script_probe as boot_script_probe,tar_floppy};
-pub(crate) use boot::{boot_command,boot_with_overlay,cdrom_arg};
+pub use boot::tar_floppy;
+pub(crate) use boot::{boot_with_overlay,cdrom_arg};
 #[path="dos/xms.rs"]
 mod xms;
 #[path="dos/break.rs"]
@@ -2225,63 +2225,7 @@ pub fn report(paths:&[String],budget:usize)->Result<String,String>{
     Ok(report)
 }
 
-pub fn run_rom(rom_path: &Path, budget: usize) -> Result<Probe, String> {
-    if !rom_path.exists() {
-        return Err(format!("ROM file not found: {}", rom_path.display()));
-    }
-    let rom_data = std::fs::read(rom_path).map_err(|e| format!("failed to read ROM: {e}"))?;
-    // A 64 KB ROM sits at F0000h; a 128 KB one at
-    // E0000h, its upper half at F0000h as before. Both end at FFFFFh, so the
-    // reset vector stays at F000:FFF0.
-    if rom_data.len() != 0x10000 && rom_data.len() != 0x20000 {
-        return Err(format!("ROM image size must be exactly 64 KB or 128 KB (got {} bytes)", rom_data.len()));
-    }
-    let rom_base = 0x100000 - rom_data.len() as u32;
-    let mut p = load(&[0x90], "ROM")?;
-    let mut ram = Ram::new(0x100000);
-    ram.write_bytes(rom_base, &rom_data).map_err(|e| format!("ROM write failed: {e:?}"))?;
-    ram.protect(rom_base,rom_data.len()).map_err(|e|format!("ROM protection: {e:?}"))?;
-    p.ram = ram;
-    p.rom_mode = true;
-    p.blocks.rom = true;
-    p.cpu.regs = [0;8];
-    p.image.system = [(0,0);SYSTEM_RANGES];
-    p.image.fetch_base = 0;
-    p.image.start = 0;
-    p.image.end = 0x100000;
-    let selectors = [0x0000, 0xF000, 0x0000, 0x0000, 0x0000, 0x0000];
-    p.selectors = selectors;
-    p.image.selectors = selectors;
-    p.image.segments = selectors.map(SegmentCache::real_mode);
-    p.cpu.eip = 0xFFF0;
-    p.cpu.eflags = 0x0002;
-    println!("Starting {} execution at F000:FFF0...", rom_path.display());
-    run(p, budget)
-}
 
-pub fn format_rom_report(result: &Probe) -> String {
-    use std::fmt::Write;
-    let mut out = String::new();
-    writeln!(out, "\n=== ROM EXECUTION REPORT ===").unwrap();
-    writeln!(out, "Stop reason: {:?}", result.stop).unwrap();
-    writeln!(out, "Executed instructions: {}", result.completed).unwrap();
-    writeln!(out, "PIL steps:           {}", result.pil_steps).unwrap();
-    writeln!(out, "Final CS:IP:       {:04X}:{:04X}", result.loaded.selectors[1], result.loaded.cpu.eip).unwrap();
-    writeln!(out, "Next bytes:        {}", result.stop_bytes.iter().map(|b| format!("{b:02X}")).collect::<Vec<_>>().join(" ")).unwrap();
-    writeln!(out, "Registers:             EAX={:08X} EBX={:08X} ECX={:08X} EDX={:08X} ESP={:08X} EBP={:08X}",
-        result.loaded.cpu.regs[0], result.loaded.cpu.regs[3], result.loaded.cpu.regs[1],
-        result.loaded.cpu.regs[2], result.loaded.cpu.regs[4], result.loaded.cpu.regs[5]).unwrap();
-    for site in &result.exceptions{
-        writeln!(out,"Exception #{:02X} at {:04X}:{:04X}: {}",site.vector,site.cs,site.eip,site.detail).unwrap();
-        writeln!(out,"  {}",site.diagnostic).unwrap();
-    }
-    if result.exception_count>result.exceptions.len(){writeln!(out,"{} additional exceptions omitted",result.exception_count-result.exceptions.len()).unwrap();}
-    writeln!(out, "\nExecuted instruction types:").unwrap();
-    for (opcode, count) in &result.instructions {
-        writeln!(out, "  {:20} : {}", opcode, count).unwrap();
-    }
-    out
-}
 
 
 
