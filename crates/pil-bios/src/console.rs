@@ -332,15 +332,18 @@ fn set_mode<F>(p:&mut Machine<F>)->Result<(),String>{
 }
 
 pub(crate) fn set_mode_num<F>(p:&mut Machine<F>,mode:u32,keep:bool)->Result<(),String>{
+    // Unknown vendor mode probes are ignored by this BIOS. Do so before
+    // touching VBE, VRAM or the device display state, not just the BDA.
+    if !matches!(mode,0..=7|0x0d..=0x13){return Ok(());}
     let al=mode|(if keep{0x80}else{0});
     if super::planar::geometry(mode).is_some(){
         let result=super::planar::set_mode(p,mode,keep);
-        if result.is_ok(){p.ram.set_svga(None);p.vga.vbe.clear_active(mode as u16);p.vga.mode_sets=p.vga.mode_sets.wrapping_add(1);program_display(p);}
+        if result.is_ok(){pil_pc::vga_regs::leave_packed_mode(p);p.vga.vbe.clear_active(mode as u16);p.vga.mode_sets=p.vga.mode_sets.wrapping_add(1);program_display(p);}
         return result;
     }
     let result=set_other_mode(p,al);
     if result.is_ok(){
-        p.ram.set_svga(None);
+        pil_pc::vga_regs::leave_packed_mode(p);
         p.vga.vbe.clear_active(mode as u16);
         p.vga.mode_sets=p.vga.mode_sets.wrapping_add(1);program_display(p);
         p.vga.bios_cga_mode(mode);
@@ -375,7 +378,7 @@ fn set_other_mode<F>(p:&mut Machine<F>,al:u32)->Result<(),String>{
         commit(p,&writes)?;p.vga.set_cga_color(if mode==6{0x3f}else{0x30});return Ok(());
     }
     if al&0x7f==0x13{
-        let mut writes=vec![(0x449,MemWidth::Byte,0x13),(0x44a,MemWidth::Word,40),(0x44c,MemWidth::Word,0xfa00),(0x44e,MemWidth::Word,0),(0x462,MemWidth::Byte,0),(0x43*4,MemWidth::Dword,super::planar::graphics_font(8))];
+        let mut writes=vec![(0x449,MemWidth::Byte,0x13),(0x44a,MemWidth::Word,40),(0x44c,MemWidth::Word,0xfa00),(0x44e,MemWidth::Word,0),(0x462,MemWidth::Byte,0),(0x484,MemWidth::Byte,24),(0x485,MemWidth::Word,8),(0x43*4,MemWidth::Dword,super::planar::graphics_font(8))];
         writes.extend((0..8).map(|page|(0x450+page*2,MemWidth::Word,0)));
         if al&0x80==0{writes.extend((0..64000).map(|n|(0xa0000+n,MemWidth::Byte,0)));}
         for &(at,w,_) in &writes{p.ram.check_write(at,w).map_err(|e|format!("BIOS console write: {e:?}"))?;}
@@ -444,6 +447,8 @@ pub(crate) fn preflight_text_mode<F>(p:&Machine<F>)->Result<(),pil_cpu::memory::
 pub(crate) fn preflight_vm86_video<F>(p:&Machine<F>)->Result<(),pil_cpu::memory::AccessFault>{
     preflight_text_mode(p)?;
     let ah=(p.cpu.regs[0]>>8)&255;
+    if ah==0x4f{return super::vbe::preflight_vm86(p);}
+    if ah==0x1b{return super::planar::preflight_functionality_state(p);}
     if !matches!(ah,0x06|0x07|0x08|0x09|0x0a|0x0e|0x13){return Ok(());}
     let mode=p.ram.load(0x449,MemWidth::Byte)?;
     if graphics_text::is_graphics(mode){return Ok(());}

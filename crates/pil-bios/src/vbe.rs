@@ -1,7 +1,7 @@
 //! VESA VBE 2.0 SVGA BIOS services (`INT 10h AH=4Fh`), controller and mode
 //! tables in video ROM, and VBE pixel/mode-set helpers.
 use super::*;
-use pil_cpu::svga_vram::{LFB_BASE, SvgaVram, VRAM_BYTES};
+use pil_cpu::svga_vram::{SvgaVram, VRAM_BYTES};
 use pil_cpu::vga_planar::{PLANE, Planar};
 use pil_pc::vga::{Display, PixelFormat, VbeMode};
 
@@ -229,7 +229,7 @@ fn mode_info<F>(p: &mut Machine<F>) -> Result<(), String> {
     buf[0x25] = am;
     buf[0x26] = ap;
     buf[0x27] = 0; // DirectColorModeInfo
-    buf[0x28..0x2c].copy_from_slice(&(if planar { 0u32 } else { LFB_BASE }).to_le_bytes());
+    buf[0x28..0x2c].copy_from_slice(&(if planar { 0u32 } else { p.speaker.pci.framebuffer() }).to_le_bytes());
 
     for (at, b) in addrs.into_iter().zip(buf) {
         p.ram.store(at, MemWidth::Byte, u32::from(b)).map_err(|e| format!("VBE write: {e:?}"))?;
@@ -274,11 +274,15 @@ fn activate_vbe_mode<F>(
 
     p.vga.font = None;
     p.vga.graphics_vram = None;
-    p.vga.idle = pil_pc::vga::Controllers::standard(0x13);
+    // Keep the register model and RAM aperture in agreement. In particular,
+    // a later CRTC or DAC OUT on a booted PC must not copy chain-4 registers
+    // into the planar VBE framebuffer.
+    p.vga.idle = pil_pc::vga::Controllers::standard(
+        if def.format == PixelFormat::Planar4 { 0x12 } else { 0x13 });
 
     if def.format == PixelFormat::Planar4 {
         let plane_size = plane_size_for(def.height, def.bytes_per_scanline);
-        p.ram.set_svga(None);
+        pil_pc::vga_regs::leave_packed_mode(p);
         let mut pl = if no_clear {
             p.ram
                 .planar()
@@ -289,22 +293,24 @@ fn activate_vbe_mode<F>(
             Planar::with_plane_size(plane_size)
         };
         pl.set_bank(0);
+        pl.seq = p.vga.idle.seq;
+        pl.gc = p.vga.idle.gc;
+        pl.seq_index = 0;
+        pl.gc_index = 0;
         p.ram.set_planar(Some(pl));
         p.vga.planar_palette(false);
         p.vga.select_color();
     } else {
         p.ram.set_planar(None);
-        let mut svga = if no_clear {
-            p.ram.svga().cloned().unwrap_or_else(SvgaVram::new)
-        } else {
-            let mut s = p.ram.svga().cloned().unwrap_or_else(SvgaVram::new);
-            s.clear();
-            s
-        };
+        if p.ram.svga().is_none() {
+            p.ram.set_svga(Some(SvgaVram::new()));
+        } else if !no_clear {
+            p.ram.svga_mut().unwrap().clear();
+        }
+        let svga = p.ram.svga_mut().unwrap();
         svga.set_bank(0);
         svga.set_banked(true);
         svga.set_lfb(true);
-        p.ram.set_svga(Some(svga));
         p.vga.reset_palette();
         p.vga.select_color();
         p.vga.bios_sync(Some(0), None, None);
@@ -347,7 +353,9 @@ fn set_mode<F>(p: &mut Machine<F>) -> Result<(), String> {
     let linear = bx & 0x4000 != 0;
     let no_clear = bx & 0x8000 != 0;
     if mode_num < 0x100 && mode_num != 0x6a {
-        if linear {
+        if linear || !matches!(mode_num, 0..=7 | 0x0d | 0x0e | 0x10..=0x13) {
+            // INT 10h AH=00h ignores unknown legacy modes, whereas 4F02h
+            // must report failure without clearing the current VBE state.
             set_ax(p, 0x014f);
             return Ok(());
         }
@@ -406,7 +414,7 @@ fn window_control<F>(p: &mut Machine<F>) -> Result<(), String> {
     let max_banks = if vbe.format == PixelFormat::Planar4 {
         p.ram.planar().map_or(1, |pl| (pl.plane_size() / PLANE) as u16)
     } else {
-        (VRAM_BYTES / PLANE) as u16
+        (active_capacity(p, vbe.format) / PLANE) as u16
     };
     if dx >= max_banks {
         set_ax(p, 0x014f);
@@ -446,6 +454,24 @@ fn pixels_for_scanline(format: PixelFormat, bytes: u16) -> u16 {
     }
 }
 
+/// Capacity of the actual mapped aperture, not a new allocation calculated
+/// from the requested pitch. For planar modes this is bytes per plane.
+fn active_capacity<F>(p: &Machine<F>, format: PixelFormat) -> usize {
+    if format == PixelFormat::Planar4 {
+        p.ram.planar().map_or(0, |pl| pl.plane_size())
+    } else {
+        p.ram.svga().map_or(0, |svga| svga.bytes().len())
+    }
+}
+
+fn viewport_fits(vbe: VbeMode, pitch: u16, x: u16, y: u16, capacity: usize) -> bool {
+    pitch != 0
+        && usize::from(x) + usize::from(vbe.width)
+            <= usize::from(pixels_for_scanline(vbe.format, pitch))
+        && (usize::from(y) + usize::from(vbe.height))
+            .checked_mul(usize::from(pitch)).is_some_and(|end| end <= capacity)
+}
+
 fn scanline_length<F>(p: &mut Machine<F>) -> Result<(), String> {
     let Some(mut vbe) = p.vga.vbe.active else {
         set_ax(p, 0x034f);
@@ -454,7 +480,7 @@ fn scanline_length<F>(p: &mut Machine<F>) -> Result<(), String> {
     let bl = (p.cpu.regs[0] >> 8) as u8;
     let _ = bl;
     let sub = (p.cpu.regs[3] & 0xff) as u8;
-    let avail = avail_bytes_for(vbe.format, vbe.height, vbe.bytes_per_scanline);
+    let avail = active_capacity(p, vbe.format);
     match sub {
         0x00 | 0x02 => {
             let cx = (p.cpu.regs[1] & 0xffff) as u16;
@@ -468,7 +494,8 @@ fn scanline_length<F>(p: &mut Machine<F>) -> Result<(), String> {
                 cx
             };
             let min_bytes = scanline_bytes_for_pixels(vbe.format, vbe.width).unwrap_or(1);
-            if requested == 0 || requested < min_bytes {
+            if requested < min_bytes || !viewport_fits(
+                vbe, requested, vbe.display_start_x, vbe.display_start_y, avail) {
                 set_ax(p, 0x014f);
                 return Ok(());
             }
@@ -521,10 +548,8 @@ fn display_start<F>(p: &mut Machine<F>) -> Result<(), String> {
             }
             let cx = (p.cpu.regs[1] & 0xffff) as u16;
             let dx = (p.cpu.regs[2] & 0xffff) as u16;
-            let max_x = pixels_for_scanline(vbe.format, vbe.bytes_per_scanline);
-            let avail = avail_bytes_for(vbe.format, vbe.height, vbe.bytes_per_scanline);
-            let needed = (usize::from(dx) + usize::from(vbe.height)) * usize::from(vbe.bytes_per_scanline);
-            if usize::from(cx) + usize::from(vbe.width) > usize::from(max_x) || needed > avail {
+            let avail = active_capacity(p, vbe.format);
+            if !viewport_fits(vbe, vbe.bytes_per_scanline, cx, dx, avail) {
                 set_ax(p, 0x014f);
                 return Ok(());
             }
@@ -661,6 +686,147 @@ pub fn pixel<F>(p: &mut Machine<F>, write: bool) -> Result<(), String> {
     }
 }
 
+fn preflight_es_di<F>(p: &Machine<F>, len: usize, write: bool) -> Result<(), pil_cpu::memory::AccessFault> {
+    let context = MemoryContext {
+        segment: SegmentRegister::Es,
+        cache: p.image.segments[SegmentRegister::Es.index()],
+    };
+    let di = p.cpu.regs[7] & 0xffff;
+    for i in 0..len as u32 {
+        let Ok(at) = context.translate((di + i) & 0xffff, MemWidth::Byte, write, p.cpu.eip) else {
+            return Ok(());
+        };
+        if write {
+            p.ram.check_write(at, MemWidth::Byte)?;
+        } else {
+            p.ram.load(at, MemWidth::Byte)?;
+        }
+    }
+    Ok(())
+}
+
+/// Preflight guest-memory and BDA accesses of VBE calls before any state changes
+/// so a VM86 monitor can reflect `#PF` and retry atomically.
+pub(crate) fn preflight_vm86<F>(p: &Machine<F>) -> Result<(), pil_cpu::memory::AccessFault> {
+    let al = (p.cpu.regs[0] & 0xff) as u8;
+    match al {
+        0x00 => {
+            preflight_es_di(p, 4, false)?;
+            let context = MemoryContext {
+                segment: SegmentRegister::Es,
+                cache: p.image.segments[SegmentRegister::Es.index()],
+            };
+            let di = p.cpu.regs[7] & 0xffff;
+            let mut sig = [0u8; 4];
+            for (i, dst) in sig.iter_mut().enumerate() {
+                let Ok(at) = context.translate((di + i as u32) & 0xffff, MemWidth::Byte, false, p.cpu.eip) else {
+                    return Ok(());
+                };
+                *dst = p.ram.load(at, MemWidth::Byte)? as u8;
+            }
+            let len = if sig == *b"VBE2" { 512 } else { 256 };
+            preflight_es_di(p, len, true)?;
+        }
+        0x01 => {
+            if find_mode((p.cpu.regs[1] & 0x3fff) as u16).is_some() {
+                preflight_es_di(p, 256, true)?;
+            }
+        }
+        0x02 => {
+            let bx = (p.cpu.regs[3] & 0xffff) as u16;
+            if bx & 0x3e00 != 0 {
+                return Ok(());
+            }
+            let mode_num = bx & 0x01ff;
+            let linear = bx & 0x4000 != 0;
+            if mode_num < 0x100 && mode_num != 0x6a {
+                return Ok(());
+            }
+            let Some(def) = find_mode(mode_num) else {
+                return Ok(());
+            };
+            if linear && def.format == PixelFormat::Planar4 {
+                return Ok(());
+            }
+            for (at, width) in [
+                (0x449, MemWidth::Byte),
+                (0x44a, MemWidth::Word),
+                (0x44c, MemWidth::Word),
+                (0x44e, MemWidth::Word),
+                (0x462, MemWidth::Byte),
+                (0x463, MemWidth::Word),
+                (0x484, MemWidth::Byte),
+                (0x485, MemWidth::Word),
+                (0x43 * 4, MemWidth::Dword),
+            ] {
+                p.ram.check_write(at, width)?;
+            }
+            for page in 0..8u32 {
+                p.ram.check_write(0x450 + page * 2, MemWidth::Word)?;
+            }
+        }
+        0x09 => {
+            if is_direct_color(p.vga.vbe.active) {
+                return Ok(());
+            }
+            let bl = (p.cpu.regs[3] & 0xff) as u8;
+            if !matches!(bl, 0x00 | 0x01 | 0x80) {
+                return Ok(());
+            }
+            let count = (p.cpu.regs[1] & 0xffff) as usize;
+            let first = (p.cpu.regs[2] & 0xffff) as usize;
+            if first + count > 256 {
+                return Ok(());
+            }
+            preflight_es_di(p, count * 4, bl == 0x01)?;
+        }
+        0x15 if reads_edid(p) => preflight_es_di(p, 128, true)?,
+        _ => {}
+    }
+    Ok(())
+}
+
+/// DDC2 base block for the virtual analogue display. One detailed timing,
+/// 1024x768 at 60 Hz (65 MHz, negative H/V sync), and no extension blocks.
+fn edid() -> [u8; 128] {
+    let mut b = [0u8; 128];
+    b[..8].copy_from_slice(&[0,255,255,255,255,255,255,0]);
+    b[8..12].copy_from_slice(&[0x41,0x2c,1,0]); // PIL, product 0001
+    b[16..25].copy_from_slice(&[1,10,1,3,0x08,32,24,120,0x0e]);
+    // sRGB primaries, established 640x480, 800x600 and 1024x768 at 60 Hz.
+    b[25..38].copy_from_slice(&[0xee,0x91,0xa3,0x54,0x4c,0x99,0x26,0x0f,0x50,0x54,0x21,0x08,0]);
+    b[38..54].fill(1);
+    b[54..72].copy_from_slice(&[0x64,0x19,0,0x40,0x41,0,0x26,0x30,24,136,0x36,0,0x40,0xf0,0x10,0,0,0x18]);
+    b[75] = 0xfc;
+    b[77..90].copy_from_slice(b"PIL Display\n ");
+    b[93] = 0xfd;
+    b[95..108].copy_from_slice(&[50,75,30,82,14,0,10,32,32,32,32,32,32]);
+    b[111] = 0x10; // unused descriptor
+    b[127] = 0u8.wrapping_sub(b[..127].iter().copied().fold(0u8, u8::wrapping_add));
+    b
+}
+
+fn reads_edid<F>(p: &Machine<F>) -> bool {
+    p.cpu.regs[3] as u8 == 1 && p.cpu.regs[1] as u16 == 0 && p.cpu.regs[2] as u16 == 0
+}
+
+fn ddc<F>(p: &mut Machine<F>) -> Result<(), String> {
+    if p.cpu.regs[3] as u8 == 0 && p.cpu.regs[1] as u16 == 0 {
+        set_bx(p, 0x0102); // DDC2, up to one second per block
+    } else if reads_edid(p) {
+        let addrs = es_di_addrs(p, 128, true)?;
+        for (addr, byte) in addrs.into_iter().zip(edid()) {
+            p.ram.store(addr, MemWidth::Byte, u32::from(byte))
+                .map_err(|e| format!("VBE EDID: {e:?}"))?;
+        }
+    } else {
+        set_ax(p, 0x014f);
+        return Ok(());
+    }
+    set_ax(p, 0x004f);
+    Ok(())
+}
+
 /// Dispatch `INT 10h AH=4Fh` (VESA VBE 2.0).
 pub fn service<F>(p: &mut Machine<F>) -> Result<(), String> {
     let al = (p.cpu.regs[0] & 0xff) as u8;
@@ -678,6 +844,7 @@ pub fn service<F>(p: &mut Machine<F>) -> Result<(), String> {
         0x07 => display_start(p),
         0x08 => dac_format(p),
         0x09 => palette_data(p),
+        0x15 => ddc(p),
         _ => {
             set_ax(p, 0x0100);
             Ok(())

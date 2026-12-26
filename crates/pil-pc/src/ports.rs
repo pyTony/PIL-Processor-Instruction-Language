@@ -91,6 +91,7 @@ fn device(port:u16)->Option<&'static str>{Some(match port{
     0x20..=0x21|0xa0..=0xa1=>"interrupt controller",
     0x40..=0x43=>"PIT timer",0x60..=0x64=>"keyboard/system control",
     0x70..=0x71=>"CMOS/RTC",0x92=>"system control/A20",
+    0xb2..=0xb3|0x600..=0x60b=>"ACPI power management",
     0xf0..=0xf1=>"coprocessor control",0x168..=0x177|0x1e8..=0x1f7|0x36e|0x376|0x3f6=>"ATA disk controller",
     0x200..=0x207=>"game/joystick port",0x220..=0x22f=>"Sound Blaster",
     0x278..=0x27f|0x378..=0x37f|0x3bc..=0x3bf=>"parallel port",
@@ -101,6 +102,15 @@ fn device(port:u16)->Option<&'static str>{Some(match port{
     _=>return None,
 })}
 pub const PIT_HZ:u32=1_193_182;
+/// Nominal invariant TSC crystal clock (Hz) reported in CPUID leaf 15h ECX.
+/// An exact multiple of 1000 Hz avoids kHz truncation error.
+pub const TSC_CRYSTAL_HZ:u32=1_000_000;
+/// TSC-to-crystal ratio numerator reported in CPUID leaf 15h EBX.
+pub const TSC_RATIO_NUMERATOR:u32=100;
+/// TSC-to-crystal ratio denominator reported in CPUID leaf 15h EAX.
+pub const TSC_RATIO_DENOMINATOR:u32=1;
+/// Nominal invariant TSC frequency (100 MHz, 10 ns per tick).
+pub const TSC_HZ:u64=(TSC_CRYSTAL_HZ as u64)*(TSC_RATIO_NUMERATOR as u64)/(TSC_RATIO_DENOMINATOR as u64);
 /// Speaker changes kept for a frontend that has not taken them.
 const MAX_CHANGES:usize=4096;
 /// The first and the latest guest accesses to the PIT ports, with the PIT
@@ -111,6 +121,8 @@ const PIT_TRACE_FIRST:usize=96;
 const PIT_TRACE_LAST:usize=96;
 #[derive(Clone,Debug,Default)]
 pub struct Speaker{
+    pub pci:crate::pci::Bus,
+    pub acpi:crate::acpi::Acpi,
     /// Pending hardware reset, consumed by the firmware execution layer.
     pub reset_request:Option<&'static str>,
     /// Port 61h bits 0..3 as last written; bit 4 toggles on each read as
@@ -141,6 +153,10 @@ pub struct Speaker{
     pit_last_io:u64,
     /// Monotonic time-stamp counter for i586 RDTSC (0F 31).
     pub tsc:u64,
+    /// Wrapping offset applied to host-elapsed `TSC_HZ` ticks when a host clock is active.
+    tsc_offset:u64,
+    /// `IA32_TSC_ADJUST` (MSR 3Bh) architectural offset.
+    tsc_adjust:u64,
     /// 8042 keyboard controller command byte (default 45h), and pending port 60h data state.
     kbc_cmd_byte:Option<u8>,
     kbc_write_cmd:bool,
@@ -167,8 +183,9 @@ impl Speaker{
     fn update_a20(&self,ram:&mut Ram){ram.set_a20_enabled(self.kbc_a20||self.fast_a20&2!=0);}
     pub fn bios_a20(&mut self,ram:&mut Ram,enabled:bool){self.kbc_a20=enabled;if !enabled{self.fast_a20&=!2;}self.update_a20(ram);}
     pub fn ps2_mouse_active(&self)->bool{self.ps2_mouse_enabled}
+    pub(crate) fn controller_reply_pending(&self)->bool{!self.kbc_reply.is_empty()}
     pub fn ps2_mouse_irq_pending(&self)->bool{
-        !self.ps2_mouse_irq_signalled
+        !self.kbd.full()&&!self.ps2_mouse_irq_signalled
             &&(self.kbc_cmd_byte.unwrap_or(0x45)&0x02!=0)
             &&self.kbc_reply.front().is_some_and(|&(_,aux)|aux)
     }
@@ -199,16 +216,68 @@ impl Speaker{
             self.ps2_mouse_buttons=btns;
         }
     }
+    fn clock_anchor(&mut self,offset:i64)->(std::time::Instant,u64){
+        *self.pit_clock.get_or_insert_with(||{
+            let ns=std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos()as i128+i128::from(offset)*1_000_000_000;
+            let initial=(ns.rem_euclid(86_400_000_000_000)*i128::from(PIT_HZ)/1_000_000_000)as u64;
+            (std::time::Instant::now(),initial)
+        })
+    }
     /// Host PIT time is sampled once, then advances monotonically. Headless
     /// deterministic sessions keep it at zero unless a host clock is selected.
     pub fn pit_now(&mut self,clock:Option<i64>)->u64{
         let Some(offset)=clock else{return 0;};
-        let (start,initial)=self.pit_clock.get_or_insert_with(||{
-            let ns=std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos()as i128+i128::from(offset)*1_000_000_000;
-            let initial=(ns.rem_euclid(86_400_000_000_000)*i128::from(PIT_HZ)/1_000_000_000)as u64;
-            (std::time::Instant::now(),initial)
-        });
-        *initial+(start.elapsed().as_nanos()*u128::from(PIT_HZ)/1_000_000_000)as u64
+        let (start,initial)=self.clock_anchor(offset);
+        initial+(start.elapsed().as_nanos()*u128::from(PIT_HZ)/1_000_000_000)as u64
+    }
+    /// Host ACPI PM timer counter (3.579545 MHz, 24-bit) anchored to the same
+    /// monotonic clock as the PIT; `None` when running without a host clock.
+    pub fn pm_timer_now(&mut self,clock:Option<i64>)->Option<u32>{
+        let offset=clock?;
+        let (start,_)=self.clock_anchor(offset);
+        Some(((start.elapsed().as_nanos()*u128::from(crate::acpi::PM_TMR_HZ)/1_000_000_000)as u32)&0x00ff_ffff)
+    }
+    fn tsc_raw(&mut self,clock:Option<i64>)->Option<u64>{
+        let offset=clock?;
+        let (start,_)=self.clock_anchor(offset);
+        Some((start.elapsed().as_nanos()*u128::from(TSC_HZ)/1_000_000_000)as u64)
+    }
+    /// Read the time-stamp counter using the shared monotonic clock anchor.
+    /// When `advance_on_tie` is set, repeated reads within a single tick step by 1.
+    pub fn tsc_read(&mut self,clock:Option<i64>,advance_on_tie:bool)->u64{
+        if let Some(raw)=self.tsc_raw(clock){
+            let current=raw.wrapping_add(self.tsc_offset);
+            let ahead=current.wrapping_sub(self.tsc);
+            if ahead!=0&&ahead<(1u64<<63){
+                self.tsc=current;
+            }else if advance_on_tie{
+                self.tsc=self.tsc.wrapping_add(1);
+            }
+        }else if advance_on_tie{
+            self.tsc=self.tsc.wrapping_add(1);
+        }
+        self.tsc
+    }
+    /// Write `IA32_TIME_STAMP_COUNTER` (MSR 10h) and propagate the delta to `IA32_TSC_ADJUST`.
+    pub fn tsc_write(&mut self,clock:Option<i64>,value:u64){
+        let prev=self.tsc_read(clock,false);
+        self.tsc_adjust=self.tsc_adjust.wrapping_add(value.wrapping_sub(prev));
+        if let Some(raw)=self.tsc_raw(clock){
+            self.tsc_offset=value.wrapping_sub(raw);
+        }
+        self.tsc=value;
+    }
+    /// Read `IA32_TSC_ADJUST` (MSR 3Bh).
+    pub fn tsc_adjust_read(&self)->u64{
+        self.tsc_adjust
+    }
+    /// Write `IA32_TSC_ADJUST` (MSR 3Bh), shifting the TSC offset by the delta.
+    pub fn tsc_adjust_write(&mut self,clock:Option<i64>,value:u64){
+        let _=self.tsc_read(clock,false);
+        let delta=value.wrapping_sub(self.tsc_adjust);
+        self.tsc_adjust=value;
+        self.tsc_offset=self.tsc_offset.wrapping_add(delta);
+        self.tsc=self.tsc.wrapping_add(delta);
     }
     /// Non-mutating read of the host PIT clock if it has been started.
     pub fn pit_peek(&self)->Option<u64>{
@@ -334,7 +403,7 @@ pub fn io<F:Firmware>(p:&mut Machine<F>)->Result<Option<u32>,String>{
 /// size in bytes.  The caller handles its own guest instruction retirement.
 pub fn transfer<F:Firmware>(p:&mut Machine<F>,first:u8,port:u16,width:u8)->Result<(),String>{
     if p.speaker.vga_trace.is_some()&&first&2!=0
-        &&matches!(port,0x3b4|0x3b5|0x3c0|0x3c2|0x3c4|0x3c5|0x3ce|0x3cf|0x3d4|0x3d5|0x3d8){
+        &&matches!(port,0x3b0..=0x3ba|0x3c0|0x3c2|0x3c4|0x3c5|0x3cd..=0x3cf|0x3d0..=0x3da|0x3de|0x3df){
         let before=vga_trace::Registers::capture(&p.vga);
         let value=match width{1=>p.cpu.regs[0]&255,2=>p.cpu.regs[0]&65535,_=>p.cpu.regs[0]};
         let result=transfer_device(p,first,port,width);
@@ -357,29 +426,23 @@ fn transfer_device<F:Firmware>(p:&mut Machine<F>,first:u8,port:u16,width:u8)->Re
         // is passive: POST messages, Bochs E9 stdout and hardware still work.
         record_rom_port(port, p.cpu.regs[0] as u8)?;
     }
-    // PCI configuration ports (0CF8h..0CFFh, mechanism #1): answered by the
-    // PCI bus when a PCI device (such as RTL8139 via --net) is attached;
-    // otherwise reads float high and writes are ignored.
+    // Mechanism #1 is independent of the optional network device.
     if matches!(port,0x0cf8..=0x0cff){
-        if let Some(nic)=p.nic.as_mut(){
-            if input{
-                let v=nic.pci_read(port,width);
-                match width{
-                    1=>p.cpu.regs[0]=(p.cpu.regs[0]&!0xff)|(v&0xff),
-                    2=>p.cpu.regs[0]=(p.cpu.regs[0]&!0xffff)|(v&0xffff),
-                    _=>p.cpu.regs[0]=v,
-                }
-            }else{
-                nic.pci_write(port,width,p.cpu.regs[0]);
-            }
+        if p.booted||p.nic.is_some(){
+            crate::pci::transfer(p,port,width,input);
         }else if input{
-            match width{
-                1=>p.cpu.regs[0]|=0xff,
-                2=>p.cpu.regs[0]|=0xffff,
-                _=>p.cpu.regs[0]=0xffff_ffff,
-            }
+            p.cpu.regs[0]|=match width{1=>0xff,2=>0xffff,_=>u32::MAX};
         }
         return Ok(());
+    }
+    if p.booted && port >= 0x400 {
+        if let Some(offset)=p.speaker.pci.audio.decode(port){
+            let clock=p.clock_offset.map(|_|p.speaker.pit_now(p.clock_offset));
+            let audio=&mut p.speaker.pci.audio;
+            if clock.is_some(){audio.tick(clock,&p.ram,&mut p.speaker.pic);}
+            audio.io(offset,width,input,&mut p.cpu.regs[0],&mut p.speaker.pic);
+            return Ok(());
+        }
     }
     // PCI RTL8139 Ethernet NIC I/O BAR (byte, word, and dword access).
     if p.nic.as_ref().is_some_and(|n|n.handles_io(port)){
@@ -416,6 +479,25 @@ fn transfer_device<F:Firmware>(p:&mut Machine<F>,first:u8,port:u16,width:u8)->Re
         if input{p.cpu.regs[0]|=mask;}
         return Ok(());
     }
+    if p.booted && crate::acpi::Acpi::handles(port) {
+        if input {
+            let ticks = if matches!(port, 0x0608..=0x060b) {
+                p.speaker.pm_timer_now(p.clock_offset)
+            } else {
+                None
+            };
+            let v = p.speaker.acpi.read(port, width, ticks)?;
+            match width {
+                1 => p.cpu.regs[0] = (p.cpu.regs[0] & !0xff) | (v & 0xff),
+                2 => p.cpu.regs[0] = (p.cpu.regs[0] & !0xffff) | (v & 0xffff),
+                _ => p.cpu.regs[0] = v,
+            }
+        } else {
+            let mask = match width { 1 => 0xff, 2 => 0xffff, _ => u32::MAX };
+            p.speaker.acpi.write(port, width, p.cpu.regs[0] & mask)?;
+        }
+        return Ok(());
+    }
     if width==4{return Err(format!("dword I/O at port {port:04x}h is not modelled in Dine"));}
     if matches!(port,0x3c0|0x3c1|0x3c4|0x3c5|0x3ce|0x3cf){
         let word=first&1!=0;
@@ -435,7 +517,14 @@ fn transfer_device<F:Firmware>(p:&mut Machine<F>,first:u8,port:u16,width:u8)->Re
         // The adjacent byte at 3BBh/3DBh is not a feature-control register.
         return Ok(());
     }
-    if matches!(port,0x3b4|0x3b5|0x3c2|0x3c6..=0x3c9|0x3cc|0x3cd|0x3d4..=0x3d9|0x3de|0x3df){
+    // An absent adapter's probe must not clone VRAM or trigger a display
+    // reclassification. A mixed word access still takes the bytewise path.
+    if crate::vga::Vga::probe_port(port)
+        &&(width==1||crate::vga::Vga::probe_port(port+1)){
+        if input{p.cpu.regs[0]|=if width==2{0xffff}else{0xff};}
+        return Ok(());
+    }
+    if matches!(port,0x3b0..=0x3b9|0x3c2|0x3c6..=0x3c9|0x3cc|0x3cd|0x3d0..=0x3d9|0x3de|0x3df){
         let word=first&1!=0;
         let mut device=p.vga.clone();
         let lo=device.io(port,input,p.cpu.regs[0] as u8)?.ok_or_else(||format!("unsupported VGA port direction at {port:04X}h"))?;
@@ -589,7 +678,7 @@ fn transfer_device<F:Firmware>(p:&mut Machine<F>,first:u8,port:u16,width:u8)->Re
                 0x0f=>p.cmos_shutdown=p.cpu.regs[0]as u8,
                 // BCD calendar-year writes adjust only this virtual RTC.
                 // The clock registers and status B (SET freezes the clock).
-                0x00|0x02|0x04|0x06..=0x0b|0x32=>p.rtc.write(p.clock_offset,p.cmos_index,p.cpu.regs[0]as u8)?,
+                0x00..=0x0b|0x32=>p.rtc.write(p.clock_offset,p.cmos_index,p.cpu.regs[0]as u8)?,
                 0x10..=0x3f=>{
                     // The guest owns the stored checksum after POST. Changing
                     // a setup byte never resizes RAM or detaches a device.
@@ -605,7 +694,7 @@ fn transfer_device<F:Firmware>(p:&mut Machine<F>,first:u8,port:u16,width:u8)->Re
             p.rtc.update_irq(&mut p.speaker.pic);
             return Ok(());
         }
-        let value=if p.cmos_index==0x0c{p.rtc.read_status_c()}else{cmos(p,p.cmos_index)?};
+        let value=if p.cmos_index==0x0c{p.rtc.acknowledge_status_c(&mut p.speaker.pic)}else{cmos(p,p.cmos_index)?};
         p.cpu.regs[0]=(p.cpu.regs[0]&!255)|u32::from(value);
         return Ok(());
     }
@@ -658,17 +747,20 @@ fn transfer_device<F:Firmware>(p:&mut Machine<F>,first:u8,port:u16,width:u8)->Re
         let irq_possible=p.cpu.eflags&0x200!=0&&p.speaker.pic.keyboard_ready();
         let announce=port==0x60&&!input&&keyboard::hooked(p)?;
         let s=&mut p.speaker;
-        if input&&port==0x64{s.kbd.poll(irq_possible);}
+        if input&&port==0x64&&!s.controller_reply_pending(){s.kbd.poll_controller(irq_possible,p.booted);}
         if input{
             let value=match port{
                 // Output full (a controller/aux reply or a scan code); bit 5 = AUX data.
                 // On the booted AT, bit 4 high means the physical key
                 // switch is unlocked. It is independent of scan inhibition.
+                // The 8042 has one visible byte. A later AUX packet cannot
+                // change the source between interrupt, status and data reads.
+                0x64 if s.kbd.full()=>if p.booted{0x11}else{1},
                 0x64=>(if p.booted{0x10}else{0})|match s.kbc_reply.front(){
                     Some(&(_,aux))=>1|if aux{0x20}else{0},
-                    None=>u8::from(s.kbd.full()),
+                    None=>0,
                 },
-                // A controller/aux reply first, else the keyboard's last scan code.
+                0x60 if s.kbd.full()=>s.kbd.read(),
                 0x60=>match s.kbc_reply.pop_front(){
                     Some((reply,aux))=>{if aux{s.ps2_mouse_irq_signalled=false;}reply},
                     None=>s.kbd.read(),
@@ -728,7 +820,7 @@ fn transfer_device<F:Firmware>(p:&mut Machine<F>,first:u8,port:u16,width:u8)->Re
                 },
                 0x60 if s.kbc_write_output=>{if value&1==0{if !p.booted||p.rom_mode{return Err("keyboard-controller CPU reset is not modelled".into());}s.kbc_write_output=false;s.reset_request=Some("8042 output port");return Ok(()); }s.kbc_write_output=false;s.kbc_a20=value&2!=0;s.update_a20(&mut p.ram);},
                 // Any other byte goes to the keyboard itself.
-                0x60=>s.kbd.command(value,announce),
+                0x60=>s.kbd.command_with_output(value,announce,s.kbc_reply.is_empty()),
                 _=>unreachable!("port 60h, 64h or 92h"),
             }
         }
@@ -844,8 +936,6 @@ pub fn cmos<F>(p:&Machine<F>,index:u8)->Result<u8,String>{
         if let Some(bytes)=&p.rtc.setup{return Ok(bytes[usize::from(index-0x10)]);}
     }
     Ok(match index{
-        // Alarm registers: no alarm set.
-        0x01|0x03|0x05=>0,
         // The helper inspects C; guest reads via port 71h clear it above.
         0x0a=>p.rtc.status_a(),0x0b=>p.rtc.status_b(),0x0c=>p.rtc.status_c(),0x0d=>0x80,
         // Diagnostics passed, normal shutdown.

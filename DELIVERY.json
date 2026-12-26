@@ -1,7 +1,7 @@
 {
   "version": "0.51.0-alpha.1",
-  "source_commit": "738f85d329cacb209fc22bcee1bbf915a6c41796",
-  "source_branch": "codex/runtime-boundary",
+  "source_commit": "ae8afdd1dfbe0febdf0106a993abafe7a9a2004e",
+  "source_branch": "dev",
   "layout": "runtime-source",
   "build": "sh tools/build.sh",
   "debug": "sh tools/debug.sh"

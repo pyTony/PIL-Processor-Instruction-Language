@@ -69,7 +69,9 @@ pub fn setup_boot_with_cdrom<F>(p:&mut Machine<F>,floppy:Option<(u8,Disk)>,fixed
         p.disks.attach(0xe0,cd)?;
     }
     p.booted=true;
+    p.ram.enable_pc_high_pci_reads();
     p.vga.free=true;
+    pil_pc::vga_regs::leave_packed_mode(p);
     p.ram.write_bytes(0x500,&vec![0;0xa0000-0x500]).map_err(|e|format!("clearing conventional memory: {e:?}"))?;
     for n in 0..=255u8{
         // Keep the installed slave EOI handler until the CD driver hooks
@@ -105,6 +107,7 @@ pub fn reset<F>(p:&mut Machine<F>)->Result<(),String>{
     p.ram.set_planar(None);
     p.vga=pil_pc::vga::Vga::default();
     p.vga.free=true;
+    pil_pc::vga_regs::leave_packed_mode(p);
     p.ram.write_bytes(0x400,&vec![0;0xa0000-0x400]).map_err(|e|format!("clearing conventional memory: {e:?}"))?;
     console::initialize(&mut p.ram)?;
     p.ram.store(0x410,MemWidth::Word,0x0025).map_err(|e|format!("BIOS equipment init: {e:?}"))?;
@@ -132,7 +135,9 @@ pub fn reset<F>(p:&mut Machine<F>)->Result<(),String>{
     p.fpu.set_error_irq(true);
     p.ram.store(0x410,MemWidth::Word,u32::from(p.fpu.equipment(equipment))).map_err(|e|format!("BIOS equipment write: {e:?}"))?;
     p.speaker=pil_pc::ports::Speaker::default();
+    p.ram.map_lfb(Some(p.speaker.pci.framebuffer()));
     p.sb.reset_hardware();
+    if let Some(nic)=p.nic.as_mut(){nic.reset_hardware();}
     p.rtc.reset_irqs();
     p.fdc=pil_pc::fdc::Fdc::default();
     p.ata=pil_pc::ata::Ata::default();

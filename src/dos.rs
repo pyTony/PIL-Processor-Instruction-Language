@@ -65,7 +65,7 @@ mod boot;
 #[path="host/guest_keymap.rs"]
 pub(crate) mod guest_keymap;
 pub use boot::{probe as boot_probe,parse_script as boot_script,script_probe as boot_script_probe,tar_floppy};
-pub(crate) use boot::{boot_command,cdrom_arg};
+pub(crate) use boot::{boot_command,boot_with_overlay,cdrom_arg};
 #[path="dos/xms.rs"]
 mod xms;
 #[path="dos/break.rs"]
@@ -1128,6 +1128,7 @@ fn run_with_backend_inner(mut p:Loaded,budget:usize,output:&mut impl crate::host
             // Without a host clock, deterministic progress advances one poll.
             let now=p.clock_offset.map(|_|p.speaker.pit_now(p.clock_offset));
             p.rtc.tick(now,&mut p.speaker.pic);
+            if p.booted{p.speaker.pci.audio.tick(now,&p.ram,&mut p.speaker.pic);}
             if let Err(message)=p.sb.tick(now,&p.ram,&mut p.speaker.pic){break Stop::Service(message);}
             if let Some(mut nic)=p.nic.take(){
                 nic.tick(&mut p.ram,p.halted);
@@ -1169,6 +1170,20 @@ fn run_with_backend_inner(mut p:Loaded,budget:usize,output:&mut impl crate::host
                 Ok(())=>{
                     p.speaker.pic.acknowledge_slave(0);execution_steps+=1;
                     *instructions.entry(format!("RTC IRQ8 to INT {vector:02X}h")).or_insert(0)+=1;continue;},
+                Err(message)=>break Stop::Service(message),
+            }
+        }
+        // PCI audio INTA is wired to IRQ10 (slave input 2).
+        if p.booted&&p.cpu.eflags&0x200!=0&&p.image.sti_shadow==0&&p.image.ss_shadow==0&&p.speaker.pic.slave_ready(2){
+            lazy.flush(&mut p.cpu.eflags,&mut p.cpu.undefined_flags);
+            let vector=p.speaker.pic.slave_vector(2);
+            match vectors::deliver_irq(&mut p,vector){
+                Ok(())=>{
+                    if p.nic.as_ref().is_some_and(|n|n.irq_line()==10&&n.irq_pending()){
+                        p.nic.as_mut().unwrap().mark_irq_signalled();
+                    }
+                    p.speaker.pic.acknowledge_slave(2);execution_steps+=1;
+                    *instructions.entry(format!("AC97 IRQ10 to INT {vector:02X}h")).or_insert(0)+=1;continue;},
                 Err(message)=>break Stop::Service(message),
             }
         }
@@ -1279,26 +1294,39 @@ fn run_with_backend_inner(mut p:Loaded,budget:usize,output:&mut impl crate::host
                 Err(message)=>break Stop::Service(message),
             }
         }
-        // IRQ11 (slave PIC IR3) from the PCI RTL8139 Ethernet NIC.
-        if p.nic.as_ref().is_some_and(crate::pc::rtl8139::Rtl8139::irq_pending)
-            &&p.cpu.eflags&0x200!=0&&p.image.sti_shadow==0&&p.image.ss_shadow==0{
-            p.speaker.pic.raise_slave(crate::pc::rtl8139::SLAVE_IRQ_LINE);
-            if p.speaker.pic.slave_ready(crate::pc::rtl8139::SLAVE_IRQ_LINE){
-                let vector=p.speaker.pic.slave_vector(crate::pc::rtl8139::SLAVE_IRQ_LINE);
-                let installed=if p.image.real_mode{vectors::reachable(&p,vector)}else{Ok(true)};
-                match installed{
-                    Ok(true)=>{
-                        lazy.flush(&mut p.cpu.eflags,&mut p.cpu.undefined_flags);
-                        match vectors::deliver_irq(&mut p,vector){
-                            Ok(())=>{
-                                p.nic.as_mut().unwrap().mark_irq_signalled();
-                                p.speaker.pic.acknowledge_slave(crate::pc::rtl8139::SLAVE_IRQ_LINE);execution_steps+=1;
-                                *instructions.entry(format!("NIC IRQ11 to INT {vector:02X}h")).or_insert(0)+=1;continue;},
-                            Err(message)=>break Stop::Service(message),
-                        }
-                    },
-                    Ok(false)=>{},
-                    Err(message)=>break Stop::Service(message),
+        // Dynamic PCI IRQ routing (default IRQ11, slave PIC IR3) from the RTL8139 Ethernet NIC.
+        if let Some(irq)=p.nic.as_ref().filter(|n|n.irq_pending()).map(crate::pc::rtl8139::Rtl8139::irq_line){
+            if (8..=15).contains(&irq){
+                p.speaker.pic.raise_slave(irq-8);
+            }else if (3..=7).contains(&irq){
+                p.speaker.pic.raise(irq);
+            }
+            if p.cpu.eflags&0x200!=0&&p.image.sti_shadow==0&&p.image.ss_shadow==0{
+                let (ready,vector)=if (8..=15).contains(&irq){
+                    (p.speaker.pic.slave_ready(irq-8),p.speaker.pic.slave_vector(irq-8))
+                }else if (3..=7).contains(&irq){
+                    (p.speaker.pic.master_ready(irq),p.speaker.pic.master_vector(irq))
+                }else{
+                    (false,0)
+                };
+                if ready{
+                    let installed=if p.image.real_mode{vectors::reachable(&p,vector)}else{Ok(true)};
+                    match installed{
+                        Ok(true)=>{
+                            lazy.flush(&mut p.cpu.eflags,&mut p.cpu.undefined_flags);
+                            match vectors::deliver_irq(&mut p,vector){
+                                Ok(())=>{
+                                    p.nic.as_mut().unwrap().mark_irq_signalled();
+                                    if irq>=8{p.speaker.pic.acknowledge_slave(irq-8);}
+                                    else{p.speaker.pic.acknowledge_master(irq);}
+                                    execution_steps+=1;
+                                    *instructions.entry(format!("NIC IRQ{irq} to INT {vector:02X}h")).or_insert(0)+=1;continue;},
+                                Err(message)=>break Stop::Service(message),
+                            }
+                        },
+                        Ok(false)=>{},
+                        Err(message)=>break Stop::Service(message),
+                    }
                 }
             }
         }
@@ -1318,16 +1346,16 @@ fn run_with_backend_inner(mut p:Loaded,budget:usize,output:&mut impl crate::host
         // hardware interrupt (PIT, keyboard, mouse, disk, audio) wakes the CPU.
         if p.halted{break Stop::WaitingForInput;}
         let linear=p.image.segments[SegmentRegister::Cs.index()].base.wrapping_add(p.cpu.eip);
-        if (vectors::ENTRIES..vectors::END).contains(&linear){lazy.flush(&mut p.cpu.eflags,&mut p.cpu.undefined_flags);}
+        if (vectors::ENTRIES..vectors::END).contains(&linear)||(vectors::VGA_ENTRY..=vectors::VGA_CALLBACK).contains(&linear){lazy.flush(&mut p.cpu.eflags,&mut p.cpu.undefined_flags);}
         // A V86 monitor may explicitly chain to the original video or disk
         // BIOS ROM entry. Firmware owns these callbacks, but not the guest's
         // INT n, IRET, HLT or port privilege checks.
         if p.booted&&!p.image.real_mode{
             let callback=match linear.checked_sub(vectors::ENTRIES){
-                Some(off) if off==u32::from(vectors::VIDEO_CALLBACK_OFFSET-0xf000)=>{
+                _ if linear==vectors::VGA_CALLBACK||linear==0xf0000+u32::from(vectors::VIDEO_CALLBACK_OFFSET)=>{
                     // A booted protected-mode guest reaches the BIOS through
                     // this callback, not the real-mode service trace below.
-                    let site=(p.selectors[1],0xf030);
+                    let site=(p.selectors[1],if linear==vectors::VGA_CALLBACK{vectors::VGA_VECTOR&0xffff}else{0xf030});
                     let before=[p.cpu.regs[0] as u16,p.cpu.regs[3] as u16,
                         p.cpu.regs[1] as u16,p.cpu.regs[2] as u16,p.selectors[3],p.selectors[0]];
                     let result=crate::bios::services::vm86_video_entry(&mut p);
@@ -1340,7 +1368,7 @@ fn run_with_backend_inner(mut p:Loaded,budget:usize,output:&mut impl crate::host
                 },
                 Some(0x33)=>Some((crate::bios::services::vm86_information_entry(&mut p,0x11).map_err(crate::bios::services::Vm86CallbackError::from),"V86 BIOS INT 11h ROM callback")),
                 Some(0x36)=>Some((crate::bios::services::vm86_information_entry(&mut p,0x12).map_err(crate::bios::services::Vm86CallbackError::from),"V86 BIOS INT 12h ROM callback")),
-                Some(0x39)=>Some((crate::bios::disk::vm86_entry(&mut p).map_err(crate::bios::services::Vm86CallbackError::from),"V86 BIOS INT 13h ROM callback")),
+                Some(off) if off==0x39||off==u32::from(vectors::DISK_CALLBACK_OFFSET-0xf000)=>Some((crate::bios::disk::vm86_entry(&mut p).map_err(crate::bios::services::Vm86CallbackError::from),"V86 BIOS INT 13h ROM callback")),
                 Some(0x3f)=>Some((crate::bios::services::vm86_system_probe_entry(&mut p).map_err(crate::bios::services::Vm86CallbackError::from),"V86 BIOS INT 15h ROM callback")),
                 Some(off) if off==u32::from(vectors::KEYBOARD_BIOS_CALLBACK_OFFSET-0xf000)=>Some((crate::bios::services::vm86_keyboard_entry(&mut p).map_err(crate::bios::services::Vm86CallbackError::from),"V86 BIOS INT 16h ROM callback")),
                 Some(0x4e)=>Some((crate::bios::services::vm86_rtc_entry(&mut p).map_err(crate::bios::services::Vm86CallbackError::from),"V86 BIOS INT 1Ah ROM callback")),
@@ -1492,6 +1520,22 @@ fn run_with_backend_inner(mut p:Loaded,budget:usize,output:&mut impl crate::host
             }
         }}
         } // DOS-only services and synthetic interrupt entries
+        // Sample TF before execution. POPF/IRET that first set TF must
+        // allow the following instruction to execute before trapping.
+        let stepping=p.image.real_mode&&p.cpu.eflags&0x100!=0;
+        macro_rules! debug_after_step {
+            () => {
+                if stepping&&p.image.real_mode&&p.image.ss_shadow==0 {
+                    lazy.flush(&mut p.cpu.eflags,&mut p.cpu.undefined_flags);
+                    let next=p.cpu.eip;
+                    if let Err(message)=vectors::deliver_fault(&mut p,1,next){
+                        break Stop::Fault(message);
+                    }
+                    p.image.debug[4]|=1<<14; // DR6.BS
+                    *instructions.entry("INT 01h (single step)".into()).or_insert(0)+=1;
+                }
+            };
+        }
         // Protected mode above IOPL: the TSS I/O bitmap decides, before Dine answers.
         if !p.image.real_mode{if let Some((port,bytes))=ports::access(&p){
             let machine=p.image.segment_state();let eip=p.cpu.eip;let ram=&p.ram;
@@ -1524,10 +1568,18 @@ fn run_with_backend_inner(mut p:Loaded,budget:usize,output:&mut impl crate::host
                         Err(message)=>break Stop::Service(message),
                     }
                 }
+                if p.speaker.acpi.take_power_off(){
+                    let wrap=if p.image.segments[1].default_32(){u32::MAX}else{0xffff};
+                    p.cpu.eip=p.cpu.eip.wrapping_add(length)&wrap;
+                    if !partial{p.image.retired();completed+=1;}
+                    *instructions.entry("ACPI S5 power off".into()).or_insert(0)+=1;
+                    break Stop::Exit(0);
+                }
                 let wrap=if p.image.segments[1].default_32(){u32::MAX}else{0xffff};
                 p.cpu.eip=p.cpu.eip.wrapping_add(length)&wrap;
                 if !partial{p.image.retired();completed+=1;}
                 execution_steps+=1;
+                debug_after_step!();
                 *instructions.entry(if partial{"string I/O elements".into()}else{"INS/OUTS".into()}).or_insert(0)+=1;
                 continue;
             },
@@ -1566,14 +1618,22 @@ fn run_with_backend_inner(mut p:Loaded,budget:usize,output:&mut impl crate::host
                         Err(message)=>break Stop::Service(message),
                     }
                 }
+                if p.speaker.acpi.take_power_off(){
+                    let wrap=if p.image.segments[1].default_32(){u32::MAX}else{0xffff};
+                    p.cpu.eip=p.cpu.eip.wrapping_add(length)&wrap;
+                    p.image.retired();completed+=1;
+                    *instructions.entry("ACPI S5 power off".into()).or_insert(0)+=1;
+                    break Stop::Exit(0);
+                }
                 let wrap=if p.image.segments[1].default_32(){u32::MAX}else{0xffff};
                 p.cpu.eip=p.cpu.eip.wrapping_add(length)&wrap;p.image.retired();completed+=1;execution_steps+=1;
+                debug_after_step!();
                 *instructions.entry(if length==1{"IN/OUT DX".into()}else{"IN/OUT imm8".into()}).or_insert(0)+=1;continue;
             },
             Ok(None)=>{},
             Err(message)=>break Stop::Service(message),
         }
-        if !history_enabled&&!watched{
+        if !stepping&&!history_enabled&&!watched{
             let mut machine=p.image.segment_state();
             if machine.ss_shadow==0&&machine.sti_shadow==0{
                 // Never step over a multiple of 256 steps: the timer check
@@ -1648,6 +1708,7 @@ fn run_with_backend_inner(mut p:Loaded,budget:usize,output:&mut impl crate::host
                         let mask=if p.image.segments[SegmentRegister::Cs.index()].default_32(){u32::MAX}else{0xffff};
                         p.cpu.eip=p.cpu.eip.wrapping_add(instruction.length)&mask;
                         p.image.retired();completed+=1;execution_steps+=1;
+                        debug_after_step!();
                         *instructions.entry(p.fpu.name().into()).or_insert(0)+=1;
                         continue;
                     },
@@ -1658,6 +1719,7 @@ fn run_with_backend_inner(mut p:Loaded,budget:usize,output:&mut impl crate::host
                         let mask=if p.image.segments[SegmentRegister::Cs.index()].default_32(){u32::MAX}else{0xffff};
                         p.cpu.eip=p.cpu.eip.wrapping_add(instruction.length)&mask;
                         p.image.retired();completed+=1;execution_steps+=1;
+                        debug_after_step!();
                         *instructions.entry(p.fpu.name().into()).or_insert(0)+=1;
                         continue;
                     },
@@ -1760,6 +1822,7 @@ fn run_with_backend_inner(mut p:Loaded,budget:usize,output:&mut impl crate::host
                                 let mask=if p.image.segments[SegmentRegister::Cs.index()].default_32(){u32::MAX}else{0xffff};
                                 p.cpu.eip=p.cpu.eip.wrapping_add(ins.length)&mask;
                                 p.image.retired();completed+=1;execution_steps+=1;
+                                debug_after_step!();
                                 *instructions.entry("MMX".into()).or_insert(0)+=1;
                                 continue;
                             },
@@ -1851,7 +1914,7 @@ fn run_with_backend_inner(mut p:Loaded,budget:usize,output:&mut impl crate::host
                 // budget, so interrupts and host events are still seen at
                 // the same step counts. A string element raises no event
                 // the loop looks at; a fault ends the batch where it was.
-                if program.partial&&result.is_ok()&&p.cpu.eip==old_ip&&!shadowed&&!p.rom_mode&&!history_enabled&&!watched{
+                if !stepping&&program.partial&&result.is_ok()&&p.cpu.eip==old_ip&&!shadowed&&!p.rom_mode&&!history_enabled&&!watched{
                     let limit=(budget-execution_steps-1).min(255-execution_steps%256);
                     if backend.is_none()&&mode==crate::precompiled::Mode::On&&p.cpu.eflags&0x400==0
                         &&matches!(program.tokens.first(),Some(crate::Token::ReadGpr(_,1,32)))
@@ -1908,6 +1971,14 @@ fn run_with_backend_inner(mut p:Loaded,budget:usize,output:&mut impl crate::host
                 }
                 p.image.set_segment_state(machine);p.selectors=machine.selectors;note_step_transition(&mut p,before);result
             },
+            Operation::Halt if stepping=>{
+                // The pending #DB wakes HLT even when maskable IRQs are off.
+                p.cpu.eip=p.cpu.eip.wrapping_add(decoded.length)&0xffff;
+                p.image.retired();
+                completed+=1;execution_steps+=1;
+                debug_after_step!();
+                continue;
+            },
             Operation::Halt if p.cpu.eflags&0x200!=0=>{
                 // With IF=1 the timer or another hardware interrupt ends HLT.
                 // Under the host clock with an enabled RTC, guest IRQ0 handler
@@ -1955,31 +2026,53 @@ fn run_with_backend_inner(mut p:Loaded,budget:usize,output:&mut impl crate::host
             },
             Operation::Cpuid{next}=>{
                 let next=if !p.image.real_mode&&!p.image.segment_state().v86(){*next}else{*next&0xffff};
-                match p.cpu.regs[0]{
-                    0=>{p.cpu.regs[0]=1;p.cpu.regs[3]=0x756e_6547;p.cpu.regs[2]=0x4965_6e69;p.cpu.regs[1]=0x6c65_746e;},
+                let leaf=p.cpu.regs[0];
+                let subleaf=p.cpu.regs[1];
+                let is_686=p.image.cpu_model.is_686();
+                match leaf{
+                    0=>{
+                        p.cpu.regs[0]=if is_686{0x15}else{1};
+                        p.cpu.regs[3]=0x756e_6547;p.cpu.regs[2]=0x4965_6e69;p.cpu.regs[1]=0x6c65_746e;
+                    },
                     1=>{
-                        let (sig,extra)=if p.image.cpu_model.is_686(){
+                        let (sig,extra)=if is_686{
                             let mmx=if p.fpu.available(){1u32<<23}else{0};
                             (0x0000_0611,(1u32<<15)|mmx)
                         }else{(0x0000_052c,0)};
                         p.cpu.regs[0]=sig;p.cpu.regs[3]=0;p.cpu.regs[1]=0;p.cpu.regs[2]=0x0000_0130|extra|u32::from(p.fpu.available());
                     },
+                    2 if is_686=>{
+                        // One CPUID round, with all cache/TLB descriptor slots unused.
+                        // A zero count underflows guest loops that decrement after reading.
+                        p.cpu.regs[0]=1;p.cpu.regs[3]=0;p.cpu.regs[1]=0;p.cpu.regs[2]=0;
+                    },
+                    7 if is_686&&subleaf==0=>{
+                        p.cpu.regs[0]=0;p.cpu.regs[3]=1u32<<1;p.cpu.regs[1]=0;p.cpu.regs[2]=0;
+                    },
+                    0x15 if is_686=>{
+                        p.cpu.regs[0]=crate::pc::ports::TSC_RATIO_DENOMINATOR;
+                        p.cpu.regs[3]=crate::pc::ports::TSC_RATIO_NUMERATOR;
+                        p.cpu.regs[1]=crate::pc::ports::TSC_CRYSTAL_HZ;
+                        p.cpu.regs[2]=0;
+                    },
+                    0x8000_0000 if is_686=>{
+                        p.cpu.regs[0]=0x8000_0007;p.cpu.regs[3]=0;p.cpu.regs[1]=0;p.cpu.regs[2]=0;
+                    },
+                    0x8000_0007 if is_686=>{
+                        p.cpu.regs[0]=0;p.cpu.regs[3]=0;p.cpu.regs[1]=0;p.cpu.regs[2]=1u32<<8;
+                    },
                     _=>{p.cpu.regs[0]=0;p.cpu.regs[3]=0;p.cpu.regs[1]=0;p.cpu.regs[2]=0;},
                 }
                 p.cpu.eip=next;p.image.retired();completed+=1;execution_steps+=1;
+                debug_after_step!();
                 *instructions.entry("CPUID".into()).or_insert(0)+=1;continue;
             },
             Operation::Rdtsc{next}=>{
                 let next=if !p.image.real_mode&&!p.image.segment_state().v86(){*next}else{*next&0xffff};
-                let tsc=if p.clock_offset.is_some(){
-                    let pit=p.speaker.pit_now(p.clock_offset);
-                    p.speaker.tsc.max(pit.saturating_mul(100)).wrapping_add(1)
-                }else{
-                    p.speaker.tsc.wrapping_add(1)
-                };
-                p.speaker.tsc=tsc;
+                let tsc=p.speaker.tsc_read(p.clock_offset,true);
                 p.cpu.regs[0]=tsc as u32;p.cpu.regs[2]=(tsc>>32)as u32;
                 p.cpu.eip=next;p.image.retired();completed+=1;execution_steps+=1;
+                debug_after_step!();
                 *instructions.entry("RDTSC".into()).or_insert(0)+=1;continue;
             },
             Operation::Rdmsr{next}=>{
@@ -1990,14 +2083,12 @@ fn run_with_backend_inner(mut p:Loaded,budget:usize,output:&mut impl crate::host
                     let val=match p.cpu.regs[1]{
                         0x0000_0000|0x0000_0001=>Ok((0u32,0u32)),
                         0x0000_0010=>{
-                            let tsc=if p.clock_offset.is_some(){
-                                let pit=p.speaker.pit_now(p.clock_offset);
-                                p.speaker.tsc.max(pit.saturating_mul(100))
-                            }else{
-                                p.speaker.tsc
-                            };
-                            p.speaker.tsc=tsc;
+                            let tsc=p.speaker.tsc_read(p.clock_offset,false);
                             Ok((tsc as u32,(tsc>>32)as u32))
+                        },
+                        0x0000_003b if p.image.cpu_model.is_686()=>{
+                            let v=p.speaker.tsc_adjust_read();
+                            Ok((v as u32,(v>>32)as u32))
                         },
                         0x0000_008b if p.image.cpu_model.is_686()=>Ok((0u32,0u32)),
                         _=>Err(super::flow::ExecError::GeneralProtection{eip:old_ip,error_code:0}),
@@ -2006,6 +2097,7 @@ fn run_with_backend_inner(mut p:Loaded,budget:usize,output:&mut impl crate::host
                         Ok((lo,hi))=>{
                             p.cpu.regs[0]=lo;p.cpu.regs[2]=hi;
                             p.cpu.eip=next;p.image.retired();completed+=1;execution_steps+=1;
+                            debug_after_step!();
                             *instructions.entry("RDMSR".into()).or_insert(0)+=1;continue;
                         },
                         Err(e)=>Err(e),
@@ -2020,7 +2112,11 @@ fn run_with_backend_inner(mut p:Loaded,budget:usize,output:&mut impl crate::host
                     let res=match p.cpu.regs[1]{
                         0x0000_0000|0x0000_0001=>Ok(()),
                         0x0000_0010=>{
-                            p.speaker.tsc=(u64::from(p.cpu.regs[2])<<32)|u64::from(p.cpu.regs[0]);
+                            p.speaker.tsc_write(p.clock_offset,(u64::from(p.cpu.regs[2])<<32)|u64::from(p.cpu.regs[0]));
+                            Ok(())
+                        },
+                        0x0000_003b if p.image.cpu_model.is_686()=>{
+                            p.speaker.tsc_adjust_write(p.clock_offset,(u64::from(p.cpu.regs[2])<<32)|u64::from(p.cpu.regs[0]));
                             Ok(())
                         },
                         0x0000_008b if p.image.cpu_model.is_686()=>Ok(()),
@@ -2029,6 +2125,7 @@ fn run_with_backend_inner(mut p:Loaded,budget:usize,output:&mut impl crate::host
                     match res{
                         Ok(())=>{
                             p.cpu.eip=next;p.image.retired();completed+=1;execution_steps+=1;
+                            debug_after_step!();
                             *instructions.entry("WRMSR".into()).or_insert(0)+=1;continue;
                         },
                         Err(e)=>Err(e),
@@ -2049,6 +2146,7 @@ fn run_with_backend_inner(mut p:Loaded,budget:usize,output:&mut impl crate::host
         execution_steps+=1;pil_steps+=1;
         let repeated=matches!(&decoded.operation,Operation::Pil{program,..}if program.partial);
         let partial=repeated&&p.cpu.eip==old_ip;
+        debug_after_step!();
         if collect_mnemonic_mix&&repeated&&p.cpu.regs[1]!=old_count{*instructions.entry(format!("{} elements",decoded.label)).or_insert(0)+=1+repeated_elements;}
         if !partial{
             completed+=1;

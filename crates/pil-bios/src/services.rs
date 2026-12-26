@@ -25,6 +25,10 @@ pub fn dispatch<F>(p:&mut Machine<F>,vector:u8)->Result<Option<Option<u8>>,Strin
         (0x10,0x70) if p.cpu.regs[0]&0xffff==0x7000&&p.cpu.regs[3]&0xffff==0=>None,
         (0x10,0x6f) if p.cpu.regs[0]&0xffff==0x6f00=>None,
         (0x10,0x5f) if p.cpu.regs[0]&0xffff==0x5f00&&p.cpu.regs[3]&0xffff==0=>None,
+        // Hercules graphics detection (RBIL INT 10h/AH=EFh). The VGA
+        // machine is not a Hercules adapter: DL=FFh. DH's Hercules memory
+        // mode is inapplicable; preserve it and all unrelated state.
+        (0x10,0xef)=>{p.cpu.regs[2]|=0xff;None},
         (0x10,ah @ (0x00|0x05|0x06|0x07|0x0b|0x0c|0x0d|0x0e|0x0f))=>{console::display(p,ah)?;None},
         // AH=01h/02h go through the console commit so the CRTC cursor start/end
         // (0Ah/0Bh) and location (0Eh/0Fh) registers follow, as the VGA BIOS
@@ -50,7 +54,8 @@ pub fn dispatch<F>(p:&mut Machine<F>,vector:u8)->Result<Option<Option<u8>>,Strin
         (0x10,0x12)=>{planar::alternate(p);None},
         (0x10,0x1a)=>{planar::combination(p)?;None},
         (0x10,0x4f)=>{vbe::service(p)?;None},
-        (0x10,0x1b|0x1c|0xfe|0xff)=>None,
+        (0x10,0x1b)=>{planar::functionality_state(p)?;None},
+        (0x10,0x1c|0xfe|0xff)=>None,
         (0x11|0x12,_)=>{
             // On a booted PC, POST and the guest own the BIOS data area.
             // Report its current values, including changes to conventional
@@ -130,6 +135,11 @@ pub fn dispatch<F>(p:&mut Machine<F>,vector:u8)->Result<Option<Option<u8>>,Strin
             p.cpu.regs[0]=(p.cpu.regs[0]&!0xff00)|0x8600;
             p.cpu.eflags|=1;p.cpu.undefined_flags&=!1;None
         },
+        // AX=C400h requests PS/2 Programmable Option Select, absent on this AT.
+        (0x15,0xc4) if p.cpu.regs[0] as u8==0=>{
+            p.cpu.regs[0]=(p.cpu.regs[0]&!0xff00)|0x8600;
+            p.cpu.eflags|=1;p.cpu.undefined_flags&=!1;None
+        },
         // AH=F9h is not part of this AT BIOS's advertised interface.
         // Firmware-specific probes must receive a conventional unsupported
         // result, not a fatal DOS service stop. Preserve AL, all unrelated
@@ -138,8 +148,10 @@ pub fn dispatch<F>(p:&mut Machine<F>,vector:u8)->Result<Option<Option<u8>>,Strin
             p.cpu.regs[0]=(p.cpu.regs[0]&!0xff00)|0x8600;
             p.cpu.eflags|=1;p.cpu.undefined_flags&=!1;None
         },
-        // APM (53h), system configuration (C0h), EBDA segment (C1h), PS/2 mouse (C2h),
-        // and PS/2 watchdog timer (C3h): not present.
+        // APM 1.2 real-mode interface on booted PC machines.
+        (0x15,0x53) if p.booted=>apm::service(p),
+        // APM on non-booted DOS sessions (53h), system configuration (C0h),
+        // EBDA segment (C1h), PS/2 mouse (C2h), and PS/2 watchdog timer (C3h): not present.
         (0x15,0x53|0xc0|0xc1|0xc2|0xc3)=>{
             p.cpu.regs[0]=(p.cpu.regs[0]&0xffff00ff)|0x8600;
             p.cpu.eflags|=1;p.cpu.undefined_flags&=!1;None
@@ -193,17 +205,7 @@ pub fn dispatch<F>(p:&mut Machine<F>,vector:u8)->Result<Option<Option<u8>>,Strin
         (0x1a,0xb0) if p.cpu.regs[0]as u16==0xb001
             &&p.cpu.regs[1]as u16==0x4d52&&p.cpu.regs[2]as u16==0x4349=>None,
         (0x1a,0xb1)=>{
-            if (p.cpu.regs[0]&0xff)==0x01&&p.nic.is_some(){
-                // PCI BIOS Present (INT 1Ah AX=B101h): Mechanism #1, PCI 2.10, last bus 0.
-                p.cpu.regs[0]=(p.cpu.regs[0]&0xffff_0000)|0x0001;
-                p.cpu.regs[3]=(p.cpu.regs[3]&0xffff_0000)|0x0210;
-                p.cpu.regs[1]=p.cpu.regs[1]&0xffff_ff00;
-                p.cpu.regs[2]=0x2049_4350; // "PCI "
-                p.cpu.eflags&=!1;p.cpu.undefined_flags&=!1;
-            }else{
-                p.cpu.regs[0]=(p.cpu.regs[0]&0xffff00ff)|0x8600;
-                p.cpu.eflags|=1;p.cpu.undefined_flags&=!1;
-            }
+            super::pci::service(p);
             None
         },
         (0x1a,ah @ (0x02|0x04))=>{
@@ -247,7 +249,10 @@ impl From<String> for Vm86CallbackError{
 /// existing video BIOS dispatch with guest memory mappings, then return
 /// through the CPU's ordinary IRET. No Dine DOS services are eligible.
 pub fn vm86_video_entry<F>(p:&mut Machine<F>)->Result<bool,Vm86CallbackError>{
-    let Some(frame)=vectors::vm86_callback_frame_at(p,0x10,0xf0000+u32::from(vectors::VIDEO_CALLBACK_OFFSET))? else{return Ok(false);};
+    let entry=if p.image.segments[1].base.wrapping_add(p.cpu.eip)==vectors::VGA_CALLBACK{
+        vectors::VGA_CALLBACK
+    }else{0xf0000+u32::from(vectors::VIDEO_CALLBACK_OFFSET)};
+    let Some(frame)=vectors::vm86_callback_frame_at(p,0x10,entry)? else{return Ok(false);};
     let ah=(p.cpu.regs[0]>>8)as u8;
     // Reflect guest page faults before changing mode or text-page state so the
     // monitor can map VRAM and retry atomically.
@@ -278,16 +283,18 @@ pub fn vm86_keyboard_entry<F>(p:&mut Machine<F>)->Result<bool,String>{
     Ok(true)
 }
 
-/// A virtual-8086 monitor can chain RTC calendar/time calls to the BIOS.
-/// These four operations access the session-local RTC, not the host clock
-/// or the BDA/PIT tick counter. Leave other INT 1Ah functions to their
-/// existing paths until their VM86 semantics are implemented.
+/// A virtual-8086 monitor can chain RTC calendar/time (AH=02h..=05h) and
+/// PCI BIOS 2.10 (AH=B1h) calls to the BIOS. RTC operations access the
+/// session-local RTC, not the host clock or the BDA/PIT tick counter. PCI BIOS
+/// calls share PCI bus 0 with mechanism #1. Both propagate CF (bit 0) into the
+/// VM86 interrupt frame. Leave other INT 1Ah functions to their existing paths
+/// until their VM86 semantics are implemented.
 pub fn vm86_rtc_entry<F>(p:&mut Machine<F>)->Result<bool,String>{
-    if !matches!((p.cpu.regs[0]>>8)&255,0x02..=0x05){return Ok(false);}
+    if !matches!((p.cpu.regs[0]>>8)&255,0x02..=0x05|0xb1){return Ok(false);}
     let Some(frame)=vectors::vm86_callback_frame(p,0x1a)? else{return Ok(false);};
     match dispatch(p,0x1a)?{
         Some(None)=>{},
-        _=>return Err("unimplemented V86 BIOS RTC service".into()),
+        _=>return Err("unimplemented V86 BIOS INT 1Ah service".into()),
     }
     vectors::finish_vm86_callback(p,frame,1)?;
     Ok(true)
@@ -301,7 +308,9 @@ pub fn vm86_rtc_entry<F>(p:&mut Machine<F>)->Result<bool,String>{
 /// drive an attached PS/2 device directly via the 8042.
 /// Other system-service callbacks require their own semantics and tests.
 pub fn vm86_system_probe_entry<F>(p:&mut Machine<F>)->Result<bool,String>{
-    if !matches!((p.cpu.regs[0]>>8)&255,0x4f|0x90|0x91|0xc0|0xc2|0xf9){return Ok(false);}
+    // Limit the HP and PS/2 POS probes to their exact subfunctions.
+    let ax=p.cpu.regs[0] as u16;
+    if !matches!(ax,0x4dd4|0xc400) && !matches!(ax>>8,0x4f|0x90|0x91|0xc0|0xc2|0xf9){return Ok(false);}
     let Some(frame)=vectors::vm86_callback_frame(p,0x15)? else{return Ok(false);};
     match dispatch(p,0x15)?{
         Some(None)=>{},

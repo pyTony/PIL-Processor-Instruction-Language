@@ -224,8 +224,10 @@ pub struct Ram {
     /// ROM chip on the bus does. Unlike `readonly`, no fault is raised.
     rom:Vec<std::ops::Range<usize>>,
     a20_enabled:bool,
+    pc_high_pci_reads:bool,
     planar:Option<Box<super::vga_planar::Planar>>,
     svga:Option<Box<super::svga_vram::SvgaVram>>,
+    lfb_base:Option<u32>,
     /// A Cell so that `as_level` can make one access supervisor-level (a
     /// descriptor or TSS read at CPL 3) through `&self`.
     paging:std::cell::Cell<Option<Paging>>,
@@ -249,7 +251,7 @@ pub struct Ram {
 /// mode guest addresses end at 10FFEFh, so guests cannot reach it.
 pub const PLANE_ALIAS:u32=0xf000_0000;
 impl Ram {
-    pub fn new(bytes:usize)->Self {Self{data:vec![0;bytes],readonly:Vec::new(),readonly_end:0,rom:Vec::new(),a20_enabled:true,planar:None,svga:None,paging:std::cell::Cell::new(None),micro_tlb:Default::default(),marks:Default::default(),has_marks:std::cell::Cell::new(false),tlb:std::cell::RefCell::new(Tlb::new(bytes)),code_watch:CodeWatch::new(bytes),text_watch:None,video_watch:None,planar_trace:None,code_origins:Default::default()}}
+    pub fn new(bytes:usize)->Self {Self{data:vec![0;bytes],readonly:Vec::new(),readonly_end:0,rom:Vec::new(),a20_enabled:true,pc_high_pci_reads:false,planar:None,svga:None,lfb_base:Some(super::svga_vram::LFB_BASE),paging:std::cell::Cell::new(None),micro_tlb:Default::default(),marks:Default::default(),has_marks:std::cell::Cell::new(false),tlb:std::cell::RefCell::new(Tlb::new(bytes)),code_watch:CodeWatch::new(bytes),text_watch:None,video_watch:None,planar_trace:None,code_origins:Default::default()}}
     /// Resize physical RAM cleanly before execution (preserving existing contents
     /// below `bytes` and invalidating cached code/TLB state).
     pub fn resize(&mut self,bytes:usize)->Result<(),String>{
@@ -684,8 +686,17 @@ impl Ram {
     pub fn set_svga(&mut self,svga:Option<super::svga_vram::SvgaVram>){self.svga=svga.map(Box::new);}
     fn svga_banked(&self)->bool{self.svga.as_deref().is_some_and(|s|s.banked())}
     fn svga_window(&self,index:usize)->Option<usize>{self.svga.as_deref()?.window_offset(index)}
-    fn svga_lfb(&self,bus:u32)->Option<usize>{self.svga.as_deref()?.lfb_offset(bus)}
-    fn svga_lfb_span(&self,bus:u32,bytes:usize)->Option<usize>{self.svga.as_deref()?.lfb_span(bus,bytes)}
+    /// The PCI aperture can be disabled or moved independently of mode changes.
+    pub fn map_lfb(&mut self,base:Option<u32>){
+        self.lfb_base=base;
+    }
+    fn svga_lfb(&self,bus:u32)->Option<usize>{self.svga_lfb_span(bus,1)}
+    fn svga_lfb_span(&self,bus:u32,bytes:usize)->Option<usize>{
+        let svga=self.svga.as_deref()?;
+        let off=bus.checked_sub(self.lfb_base?)?;
+        let off=off as usize;
+        (svga.lfb() && off.checked_add(bytes)?<=svga.bytes().len()).then_some(off)
+    }
     /// Plane offset of a physical byte in the planar window, while one is mapped.
     fn window(&self,index:usize)->Option<usize>{
         self.planar.as_deref()?.aperture_offset(index)
@@ -712,6 +723,15 @@ impl Ram {
         }
         let p=self.planar.as_deref_mut().unwrap();let ps=p.plane_size();
         for shift in 0..bytes{let at=offset+shift;p.poke(at/ps,at%ps,(value>>(shift*8))as u8);}
+    }
+    /// Unclaimed PCI reads in the high address gap return all ones on a PC.
+    /// Limit this to the gap above the local APIC reservation and below the
+    /// 440FX high BIOS region. A mapped framebuffer takes priority.
+    /// Keep standalone CPU memory and DMA validation strict.
+    pub fn enable_pc_high_pci_reads(&mut self){self.pc_high_pci_reads=true;}
+    fn high_pci_read(&self,bus:u32,bytes:usize)->bool{
+        bus>=0xfef0_0000 && self.pc_high_pci_reads && bus as usize>=self.data.len()
+            && u64::from(bus)+bytes as u64<=0xffe0_0000
     }
     pub fn set_a20_enabled(&mut self,enabled:bool){self.a20_enabled=enabled;}
     pub fn physical_address(&self,address:u32)->u32{if self.a20_enabled{address}else{address&!0x10_0000}}
@@ -775,13 +795,13 @@ impl Ram {
                         if end<=self.data.len()&&(!write||index>=self.readonly_end){return Ok(());}
                     }
                 }
-                if self.svga_lfb_span(at,bytes).is_none(){self.range(at,bytes,write).map_err(|_|fault)?;}
+                if self.svga_lfb_span(at,bytes).is_none()&&(write||!self.high_pci_read(at,bytes)){self.range(at,bytes,write).map_err(|_|fault)?;}
                 return Ok(());
             }
             // Byte by byte: a page fault names the first byte that faults.
             for i in 0..bytes as u32{
                 let at=self.locate(address+i,write)?;
-                if self.svga_lfb(at).is_none(){self.range(at,1,write).map_err(|_|fault)?;}
+                if self.svga_lfb(at).is_none()&&(write||!self.high_pci_read(at,1)){self.range(at,1,write).map_err(|_|fault)?;}
             }
             return Ok(());
         }
@@ -791,7 +811,7 @@ impl Ram {
             let guest=address+done as u32;
             let chunk=if self.a20_enabled{bytes-done}else{(bytes-done).min(0x100000-(guest as usize&0xfffff))};
             let phys=self.physical_address(guest);
-            if self.svga_lfb_span(phys,chunk).is_none(){self.range(phys,chunk,write).map_err(|_|fault)?;}
+            if self.svga_lfb_span(phys,chunk).is_none()&&(write||!self.high_pci_read(phys,chunk)){self.range(phys,chunk,write).map_err(|_|fault)?;}
             done+=chunk;
         }
         if bytes==0{
@@ -803,6 +823,7 @@ impl Ram {
     fn load_bus_byte(&self,bus:u32,paged:bool)->u8{
         if let Some(off)=self.svga_lfb(bus){return self.svga.as_deref().unwrap().read_at(off);}
         let index=bus as usize;
+        if self.high_pci_read(bus,1){return 0xff;}
         if let Some(at)=self.window(index){return self.planar.as_deref().unwrap().read(at);}
         if let Some(off)=self.svga_window(index){return self.svga.as_deref().unwrap().read_at(off);}
         if paged{self.byte(index)}else{self.data[index]}
@@ -855,11 +876,10 @@ impl Ram {
             if self.a20_enabled&&(address&0xfff)+bytes as u32<=0x1000{
                 let bus=self.locate(address,false)?;
                 let index=bus as usize;
-                if bus<super::svga_vram::LFB_BASE{
+                if index<self.data.len(){
                     if let Some(end)=index.checked_add(bytes){
                         if end<=self.data.len()
-                            &&self.planar.is_none()
-                            &&!self.svga_banked()
+                            &&!(0xa0000..0xc0000).contains(&index)
                             &&!self.has_marks.get()
                         {
                             let s=&self.data[index..end];
@@ -926,11 +946,10 @@ impl Ram {
             if self.a20_enabled&&(address&0xfff)+bytes as u32<=0x1000{
                 let bus=self.locate(address,true)?;
                 let index=bus as usize;
-                if bus<super::svga_vram::LFB_BASE{
+                if index<self.data.len(){
                     if let Some(end)=index.checked_add(bytes){
                         if end<=self.data.len()
-                            &&self.planar.is_none()
-                            &&!self.svga_banked()
+                            &&!(0xa0000..0xc0000).contains(&index)
                             &&self.text_watch.is_none()
                             &&self.video_watch.is_none()
                             &&(index>=self.readonly_end||self.readonly.iter().all(|r|end<=r.start||index>=r.end))
@@ -980,11 +999,11 @@ impl Ram {
         }
         Ok(())
     }
-    /// Bulk forward `REP STOS` within a single 4 KiB page (ordinary RAM or SVGA LFB).
+    /// Bulk forward `REP STOS` within a single 4 KiB page (RAM, linear VRAM or planar STOSB).
     /// Returns the number of elements stored (0 if the caller should fall back to
     /// element-by-element execution for faults, watches, ROM/readonly, or page edges).
     pub fn bulk_stos(&mut self,dst_linear:u32,elem_bytes:usize,value:u32,max_count:usize)->usize{
-        if max_count==0||!self.a20_enabled||self.planar.is_some()||self.svga_banked()
+        if max_count==0||!self.a20_enabled||self.planar_trace.is_some()
             ||self.text_watch.is_some()||self.video_watch.is_some()
         {
             return 0;
@@ -995,6 +1014,15 @@ impl Ram {
         let n_bytes=count*elem_bytes;
         if self.has_marks.get(){self.settle();}
         let Ok(bus)=self.locate(dst_linear,true) else{return 0;};
+        // Both apertures and bank boundaries are page aligned. Classify
+        // physical addresses after translation, even for paged aliases.
+        if let Some(off)=self.window(bus as usize){
+            if elem_bytes!=1 || self.range(bus,n_bytes,true).is_err(){return 0;}
+            let ok=self.planar.as_deref_mut().unwrap().fill_bytes(off,value as u8,n_bytes);
+            if ok&&self.has_marks.get(){self.settle();}
+            return if ok{count}else{0};
+        }
+        if self.svga_window(bus as usize).is_some(){return 0;}
         let fill=|slice:&mut [u8]|match elem_bytes{
             1=>slice.fill(value as u8),
             2=>{let b=(value as u16).to_le_bytes();for c in slice.chunks_exact_mut(2){c.copy_from_slice(&b);}},
@@ -1020,9 +1048,9 @@ impl Ram {
         count
     }
     /// Bulk forward `REP MOVS` within a single 4 KiB page on both source and destination
-    /// (ordinary RAM and/or SVGA LFB). Returns the number of elements copied (0 to fall back).
+    /// (RAM, linear VRAM, or planar latch MOVSB). Returns elements copied (0 to fall back).
     pub fn bulk_movs(&mut self,dst_linear:u32,src_linear:u32,elem_bytes:usize,max_count:usize)->usize{
-        if max_count==0||!self.a20_enabled||self.planar.is_some()||self.svga_banked()
+        if max_count==0||!self.a20_enabled||self.planar_trace.is_some()
             ||self.text_watch.is_some()||self.video_watch.is_some()
         {
             return 0;
@@ -1036,6 +1064,17 @@ impl Ram {
         let Ok(src_bus)=self.locate(src_linear,false) else{return 0;};
         let Ok(dst_bus)=self.locate(dst_linear,true) else{return 0;};
         if self.has_marks.get(){self.settle();}
+        let src=src_bus as usize;
+        let dst=dst_bus as usize;
+        match (self.window(src),self.window(dst)){
+            (Some(from),Some(to)) if elem_bytes==1 && self.range(src_bus,n_bytes,false).is_ok()
+                && self.range(dst_bus,n_bytes,true).is_ok()=>{
+                return if self.planar.as_deref_mut().unwrap().copy_latched(from,to,n_bytes){count}else{0};
+            }
+            (None,None)=>{},
+            _=>return 0,
+        }
+        if self.svga_window(src).is_some()||self.svga_window(dst).is_some(){return 0;}
         let src_lfb=self.svga_lfb_span(src_bus,n_bytes);
         let dst_lfb=self.svga_lfb_span(dst_bus,n_bytes);
         match (src_lfb,dst_lfb){

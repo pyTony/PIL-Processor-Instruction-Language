@@ -147,7 +147,10 @@ impl Disk{
     /// because both share the same open backing file. An external writer must
     /// not change or resize the mounted image during emulation.
     pub fn fixed_file(path:&std::path::Path)->Result<Self,String>{
-        let backing=FileStorage::open(path,true).map_err(|e|format!("{}: {e}",path.display()))?;
+        Self::open_fixed(path,false)
+    }
+    pub fn open_fixed(path:&std::path::Path,cow:bool)->Result<Self,String>{
+        let backing=FileStorage::fixed(path,cow).map_err(|e|format!("cannot open or lock {}: {e}",path.display()))?;
         let len=backing.len();
         let cylinders=len/(16*63*512);
         if cylinders==0||cylinders>16383{

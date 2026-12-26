@@ -27,7 +27,9 @@ mod dine_x11_keys;
 #[cfg(any(all(unix,feature = "x11"),test))]
 mod dine_x11_menu;
 mod block_compiler;
+mod linux_elf;
 mod native_application;
+mod win32_pe;
 #[path="dos/encoding.rs"]
 mod dos_encoding;
 #[path="dos/text_io.rs"]
@@ -71,7 +73,7 @@ DOS and ROM:
       --guest-keymap us|uk|fi is the booted system's keyboard layout for
       pasted text. In DOS mode --hd-image DISK gives the program a fixed
       disk for INT 13h and the AT controller (not a DOS drive).
-      With --config FILE, boot_hd and cdrom can select a hard disk and CD.
+      --cow keeps booted fixed disks and folder changes in RAM until exit.\n      With --config FILE, boot_hd and cdrom can select a hard disk and CD.
       Without a boot image or PROGRAM, the configuration's program and args start. Its
       fpu, mouse, ansi, utc_offset and host_pointer apply unless options
       are given. --host-pointer: the window's own arrow is hidden while the
@@ -82,6 +84,8 @@ DOS and ROM:
   --run-rom PATH [--steps N] [--capture-port PORT --capture-file FILE]
       Run a 64 or 128 KiB ROM; optionally save raw byte OUTs to PORT
       in a new file, without altering device I/O (for example test386 EE).
+  --run-elf PATH [ARGS...]            Run a static i386 Linux ELF32 executable
+  --run-pe PATH [ARGS...]             Run a 32-bit i386 Win32 PE32 executable
   --dos-list [--all] IMAGE|ZIP        List container entries
   --dos-read IMAGE|ZIP INNER [DEST]   Read/extract one entry
   --dos-extract IMAGE|ZIP NEW_DIR     Extract a container
@@ -247,6 +251,8 @@ pub fn run_cli() -> Result<(), String> {
         // folder disk's changes go back to the folder when the run ends.
         if script.is_some()&&(!keys.is_empty()||!typed.is_empty()||!changes.is_empty()){return Err("--script replaces --keys, --type and --change-floppy".into());}
         let defaults=if config.is_some(){dos_config::console_settings(config)?}else{Default::default()};
+        if defaults.cow{return Err("--boot-probe cannot use a cow profile; use --dos-console".into());}
+        net|=defaults.net;
         cpu=cpu.or(defaults.cpu);fpu=fpu.or(defaults.fpu);ram_mb=ram_mb.or(defaults.ram_mb);
         let folder=defaults.boot_folder(folder,drive,hard_disk.is_some());
         let folder=folder.map(|dir|dos::FolderDisk::create(&dir)).transpose()?;
@@ -356,6 +362,16 @@ pub fn run_cli() -> Result<(), String> {
             return debugger::repl_image(std::io::stdin().lock(),std::io::stdout().lock(),&args[3]).map_err(|e|e.to_string());
         }
         return debugger::repl(std::io::stdin().lock(),std::io::stdout().lock()).map_err(|e|e.to_string());
+    }
+    if args.get(1).map(String::as_str)==Some("--run-elf"){
+        let path=args.get(2).ok_or("usage: pil --run-elf PATH [ARGS...]")?;
+        let status=linux_elf::run_file(path,&args[2..])?;
+        std::process::exit(status);
+    }
+    if args.get(1).map(String::as_str)==Some("--run-pe"){
+        let path=args.get(2).ok_or("usage: pil --run-pe PATH [ARGS...]")?;
+        let status=win32_pe::run_file(path,&args[2..])?;
+        std::process::exit(status);
     }
     if args.get(1).map(String::as_str)==Some("--emit-native-application"){
         if args.len()!=4{return Err("usage: pil --emit-native-application INPUT OUTPUT.rs".into());}

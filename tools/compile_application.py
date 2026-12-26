@@ -71,7 +71,16 @@ def main(argv=None):
     if runtime_arg is None:
         run(['cargo', 'build', '--release', '--locked', '--lib',
              *runtime_startup.cargo_features('library', forms_model)])
-    identity = hashlib.sha256(source.read_bytes()).hexdigest()
+    raw = source.read_bytes()
+    identity = hashlib.sha256(raw).hexdigest()
+    is_elf = raw[:4] == b'\x7fELF'
+    is_pe = (
+        len(raw) >= 0x40
+        and raw[:2] == b'MZ'
+        and int.from_bytes(raw[0x3c:0x40], 'little') >= 0x40
+        and raw[int.from_bytes(raw[0x3c:0x40], 'little'):int.from_bytes(raw[0x3c:0x40], 'little') + 4] == b'PE\0\0'
+    )
+    use_pil = args.pil or is_elf or is_pe
     build = target / 'native-applications' / (source.stem + '-' + identity[:16])
     build.mkdir(parents=True, exist_ok=True)
     rust_source = build / 'application.rs'
@@ -80,11 +89,11 @@ def main(argv=None):
     for path in (rust_source, prepared, rust_source.with_suffix('.pilmap'), rust_source.with_suffix('.pilimg')):
         if path.exists():
             path.unlink()
-    emit_flag = '--emit-native-pil' if args.pil else '--emit-native-application'
+    emit_flag = '--emit-native-pil' if use_pil else '--emit-native-application'
     run([engine, emit_flag, source, rust_source])
     output.mkdir(parents=True, exist_ok=True)
     staged_executable = build / ('application' + binary_suffix)
-    opt_level = '3' if args.pil else 's'
+    opt_level = '3' if use_pil else 's'
     command = ['rustc', '--edition=2021', '--crate-name', 'native_application',
                '-C', f'opt-level={opt_level}', '-C', 'strip=symbols', '-C', 'panic=abort',
                '-C', 'lto=fat', '-C', 'codegen-units=1',
@@ -104,19 +113,20 @@ def main(argv=None):
                   file=sys.stderr)
     shutil.copy2(staged_executable, executable)
     record = {
-        'format': 1,
+        'format': 2 if use_pil else 1,
+        'guest_format': 'linux-elf32' if is_elf else 'win32-pe32' if is_pe else 'dos',
         'input_name': source.name,
         'input_sha256': identity,
         'application': executable.name,
         'shared_runtime': runtime.name,
-        'startup_relocation': 'completed during compilation',
-        'application_dispatch': ('PIL-lowered Rust basic blocks compiled into the application'
-                                 if args.pil else 'native address dispatch to shared native CPU forms'),
+        'startup_relocation': 'static virtual mapping' if (is_elf or is_pe) else 'completed during compilation',
+        'application_dispatch': ('PIL-lowered Rust basic blocks calling OS-agnostic pil_run_application_v1'
+                                 if use_pil else 'native address dispatch to shared native CPU forms'),
         'original_file_required_at_runtime': False,
         'retained_executable_resources': True,
         'original_input_bytes_retained_as_resources': True,
         'modified_or_generated_code': ('shared block engine or interpreter; compiled blocks resume when code bytes match again'
-                                       if args.pil else 'separate shared interpreter path'),
+                                       if use_pil else 'separate shared interpreter path'),
         'complete_native_coverage': 'must be measured; not asserted by this build',
     }
     metadata.write_text(json.dumps(record, indent=2) + '\n', encoding='utf-8')

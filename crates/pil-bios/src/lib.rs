@@ -8,6 +8,8 @@ use pil_cpu::address::{MemoryContext,SegmentCache,SegmentRegister};
 use pil_cpu::memory::{MemWidth,Ram};
 use pil_pc::Machine;
 
+mod acpi;
+mod apm;
 pub mod block_move;
 pub mod boot;
 pub mod color_text;
@@ -21,6 +23,7 @@ pub mod planar;
 pub mod rom_font;
 pub mod services;
 pub mod vbe;
+mod pci;
 pub mod vectors;
 pub mod video_parameters;
 

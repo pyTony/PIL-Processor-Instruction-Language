@@ -29,6 +29,7 @@ enum Transfer{None,Read{left:u32},Write{left:u32},Identify}
 
 #[derive(Clone,Debug)]
 pub struct Ata{
+    activity:[CommandActivity;2],
     secondary:Option<Box<atapi::Cdrom>>,
     error:u8,count:u8,sector:u8,cylinder:u16,head:u8,status:u8,control:u8,
     buffer:Box<[u8;512]>,at:usize,transfer:Transfer,
@@ -37,10 +38,25 @@ pub struct Ata{
     geometry:[Option<(u32,u32)>;2],
 }
 impl Default for Ata{
-    fn default()->Self{Self{secondary:None,error:1,count:1,sector:1,cylinder:0,head:0,status:READY|SEEK,control:0,buffer:Box::new([0;512]),at:0,transfer:Transfer::None,geometry:[None;2]}}
+    fn default()->Self{Self{activity:Default::default(),secondary:None,error:1,count:1,sector:1,cylinder:0,head:0,status:READY|SEEK,control:0,buffer:Box::new([0;512]),at:0,transfer:Transfer::None,geometry:[None;2]}}
 }
 
+/// Counts direct task-file commands independently of BIOS disk transfers.
+#[derive(Clone,Copy,Debug,Default)]
+pub struct CommandActivity{
+    pub commands:u64,pub identifies:u64,pub reads:u64,pub writes:u64,
+    pub failures:u64,pub last_command:Option<u8>,pub last_failure:Option<(u8,u8)>,
+}
 impl Ata{
+    /// Can firmware program a BIOS CHS address without interrupting a
+    /// transfer or using a different drive geometry?
+    pub fn accepts_chs(&self,unit:usize,heads:u32,sectors:u32)->bool{
+        self.status&(BUSY|DRQ)==0 && heads<=16
+            && self.geometry.get(unit).is_some_and(|g|g.is_none_or(|v|v==(heads,sectors)))
+    }
+
+    pub fn activity(&self)->&[CommandActivity;2]{&self.activity}
+
     /// Port I/O for the controller; None for other ports or without a disk.
     /// `word` is a 16-bit access, valid at the data port only.
     pub fn io<F>(p:&mut Machine<F>,port:u16,input:bool,word:bool,value:u16)->Result<Option<u16>,String>{
@@ -94,7 +110,7 @@ fn control(a:&mut Ata,value:u8){
     let was=a.control;a.control=value;
     if value&4!=0{a.status=BUSY;a.transfer=Transfer::None;}
     else if was&4!=0{
-        *a=Ata{control:value,geometry:a.geometry,secondary:a.secondary.take(),..Ata::default()};
+        *a=Ata{activity:a.activity,control:value,geometry:a.geometry,secondary:a.secondary.take(),..Ata::default()};
     }
 }
 
@@ -132,7 +148,12 @@ fn advance<F>(p:&mut Machine<F>){
         if u32::from(a.head&0x0f)+1<heads{a.head+=1;}else{a.head&=0xf0;a.cylinder=a.cylinder.wrapping_add(1);}
     }
 }
-fn fail<F>(p:&mut Machine<F>,error:u8){p.ata.error=error;p.ata.status=READY|SEEK|ERR;p.ata.transfer=Transfer::None;interrupt(p);}
+fn fail<F>(p:&mut Machine<F>,error:u8){
+    let drive=usize::from(unit(p));
+    let stats=&mut p.ata.activity[drive];
+    stats.failures+=1;
+    stats.last_failure=stats.last_command.map(|cmd|(cmd,error));
+    p.ata.error=error;p.ata.status=READY|SEEK|ERR;p.ata.transfer=Transfer::None;interrupt(p);}
 fn done<F>(p:&mut Machine<F>){p.ata.status=READY|SEEK;p.ata.transfer=Transfer::None;interrupt(p);}
 /// Load the addressed sector for the host to read, and announce it.
 fn load_sector<F>(p:&mut Machine<F>,left:u32)->Result<(),String>{
@@ -147,6 +168,16 @@ fn load_sector<F>(p:&mut Machine<F>,left:u32)->Result<(),String>{
 
 fn command<F>(p:&mut Machine<F>,cmd:u8)->Result<(),String>{
     if p.ata.control&4!=0{return Ok(());}
+    let drive=usize::from(unit(p));
+    let stats=&mut p.ata.activity[drive];
+    stats.commands+=1;
+    stats.last_command=Some(cmd);
+    match cmd{
+        0xec=>stats.identifies+=1,
+        0x20..=0x23=>stats.reads+=1,
+        0x30..=0x33=>stats.writes+=1,
+        _=>{},
+    }
     p.ata.error=0;
     let count=if p.ata.count==0{256}else{u32::from(p.ata.count)};
     match cmd{

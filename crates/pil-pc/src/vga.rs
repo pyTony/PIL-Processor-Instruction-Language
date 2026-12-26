@@ -71,7 +71,7 @@ impl VbeState {
 }
 
 #[derive(Clone,Debug,PartialEq,Eq)]
-pub struct Vga { pub attr:[u8;21], attr_index:u8, attr_data:bool, cga_color:u8, cga_mode:u8, dac:[[u8;3];256], dac_mask:u8, dac_read:u8, dac_write:u8, read_component:u8, write_component:u8, dac_read_mode:bool, index:u8, misc_output:u8, feature_control:u8, regs:[u8;25], pub start_override:bool, pub cursor_override:bool, display_start:u16, start_written_frame:Option<u64>, pub idle:Controllers,
+pub struct Vga { pub attr:[u8;21], attr_index:u8, attr_data:bool, cga_color:u8, cga_mode:u8, dac:[[u8;3];256], dac_mask:u8, dac_index:u8, dac_component:u8, dac_read_mode:bool, index:u8, misc_output:u8, feature_control:u8, regs:[u8;25], pub start_override:bool, pub cursor_override:bool, display_start:u16, start_written_frame:Option<u64>, pub idle:Controllers,
     /// Text-mode font memory (plane 2, see dos_vga_font) while A0000h does not show it.
     pub font:Option<crate::vga_planar::Planar>,
     /// Graphics planes temporarily unmapped while a BIOS text screen is shown.
@@ -95,7 +95,7 @@ pub struct Display{pub mode:u8,pub columns:u32,pub rows:u32}
 impl Default for Display{fn default()->Self{Self{mode:3,columns:80,rows:25}}}
 const TEXT_CRTC_80:[u8;25]=[0x5f,0x4f,0x50,0x82,0x55,0x81,0xbf,0x1f,0,0x4f,0x0d,0x0e,0,0,0,0,0x9c,0x8e,0x8f,0x28,0x1f,0x96,0xb9,0xa3,0xff];
 fn default_text_dac()->[[u8;3];256]{let mut d=default_palette();for i in 0..64{d[i]=ega_dac(i);}d}
-impl Default for Vga {fn default()->Self{Self{attr:{let mut a=EGA_ATTR;a[16]=0x0c;a},attr_index:0x20,attr_data:false,cga_color:0x30,cga_mode:0x29,dac:default_text_dac(),dac_mask:255,dac_read:0,dac_write:0,read_component:0,write_component:0,dac_read_mode:false,index:0,misc_output:0x67,feature_control:0,regs:TEXT_CRTC_80,start_override:false,cursor_override:false,display_start:0,start_written_frame:None,idle:Controllers::standard(3),font:None,graphics_vram:None,display:Display::default(),mode_sets:0,free:false,vbe:VbeState::default()}}}
+impl Default for Vga {fn default()->Self{Self{attr:{let mut a=EGA_ATTR;a[16]=0x0c;a},attr_index:0x20,attr_data:false,cga_color:0x30,cga_mode:0x29,dac:default_text_dac(),dac_mask:255,dac_index:0,dac_component:0,dac_read_mode:false,index:0,misc_output:0x67,feature_control:0,regs:TEXT_CRTC_80,start_override:false,cursor_override:false,display_start:0,start_written_frame:None,idle:Controllers::standard(3),font:None,graphics_vram:None,display:Display::default(),mode_sets:0,free:false,vbe:VbeState::default()}}}
 /// Sequencer and graphics controller registers outside the planar modes,
 /// where the planes are not mapped. The BIOS mode set loads the mode's
 /// standard values. Programs may write the registers that only steer planar
@@ -304,6 +304,13 @@ impl Vga {
     pub fn cursor(&self)->u16{u16::from_be_bytes([self.regs[14],self.regs[15]])}
     /// CRTC cursor start (0Ah, bit 5 off) and end (0Bh) registers.
     pub fn cursor_registers(&self)->(u8,u8){(self.regs[10],self.regs[11])}
+    /// Known absent CRTC mirror and extension ports on the plain VGA profile.
+    /// Keep other unmodelled addresses (including 3DBh-3DDh) on the normal
+    /// device/PnP dispatch path rather than silently accepting them.
+    pub(crate) fn probe_port(port:u16)->bool{
+        matches!(port,0x3b0..=0x3b3|0x3b6..=0x3b9|
+            0x3cd|0x3d0..=0x3d3|0x3d6|0x3d7|0x3de|0x3df)
+    }
     pub fn io(&mut self,port:u16,input:bool,value:u8)->Result<Option<u8>,String>{
         match (port,input) {
             // Input Status 0 shares 3C2h with the *write-only* miscellaneous
@@ -339,17 +346,21 @@ impl Vga {
             },
             // Plain VGA lacks the Tseng bank switch and the Chips & Technologies
             // (3D6h/3D7h) and Oak (3DEh/3DFh) extension index/data pairs.
-            (0x3cd|0x3d6|0x3d7|0x3de|0x3df,_)=>return Ok(Some(if input{0xff}else{0})),
+            // The configured adapter is VGA, not an original 6845 CGA/MDA
+            // or Hercules card. The 6845 mirror ports and absent extension
+            // registers must not answer as aliases of the VGA CRTC: a probe
+            // could otherwise detect an adapter that is not implemented.
+            (port,_) if Self::probe_port(port)=>return Ok(Some(if input{0xff}else{0})),
             (0x3d9,false)=>{self.set_cga_color(value);return Ok(Some(0));},
             (0x3d9,true)=>return Ok(Some(0xff)),
             (0x3c6,true)=>return Ok(Some(self.dac_mask)),
             (0x3c6,false)=>{self.dac_mask=value;return Ok(Some(0));},
             (0x3c7,true)=>return Ok(Some(if self.dac_read_mode{3}else{0})),
-            (0x3c7,false)=>{self.dac_read=value;self.read_component=0;self.dac_read_mode=true;return Ok(Some(0));},
-            (0x3c8,true)=>return Ok(Some(self.dac_write)),
-            (0x3c8,false)=>{self.dac_write=value;self.write_component=0;self.dac_read_mode=false;return Ok(Some(0));},
-            (0x3c9,true)=>{let x=self.dac[self.dac_read as usize][self.read_component as usize];self.read_component+=1;if self.read_component==3{self.read_component=0;self.dac_read=self.dac_read.wrapping_add(1);}return Ok(Some(x));},
-            (0x3c9,false)=>{let mask=self.dac_mask_bits();self.dac[self.dac_write as usize][self.write_component as usize]=value&mask;self.write_component+=1;if self.write_component==3{self.write_component=0;self.dac_write=self.dac_write.wrapping_add(1);}return Ok(Some(0));},
+            (0x3c7,false)=>{self.dac_index=value;self.dac_component=0;self.dac_read_mode=true;return Ok(Some(0));},
+            (0x3c8,true)=>return Ok(Some(self.dac_index)),
+            (0x3c8,false)=>{self.dac_index=value;self.dac_component=0;self.dac_read_mode=false;return Ok(Some(0));},
+            (0x3c9,true)=>{let x=self.dac[self.dac_index as usize][self.dac_component as usize];self.dac_component+=1;if self.dac_component==3{self.dac_component=0;self.dac_index=self.dac_index.wrapping_add(1);}return Ok(Some(x));},
+            (0x3c9,false)=>{let mask=self.dac_mask_bits();self.dac[self.dac_index as usize][self.dac_component as usize]=value&mask;self.dac_component+=1;if self.dac_component==3{self.dac_component=0;self.dac_index=self.dac_index.wrapping_add(1);}return Ok(Some(0));},
             _=>{},
         }
         if port==0x3cc&&input{return Ok(Some(self.misc_output));}

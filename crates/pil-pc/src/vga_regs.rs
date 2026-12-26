@@ -62,6 +62,23 @@ pub fn plane_window(v:&Vga)->bool{
     gc[6]&0x0c<=0x04&&(seq[4]&0x08!=0||seq[4]&0x04!=0)&&gc[5]&0x10==0
 }
 
+/// Only the bank window follows the display mode on a booted PC.
+/// Drivers can map and test the physical framebuffer before switching
+/// modes, and keep that mapping across text and planar transitions.
+pub fn leave_packed_mode<F>(p: &mut Machine<F>) {
+    if !p.booted {
+        p.ram.set_svga(None);
+        return;
+    }
+    if let Some(vram) = p.ram.svga_mut() {
+        vram.set_banked(false);
+    } else {
+        let mut vram = pil_cpu::svga_vram::SvgaVram::new();
+        vram.set_banked(false);
+        p.ram.set_svga(Some(vram));
+    }
+}
+
 /// Maps or unmaps the planes and recomputes the display after a register
 /// write in a booted machine.
 pub fn sync<F>(p:&mut Machine<F>){
@@ -70,7 +87,7 @@ pub fn sync<F>(p:&mut Machine<F>){
         // An untrapped standard-VGA sequencer reset or alphanumeric text
         // selection on the physical hardware exits VBE mode.
         if p.vga.idle.seq[0]&3!=3||p.vga.idle.gc[6]&1==0{
-            p.ram.set_svga(None);
+            leave_packed_mode(p);
             let mode=if p.vga.idle.gc[6]&0x0c==0x08{7}else{3};
             p.vga.vbe.clear_active(mode);
         }else{

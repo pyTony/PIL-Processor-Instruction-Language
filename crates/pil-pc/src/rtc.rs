@@ -4,11 +4,14 @@
 //! while it is set are staged and take effect together when it is cleared,
 //! as an OS's clock program sets the time. Status A rate selection (RS 0..15),
 //! Status B PIE/UIE/SQWE, Status C (IRQF/PF/UF, read-to-clear), and slave PIC
-//! IRQ8 are modelled for BCD 24-hour mode; binary, 12-hour, alarm, and DSE
+//! IRQ8 are modelled for BCD 24-hour mode; binary, 12-hour, alarm interrupt, and DSE
 //! modes remain unsupported.
 use std::time::{SystemTime,UNIX_EPOCH};
 #[derive(Clone,Debug,PartialEq,Eq)]
-pub struct Rtc{adjust_seconds:i64,weekday_adjust:i64,
+pub struct Rtc{
+    // Raw seconds, minutes and hours alarm bytes, including wildcard bits.
+    alarm:[u8;3],
+    adjust_seconds:i64,weekday_adjust:i64,
     /// Session-local setup RAM, initialized from POST values on first write.
     pub(crate) setup:Option<Box<[u8;48]>>,
     /// While status B's SET bit is on: the clock registers as frozen and
@@ -35,7 +38,7 @@ pub struct Rtc{adjust_seconds:i64,weekday_adjust:i64,
 impl Default for Rtc{
     fn default()->Self{
         Self{
-            adjust_seconds:0,weekday_adjust:0,setup:None,frozen:None,divider_reset:false,
+            alarm:[0;3],adjust_seconds:0,weekday_adjust:0,setup:None,frozen:None,divider_reset:false,
             rate:6,pie:false,uie:false,sqwe:false,status_c:0,irq_raised:false,
             periodic_edge:None,update_edge:None,next_event:None,probe_ticks:0,
         }
@@ -82,6 +85,7 @@ impl Rtc{
     }
     /// BCD, 24-hour registers, with Sunday=1. Caller handles non-clock CMOS.
     pub fn read(&self,offset:Option<i64>,index:u8)->Option<u8>{
+        if matches!(index,1|3|5){return Some(self.alarm[usize::from(index/2)]);}
         if let (Some(regs),Some(at))=(self.frozen,slot(index)){return Some(regs[at]);}
         let d=self.date_at(base(offset));let value=match index{0=>d.seconds%60,2=>d.seconds/60%60,4=>d.seconds/3600,6=>d.weekday,7=>d.day,8=>d.month,9=>d.year%100,0x32=>d.year/100,_=>return None};
         Some(((value/10)<<4|value%10)as u8)
@@ -125,6 +129,14 @@ impl Rtc{
         let value=self.status_c;
         self.status_c=0;
         self.irq_raised=false;
+        value
+    }
+    /// Read Status Register C, clear all interrupt flags, and withdraw any
+    /// still-pending unacknowledged IRQ8 line latched in the slave PIC.
+    pub fn acknowledge_status_c(&mut self,pic:&mut crate::ports::pic::Pair)->u8{
+        let was_raised=self.irq_raised;
+        let value=self.read_status_c();
+        if was_raised{pic.lower_slave(0);}
         value
     }
     /// Advance periodic/update flags from `pit_now` (or deterministic poll ticks)
@@ -193,13 +205,20 @@ impl Rtc{
             }
         }else{
             self.status_c&=!0x80;
-            self.irq_raised=false;
+            if self.irq_raised{
+                self.irq_raised=false;
+                pic.lower_slave(0);
+            }
         }
     }
     /// A CPU write to a clock register or status A/B (other CMOS registers
     /// are the caller's). Nothing changes when the write is refused.
     pub fn write(&mut self,offset:Option<i64>,index:u8,value:u8)->Result<(),String>{self.write_at(base(offset),index,value)}
     fn write_at(&mut self,now:i64,index:u8,value:u8)->Result<(),String>{
+        if matches!(index,1|3|5){
+            self.alarm[usize::from(index/2)]=value;
+            return Ok(());
+        }
         if index==0x0a{
             // Divider normal (010b) or held in reset (11xb), any RS rate 0..=15.
             if !matches!(value>>4&7,2|6|7){return Err(format!("CMOS status A value {value:02X}h is not modelled (32.768 kHz base only)"));}

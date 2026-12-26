@@ -91,10 +91,29 @@ fn finish<F>(p:&mut Machine<F>,drive:u8,status:u8)->Result<(),String>{
 }
 
 /// A virtual-8086 monitor can chain to the original ROM INT 13h entry.
-/// Keep the existing disk service and its carry result, sharing firmware
-/// identity and frame handling with the video BIOS.
+/// For native CHS accesses let the monitor observe the task file through
+/// guest I/O before the BIOS transfers data. Both callbacks validate the
+/// mapped ROM and the caller's frame, including after a reflected I/O trap.
 pub fn vm86_entry<F>(p:&mut Machine<F>)->Result<bool,String>{
-    let Some(frame)=super::vectors::vm86_callback_frame(p,0x13)? else{return Ok(false);};
+    use super::vectors;
+    let entry=vectors::ENTRIES+3*0x13;
+    let resume=0xf0000+u32::from(vectors::DISK_CALLBACK_OFFSET);
+    let at_entry=vectors::entry_vector(p)==Some(0x13);
+    let site=if at_entry{entry}else{resume};
+    let Some(frame)=vectors::vm86_callback_frame_at(p,0x13,site)? else{return Ok(false);};
+    let drive=p.cpu.regs[2] as u8;
+    if at_entry && matches!((p.cpu.regs[0]>>8) as u8,2..=4) && matches!(drive,0x80|0x81){
+        let unit=drive-0x80;
+        if let Some(disk)=p.disks.fixed_unit(unit){
+            let (_,heads,sectors)=disk.bios_geometry();
+            let head=(p.cpu.regs[2]>>8) as u8;
+            if u32::from(head)<heads && p.ata.accepts_chs(usize::from(unit),heads,sectors){
+                p.cpu.eip+=0xf0000+u32::from(vectors::DISK_SELECT_OFFSET)-entry;
+                p.image.retired();
+                return Ok(true);
+            }
+        }
+    }
     let status=if p.cpu.regs[2]&0x80==0{0x441}else{0x474};
     p.ram.check_write(status,MemWidth::Byte).map_err(|e|format!("V86 BIOS disk status write: {e:?}"))?;
     int13(p)?;

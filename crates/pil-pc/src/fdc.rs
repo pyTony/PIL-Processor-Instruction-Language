@@ -79,6 +79,10 @@ impl Fdc{
         if !p.booted{return Ok(None);}
         if let Some(v)=p.fdc.dma.io(port,input,value){return Ok(Some(v));}
         if !input&&matches!(port,0x0a..=0x0f){p.fdc.dma.shared(port,value);return Ok(None);}
+        // The legacy uPD765A model has no enhanced status A/B or tape
+        // registers and no Super I/O configuration interface here.
+        // Leave these ports open even while the controller is in reset.
+        if matches!(port,0x3f0|0x3f1|0x3f3){return Ok(Some(if input{0xff}else{0}));}
         if !matches!(port,0x3f2|0x3f4|0x3f5|0x3f7){return Ok(None);}
         Ok(Some(match(port,input){
             (0x3f2,false)=>{

@@ -87,6 +87,7 @@ pub(crate) fn cli(args:&[String],text_alias:bool,log_path:&str)->Result<i32,Stri
     let mut boot:Option<(String,u8)>=None;
     let mut cdrom=None;
     let mut hard_disk:Option<String>=None;
+    let mut cow=false;
     let mut folder:Option<String>=None;
     let mut floppies:Vec<std::path::PathBuf>=Vec::new();
     let mut host_pointer=None;
@@ -116,6 +117,7 @@ pub(crate) fn cli(args:&[String],text_alias:bool,log_path:&str)->Result<i32,Stri
             "--floppy"=>{floppies.push(std::path::PathBuf::from(args.get(at+1).ok_or("--floppy takes a diskette image")?));at+=1;},
             "--cdrom"=>{dos::cdrom_arg(&mut cdrom,args.get(at+1))?;at+=1;},
             "--hd-image"=>{hard_disk=Some(args.get(at+1).ok_or("--hd-image takes a fixed-disk image")?.clone());at+=1;},
+            "--cow"=>cow=true,
             "--hd-folder"=>{folder=Some(args.get(at+1).ok_or("--hd-folder takes a host folder")?.clone());at+=1;},
             "--rtc-year"=>{
                 let value=args.get(at+1).ok_or("--rtc-year takes a year")?;
@@ -138,6 +140,8 @@ pub(crate) fn cli(args:&[String],text_alias:bool,log_path:&str)->Result<i32,Stri
         }at+=1;
     }
     let defaults=crate::dos_config::console_settings(config)?;
+    cow|=defaults.cow;
+    net|=defaults.net;
     if boot.is_none()&&program.is_none(){
         boot=defaults.boot_hd.clone().map(|path|(path,0x80));
     }
@@ -153,13 +157,14 @@ pub(crate) fn cli(args:&[String],text_alias:bool,log_path:&str)->Result<i32,Stri
     options.cpu_khz=cpu_khz.unwrap_or(defaults.cpu_khz);
     if let Some((image,drive))=boot{
         use dos::session::FolderMenu;
+        if cow{eprintln!("Copy-on-write: fixed disk and folder changes are discarded on exit.");}
         let mut directory=defaults.boot_folder(folder,drive,hard_disk.is_some());
         loop{
             let folder=directory.as_deref().map(dos::FolderDisk::create).transpose()?;
             if let Some((_,notes))=&folder{for note in notes{eprintln!("--hd-folder: {note}");}}
             let mut restart=None;
             let result=(||{
-                let mut machine=dos::boot_command(&image,drive,hard_disk.as_deref(),folder.as_ref().map(|f|f.0.image.as_path()),cdrom)?;
+                let mut machine=dos::boot_with_overlay(&image,drive,hard_disk.as_deref(),folder.as_ref().map(|f|f.0.image.as_path()),cdrom,cow)?;
                 if let Some(mb)=ram_mb.or(defaults.ram_mb){machine.select_ram_mb(mb)?;}
                 let cpu=cpu.or(defaults.cpu.map(|c|c.name()));
                 let fpu=fpu.or(defaults.fpu.map(|on|if on{"80387"}else{"none"}));
@@ -169,7 +174,7 @@ pub(crate) fn cli(args:&[String],text_alias:bool,log_path:&str)->Result<i32,Stri
                 }
                 if net{machine.nic=Some(crate::pc::rtl8139::Rtl8139::new(true));}
                 let mut session=dos::session::Session::new(machine);
-                if (drive==0x80)^hard_disk.is_some(){
+                if !cow&&((drive==0x80)^hard_disk.is_some()){
                     session.folder_menu=if folder.is_some(){FolderMenu::Mounted}else{FolderMenu::Available};
                 }
                 if !floppies.is_empty(){
@@ -184,6 +189,10 @@ pub(crate) fn cli(args:&[String],text_alias:bool,log_path:&str)->Result<i32,Stri
             })();
             // The session (and its open image file) is gone; copy back.
             if let Some((folder,_))=folder{
+                if cow{
+                    std::fs::remove_file(&folder.image).map_err(|e|format!("{}: {e}",folder.image.display()))?;
+                    return result;
+                }
                 match folder.finish(){Ok(report)=>println!("--hd-folder {report}"),Err(e)=>{eprintln!("--hd-folder {e}");if result.is_ok(){return Err(e);}}}
             }
             let Some(next)=restart else{return result};
@@ -191,6 +200,7 @@ pub(crate) fn cli(args:&[String],text_alias:bool,log_path:&str)->Result<i32,Stri
             directory=next;
         }
     }
+    if cow{return Err("--cow requires a booted guest".into());}
     if folder.is_some(){return Err("--hd-folder needs --boot (a booted machine); for DOS use --mount".into());}
     if !floppies.is_empty(){return Err("--floppy needs --boot (a booted machine)".into());}
     let startup=if program.is_none(){Some(crate::dos_config::startup(config)?)}else{None};

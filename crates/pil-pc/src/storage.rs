@@ -46,29 +46,64 @@ pub struct FileStorage {
     file: Mutex<File>,
     len: u64,
     writable: bool,
+    overlay: Option<std::collections::BTreeMap<u64, Box<[u8; 512]>>>,
 }
 impl FileStorage {
     pub fn open(path: &Path, writable: bool) -> io::Result<Self> {
         let file = OpenOptions::new().read(true).write(writable).open(path)?;
         Self::from_file(file, writable)
     }
+    /// Lock between participating fixed-disk mounts. Each COW open gets
+    /// its own sector map and a read-only handle to the same base.
+    pub(crate) fn fixed(path: &Path, cow: bool) -> io::Result<Self> {
+        let mut disk = Self::open(path, !cow)?;
+        let file = disk.file.get_mut().map_err(|_| io::Error::other("disk lock poisoned"))?;
+        if cow {
+            file.try_lock_shared().map_err(io::Error::from)?;
+            disk.overlay = Some(Default::default());
+        } else {
+            file.try_lock().map_err(io::Error::from)?;
+        }
+        Ok(disk)
+    }
     pub(crate) fn from_file(file: File, writable: bool) -> io::Result<Self> {
         let metadata = file.metadata()?;
         if !metadata.is_file() {
             return Err(io::Error::new(io::ErrorKind::InvalidInput, "not a regular image file"));
         }
-        Ok(Self { file: Mutex::new(file), len: metadata.len(), writable })
+        Ok(Self { file: Mutex::new(file), len: metadata.len(), writable, overlay: None })
     }
 }
 impl Storage for FileStorage {
     fn len(&self) -> u64 { self.len }
     fn read_at(&self, offset: u64, buf: &mut [u8]) -> io::Result<()> {
         check(self.len, offset, buf.len())?;
+        if self.overlay.is_some() && (offset % 512 != 0 || buf.len() % 512 != 0) {
+            return Err(io::Error::new(io::ErrorKind::InvalidInput, "unaligned overlay read"));
+        }
         let mut file = self.file.lock().map_err(|_| io::Error::other("storage lock poisoned"))?;
         file.seek(SeekFrom::Start(offset))?;
-        file.read_exact(buf)
+        file.read_exact(buf)?;
+        if let Some(map) = &self.overlay {
+            for (&sector, data) in map.range(offset / 512..(offset + buf.len() as u64).div_ceil(512)) {
+                let start = (sector * 512 - offset) as usize;
+                buf[start..start + 512].copy_from_slice(data.as_ref());
+            }
+        }
+        Ok(())
     }
     fn write_at(&mut self, offset: u64, buf: &[u8]) -> io::Result<()> {
+        if let Some(map) = &mut self.overlay {
+            check(self.len, offset, buf.len())?;
+            if offset % 512 != 0 || buf.len() % 512 != 0 {
+                return Err(io::Error::new(io::ErrorKind::InvalidInput, "unaligned overlay write"));
+            }
+            for (i, chunk) in buf.chunks_exact(512).enumerate() {
+                let sector = map.entry(offset / 512 + i as u64).or_insert_with(|| Box::new([0; 512]));
+                sector.copy_from_slice(chunk);
+            }
+            return Ok(());
+        }
         if !self.writable {
             return Err(io::Error::new(io::ErrorKind::PermissionDenied, "read-only image"));
         }

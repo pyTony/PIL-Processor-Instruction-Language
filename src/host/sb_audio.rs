@@ -47,6 +47,12 @@ impl Sound {
         }
     }
 
+    pub(crate) fn ac97(&mut self, mono: Vec<i16>) {
+        if !mono.is_empty() {
+            self.send(Msg::Pcm(48_000, mono));
+        }
+    }
+
     fn send(&mut self, msg: Msg) {
         if let Some(tx) = &self.tx {
             match tx.try_send(msg) {

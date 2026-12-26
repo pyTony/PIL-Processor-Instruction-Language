@@ -1,7 +1,7 @@
 //! Executable 16-bit ROM video (`INT 10h`) handler.
 //!
 //! Real-mode Dine programs handle `INT 10h` through firmware dispatch at
-//! `F000:F030`. A booted protected/virtual-8086 monitor that chains to the
+//! `C000:6000` or the legacy `F000:F030`. A booted protected/virtual-8086 monitor that chains to the
 //! saved BIOS `INT 10h` vector executes real 16-bit instructions here for
 //! standard mode sets (`AH=00h`), cursor shape (`AH=01h`), cursor position
 //! (`AH=02h`), active text page selection (`AH=05h`) and text-mode teletype
@@ -108,8 +108,8 @@ impl Asm {
     }
 }
 
-/// Assemble the 16-bit `INT 10h` ROM handler placed at `F000:base`, forwarding
-/// unhandled functions to `F000:callback_offset`.
+/// Assemble the 16-bit `INT 10h` ROM handler placed at `CS:base`, forwarding
+/// unhandled functions to `CS:callback_offset`.
 pub fn build(base: u16, callback_offset: u16) -> Vec<u8> {
     let mut a = Asm::new(base);
     let fn_set_mode = a.label();

@@ -2,7 +2,8 @@
 //!
 //! Dine plans a block the first time execution reaches an address: it
 //! decodes straight-line PIL instructions from there (through the shared
-//! decode cache) and stops after any instruction that transfers control,
+//! decode cache). One short forward JMP may join its target under the same
+//! guard. Planning otherwise stops after any instruction that transfers control,
 //! changes the machine context, or writes a flag the DOS loop watches between
 //! instructions (IF, TF, IOPL, NT, VM). Ordinary RAM/stack stores may stay
 //! inside a block; after a non-final store runs, the block re-checks its code
@@ -46,6 +47,8 @@ pub struct BlockRun {
 }
 
 struct Block {
+    // Number of instructions through the first jump when chaining is off.
+    jump_end:Option<usize>,
     eip:u32,
     code_context:CodeContext,
     window:(u32,u32,u32,[(u32,u32);guest::SYSTEM_RANGES]),
@@ -244,6 +247,7 @@ impl Blocks {
         let default_32=image.segments[1].default_32();
         let wrap=if default_32{u32::MAX}else{0xffff};
         let mut steps=Vec::new();let mut bytes=Vec::new();let mut ip=eip;
+        let mut jump_end=None;
         while steps.len()<MAX_BLOCK_INSTRUCTIONS {
             let at=base.checked_add(ip)?;
             if excluded(image,ram,at,rom){break;}
@@ -276,8 +280,25 @@ impl Blocks {
             if program.partial{break;}
             let last=boundary(program);let next=flow.next_eip;
             bytes.extend_from_slice(code);steps.push(Step::Pil(decoded.clone(),writes_memory(program)));
-            if last||next<=ip||next>wrap{break;}
-            ip=next;
+            if next<=ip||next>wrap{break;}
+            if last{
+                // Retain the actual JMP for retirement, faults and profiling.
+                // Only unprefixed direct jumps can use the default IP width.
+                if jump_end.is_some()||steps.len()==MAX_BLOCK_INSTRUCTIONS
+                    ||!matches!(code.first(),Some(0xeb|0xe9))
+                    ||context(program)||!(0..=15).contains(&flow.displacement){break;}
+                let gap=flow.displacement as u32;
+                let Some(target)=next.checked_add(gap) else{break};
+                if target>wrap||target>flow.code_limit
+                    ||base.checked_add(target).is_none_or(|a|a>>12!=linear>>12){break;}
+                // Include skipped bytes in the contiguous guard, never decode them.
+                if gap!=0{
+                    let Ok(skipped)=image.fetch_signature(ram,next,gap) else{break};
+                    bytes.extend_from_slice(&skipped[..gap as usize]);
+                }
+                jump_end=Some(steps.len());
+                ip=target;
+            }else{ip=next;}
         }
         if steps.is_empty(){return None;}
         let stamp=ram.watch_code(linear,bytes.len());
@@ -292,7 +313,7 @@ impl Blocks {
             [.., Step::Pil(a, _), Step::Pil(b, _)] => super::compare_branch::CompareBranch::suffix(&[a.clone(), b.clone()]),
             _ => None,
         };
-        Some(Block{compare_branch,register_only,eip,code_context:image.code_context(),window:window(image),fpu_present,linear,bytes,stamp,runs:vec![0;steps.len()+1],steps,chains,links:[None;2]})
+        Some(Block{jump_end,compare_branch,register_only,eip,code_context:image.code_context(),window:window(image),fpu_present,linear,bytes,stamp,runs:vec![0;steps.len()+1],steps,chains,links:[None;2]})
     }
 
     /// Run blocks from `cpu.eip`, at most `budget` instructions in all.
@@ -415,7 +436,7 @@ impl Blocks {
         links[0]=Some((eip,to,version));
     }
 
-    /// One block: its slot, retired instructions, retired PIL instructions,
+    /// One block and eligible self-loops: slot, retired instructions, retired PIL instructions,
     /// whether ERROR# was signalled, the PIL result, and whether the block
     /// ran to its end on an instruction after which another block may follow.
     fn enter(&mut self,cache:&mut DecodeCache,image:&Image,cpu:&mut Cpu,ram:&mut Ram,fpu:&mut crate::fpu::Fpu,machine:&mut SegmentState,budget:usize,from:Option<usize>,chain:bool,flags:&mut crate::LazyFlags)->Option<(usize,usize,usize,bool,Result<(),ExecError>,bool)>{
@@ -434,7 +455,8 @@ impl Blocks {
         let wrap = if machine.segments[1].default_32() { u32::MAX } else { 0xffff };
         loop {
             let mut n=0usize;let mut pil_n=0usize;let mut failure=None;let mut error_signalled=false;let mut fpu_stop=false;let mut early_exit=false;
-            let available = (budget - total).min(block.steps.len());
+            let limit=if chain{block.steps.len()}else{block.jump_end.unwrap_or(block.steps.len())};
+            let available = (budget - total).min(limit);
             let pair = block.compare_branch.as_ref().filter(|_| available == block.steps.len());
             let prefix = available - if pair.is_some() { 2 } else { 0 };
             if prefix != 0 {
@@ -504,8 +526,13 @@ impl Blocks {
             total += n;
             pil_total += pil_n;
             let more = !error_signalled && !fpu_stop && (early_exit || (n == block.steps.len() && block.chains));
-            if failure.is_some() || error_signalled || fpu_stop || !more || !chain || !block.register_only
-                || cpu.eip != block.eip || total == budget {
+            // A taken back edge can stay in this dispatch even for memory
+            // loops. The entry guard established the RAM and code context.
+            // Recheck watched lines and the paging epoch before reusing it.
+            // A store that cut execution short must always re-enter find().
+            if failure.is_some() || !more || !chain || early_exit
+                || cpu.eip != block.eip || total == budget
+                || (!block.register_only && !b_stamp.is_some_and(|s|ram.stamp_intact(s))) {
                 self.native_instructions += native_total;
                 self.interpreted_instructions += interpreted_total;
                 self.compare_branches += compare_total;

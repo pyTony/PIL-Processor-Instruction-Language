@@ -39,8 +39,7 @@ pub fn font()->Result<Vec<u8>,String>{
     Ok(bytes)
 }
 
-/// C000:0000..F000:FFFF reads as an empty bus (FFh, so no option-ROM 55AAh
-/// signature) and is read-only. The top 16 bytes carry what a PC/AT-class BIOS
+/// Unused ROM space reads FFh. The VGA option ROM occupies C000:0000..7FFF. The top 16 bytes carry what a PC/AT-class BIOS
 /// identifies itself with: the reset jump, a BIOS date at F000:FFF5 and model
 /// byte FCh at F000:FFFE.
 pub fn rom(ram:&mut Ram)->Result<(),String>{
@@ -59,6 +58,8 @@ pub fn rom(ram:&mut Ram)->Result<(),String>{
     super::vbe::install_rom(ram)?;
     super::video_parameters::install_rom(ram)?;
     vectors::install(ram)?;
+    super::pci::install_routing_rom(ram)?;
+    super::acpi::install_rom(ram)?;
     // INT 43h starts at the 8x8 graphics font, as after an EGA/VGA BIOS POST.
     ram.store(0x43*4,MemWidth::Dword,0xf000_0000|(console::graphics_text::FONT&0xffff)).map_err(|e|format!("INT 43h vector: {e:?}"))?;
     ram.store(0x1f*4,MemWidth::Dword,upper).map_err(|e|format!("INT 1Fh vector: {e:?}"))?;

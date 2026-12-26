@@ -1,4 +1,4 @@
-//! The interrupt vector table as programs see it. Each vector Dine answers
+//! The interrupt vector table as programs see it. Except for the VGA option ROM, each vector Dine answers
 //! starts at a three-byte entry in the BIOS area (F000:F000 + 3*n): a private
 //! HLT, the vector number, then IRET. The runner catches CS:IP at an entry by
 //! its address before decoding, as DOSBox catches its BIOS callback opcodes,
@@ -106,7 +106,25 @@ const INT16_GUEST_CODE:&[u8]=&[
 ];
 pub const KEYBOARD_BIOS_CALLBACK_OFFSET:u16=INT16_GUEST_OFFSET+INT16_GUEST_CODE.len() as u16;
 const KEYBOARD_BIOS_CALLBACK_CODE:&[u8]=&[0xf4,0x16,0xcf];
-pub const END:u32=0xf0000+KEYBOARD_BIOS_CALLBACK_OFFSET as u32+KEYBOARD_BIOS_CALLBACK_CODE.len() as u32;
+// INT 13h CHS setup. OUTs and the status IN must be guest instructions
+// so a V86 I/O bitmap can trap them. The callback owns the actual data
+// transfer, so there is no second disk command or extra IRQ14.
+pub const DISK_SELECT_OFFSET:u16=KEYBOARD_BIOS_CALLBACK_OFFSET+KEYBOARD_BIOS_CALLBACK_CODE.len() as u16;
+const DISK_SELECT_CODE:&[u8]=&[
+    0x50,0x52,              // PUSH AX, DX
+    0x88,0xd4,0xc0,0xe4,4, // MOV AH,DL / SHL AH,4
+    0x08,0xf4,0x80,0xcc,0xa0, // OR AH,DH / OR AH,A0h
+    0xba,0xf2,0x01,0xee,    // MOV DX,1F2h / OUT DX,AL (count)
+    0x42,0x88,0xc8,0x24,0x3f,0xee, // sector
+    0x42,0x88,0xe8,0xee,    // cylinder low
+    0x42,0x88,0xc8,0xc0,0xe8,6,0xee, // cylinder high
+    0x42,0x88,0xe0,0xee,    // drive/head
+    0x42,0xec,              // INC DX / IN AL,DX
+    0x5a,0x58,              // POP DX, AX
+];
+pub const DISK_CALLBACK_OFFSET:u16=DISK_SELECT_OFFSET+DISK_SELECT_CODE.len() as u16;
+const DISK_CALLBACK_CODE:&[u8]=&[0xf4,0x13,0xcf];
+pub const END:u32=0xf0000+DISK_CALLBACK_OFFSET as u32+DISK_CALLBACK_CODE.len() as u32;
 // Must stay strictly below the 8x8 ROM font at F000:FA6Eh (0xFFA6Eh).
 const _: () = assert!(END <= 0xffa6e);
 /// Points a zero or default-EOI IRQ14 vector at the BIOS handler, so a program
@@ -120,7 +138,28 @@ pub fn hook_disk_irq<F>(p:&mut Machine<F>)->Result<(),String>{
     p.ram.store(n*4,MemWidth::Dword,u32::from(SEGMENT)<<16|u32::from(DISK_IRQ_OFFSET)).map_err(|e|format!("INT {n:02x}h vector: {e:?}"))
 }
 /// The far pointer of vector n's entry.
-pub fn entry(n:u8)->u32{u32::from(SEGMENT)<<16|(u32::from(FIRST)+3*u32::from(n))}
+pub fn entry(n:u8)->u32{
+    if n==0x10{return VGA_VECTOR;}
+    u32::from(SEGMENT)<<16|(u32::from(FIRST)+3*u32::from(n))
+}
+
+// Keep the entire dispatch path in the VGA aperture for monitors that
+// map option ROMs but omit the system BIOS. Retain the F000 copy for chains.
+pub const VGA_VECTOR:u32=0xc000_6000;
+pub const VGA_ENTRY:u32=0xc0000+(VGA_VECTOR&0xffff);
+pub const VGA_CALLBACK:u32=VGA_ENTRY+3;
+fn install_video_rom(ram:&mut Ram)->Result<(),String>{
+    // 32 KiB ROM. POST has already installed the vector, so init just RETFs.
+    ram.write_bytes(0xc0000,&[0x55,0xaa,64,0xcb]).map_err(|e|format!("{e:?}"))?;
+    // JMP short over the real-mode return slot and VM86 callback.
+    let mut code=vec![0xeb,4,0xcf];
+    code.extend_from_slice(VIDEO_CALLBACK_CODE);
+    code.extend(int10_rom::build(VGA_VECTOR as u16+6,VGA_CALLBACK as u16));
+    ram.write_bytes(VGA_ENTRY,&code).map_err(|e|format!("{e:?}"))?;
+    // Include the fonts, VBE data and video parameter tables installed earlier.
+    let sum=ram.bytes()[0xc0000..0xc7fff].iter().copied().fold(0u8,u8::wrapping_add);
+    ram.write_bytes(0xc7fff,&[sum.wrapping_neg()]).map_err(|e|format!("{e:?}"))
+}
 /// Writes the entries (into the read-only BIOS area, before it is protected)
 /// and points the answered vectors at them.
 pub fn install(ram:&mut Ram)->Result<(),String>{
@@ -157,10 +196,13 @@ pub fn install(ram:&mut Ram)->Result<(),String>{
     code.extend_from_slice(INT16_GUEST_CODE);
     debug_assert_eq!(ENTRIES+code.len() as u32,0xf0000+u32::from(KEYBOARD_BIOS_CALLBACK_OFFSET));
     code.extend_from_slice(KEYBOARD_BIOS_CALLBACK_CODE);
+    code.extend_from_slice(DISK_SELECT_CODE);
+    code.extend_from_slice(DISK_CALLBACK_CODE);
     debug_assert_eq!(ENTRIES+code.len() as u32,END);
     ram.write_bytes(ENTRIES,&code).map_err(|e|format!("interrupt entries: {e:?}"))?;
     let vid_code=int10_rom::build(int10_rom::GUEST_OFFSET,VIDEO_CALLBACK_OFFSET);
     ram.write_bytes(0xf0000+u32::from(int10_rom::GUEST_OFFSET),&vid_code).map_err(|e|format!("INT 10h ROM handler: {e:?}"))?;
+    install_video_rom(ram)?;
     for n in ANSWERED{ram.store(u32::from(n)*4,MemWidth::Dword,entry(n)).map_err(|e|format!("INT {n:02x}h vector: {e:?}"))?;}
     let master_eoi=u32::from(SEGMENT)<<16|u32::from(IRQ_MASTER_OFFSET);
     for n in 0x0a..=0x0fu8{ram.store(u32::from(n)*4,MemWidth::Dword,master_eoi).map_err(|e|format!("INT {n:02x}h vector: {e:?}"))?;}
@@ -178,7 +220,7 @@ pub fn answered<F>(p:&Machine<F>,n:u8)->Result<bool,String>{
 }
 fn linear<F>(p:&Machine<F>)->u32{p.image.segments[SegmentRegister::Cs.index()].base.wrapping_add(p.cpu.eip)}
 /// Whether CS:IP is at an entry, so firmware answers whatever the vector holds.
-pub fn at_entry<F>(p:&Machine<F>)->bool{let at=linear(p);(ENTRIES..ENTRY_END).contains(&at)&&(at-ENTRIES)%3==0}
+pub fn at_entry<F>(p:&Machine<F>)->bool{entry_vector(p).is_some()}
 
 fn is_rom_shadow(rom:&[u8],copy:&[u8])->bool{
     if rom==copy{return true;}
@@ -227,7 +269,9 @@ pub(crate) fn vm86_callback_frame_at<F>(p:&Machine<F>,vector:u8,entry:u32)->Resu
         let (Some(rom),Some(copy))=(ram.get(original..original+PAGE),
             shadow.checked_add(PAGE).and_then(|end|ram.get(shadow..end)))
             else{return Ok(None);};
-        if !is_rom_shadow(rom,copy){return Ok(None);}
+        // The video page has executable code, not the system stub table.
+        let valid=if entry==VGA_CALLBACK{rom==copy}else{is_rom_shadow(rom,copy)};
+        if !valid{return Ok(None);}
     }
     // A BIOS service returns CF in the saved FLAGS word. Preflight the
     // frame and BDA status byte before any sector transfer can take effect.
@@ -257,7 +301,11 @@ pub(crate) fn finish_vm86_callback<F>(p:&mut Machine<F>,frame:(u32,u32),mask:u32
 }
 
 /// The vector of the entry at CS:IP, when CS:IP is at one.
-pub fn entry_vector<F>(p:&Machine<F>)->Option<u8>{at_entry(p).then(||((linear(p)-ENTRIES)/3)as u8)}
+pub fn entry_vector<F>(p:&Machine<F>)->Option<u8>{
+    let at=linear(p);
+    if at==VGA_ENTRY{return Some(0x10);}
+    ((ENTRIES..ENTRY_END).contains(&at)&&(at-ENTRIES)%3==0).then(||((at-ENTRIES)/3)as u8)
+}
 fn set_cs<F>(p:&mut Machine<F>,selector:u16){
     let cs=SegmentRegister::Cs.index();
     p.selectors[cs]=selector;p.image.selectors[cs]=selector;p.image.segments[cs]=SegmentCache::real_mode(selector);
@@ -409,7 +457,7 @@ fn deliver_to<F>(p:&mut Machine<F>,segment:u16,offset:u32,return_ip:u32)->Result
 /// the status flags the service left. `Ok(false)` anywhere else.
 pub fn leave<F>(p:&mut Machine<F>)->Result<bool,String>{
     let at=linear(p);
-    if !(ENTRIES..ENTRY_END).contains(&at)||(at-ENTRIES)%3!=2||at==ENTRIES+3*8+2||at==ENTRIES+3*9+2{return Ok(false);}
+    if at!=VGA_ENTRY+2&&(!(ENTRIES..ENTRY_END).contains(&at)||(at-ENTRIES)%3!=2||at==ENTRIES+3*8+2||at==ENTRIES+3*9+2){return Ok(false);}
     let sp=p.cpu.regs[4]&0xffff;let mut words=[0u32;3];
     for(k,word)in words.iter_mut().enumerate(){
         let address=stack(p,sp.wrapping_add(2*k as u32),false)?;

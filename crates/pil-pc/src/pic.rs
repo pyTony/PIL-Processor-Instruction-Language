@@ -143,6 +143,7 @@ impl Pair{
     /// master too.
     pub fn slave_vector(&self,irq:u8)->u8{self.slave.base|irq}
     pub fn raise_slave(&mut self,irq:u8){if irq<8{self.slave.request|=1<<irq;}}
+    pub fn lower_slave(&mut self,irq:u8){if irq<8{self.slave.request&=!(1<<irq);}}
     pub fn slave_ready(&self,irq:u8)->bool{
         if irq>=8||!self.ready()||self.slave.init!=Init::Ready{return false;}
         let bit=1u8<<irq;let higher=bit-1;
