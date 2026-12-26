@@ -2,7 +2,7 @@
 
 All commands run from the root of a built PIL checkout. Replace `target/release/pil` with `.\target\release\pil.exe` on Windows PowerShell.
 
-## 1. Create, probe, and natively compile a minimal DOS `.COM`
+## 1. Create, run, and natively compile a minimal DOS `.COM`
 
 This original 12-byte program prints `OK` and exits with status `42`:
 
@@ -10,10 +10,10 @@ This original 12-byte program prints `OK` and exits with status `42`:
 python -c "from pathlib import Path; Path('hello.com').write_bytes(bytes.fromhex('ba0c01b409cd21b82a4ccd21') + b'OK\r\n$')"
 ```
 
-Probe it, then compile it to an OS-agnostic native executable:
+Run it, then compile it to an OS-agnostic native executable:
 
 ```sh
-./target/release/pil --dos-probe hello.com
+./target/release/pil --dos-text --plain hello.com
 python tools/compile_application.py hello.com --pil --output-dir out
 ./out/Native_hello   # prints "OK" and exits with code 42
 ```

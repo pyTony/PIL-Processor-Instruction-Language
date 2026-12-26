@@ -2,6 +2,7 @@
 //! BIOS POST, IVT setup, parameter tables and sector bootstrap live in
 //! `crate::bios::boot`.
 use super::*;
+#[cfg(any(test, feature = "development"))]
 pub(crate) use crate::bios::boot::screen_lines;
 
 /// A machine that has booted `image` from BIOS drive `drive` (00h, the
@@ -31,6 +32,7 @@ pub(crate) fn cdrom_arg<'a>(slot:&mut Option<&'a str>,value:Option<&'a String>)-
 
 /// Boot from the selected disk. An additional CD never occupies a fixed
 /// disk slot or supplies an El Torito boot image.
+#[cfg(any(test, feature = "development"))]
 pub(crate) fn boot_command(image:&str,drive:u8,hard_disk:Option<&str>,folder:Option<&std::path::Path>,cdrom:Option<&str>)->Result<Loaded,String>{
     boot_with_overlay(image,drive,hard_disk,folder,cdrom,false)
 }
@@ -76,6 +78,7 @@ fn start(floppy:Option<(u8,disks::Disk)>,fixed:Vec<disks::Disk>,cd:Option<disks:
 /// Each `changes` (STEPS, IMAGE) puts another diskette into drive A: once
 /// the run has made STEPS steps, as for a boot disk that asks for its root
 /// disk.
+#[cfg(any(test, feature = "development"))]
 pub fn probe(mut p:Loaded,steps:usize,keys:&str,keys_after:usize,typed_at:&[(usize,String)],changes:&[(usize,Vec<u8>)],rtc_year:Option<u32>,keymap:super::guest_keymap::Keymap)->Result<String,String>{
     // The host clock drives the timer, so BIOS time-outs (a boot loader's
     // prompt) pass as they would on the machine.
@@ -160,6 +163,7 @@ pub fn tar_floppy(files:&[String],size:usize)->Result<Vec<u8>,String>{
 }
 
 /// One line of a `--script` file for the boot probe.
+#[cfg(any(test, feature = "development"))]
 #[derive(Debug,Clone,PartialEq)]
 pub enum ScriptStep{
     /// Run until the screen has changed since the last typed text and its
@@ -189,6 +193,7 @@ pub enum ScriptStep{
 /// `prompt TEXT`, `screen TEXT`, `type TEXT`, `floppy IMAGE`, `run STEPS`,
 /// `show`, `mark LABEL`, `shot FILE` (the graphics screen as a PPM
 /// picture), `mouse on`, `mouse DX DY BUTTONS`. Image paths are relative to the current folder.
+#[cfg(any(test, feature = "development"))]
 pub fn parse_script(text:&str)->Result<Vec<ScriptStep>,String>{
     let unescape=|t:&str|->String{
         let mut out=String::new();let mut chars=t.chars();
@@ -234,6 +239,7 @@ pub fn parse_script(text:&str)->Result<Vec<ScriptStep>,String>{
 /// in all; the report holds what `show` and `mark` print, then the final
 /// screen and why the run stopped.
 /// `progress`, when given, receives the report so far after each step.
+#[cfg(any(test, feature = "development"))]
 pub fn script_probe(mut p:Loaded,steps:usize,script:&[ScriptStep],rtc_year:Option<u32>,keymap:super::guest_keymap::Keymap,mut progress:Option<&mut dyn FnMut(&str)>)->Result<String,String>{
     p.clock_offset=Some(0);
     if let Some(year)=rtc_year{p.set_rtc_year(year)?;}
@@ -321,6 +327,7 @@ pub fn script_probe(mut p:Loaded,steps:usize,script:&[ScriptStep],rtc_year:Optio
 /// unless set): Shift and AltGr around the keys that need them; carriage
 /// return or line feed is Enter. While the keyboard queue is full the
 /// machine runs on in short slices; the steps run are returned.
+#[cfg(any(test, feature = "development"))]
 fn type_text(session:&mut session::Session,text:&str)->Result<usize,String>{
     let mut ran=0usize;
     for (scan,extended,down,word) in super::guest_keymap::edges(session.keymap,text){

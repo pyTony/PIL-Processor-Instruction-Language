@@ -11,7 +11,6 @@ Copy `pildos.conf.example` to `pildos.conf` and edit drive paths to point at you
 | `pil --pildos [CONFIG]` | Open the Rust setup screen and launch the configured program. |
 | `pil --dos-text [OPTIONS] [PROGRAM]` | Run DOS in the current terminal (`--plain` forces UTF-8 transcript mode). |
 | `pil --dos-console [--window\|--tty] [OPTIONS] [PROGRAM]` | Run DOS with keyboard/screen (`--window`: Win32 on Windows, X11 on Linux/Termux with `--features x11`). |
-| `pil --dos-probe [--steps N] PROGRAM...` | Run bounded diagnostic probes on DOS `.COM`/`.EXE`/`.img`/`.zip` inputs. |
 
 Useful DOS options: `--config FILE`, `--mount DIR`, `--args TEXT`, `--ansi`, `--mouse`, `--fpu none|80387`, `--cpu 386|486dx|586|686`, `--ram MB`, `--country 1|358`, `--utc-offset SECONDS`. Press `Ctrl+]` to exit terminal mode.
 
@@ -21,7 +20,6 @@ Useful DOS options: `--config FILE`, `--mount DIR`, `--args TEXT`, `--ansi`, `--
 |---|---|
 | `pil --dos-console --boot IMAGE` | Boot a floppy or El Torito ISO image. |
 | `pil --dos-console --boot-hd DISK [--cdrom ISO]` | Boot a fixed-disk image with optional read-only CD. |
-| `pil --boot-probe IMAGE [--steps N] [--keys TEXT]` | Run a headless boot check and print the text screen. |
 | `pil --new-hd-image FILE MEGABYTES` | Create an empty fixed-disk image (1–504 MB). |
 
 Add `--hd-folder DIR` to expose a host folder as a FAT16 fixed disk, `--cow` to keep writes in RAM until exit, `--net` for RTL8139 networking, or `--rtc-year YEAR` for older OSes.

@@ -10,7 +10,7 @@ PATTERNS=('src/*.rs','src/dos/*.rs','src/host/*.rs','src/block_compiler/*.rs','c
           'tools/debug.sh','tools/debug.ps1','tools/compile_application.py','tools/install_env.py')
 DOCUMENTS={'README.md':'README.md','USAGE.md':'docs/USAGE.md',
            'EXAMPLES.md':'docs/EXAMPLES.md','CREDITS.md':'docs/CREDITS.md'}
-PATTERNS += ('tools/plot_perf.py', 'tools/download_software.py', 'tools/makecpmshortcut.py',
+PATTERNS += ('tools/download_software.py', 'tools/makecpmshortcut.py',
              'docs/software/catalog.json')
 # No demonstration images, benchmark drivers, test modules or development tools.
 DEV_FILES = {"src/native.rs", "src/mandelbrot.rs", "crates/pil-z80/src/tests.rs"}
@@ -22,7 +22,7 @@ def release_notes():
     return notes.split(b"\n# PIL ", 1)[0].rstrip() + b"\n"
 
 
-def runtime_frontend(data):
+def runtime_frontend(data, name="pil_debugger.py"):
     lines = []
     skipping = False
     for line in data.decode().splitlines(keepends=True):
@@ -35,7 +35,7 @@ def runtime_frontend(data):
     if skipping:
         raise ValueError("unterminated development section")
     result = "".join(lines)
-    compile(result, "pil_debugger.py", "exec")
+    compile(result, name, "exec")
     return result.encode()
 
 
@@ -89,7 +89,8 @@ def export(destination,source_ref,source_branch='dev'):
                 raise SystemExit(f"unexpected test input: {relative}")
             if path.name=='Cargo.toml':data=runtime_manifest(relative,data)
             if path.suffix=='.rs':data=data.replace(b'\r\n',b'\n').rstrip(b'\n')+b'\n'
-            if relative=='tools/pil_debugger.py':data=runtime_frontend(data)
+            if relative in ('tools/pil_debugger.py', 'tools/dos_terminal.py'):
+                data = runtime_frontend(data, relative)
             files[relative]=data
     filter_sources(files)
     for source,target in DOCUMENTS.items():files[target]=(ROOT/'delivery/source'/source).read_bytes()
@@ -134,11 +135,6 @@ def verify(destination):
     script = ['pwsh','-NoProfile','-File','tools/debug.ps1'] if windows else ['sh','tools/debug.sh']
     exe = destination/'target/debug'/('pil.exe' if windows else 'pil')
     verify_runtime(exe, destination, script, env)
-    generated = subprocess.check_output([str(exe),'--emit-rust','32','add_ram'],cwd=destination,env=env)
-    source = destination/'target/generated.rs'
-    source.write_bytes(generated)
-    subprocess.run([os.environ.get('RUSTC','rustc'),'--edition=2021','--crate-type','lib',
-                    str(source),'--out-dir',str(destination/'target')],cwd=destination,env=env,check=True,capture_output=True)
     if (destination/'target/programs').exists():
         raise SystemExit('unexpected generated program directory')
 

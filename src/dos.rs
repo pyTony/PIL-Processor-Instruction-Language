@@ -68,8 +68,12 @@ pub(crate) use folder_disk::FolderDisk;
 mod boot;
 #[path="host/guest_keymap.rs"]
 pub(crate) mod guest_keymap;
-pub use boot::{probe as boot_probe,parse_script as boot_script,script_probe as boot_script_probe,tar_floppy};
-pub(crate) use boot::{boot_command,boot_with_overlay,cdrom_arg};
+pub use boot::tar_floppy;
+#[cfg(any(test, feature = "development"))]
+pub use boot::{probe as boot_probe,parse_script as boot_script,script_probe as boot_script_probe};
+pub(crate) use boot::{boot_with_overlay,cdrom_arg};
+#[cfg(any(test, feature = "development"))]
+pub(crate) use boot::boot_command;
 #[cfg(test)]
 pub(crate) use boot::{boot,boot_with_hard_disk};
 #[path="dos/xms.rs"]
@@ -2442,6 +2446,7 @@ pub fn report(paths:&[String],budget:usize)->Result<String,String>{
     Ok(report)
 }
 
+#[cfg(any(test, feature = "development"))]
 pub fn run_rom(rom_path: &Path, budget: usize) -> Result<Probe, String> {
     if !rom_path.exists() {
         return Err(format!("ROM file not found: {}", rom_path.display()));
@@ -2476,6 +2481,7 @@ pub fn run_rom(rom_path: &Path, budget: usize) -> Result<Probe, String> {
     run(p, budget)
 }
 
+#[cfg(any(test, feature = "development"))]
 pub fn format_rom_report(result: &Probe) -> String {
     use std::fmt::Write;
     let mut out = String::new();

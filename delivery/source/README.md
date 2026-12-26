@@ -27,13 +27,13 @@ cargo build --release --locked
 | Area | What works |
 |---|---|
 | **DOS (16-bit real mode)** | Run `.COM` / MZ `.EXE` programs and FreeCOM sessions (`--dos-text`, `--dos-console`, `--pildos`) with mounted drives, mouse, ANSI, PC speaker, and Sound Blaster PCM. |
-| **Bootable PC** | Boot floppy, hard disk, or El Torito ISO images (`--boot`, `--boot-hd`, `--cdrom`, `--hd-folder`, `--boot-probe`) with VGA/VBE, IDE/ATAPI, PCI, RTC, and optional RTL8139 networking. |
+| **Bootable PC** | Boot floppy, hard disk, or El Torito ISO images (`--boot`, `--boot-hd`, `--cdrom`, `--hd-folder`) with VGA/VBE, IDE/ATAPI, PCI, RTC, and optional RTL8139 networking. |
 | **Linux i386 (ELF32)** | Run static `ET_EXEC` / `EM_386` binaries (`--run-elf`) with 2-level paging, `int 0x80` syscalls, `PIL_LINUX_SYSROOT`, and virtual `/dev/null`. |
 | **Win32 (PE32)** | Run i386 PE32 binaries (`--run-pe`) with builtin Rust `kernel32`/`user32`/`advapi32` handlers and hybrid guest DLL loading (`PIL_WIN32_DLL_PATH`). |
 | **AOT native compiler** | Compile DOS, static Linux ELF32, or Win32 PE32 binaries to OS-agnostic native executables calling `pil_run_application_v1` in the shared `dine` library (`tools/compile_application.py`). |
 | **Guest environments** | Analyze, extract, and verify portable Tiny Linux and Win95 user-mode files (`tools/install_env.py`). |
 | **Z80 / CP/M 2.2** | Run Z80/Z180 `.COM` programs and the built-in CCP shell (`cargo run --release -p pil-z80 --example pil_cpm`). |
-| **Containers & debugger** | Inspect/extract FAT16 and ZIP files (`--dos-list`, `--dos-extract`, `--dos-probe`) and debug binaries interactively (`--repl`, `--debug-service`). |
+| **Containers & debugger** | Inspect/extract FAT16 and ZIP files (`--dos-list`, `--dos-extract`) and debug binaries interactively (`--repl`, `--debug-service`). |
 
 ## Quick start
 

@@ -1289,7 +1289,7 @@ def make_app(root, engine, raw_path=None, snapshot_path=None, *, dos_mode=False)
                 if known_size is not None and not 1 <= known_size <= MAX_MONITOR_BYTES:
                     messagebox.showerror(
                         'Load Error',
-                        f'File contains {known_size} bytes (monitor max is {MAX_MONITOR_BYTES:,} bytes). Use Run DOS Probe instead.',
+                        f'File contains {known_size} bytes (monitor max is {MAX_MONITOR_BYTES:,} bytes). Use Debug in DOS Mode instead.',
                         parent=win,
                     )
                     return
@@ -1307,7 +1307,7 @@ def make_app(root, engine, raw_path=None, snapshot_path=None, *, dos_mode=False)
                         )
                         size = Path(tmp.name).stat().st_size
                         if not 1 <= size <= MAX_MONITOR_BYTES:
-                            raise ValueError(f'File contains {size} bytes (monitor max is {MAX_MONITOR_BYTES:,} bytes). Use Run DOS Probe instead.')
+                            raise ValueError(f'File contains {size} bytes (monitor max is {MAX_MONITOR_BYTES:,} bytes). Use Debug in DOS Mode instead.')
                         return tmp.name, size
                     except Exception:
                         Path(tmp.name).unlink(missing_ok=True)
@@ -1330,6 +1330,7 @@ def make_app(root, engine, raw_path=None, snapshot_path=None, *, dos_mode=False)
                 if not self.jobs.submit(work, on_done):
                     self.status.set('Another container task is already running…')
 
+            # dev-only begin
             def run_probe():
                 sel = get_selected()
                 if not sel:
@@ -1358,6 +1359,7 @@ def make_app(root, engine, raw_path=None, snapshot_path=None, *, dos_mode=False)
 
                 if not self.jobs.submit(work, on_done):
                     self.status.set('Another container task is already running…')
+            # dev-only end
 
             def extract_file():
                 sel = get_selected()
@@ -1398,7 +1400,7 @@ def make_app(root, engine, raw_path=None, snapshot_path=None, *, dos_mode=False)
             action_buttons = [
                 ttk.Button(btn_frame, text='Debug in DOS Mode', command=debug_in_dos, state='disabled'),
                 ttk.Button(btn_frame, text='Load into Monitor', command=load_to_monitor, state='disabled'),
-                ttk.Button(btn_frame, text='Run DOS Probe', command=run_probe, state='disabled'),
+                ttk.Button(btn_frame, text='Run DOS Probe', command=run_probe, state='disabled'),  # dev-only
                 ttk.Button(btn_frame, text='Extract…', command=extract_file, state='disabled'),
             ]
             for btn in action_buttons:
