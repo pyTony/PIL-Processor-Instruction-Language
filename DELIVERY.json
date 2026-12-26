@@ -1,6 +1,6 @@
 {
   "version": "0.51.0-alpha.1",
-  "source_commit": "d5244450234503fdb978e9b5ebc756bab946eb59",
+  "source_commit": "7c22e246525f5ff74a57b85f583fd085ef0c9c9a",
   "source_branch": "dev",
   "layout": "runtime-source",
   "build": "sh tools/build.sh",

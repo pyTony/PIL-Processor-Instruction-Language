@@ -102,8 +102,6 @@ Native compiler:
 
 Options:
   --help, -h                         Show this help
-
-For a DOS window use: python tools/dos_terminal.py --help
 ";
 /// Run the PIL command line using the shared CPU and DOS implementation.
 pub fn run_cli() -> Result<(), String> {
