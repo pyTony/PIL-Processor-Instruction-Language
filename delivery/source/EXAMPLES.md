@@ -1,131 +1,95 @@
 # Runnable examples
 
-All commands run from the root of a built PIL checkout. Replace `target/release/pil` with `.\target\release\pil.exe` on Windows PowerShell.
+All examples run from the root of a built PIL checkout using only the `pil` executable and standard shell commands — no Python required. Replace `./target/release/pil` with `.\target\release\pil.exe` on Windows PowerShell.
 
-## 1. Create, run, and natively compile a minimal DOS `.COM`
+## 1. Create and run a minimal DOS `.COM` program
 
-This original 12-byte program prints `OK` and exits with status `42`:
+This original 17-byte program prints `OK` and exits with status `42`:
 
-```python
-python -c "from pathlib import Path; Path('hello.com').write_bytes(bytes.fromhex('ba0c01b409cd21b82a4ccd21') + b'OK\r\n$')"
+**Windows (PowerShell):**
+
+```powershell
+$bytes = [byte[]]@(0xba,0x0c,0x01,0xb4,0x09,0xcd,0x21,0xb8,0x2a,0x4c,0xcd,0x21,0x4f,0x4b,0x0d,0x0a,0x24)
+[IO.File]::WriteAllBytes("hello.com", $bytes)
+.\target\release\pil.exe --dos-text --plain hello.com
 ```
 
-Run it, then compile it to an OS-agnostic native executable:
+**Linux / macOS / Termux:**
 
 ```sh
+printf '\xba\x0c\x01\xb4\x09\xcd\x21\xb8\x2a\x4c\xcd\x21OK\r\n$' > hello.com
 ./target/release/pil --dos-text --plain hello.com
-python tools/compile_application.py hello.com --pil --output-dir out
-./out/Native_hello   # prints "OK" and exits with code 42
 ```
 
-## 2. Create, run, and natively compile a static i386 Linux ELF32 binary
+Prints `OK` and exits with code `42`.
 
-This original ELF32 binary prints `ELF:OK` (using `write` + `argv[1]`) and exits with code `42` (`exit_group`):
+## 2. Start the interactive DOS setup screen or boot a PC image
 
-```python
-python -c "
-import struct
-from pathlib import Path
-base, off = 0x08048000, 0x100
-code = bytearray(bytes.fromhex('b804000000bb01000000b900000000ba04000000cd808b4c2408b804000000bb01000000ba02000000cd80b8fc000000bb2a000000cd80'))
-code[11:15] = (base + off + len(code)).to_bytes(4, 'little')
-code += b'ELF:'
-buf = bytearray(off + len(code))
-buf[0:7] = b'\x7fELF\x01\x01\x01'
-struct.pack_into('<HHIIIIIHHH', buf, 16, 2, 3, 1, base + off, 52, 0, 0, 52, 32, 1)
-struct.pack_into('<IIIIIIII', buf, 52, 1, 0, base, base, len(buf), len(buf), 5, 0x1000)
-buf[off:] = code
-Path('hello_elf').write_bytes(buf)
-"
-./target/release/pil --run-elf hello_elf OK
-python tools/compile_application.py hello_elf --output-dir out
-./out/Native_hello_elf OK   # prints "ELF:OK" and exits with code 42
+```powershell
+Copy-Item pildos.conf.example pildos.conf
+.\target\release\pil.exe --pildos
 ```
 
-## 3. Create, run, and natively compile a Win32 PE32 binary
-
-This original i386 PE32 executable calls builtin `kernel32.dll` (`GetStdHandle`, `WriteFile`, `ExitProcess`), prints `WIN32!`, and exits with code `42`:
-
-```python
-python -c "
-import struct
-from pathlib import Path
-base = 0x00400000
-funcs = ['GetStdHandle', 'WriteFile', 'ExitProcess']
-idata = bytearray(40 + (len(funcs) + 1) * 4)
-name_rva = 0x2000 + len(idata)
-idata += b'KERNEL32.DLL\x00'
-struct.pack_into('<II', idata, 12, name_rva, 0x2000 + 40)
-slots = []
-for i, fn in enumerate(funcs):
-    hn = 0x2000 + len(idata)
-    idata += b'\x00\x00' + fn.encode() + b'\x00'
-    struct.pack_into('<I', idata, 40 + i * 4, hn)
-    slots.append(base + 0x2000 + 40 + i * 4)
-code = bytearray(b'\x6a\xf5\xff\x15' + slots[0].to_bytes(4, 'little'))
-code += b'\x6a\x00\x6a\x00\x6a\x06\x68\x00\x00\x00\x00\x50\xff\x15' + slots[1].to_bytes(4, 'little')
-code += b'\x6a\x2a\xff\x15' + slots[2].to_bytes(4, 'little')
-code[15:19] = (base + 0x1000 + len(code)).to_bytes(4, 'little')
-code += b'WIN32!'
-buf = bytearray(0x200)
-buf[0:2] = b'MZ'; struct.pack_into('<I', buf, 0x3c, 0x40); buf[0x40:0x44] = b'PE\0\0'
-struct.pack_into('<HHIIIHH', buf, 0x44, 0x014c, 2, 0, 0, 0, 224, 0x0102)
-struct.pack_into('<H', buf, 0x58, 0x010b)
-struct.pack_into('<I', buf, 0x58 + 16, 0x1000)
-struct.pack_into('<I', buf, 0x58 + 28, base)
-struct.pack_into('<I', buf, 0x58 + 32, 0x1000)
-struct.pack_into('<I', buf, 0x58 + 36, 0x200)
-struct.pack_into('<I', buf, 0x58 + 56, 0x3000)
-struct.pack_into('<I', buf, 0x58 + 60, 0x200)
-struct.pack_into('<I', buf, 0x58 + 92, 16)
-struct.pack_into('<II', buf, 0x58 + 96 + 8, 0x2000, len(idata))
-struct.pack_into('<IIIII', buf, 0x58 + 224 + 8, len(code), 0x1000, len(code), 0x200, 0)
-struct.pack_into('<I', buf, 0x58 + 224 + 36, 0x60000020)
-struct.pack_into('<IIIII', buf, 0x58 + 224 + 40 + 8, len(idata), 0x2000, len(idata), 0x200 + len(code), 0)
-struct.pack_into('<I', buf, 0x58 + 224 + 40 + 36, 0xc0000040)
-buf += code + idata
-Path('hello_win32.exe').write_bytes(buf)
-"
-./target/release/pil --run-pe hello_win32.exe
-python tools/compile_application.py hello_win32.exe --output-dir out
-./out/Native_hello_win32   # prints "WIN32!" and exits with code 42
-```
-
-## 4. Install and activate a portable target-side guest environment
+Or boot an image directly (use `--cow` to keep disk writes in RAM until exit):
 
 ```sh
-# Inspect without writing
-python tools/install_env.py analyze path/to/tiny-linux.iso
-python tools/install_env.py analyze path/to/win95.img
-
-# Extract reusable user-mode files only
-python tools/install_env.py install path/to/tiny-linux.iso --dest envs/tiny-linux --symlinks copy
-python tools/install_env.py install path/to/win95.img --dest envs/win95
-
-# Verify SHA-256 manifest
-python tools/install_env.py check envs/tiny-linux
-python tools/install_env.py check envs/win95
+./target/release/pil --dos-console --boot path/to/boot.img
+./target/release/pil --dos-console --boot-hd path/to/disk.img --cdrom path/to/disc.iso --cow
 ```
 
-Activate with `. envs/win95/env.sh` (Unix), `. envs\win95\env.ps1` (PowerShell), or `envs\win95\env.cmd` (`cmd.exe`).
-
-## 5. Step a raw x86 binary in the built-in debugger
-
-```python
-python -c "from pathlib import Path; Path('tiny.bin').write_bytes(bytes.fromhex('b041e6e9f4'))"
-```
+## 3. Run a static i386 Linux ELF32 or Win32 PE32 executable
 
 ```sh
+# Static i386 Linux ELF32 (optional sysroot for absolute paths)
+PIL_LINUX_SYSROOT=path/to/sysroot ./target/release/pil --run-elf path/to/static_i386_elf arg1
+
+# Win32 i386 PE32 (optional folder of guest DLLs)
+PIL_WIN32_DLL_PATH=path/to/win95_dlls ./target/release/pil --run-pe path/to/win32_app.exe
+```
+
+## 4. Emit OS-agnostic native Rust code and build the shared `dine` library
+
+```sh
+./target/release/pil --emit-native-pil hello.com out.rs
+cargo build --release --locked --lib --features dine-library
+```
+
+`--emit-native-pil` writes `out.rs` (calling `pil_run_application_v1` in the shared `dine` library) and a sidecar `out.pilimg` (`PILIMG02`).
+
+## 5. Inspect and extract FAT16 / ZIP containers
+
+```sh
+./target/release/pil --dos-list image.img
+./target/release/pil --dos-extract image.img unpacked
+./target/release/pil --dos-unpack-drive image.img writable_drive
+./target/release/pil --check-hd disk.img
+```
+
+## 6. Step a raw x86 binary in the built-in debugger
+
+This 5-byte binary writes `A` (`0x41`) to serial port `0xE9` and halts:
+
+**Windows (PowerShell):**
+
+```powershell
+$bytes = [byte[]]@(0xb0,0x41,0xe6,0xe9,0xf4)
+[IO.File]::WriteAllBytes("tiny.bin", $bytes)
+.\target\release\pil.exe --repl --load tiny.bin
+```
+
+**Linux / macOS / Termux:**
+
+```sh
+printf '\xb0\x41\xe6\xe9\xf4' > tiny.bin
 ./target/release/pil --repl --load tiny.bin
 ```
 
 Inside the debugger, try `step`, `regs`, `run`, `serial tx`, and `quit`.
 
-## 6. Download starter DOS / CP/M software
+## 7. Run the Z80 / CP/M 2.2 shell
 
 ```sh
-python tools/download_software.py --list
-python tools/download_software.py freedos edit --unpack
+cargo run --release -p pil-z80 --example pil_cpm -- --dir ./cpm_disk
 ```
 
 See [Usage reference](USAGE.md) for all commands and [Credits and provenance](CREDITS.md) for release metadata.

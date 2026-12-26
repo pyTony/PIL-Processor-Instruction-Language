@@ -10,6 +10,7 @@ PATTERNS=('src/*.rs','src/dos/*.rs','src/host/*.rs','src/block_compiler/*.rs','c
           'tools/debug.sh','tools/debug.ps1','tools/compile_application.py','tools/install_env.py')
 DOCUMENTS={'README.md':'README.md','USAGE.md':'docs/USAGE.md',
            'PYTHON_EXTRAS.md':'docs/PYTHON_EXTRAS.md',
+           'PYTHON_EXAMPLES.md':'docs/PYTHON_EXAMPLES.md',
            'EXAMPLES.md':'docs/EXAMPLES.md','CREDITS.md':'docs/CREDITS.md'}
 PATTERNS += ('tools/download_software.py', 'tools/makecpmshortcut.py',
              'docs/software/catalog.json')
