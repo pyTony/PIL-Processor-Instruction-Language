@@ -55,4 +55,4 @@ python tools/download_software.py freedos edit --unpack
 | `tools/makecpmshortcut.py` | Creates a shortcut for the Z80/CP/M runner. |
 | `tools/runtime_startup.py` | Optional build-freshness check invoked by `PILbuild.cmd` and (only when Python is present) by `PILdos.sh`, `PILdos.vbs`, and `PILmedia.vbs`. |
 
-See [Usage reference](USAGE.md) and [Runnable examples](EXAMPLES.md).
+See [Python examples](PYTHON_EXAMPLES.md) for runnable examples using these scripts, and [Usage reference](USAGE.md) for core Rust commands.
