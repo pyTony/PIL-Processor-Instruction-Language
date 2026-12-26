@@ -30,8 +30,7 @@ cargo build --release --locked
 | **Bootable PC** | Boot floppy, hard disk, or El Torito ISO images (`--boot`, `--boot-hd`, `--cdrom`, `--hd-folder`) with VGA/VBE, IDE/ATAPI, PCI, RTC, and optional RTL8139 networking. |
 | **Linux i386 (ELF32)** | Run static `ET_EXEC` / `EM_386` binaries (`--run-elf`) with 2-level paging, `int 0x80` syscalls, `PIL_LINUX_SYSROOT`, and virtual `/dev/null`. |
 | **Win32 (PE32)** | Run i386 PE32 binaries (`--run-pe`) with builtin Rust `kernel32`/`user32`/`advapi32` handlers and hybrid guest DLL loading (`PIL_WIN32_DLL_PATH`). |
-| **AOT native compiler** | Compile DOS, static Linux ELF32, or Win32 PE32 binaries to OS-agnostic native executables calling `pil_run_application_v1` in the shared `dine` library (`tools/compile_application.py`). |
-| **Guest environments** | Analyze, extract, and verify portable Tiny Linux and Win95 user-mode files (`tools/install_env.py`). |
+| **AOT native compiler** | Emit OS-agnostic Rust source (`--emit-native-pil`, `--emit-native-application`) calling `pil_run_application_v1` in the shared `dine` library. |
 | **Z80 / CP/M 2.2** | Run Z80/Z180 `.COM` programs and the built-in CCP shell (`cargo run --release -p pil-z80 --example pil_cpm`). |
 | **Containers & debugger** | Inspect/extract FAT16 and ZIP files (`--dos-list`, `--dos-extract`) and debug binaries interactively (`--repl`, `--debug-service`). |
 
@@ -49,8 +48,8 @@ Copy-Item pildos.conf.example pildos.conf
 $env:PIL_WIN32_DLL_PATH = "path\to\win95_env\dlls"
 .\target\release\pil.exe --run-pe path\to\app.exe
 
-# Compile DOS / ELF32 / PE32 to a native executable + shared library
-python tools/compile_application.py path\to\program.exe
+# Emit OS-agnostic native Rust source calling the shared dine library
+.\target\release\pil.exe --emit-native-pil path\to\program.exe out.rs
 
 # Run the built-in debugger on a raw binary or hex file
 .\target\release\pil.exe --repl --load path\to\code.bin
