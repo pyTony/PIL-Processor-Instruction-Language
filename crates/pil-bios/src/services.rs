@@ -216,10 +216,26 @@ pub fn dispatch<F>(p:&mut Machine<F>,vector:u8)->Result<Option<Option<u8>>,Strin
             p.cpu.regs[2]=(p.cpu.regs[2]&0xffff0000)|dx;
             p.cpu.eflags&=!1;p.cpu.undefined_flags&=!1;None
         },
+        // Set Real-Time Clock alarm (IBM PC/AT BIOS): store BCD CH:CL:DH in
+        // CMOS 05h/03h/01h, set Status Register B bit 5 (AIE), and unmask
+        // IRQ8 and cascade IR2. Returns CF=1 without changing state if the
+        // alarm is already enabled or the RTC is stopped.
+        (0x1a,0x06)=>{
+            let (cx,dx)=(p.cpu.regs[1]as u16,p.cpu.regs[2]as u16);
+            let [ch,cl,dh]=[(cx>>8)as u8,cx as u8,(dx>>8)as u8];
+            if p.rtc.set_bios_alarm(p.clock_offset,ch,cl,dh,&mut p.speaker.pic){
+                p.cpu.regs[0]&=!0xff00;
+                p.cpu.eflags&=!1;
+            }else{
+                p.cpu.eflags|=1;
+            }
+            p.cpu.undefined_flags&=!1;None
+        },
         // Reset Real-Time Clock alarm (IBM PC/AT BIOS): clear Status Register B
-        // bit 5 (AIE), already clear because alarm interrupts are disabled, and
-        // report success (AH=00h, CF=0) while preserving AL and other registers.
+        // bit 5 (AIE), release IRQ8 if idle, and report success (AH=00h, CF=0)
+        // while preserving AL and other registers.
         (0x1a,0x07)=>{
+            p.rtc.reset_bios_alarm(&mut p.speaker.pic);
             p.cpu.regs[0]&=!0xff00;
             p.cpu.eflags&=!1;p.cpu.undefined_flags&=!1;None
         },
@@ -290,14 +306,14 @@ pub fn vm86_keyboard_entry<F>(p:&mut Machine<F>)->Result<bool,String>{
     Ok(true)
 }
 
-/// A virtual-8086 monitor can chain RTC calendar/time (AH=02h..=05h) and
+/// A virtual-8086 monitor can chain RTC calendar/time/alarm (AH=02h..=07h) and
 /// PCI BIOS 2.10 (AH=B1h) calls to the BIOS. RTC operations access the
 /// session-local RTC, not the host clock or the BDA/PIT tick counter. PCI BIOS
 /// calls share PCI bus 0 with mechanism #1. Both propagate CF (bit 0) into the
 /// VM86 interrupt frame. Leave other INT 1Ah functions to their existing paths
 /// until their VM86 semantics are implemented.
 pub fn vm86_rtc_entry<F>(p:&mut Machine<F>)->Result<bool,String>{
-    if !matches!((p.cpu.regs[0]>>8)&255,0x02..=0x05|0x07|0xb1){return Ok(false);}
+    if !matches!((p.cpu.regs[0]>>8)&255,0x02..=0x07|0xb1){return Ok(false);}
     let Some(frame)=vectors::vm86_callback_frame(p,0x1a)? else{return Ok(false);};
     match dispatch(p,0x1a)?{
         Some(None)=>{},

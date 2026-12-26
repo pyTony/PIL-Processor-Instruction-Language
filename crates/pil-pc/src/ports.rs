@@ -689,7 +689,7 @@ fn transfer_device<F:Firmware>(p:&mut Machine<F>,first:u8,port:u16,width:u8)->Re
         // polls. Clockless sessions advance only at the run-loop cadence.
         if p.clock_offset.is_some(){
             let now=p.speaker.pit_now(p.clock_offset);
-            p.rtc.tick(Some(now),&mut p.speaker.pic);
+            p.rtc.tick_clock(p.clock_offset,Some(now),&mut p.speaker.pic);
         }
         if !input{
             match p.cmos_index{

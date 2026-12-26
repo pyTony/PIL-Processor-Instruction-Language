@@ -1348,7 +1348,7 @@ fn run_with_backend_inner(mut p:Loaded,budget:usize,output:&mut impl crate::host
             // Share one PIT-clock sample between RTC scheduling and DSP DMA.
             // Without a host clock, deterministic progress advances one poll.
             let now=p.clock_offset.map(|_|p.speaker.pit_now(p.clock_offset));
-            p.rtc.tick(now,&mut p.speaker.pic);
+            p.rtc.tick_clock(p.clock_offset,now,&mut p.speaker.pic);
             if p.booted{p.speaker.pci.audio.tick(now,&p.ram,&mut p.speaker.pic);}
             if let Err(message)=p.sb.tick(now,&p.ram,&mut p.speaker.pic){break Stop::Service(message);}
             if let Some(mut nic)=p.nic.take(){
@@ -2210,7 +2210,7 @@ fn run_with_backend_inner(mut p:Loaded,budget:usize,output:&mut impl crate::host
                 lazy.flush(&mut p.cpu.eflags,&mut p.cpu.undefined_flags);
                 let protected=!p.image.real_mode&&!p.image.segment_state().v86();
                 let program_irq=!p.rom_mode&&p.clock_offset.is_some()
-                    &&(protected||p.rtc.status_b()&0x50!=0||vectors::answered(&p,p.speaker.pic.timer_vector())==Ok(false));
+                    &&(protected||p.rtc.status_b()&0x70!=0||vectors::answered(&p,p.speaker.pic.timer_vector())==Ok(false));
                 p.cpu.eip=if protected{p.cpu.eip.wrapping_add(decoded.length)}else{(p.cpu.eip+decoded.length)&0xffff};
                 p.image.retired();
                 if program_irq{
