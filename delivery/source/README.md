@@ -6,7 +6,7 @@ This `main` branch contains the clean runtime source and essential documentation
 
 ## Build
 
-Requires Rust and Cargo (`edition 2021`). Python 3.10+ is optional for helper scripts (`compile_application.py`, `install_env.py`, `download_software.py`).
+Requires Rust and Cargo (`edition 2021`). Core runtime operation (including `pil` and the `PILdos.vbs` / `PILdos.sh` launchers) requires no Python; optional Python 3.10+ helper tools are documented in [Python extras](docs/PYTHON_EXTRAS.md).
 
 **Windows (PowerShell):**
 
@@ -59,5 +59,6 @@ python tools/compile_application.py path\to\program.exe
 ## Documentation
 
 - [Usage reference](docs/USAGE.md) — CLI commands, configuration, environment variables, and helper tools.
+- [Python extras](docs/PYTHON_EXTRAS.md) — optional Python tools (native app builder, guest environment installer, software downloader, Tk/web frontends, and shortcut scripts).
 - [Runnable examples](docs/EXAMPLES.md) — self-contained examples for DOS, Linux ELF32, Win32 PE32, guest environments, CP/M, and the debugger.
 - [Credits and provenance](docs/CREDITS.md) — references, licensing status, and `DELIVERY.json` / `SHA256SUMS` metadata.

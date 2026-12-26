@@ -9,6 +9,7 @@ PATTERNS=('src/*.rs','src/dos/*.rs','src/host/*.rs','src/block_compiler/*.rs','c
           'Cargo.toml','Cargo.lock','.gitattributes','pildos.conf.example','win95.conf','tools/PILdos.vbs','tools/PILdos.ico','tools/PILdos.sh','tools/PILdos.png','tools/PILmedia.vbs','tools/PILmedia.cmd','tools/PILimages.cmd','tools/PILbuild.cmd','tools/make_retro_shortcut.py','tools/dos_terminal.py','tools/termux_web.py','tools/termux_web.html','tools/runtime_startup.py','tools/build_termux.sh','tools/makeshortcut.py','tools/pil_debugger.py','tools/build.sh','tools/build.ps1',
           'tools/debug.sh','tools/debug.ps1','tools/compile_application.py','tools/install_env.py')
 DOCUMENTS={'README.md':'README.md','USAGE.md':'docs/USAGE.md',
+           'PYTHON_EXTRAS.md':'docs/PYTHON_EXTRAS.md',
            'EXAMPLES.md':'docs/EXAMPLES.md','CREDITS.md':'docs/CREDITS.md'}
 PATTERNS += ('tools/download_software.py', 'tools/makecpmshortcut.py',
              'docs/software/catalog.json')

@@ -29,6 +29,15 @@ class LauncherEnginePriorityTests(unittest.TestCase):
         self.assertIn("engine=${PILDOS_ENGINE:-}", text)
         self.assertIn('if [ -z "$engine" ]; then', text)
 
+    def test_launchers_skip_runtime_startup_without_python(self):
+        sh_text = (ROOT / "tools/PILdos.sh").read_text(encoding="utf-8")
+        self.assertIn("command -v python3", sh_text)
+        self.assertIn("python3 --version", sh_text)
+        for name in ("tools/PILdos.vbs", "tools/PILmedia.vbs"):
+            vbs_text = (ROOT / name).read_text(encoding="utf-8")
+            self.assertIn("And HasPython() Then", vbs_text, name)
+            self.assertIn("Function HasPython()", vbs_text, name)
+
 
 if __name__ == "__main__":
     unittest.main()
