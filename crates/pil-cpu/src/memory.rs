@@ -59,6 +59,13 @@ pub struct CodeStamp {
     last_line: usize,
     writes: u64,
 }
+impl CodeStamp {
+    /// True when this paged stamp belongs to a different physical frame than `cur_bus`.
+    #[inline]
+    pub fn other_physical(&self, cur_bus: Option<u32>) -> bool {
+        self.paged && cur_bus.is_some_and(|bus| bus != self.bus)
+    }
+}
 struct CodeWatch {owner:u64,lines:Vec<std::cell::Cell<u64>>}
 impl CodeWatch {
     fn new(bytes:usize)->Self{
@@ -236,6 +243,13 @@ impl std::fmt::Debug for MmioSlot {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default)]
+struct VideoGen(u64);
+impl PartialEq for VideoGen {
+    fn eq(&self, _other: &Self) -> bool { true }
+}
+impl Eq for VideoGen {}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Ram {
     data:Vec<u8>,
@@ -250,6 +264,7 @@ pub struct Ram {
     svga:Option<Box<super::svga_vram::SvgaVram>>,
     lfb_base:Option<u32>,
     mmio:Option<MmioSlot>,
+    video_gen:VideoGen,
     /// A Cell so that `as_level` can make one access supervisor-level (a
     /// descriptor or TSS read at CPL 3) through `&self`.
     paging:std::cell::Cell<Option<Paging>>,
@@ -273,7 +288,7 @@ pub struct Ram {
 /// mode guest addresses end at 10FFEFh, so guests cannot reach it.
 pub const PLANE_ALIAS:u32=0xf000_0000;
 impl Ram {
-    pub fn new(bytes:usize)->Self {Self{data:vec![0;bytes],readonly:Vec::new(),readonly_end:0,rom:Vec::new(),a20_enabled:true,pc_high_pci_reads:false,planar:None,svga:None,lfb_base:Some(super::svga_vram::LFB_BASE),mmio:None,paging:std::cell::Cell::new(None),micro_tlb:Default::default(),marks:Default::default(),has_marks:std::cell::Cell::new(false),tlb:std::cell::RefCell::new(Tlb::new(bytes)),code_watch:CodeWatch::new(bytes),text_watch:None,video_watch:None,planar_trace:None,code_origins:Default::default()}}
+    pub fn new(bytes:usize)->Self {Self{data:vec![0;bytes],readonly:Vec::new(),readonly_end:0,rom:Vec::new(),a20_enabled:true,pc_high_pci_reads:false,planar:None,svga:None,lfb_base:Some(super::svga_vram::LFB_BASE),mmio:None,video_gen:VideoGen(0),paging:std::cell::Cell::new(None),micro_tlb:Default::default(),marks:Default::default(),has_marks:std::cell::Cell::new(false),tlb:std::cell::RefCell::new(Tlb::new(bytes)),code_watch:CodeWatch::new(bytes),text_watch:None,video_watch:None,planar_trace:None,code_origins:Default::default()}}
     /// Resize physical RAM cleanly before execution (preserving existing contents
     /// below `bytes` and invalidating cached code/TLB state).
     pub fn resize(&mut self,bytes:usize)->Result<(),String>{
@@ -700,12 +715,18 @@ impl Ram {
     }
     /// Physical read-only spans, for reproducing an initialized guest snapshot.
     pub fn a20_enabled(&self)->bool{self.a20_enabled}
+    /// Monotonic counter bumped whenever video memory (`A0000h..BFFFFh`,
+    /// planar planes, or SVGA banked/LFB VRAM) is written or replaced.
+    #[inline]
+    pub fn video_generation(&self)->u64{self.video_gen.0}
+    #[inline]
+    fn bump_video(&mut self){self.video_gen.0=self.video_gen.0.wrapping_add(1);}
     pub fn planar(&self)->Option<&super::vga_planar::Planar>{self.planar.as_deref()}
-    pub fn planar_mut(&mut self)->Option<&mut super::vga_planar::Planar>{self.planar.as_deref_mut()}
-    pub fn set_planar(&mut self,planar:Option<super::vga_planar::Planar>){self.planar=planar.map(Box::new);}
+    pub fn planar_mut(&mut self)->Option<&mut super::vga_planar::Planar>{self.bump_video();self.planar.as_deref_mut()}
+    pub fn set_planar(&mut self,planar:Option<super::vga_planar::Planar>){self.bump_video();self.planar=planar.map(Box::new);}
     pub fn svga(&self)->Option<&super::svga_vram::SvgaVram>{self.svga.as_deref()}
-    pub fn svga_mut(&mut self)->Option<&mut super::svga_vram::SvgaVram>{self.svga.as_deref_mut()}
-    pub fn set_svga(&mut self,svga:Option<super::svga_vram::SvgaVram>){self.svga=svga.map(Box::new);}
+    pub fn svga_mut(&mut self)->Option<&mut super::svga_vram::SvgaVram>{self.bump_video();self.svga.as_deref_mut()}
+    pub fn set_svga(&mut self,svga:Option<super::svga_vram::SvgaVram>){self.bump_video();self.svga=svga.map(Box::new);}
     fn svga_banked(&self)->bool{self.svga.as_deref().is_some_and(|s|s.banked())}
     fn svga_window(&self,index:usize)->Option<usize>{self.svga.as_deref()?.window_offset(index)}
     /// The PCI aperture can be disabled or moved independently of mode changes.
@@ -749,6 +770,7 @@ impl Ram {
         Ok(())
     }
     fn write_plane_alias(&mut self,offset:usize,bytes:usize,value:u32){
+        self.bump_video();
         if self.video_watch.is_some(){
             for shift in 0..bytes{self.note_video_write(0xa0000+(offset+shift)%super::vga_planar::PLANE,None);}
         }
@@ -864,6 +886,7 @@ impl Ram {
         if let Some(off)=self.svga_lfb(bus){
             let changed=self.video_watch.is_some().then(||self.svga.as_deref().unwrap().read_at(off)!=byte);
             if let Some(c)=changed{self.note_video_write(0xa0000,Some(c));}
+            self.bump_video();
             self.svga.as_deref_mut().unwrap().write_at(off,byte);
             return;
         }
@@ -876,6 +899,7 @@ impl Ram {
             if let Some(at)=self.window(index){
                 self.note_video_write(index,None);
                 self.trace_planar_write(at,byte);
+                self.bump_video();
                 self.planar.as_deref_mut().unwrap().write(at,byte);
                 return;
             }
@@ -883,10 +907,12 @@ impl Ram {
         if let Some(off)=self.svga_window(index){
             let changed=self.video_watch.is_some().then(||self.svga.as_deref().unwrap().read_at(off)!=byte);
             if let Some(c)=changed{self.note_video_write(index,Some(c));}
+            self.bump_video();
             self.svga.as_deref_mut().unwrap().write_at(off,byte);
             return;
         }
         if !self.in_rom(index){
+            if (0xa0000..0xc0000).contains(&index){self.bump_video();}
             self.note_video_write(index,Some(self.data[index]!=byte));
             if let Some(w)=self.text_watch.as_mut(){w.write(index,self.data[index],byte);}
             self.code_watch.write(index,1);
@@ -1012,6 +1038,7 @@ impl Ram {
                     }
                 }else if let Some(off)=self.svga_lfb_span(bus,bytes){
                     if self.video_watch.is_none(){
+                        self.bump_video();
                         let v=&mut self.svga.as_deref_mut().unwrap().bytes_mut()[off..off+bytes];
                         match width{
                             MemWidth::Byte=>v[0]=value as u8,
@@ -1072,7 +1099,7 @@ impl Ram {
         if let Some(off)=self.window(bus as usize){
             if elem_bytes!=1 || self.range(bus,n_bytes,true).is_err(){return 0;}
             let ok=self.planar.as_deref_mut().unwrap().fill_bytes(off,value as u8,n_bytes);
-            if ok&&self.has_marks.get(){self.settle();}
+            if ok{self.bump_video();if self.has_marks.get(){self.settle();}}
             return if ok{count}else{0};
         }
         if self.svga_window(bus as usize).is_some(){return 0;}
@@ -1082,6 +1109,7 @@ impl Ram {
             _=>{let b=value.to_le_bytes();for c in slice.chunks_exact_mut(4){c.copy_from_slice(&b);}},
         };
         if let Some(off)=self.svga_lfb_span(bus,n_bytes){
+            self.bump_video();
             fill(&mut self.svga.as_deref_mut().unwrap().bytes_mut()[off..off+n_bytes]);
             if self.has_marks.get(){self.settle();}
             return count;
@@ -1095,6 +1123,7 @@ impl Ram {
             return 0;
         }
         fill(&mut self.data[index..end]);
+        if index<0xc0000&&end>0xa0000{self.bump_video();}
         self.code_watch.write(index,n_bytes);
         self.table_write(index);
         if self.has_marks.get(){self.settle();}
@@ -1122,7 +1151,9 @@ impl Ram {
         match (self.window(src),self.window(dst)){
             (Some(from),Some(to)) if elem_bytes==1 && self.range(src_bus,n_bytes,false).is_ok()
                 && self.range(dst_bus,n_bytes,true).is_ok()=>{
-                return if self.planar.as_deref_mut().unwrap().copy_latched(from,to,n_bytes){count}else{0};
+                let ok=self.planar.as_deref_mut().unwrap().copy_latched(from,to,n_bytes);
+                if ok{self.bump_video();}
+                return if ok{count}else{0};
             }
             (None,None)=>{},
             _=>return 0,
@@ -1135,6 +1166,7 @@ impl Ram {
                 let si=src_bus as usize;
                 let Some(se)=si.checked_add(n_bytes) else{return 0;};
                 if se>self.data.len(){return 0;}
+                self.bump_video();
                 let vram=self.svga.as_deref_mut().unwrap().bytes_mut();
                 vram[doff..doff+n_bytes].copy_from_slice(&self.data[si..se]);
                 count
@@ -1150,12 +1182,14 @@ impl Ram {
                 }
                 let vram=self.svga.as_deref().unwrap().bytes();
                 self.data[di..de].copy_from_slice(&vram[soff..soff+n_bytes]);
+                if di<0xc0000&&de>0xa0000{self.bump_video();}
                 self.code_watch.write(di,n_bytes);
                 self.table_write(di);
                 count
             },
             (Some(soff),Some(doff))=>{
                 if soff<doff+n_bytes&&doff<soff+n_bytes{return 0;}
+                self.bump_video();
                 self.svga.as_deref_mut().unwrap().bytes_mut().copy_within(soff..soff+n_bytes,doff);
                 count
             },
@@ -1171,6 +1205,7 @@ impl Ram {
                 // Overlapping forward copy where dst > src has element-wise semantics.
                 if di>si&&di<se{return 0;}
                 self.data.copy_within(si..se,di);
+                if di<0xc0000&&de>0xa0000{self.bump_video();}
                 self.code_watch.write(di,n_bytes);
                 self.table_write(di);
                 count
@@ -1566,5 +1601,41 @@ mod planar_bulk_tests {
         ram.map_mmio(None);
         assert!(ram.load(base,MemWidth::Byte).is_err());
         assert!(ram.store(base,MemWidth::Byte,0).is_err());
+    }
+    #[test]
+    fn video_generation_tracks_vram_only_and_ignores_eq(){
+        let mut ram=Ram::new(0x10_0000);
+        ram.set_svga(Some(super::super::svga_vram::SvgaVram::new()));
+        let base_ram=ram.clone();
+        let g0=ram.video_generation();
+        // Ordinary RAM write outside A0000h..BFFFFh must not bump video_gen.
+        ram.store(0x2000,MemWidth::Dword,0x1234_5678).unwrap();
+        assert_eq!(ram.video_generation(),g0);
+        // Video aperture write bumps video_gen.
+        ram.store(0xb8000,MemWidth::Word,0x0741).unwrap();
+        let g1=ram.video_generation();
+        assert!(g1>g0);
+        // SVGA LFB write and bulk_stos bump video_gen.
+        let lfb=super::super::svga_vram::LFB_BASE;
+        ram.store(lfb+4,MemWidth::Dword,0x00ff_00ff).unwrap();
+        let g2=ram.video_generation();
+        assert!(g2>g1);
+        assert_eq!(ram.bulk_stos(lfb,4,0,8),8);
+        let g3=ram.video_generation();
+        assert!(g3>g2);
+        // Planar write bumps video_gen.
+        ram.set_svga(None);
+        ram.set_planar(Some(super::super::vga_planar::Planar::new()));
+        let g4=ram.video_generation();
+        assert!(g4>g3);
+        ram.store(WINDOW,MemWidth::Byte,0xff).unwrap();
+        assert!(ram.video_generation()>g4);
+        // Equality ignores video_gen so structural comparisons stay unchanged.
+        let mut a=Ram::new(0x1000);
+        let b=a.clone();
+        a.bump_video();
+        assert_ne!(a.video_generation(),b.video_generation());
+        assert_eq!(a,b);
+        assert_ne!(ram,base_ram);
     }
 }

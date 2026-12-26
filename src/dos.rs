@@ -844,6 +844,32 @@ pub(crate) fn mouse_state(p:&Loaded)->(u16,u16,bool){
     (view.max_x,view.max_y,view.visible)
 }
 #[cfg(any(windows,unix,test))]
+pub(crate) fn desktop_graphics_stamp(p:&Loaded)->(u64,u64,u8,Option<(u16,u16,u16,u16,u64)>){
+    let frame_vblank=p.speaker.pit_peek().map(|now|crate::pc::ports::retrace_frame(now,p.vga.crtc()));
+    let visible_start=p.vga.visible_start(frame_vblank);
+    let flags=u8::from(p.booted)
+        |(u8::from(p.vga.free)<<1)
+        |(u8::from(p.ram.planar().is_some())<<2)
+        |(u8::from(p.ram.svga().is_some())<<3)
+        |(u8::from(p.vga.font.is_some())<<4)
+        |(u8::from(p.vga.graphics_vram.is_some())<<5);
+    let hw_mouse=p.booted&&(p.speaker.ps2_mouse_active()
+        ||p.com1.as_ref().is_some_and(crate::pc::serial::Serial::mouse_active));
+    let mouse_stamp=if hw_mouse{None}else{
+        let view=p.dos.mouse.view();
+        if !view.visible{None}else{
+            let (hx,hy,rows)=p.dos.mouse.shape().unwrap_or(DEFAULT_GRAPHICS_MOUSE_ARROW);
+            let mut sh:u64=0xcbf2_9ce4_8422_2325;
+            for b in hx.to_le_bytes().into_iter().chain(hy.to_le_bytes()){sh=(sh^u64::from(b)).wrapping_mul(0x100_0000_01b3);}
+            for w in &rows{
+                for b in w.to_le_bytes(){sh=(sh^u64::from(b)).wrapping_mul(0x100_0000_01b3);}
+            }
+            Some((view.x,view.y,view.max_x,view.max_y,sh))
+        }
+    };
+    (p.ram.video_generation(),p.vga.render_hash(visible_start),flags,mouse_stamp)
+}
+#[cfg(any(windows,unix,test))]
 pub(crate) fn desktop_vga_frame(p:&Loaded)->Option<(usize,usize,Vec<u32>)>{
     let (width,height,mut pixels)=desktop_vga_raw(p)?;
     overlay_mouse_cursor(p,width,height,&mut pixels);
@@ -879,22 +905,22 @@ fn desktop_vbe_frame(p:&Loaded,vbe:pil_pc::vga::VbeMode)->Option<(usize,usize,Ve
         return Some((width,height,pixels));
     }
     let vram=p.ram.svga()?.bytes();
-    let mut pixels=Vec::with_capacity(width*height);
+    let mut pixels=vec![0u32;width*height];
     match vbe.format{
         PixelFormat::Indexed8=>{
             let mut colors=[0u32;256];
             for(i,slot)in colors.iter_mut().enumerate(){*slot=color(p.vga.dac_rgb8(i));}
-            for y in 0..height{
+            for(y,dst)in pixels.chunks_exact_mut(width).enumerate(){
                 let row=vram.get((sy+y)*stride+sx..(sy+y)*stride+sx+width)?;
-                for &idx in row{pixels.push(colors[usize::from(idx)]);}
+                for(out,&idx)in dst.iter_mut().zip(row){*out=colors[usize::from(idx)];}
             }
         }
         PixelFormat::Rgb555|PixelFormat::Rgb565=>{
             let is_565=vbe.format==PixelFormat::Rgb565;
-            for y in 0..height{
+            for(y,dst)in pixels.chunks_exact_mut(width).enumerate(){
                 let off=(sy+y)*stride+sx*2;
                 let row=vram.get(off..off+width*2)?;
-                for pair in row.chunks_exact(2){
+                for(out,pair)in dst.iter_mut().zip(row.chunks_exact(2)){
                     let val=u16::from_le_bytes([pair[0],pair[1]]);
                     let(r,g,b)=if is_565{
                         let r5=((val>>11)&0x1f)as u32;
@@ -907,25 +933,25 @@ fn desktop_vbe_frame(p:&Loaded,vbe:pil_pc::vga::VbeMode)->Option<(usize,usize,Ve
                         let b5=(val&0x1f)as u32;
                         ((r5<<3)|(r5>>2),(g5<<3)|(g5>>2),(b5<<3)|(b5>>2))
                     };
-                    pixels.push((r<<16)|(g<<8)|b);
+                    *out=(r<<16)|(g<<8)|b;
                 }
             }
         }
         PixelFormat::Rgb888=>{
-            for y in 0..height{
+            for(y,dst)in pixels.chunks_exact_mut(width).enumerate(){
                 let off=(sy+y)*stride+sx*3;
                 let row=vram.get(off..off+width*3)?;
-                for bgr in row.chunks_exact(3){
-                    pixels.push(u32::from(bgr[2])<<16|u32::from(bgr[1])<<8|u32::from(bgr[0]));
+                for(out,bgr)in dst.iter_mut().zip(row.chunks_exact(3)){
+                    *out=u32::from(bgr[2])<<16|u32::from(bgr[1])<<8|u32::from(bgr[0]);
                 }
             }
         }
         PixelFormat::Xrgb8888=>{
-            for y in 0..height{
+            for(y,dst)in pixels.chunks_exact_mut(width).enumerate(){
                 let off=(sy+y)*stride+sx*4;
                 let row=vram.get(off..off+width*4)?;
-                for bgra in row.chunks_exact(4){
-                    pixels.push(u32::from(bgra[2])<<16|u32::from(bgra[1])<<8|u32::from(bgra[0]));
+                for(out,bgra)in dst.iter_mut().zip(row.chunks_exact(4)){
+                    *out=u32::from(bgra[2])<<16|u32::from(bgra[1])<<8|u32::from(bgra[0]);
                 }
             }
         }

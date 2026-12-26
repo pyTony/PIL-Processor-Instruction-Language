@@ -74,3 +74,14 @@ See [docs/development/486DX_SVGA_WINDOWS_PLAN.md](docs/development/486DX_SVGA_WI
 - **VGA & Linux guests** ([docs/development/LINUX_BOOT_PLAN.md](docs/development/LINUX_BOOT_PLAN.md)): VGA Mode X (`vgatest` 6–8), 2-colour modes, SVGA chipsets, and X under Linux.
 - **Block compiler** ([docs/development/BLOCK_COMPILER.md](docs/development/BLOCK_COMPILER.md)): side exits past branches/stores within a single compiled block.
 - **Processor independence (`0.90` gate):** a second ("canary") non-x86 ISA on top of the shared PIL core and machine layer, plus frozen APIs/formats before `1.00`.
+
+### Performance & Responsiveness
+- **Phase 1 (this PR):**
+  - [x] Raise `DecodeCache` and `Blocks` capacities (`32K` -> `128K`, lazily allocated) and preserve distinct physical-frame variants across `CR3` context switches in paged OSes.
+  - [x] Track `Ram::video_generation()` + `Vga::render_hash()` so `WindowFront::present()` skips unchanged graphics frames without pixel conversion, allocation, full-frame compare, or clone; use slice-zipped scanline loops in `desktop_vbe_frame`.
+- **Phase 2 (next):**
+  - [ ] Off-thread framebuffer pixel conversion & scaling on the window thread (2nd host core) and helper-thread NAT/audio I/O polling.
+  - [ ] Deadline-driven device polling in `run_with_backend_inner` (replace fixed 256-step forced block exits when no timer/RTC/audio IRQ is due soon).
+  - [ ] Compact flat `ResolvedStep` instruction array inside `Blocks` (eliminate per-step `Rc<Decoded>` / `Operation::Pil` indirection in `Blocks::enter()`).
+- **Phase 3 (longer term):**
+  - [ ] Program-independent tiered runtime JIT lowering hot PIL blocks to native host machine code on a background thread while the main thread runs precompiled forms.

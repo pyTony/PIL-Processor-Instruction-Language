@@ -7,7 +7,7 @@ use super::guest::{Decoded, FetchWindow, GuestError, Image};
 use super::memory::Ram;
 
 /// Decoded instructions kept across linear addresses before incremental eviction.
-pub const CAPACITY: usize = 32_768;
+pub const CAPACITY: usize = 131_072;
 const FAST_SLOTS: usize = 32_768;
 const VARIANTS: usize = 4;
 
@@ -171,6 +171,10 @@ impl DecodeCache {
             }
         }
         if let Some(bucket) = self.entries.get_mut(&linear) {
+            let cur_bus = ram.bus_address(linear, false).ok();
+            let is_other_phys = |e: &Entry| {
+                e.code_stamp.is_some_and(|s| s.other_physical(cur_bus))
+            };
             for idx in 0..bucket.len() {
                 if bucket[idx].matches(eip, context, window) {
                     if bucket[idx].unchanged(checked_linear, ram) {
@@ -178,6 +182,11 @@ impl DecodeCache {
                         self.fast[slot] = Some((linear, e.clone()));
                         self.stats.hits += 1;
                         return Ok(Rc::clone(&e.decoded));
+                    }
+                    if is_other_phys(&bucket[idx]) {
+                        // Different CR3 physical frame at the same linear address:
+                        // keep this variant intact for when the guest switches back.
+                        continue;
                     }
                     // A write reached the instruction's line: compare its bytes,
                     // and trust them again from here if they are the same.
@@ -204,7 +213,7 @@ impl DecodeCache {
                     }
                 }
             }
-            if let Some(idx) = bucket.iter().position(|e| replaces_in_bucket(e, eip, context)) {
+            if let Some(idx) = bucket.iter().position(|e| replaces_in_bucket(e, eip, context) && !is_other_phys(e)) {
                 if self.fast[slot].as_ref().is_some_and(|(k, e)| *k == linear && replaces_in_bucket(e, eip, context)) {
                     self.fast[slot] = None;
                 }

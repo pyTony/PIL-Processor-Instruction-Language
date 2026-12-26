@@ -32,7 +32,7 @@ use std::rc::Rc;
 use super::sites::MAX_BLOCK_INSTRUCTIONS;
 
 /// Blocks kept before incremental slot recycling.
-pub const CAPACITY:usize=32_768;
+pub const CAPACITY:usize=131_072;
 
 enum Step {
     Pil(Rc<Decoded>,bool),
@@ -359,21 +359,53 @@ impl Blocks {
         let linear=machine.segments[1].base.checked_add(eip)?;
         let linked=from.and_then(|f|self.slots[f].1.links.iter().flatten().find(|l|l.0==eip).copied())
             .filter(|&(_,slot,version)|self.slots.get(slot).is_some_and(|s|s.0==version&&s.1.fpu_present==fpu_present));
-        let slot=match linked{
-            Some((_,slot,_))=>Some(slot),
-            None=>self.map.get(&linear).and_then(|v|v.iter().copied().filter(|&i|i!=NONE).find(|&i|{let b=&self.slots[i].1;b.eip==eip&&b.fpu_present==fpu_present&&b.code_context==machine.code_context()&&b.window==window(image)})),
-        };
-        if let Some(i)=slot{
+        let mut stale=None;
+        let mut matched_link=false;
+        if let Some((_,i,_))=linked{
             let b=&mut self.slots[i].1;
-            let same=b.stamp.as_mut().is_some_and(|s|ram.code_unchanged_sync(s,b.linear,b.bytes.len()))||
-                // A write reached the block's lines: compare its bytes, and
-                // trust them again from here if they are the same.
-                ram.contiguous_slice(b.linear,b.bytes.len()).is_some_and(|s|s==b.bytes)&&{b.stamp=ram.watch_code(b.linear,b.bytes.len());true};
-            if same{
-                if linked.is_none(){self.link(from,eip,i);}
+            if b.stamp.as_mut().is_some_and(|s|ram.code_unchanged_sync(s,b.linear,b.bytes.len())){
                 return Some(i);
             }
-        }else{
+            let other_phys=b.stamp.is_some_and(|s|s.other_physical(ram.bus_address(b.linear,false).ok()));
+            if !other_phys{
+                if ram.contiguous_slice(b.linear,b.bytes.len()).is_some_and(|s|s==b.bytes){
+                    b.stamp=ram.watch_code(b.linear,b.bytes.len());
+                    return Some(i);
+                }
+                stale=Some(i);
+                matched_link=true;
+            }
+        }
+        if stale.is_none(){
+            let cur_bus=ram.bus_address(linear,false).ok();
+            let ctx=machine.code_context();
+            let win=window(image);
+            let candidates=self.map.get(&linear).copied();
+            if let Some(variants)=candidates{
+                for i in variants{
+                    if i==NONE{continue;}
+                    let b=&mut self.slots[i].1;
+                    if b.eip!=eip||b.fpu_present!=fpu_present||b.code_context!=ctx||b.window!=win{continue;}
+                    if b.stamp.as_mut().is_some_and(|s|ram.code_unchanged_sync(s,b.linear,b.bytes.len())){
+                        self.link(from,eip,i);
+                        return Some(i);
+                    }
+                    if b.stamp.is_some_and(|s|s.other_physical(cur_bus)){
+                        // Different CR3 physical frame at the same linear address:
+                        // keep this variant intact for when the guest switches back.
+                        continue;
+                    }
+                    if ram.contiguous_slice(b.linear,b.bytes.len()).is_some_and(|s|s==b.bytes){
+                        b.stamp=ram.watch_code(b.linear,b.bytes.len());
+                        self.link(from,eip,i);
+                        return Some(i);
+                    }
+                    stale=Some(i);
+                    break;
+                }
+            }
+        }
+        if stale.is_none()&&!matched_link{
             let nb_idx=((linear^(linear>>8)) as usize)&(NON_BLOCK_SLOTS-1);
             if let Some(nb)=self.non_block[nb_idx].as_mut(){
                 if nb.linear==linear&&nb.default_32==machine.segments[1].default_32()&&nb.fpu_present==fpu_present&&nb.real_v86==(image.real_mode||machine.v86())&&nb.window==window(image)&&ram.code_unchanged_sync(&mut nb.stamp,linear,nb.len){
@@ -385,7 +417,7 @@ impl Blocks {
         // so links to the old one stop matching. The block whose code
         // changed is replaced; otherwise a free variant is used, and with
         // none free the least recently planned one gives way.
-        let mut from=from;let stale=slot;
+        let mut from=from;
         let Some(planned)=Self::plan(cache,image,ram,eip,self.rom,fpu_present,self.mode.unwrap_or_else(crate::precompiled::mode)==crate::precompiled::Mode::Required) else {
             let len=if image.paging{(0x1000-(linear as usize&0xfff)).min(15)}else{15};
             let watched=ram.watch_code(linear,len).map(|s|(len,s)).or_else(||ram.watch_code(linear,1).map(|s|(1,s)));
@@ -701,5 +733,58 @@ mod mnemonic_policy_tests{
         assert!(blocks.map.contains_key(&0x2004));
         assert!(!blocks.map.contains_key(&0x2000));
         assert!(blocks.slots[10].1.links[0].is_some());
+    }
+    #[test]
+    fn paged_cr3_switches_preserve_distinct_physical_frame_blocks() {
+        use crate::address::{SegmentAccess, SegmentCache};
+        use crate::memory::Paging;
+        use crate::MemWidth;
+        let mut ram = Ram::new(0x10000);
+        // PD_A (0x1000) -> PT_A (0x2000) maps linear 0x4000 -> phys 0x5000 (INC EAX; HLT)
+        // PD_B (0x3000) -> PT_B (0x6000) maps linear 0x4000 -> phys 0x7000 (INC ECX; HLT)
+        ram.store(0x1000, MemWidth::Dword, 0x2007).unwrap();
+        ram.store(0x2010, MemWidth::Dword, 0x5007).unwrap();
+        ram.store(0x3000, MemWidth::Dword, 0x6007).unwrap();
+        ram.store(0x6010, MemWidth::Dword, 0x7007).unwrap();
+        ram.write_bytes(0x5000, &[0x40, 0x40, 0xeb, 0xfe]).unwrap();
+        ram.write_bytes(0x7000, &[0x41, 0x41, 0xeb, 0xfe]).unwrap();
+        let (mut image, _) = Image::load(&[0x90]).unwrap();
+        image.real_mode = false;
+        image.paging = true;
+        image.cr0_hi = 0x8000;
+        image.start = 0;
+        image.end = 0x10000;
+        let c32 = SegmentCache { base: 0, limit: u32::MAX, access: SegmentAccess::Code { readable: true, conforming: false, big: true, dpl: 0 } };
+        let d32 = SegmentCache { base: 0, limit: u32::MAX, access: SegmentAccess::Data { writable: true, expand_down: false, big: true, dpl: 0 } };
+        image.segments = [d32, c32, d32, d32, d32, d32];
+        let mut cache = DecodeCache::default();
+        let mut blocks = Blocks::default();
+        // Enter CR3_A
+        image.controls[1] = 0x1000;
+        ram.set_paging(Some(Paging { directory: 0x1000, user: false, wp: false }));
+        let m = image.segment_state();
+        let slot_a = blocks.find(&mut cache, &image, &ram, false, &m, 0x4000, None).unwrap();
+        let ver_a = blocks.slots[slot_a].0;
+        // Switch to CR3_B: must allocate a second slot without replacing A.
+        image.controls[1] = 0x3000;
+        ram.set_paging(Some(Paging { directory: 0x3000, user: false, wp: false }));
+        let m = image.segment_state();
+        let slot_b = blocks.find(&mut cache, &image, &ram, false, &m, 0x4000, None).unwrap();
+        assert_ne!(slot_a, slot_b);
+        assert_eq!(blocks.slots[slot_a].0, ver_a);
+        // Switch back to CR3_A: must reuse slot_a with the same version.
+        image.controls[1] = 0x1000;
+        ram.set_paging(Some(Paging { directory: 0x1000, user: false, wp: false }));
+        let m = image.segment_state();
+        let slot_a2 = blocks.find(&mut cache, &image, &ram, false, &m, 0x4000, None).unwrap();
+        assert_eq!(slot_a2, slot_a);
+        assert_eq!(blocks.slots[slot_a].0, ver_a);
+        // True SMC on CR3_A's physical page invalidates and replans A only.
+        let ver_b = blocks.slots[slot_b].0;
+        ram.physical(|r| r.write_bytes(0x5000, &[0x42, 0x42, 0xeb, 0xfe]).unwrap());
+        let slot_a3 = blocks.find(&mut cache, &image, &ram, false, &m, 0x4000, None).unwrap();
+        assert_eq!(slot_a3, slot_a);
+        assert_ne!(blocks.slots[slot_a].0, ver_a);
+        assert_eq!(blocks.slots[slot_b].0, ver_b);
     }
 }
