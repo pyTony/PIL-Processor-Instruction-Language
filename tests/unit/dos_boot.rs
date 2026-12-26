@@ -2731,3 +2731,91 @@ fn acpi_enable_pm_timer_s5_power_off_and_reset(){
     let dos_r=run(dos_p,10).unwrap();
     assert!(matches!(dos_r.stop,Stop::Service(_)),"{:?}",dos_r.stop);
 }
+
+#[test]
+fn com1_irq4_does_not_retrigger_while_isr_defers_rbr_read(){
+    let mut sector=vec![0u8;512];
+    // Main loop at 0000:7C00: install INT 0Ch handler at 0000:7C60,
+    // unmask only IRQ 4 (IMR = EFh), enable IF, and spin.
+    let main_code:[u8;39]=[
+        0xfa,                         // CLI
+        0x31,0xc0,                    // XOR AX, AX
+        0x8e,0xd8,                    // MOV DS, AX
+        0x8e,0xc0,                    // MOV ES, AX
+        0x8e,0xd0,                    // MOV SS, AX
+        0xbc,0x00,0x7c,               // MOV SP, 7C00h
+        0xc7,0x06,0x00,0x7d,0x00,0x00,// MOV WORD [7D00h], 0
+        0xc7,0x06,0x30,0x00,0x60,0x7c,// MOV WORD [0030h], 7C60h (INT 0Ch offset)
+        0xc7,0x06,0x32,0x00,0x00,0x00,// MOV WORD [0032h], 0000h (INT 0Ch segment)
+        0xb0,0xef,                    // MOV AL, 0EFh (unmask IRQ 4 only)
+        0xe6,0x21,                    // OUT 21h, AL
+        0xfb,                         // STI
+        0xeb,0xfe,                    // JMP $
+        0x90,0x90,
+    ];
+    // INT 0Ch ISR at 0000:7C60: increment counter, send EOI, enable IF
+    // (like an OS HAL), leave COM1 RBR unread, and return via IRET.
+    let isr_code:[u8;15]=[
+        0x50,                         // PUSH AX
+        0x1e,                         // PUSH DS
+        0x31,0xc0,                    // XOR AX, AX
+        0x8e,0xd8,                    // MOV DS, AX
+        0xff,0x06,0x00,0x7d,          // INC WORD [7D00h]
+        0xb0,0x20,                    // MOV AL, 20h
+        0xe6,0x20,                    // OUT 20h, AL (EOI)
+        0xfb,                         // STI
+    ];
+    let isr_tail:[u8;3]=[
+        0x1f,                         // POP DS
+        0x58,                         // POP AX
+        0xcf,                         // IRET
+    ];
+    sector[..main_code.len()].copy_from_slice(&main_code);
+    sector[0x60..0x60+isr_code.len()].copy_from_slice(&isr_code);
+    sector[0x60+isr_code.len()..0x60+isr_code.len()+isr_tail.len()].copy_from_slice(&isr_tail);
+    sector[510..512].copy_from_slice(&[0x55,0xaa]);
+    let mut disk=vec![0u8;1440*1024];
+    disk[..512].copy_from_slice(&sector);
+
+    let mut p=boot::boot(&disk,0).unwrap();
+    p.clock_offset=None;
+    crate::pc::serial::attach(&mut p).unwrap();
+    p.com1.as_mut().unwrap().attach_mouse();
+
+    // Run until the ISR is installed, IRQ 4 is unmasked, and IF=1.
+    let mut session=session::Session::new(p);
+    session.run(200).unwrap();
+
+    // Enable DTR/RTS/OUT2, discard initial 'M', enable RDA interrupt, and queue 3-byte packet.
+    {
+        let m=session.machine_mut().unwrap();
+        crate::pc::serial::io(m,0x3fc,false,0x0b).unwrap();
+        assert_eq!(crate::pc::serial::io(m,0x3f8,true,0).unwrap(),Some(b'M'));
+        crate::pc::serial::io(m,0x3f9,false,0x01).unwrap();
+        let com1=m.com1.as_mut().unwrap();
+        let pic=&mut m.speaker.pic;
+        com1.mouse_motion(10,-5,1,pic);
+    }
+
+    // Must fire exactly once even though the ISR sends EOI, runs STI, and leaves RBR unread.
+    session.run(5_000).unwrap();
+    let count=|s:&session::Session|{
+        let m=s.machine().unwrap().clone();
+        m.ram.load(0x7d00,MemWidth::Word).unwrap()
+    };
+    assert_eq!(count(&session),1,"edge-triggered IRQ 4 must not storm while RBR is unread");
+
+    // Each RBR read while bytes remain queued produces one new IRQ 4 edge.
+    crate::pc::serial::io(session.machine_mut().unwrap(),0x3f8,true,0).unwrap();
+    session.run(1_000).unwrap();
+    assert_eq!(count(&session),2);
+
+    crate::pc::serial::io(session.machine_mut().unwrap(),0x3f8,true,0).unwrap();
+    session.run(1_000).unwrap();
+    assert_eq!(count(&session),3);
+
+    crate::pc::serial::io(session.machine_mut().unwrap(),0x3f8,true,0).unwrap();
+    session.run(1_000).unwrap();
+    assert_eq!(count(&session),3);
+    assert!(session.machine().unwrap().com1.as_ref().unwrap().rx.is_empty());
+}
