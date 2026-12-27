@@ -21,6 +21,7 @@ import subprocess
 import sys
 
 DEFAULT_ROOT = Path(__file__).resolve().parent.parent
+ROOT = DEFAULT_ROOT
 
 
 def find_engine(root):
@@ -184,14 +185,15 @@ def create_unix_shortcut(root, slug, name, description, boot_args, png_path=None
     print(f"Created X11 desktop shortcut: {name} ({slug}.desktop)")
 
 
-def icons_for(root, slug):
+def icons_for(slug, root=None):
+    base = root or ROOT
     names = {
         "pil-kolibri": ("tools/PILkolibri.ico", "tools/PILkolibri.png"),
         "pil-linux": ("tools/PILlinux.ico", "tools/PILlinux.png"),
         "pil-win95": ("tools/PILwin95.ico", "tools/PILwin95.png"),
     }
     ico_rel, png_rel = names.get(slug, ("tools/PILdos.ico", "tools/PILdos.png"))
-    return root / ico_rel, root / png_rel
+    return base / ico_rel, base / png_rel
 
 
 def ensure_hd_image(engine, path, size_mb):
@@ -207,7 +209,7 @@ def rel_path(root, path):
 
 
 def emit_shortcut(root, slug, name, description, boot_args):
-    ico_path, png_path = icons_for(root, slug)
+    ico_path, png_path = icons_for(slug, root)
     if sys.platform == "win32":
         create_windows_shortcut(root, name, description, boot_args, ico_path, png_path)
     else:
