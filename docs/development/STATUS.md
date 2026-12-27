@@ -510,7 +510,7 @@ calls on the host). Then svgalib, later.
 - `pil --boot-probe ... --script FILE` (dos::boot_script,
   boot_script_probe): run/type/prompt/screen/floppy/show/mark steps,
   output streamed; tools/mcc/install.txt, gcc.txt, mandel.txt.
-- `pil --new-tar-floppy IMAGE [--size KB] FILE...` (dos::tar_floppy): one
+- `pil-files --new-tar-floppy IMAGE [--size KB] FILE...` (dos::tar_floppy): one
   ustar archive on a diskette image, read in Linux with cpio. gcca.tgz
   (SHA256 caf7ac51...c7eb) and gccb.tgz (445e35d6...dffdf) from
   youngd24/oldlinux mcc-linux/MCC-1.0/packages, outside the repo.
@@ -748,7 +748,7 @@ machine with a fixed disk:
   0040:0075 counts one fixed disk; CMOS 12h = F0h, 19h = 47.
 - dos::boot_with_hard_disk; `--hd-image DISK` next to `--boot` (console)
   or a probe image; `--boot-hd`/`--hd` now write back to the file;
-  `pil --new-hd-image FILE MB` makes an empty image (16 heads, 63 sectors,
+  `pil-files --new-hd-image FILE MB` makes an empty image (16 heads, 63 sectors,
   whole cylinders, refuses an existing file).
 - Tony's first console run stopped on "BIOS screen size read: AccessFault
   ... page: Some(0)": the front ends read 0040:004A, B8000h and the like

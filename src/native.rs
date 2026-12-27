@@ -535,6 +535,9 @@ pub fn emit_loop(iterations:u32,samples:u32)->Result<String,String> {
 }
 fn emit_suite_select(iterations:u32,samples:u32,include_cases:bool)->Result<String,String> {
     validate(iterations,samples)?;let tests=if include_cases {cases()?} else {Vec::new()};
+    suite_source(iterations, samples, &tests)
+}
+fn suite_source(iterations:u32,samples:u32,tests:&[Case])->Result<String,String> {
     let mut source=runner_source();
     for (id,test) in tests.iter().enumerate(){source.push_str(&emit_case(test,&format!("c{id}"))?);}
     source.push_str(&emit_case(&case("timed_loop",guest::loop_bytes(iterations)?)?,"timed_loop")?);
@@ -616,12 +619,16 @@ fn verify_named_traces(expected:&[u8],actual:&[u8],names:&[&str],unit:&str)->Res
 }
 struct Proof {stdout:String,count:usize,bytes:usize,compile_secs:f64,executable:PathBuf,trace_path:PathBuf}
 fn proof_at(directory:&Path,iterations:u32,samples:u32)->Result<Proof,String> {
-    validate(iterations,samples)?;let tests=cases()?;let source=emit_suite(iterations,samples)?;
+    validate(iterations,samples)?;
+    proof_cases(directory, iterations, samples, cases()?, true)
+}
+fn proof_cases(directory:&Path,iterations:u32,samples:u32,tests:Vec<Case>,optimized:bool)->Result<Proof,String> {
+    let source=suite_source(iterations,samples,&tests)?;
     fs::create_dir_all(directory).map_err(|e|e.to_string())?;
     let source_path=directory.join("generated.rs");let executable=directory.join(if cfg!(windows){"generated.exe"}else{"generated"});let trace_path=directory.join("generated.trace");
     fs::write(&source_path,source).map_err(|e|e.to_string())?;
     let start=Instant::now();let rustc=std::env::var_os("RUSTC").unwrap_or_else(||"rustc".into());
-    let built=Command::new(rustc).arg("--edition=2021").arg("-O").arg(&source_path).arg("-o").arg(&executable).output().map_err(|e|format!("cannot run rustc: {e}"))?;
+    let built=Command::new(rustc).arg("--edition=2021").arg(if optimized {"-O"} else {"-Copt-level=0"}).arg(&source_path).arg("-o").arg(&executable).output().map_err(|e|format!("cannot run rustc: {e}"))?;
     let compile_time=start.elapsed();if !built.status.success(){return Err(format!("generated Rust build failed: {}",String::from_utf8_lossy(&built.stderr)));}
     // Verification is completed before either engine's timed comparison runs.
     let output=Command::new(&executable).arg(&trace_path).arg("verify").output().map_err(|e|e.to_string())?;

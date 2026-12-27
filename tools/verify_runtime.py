@@ -53,12 +53,13 @@ def verify_runtime(exe, destination, script, env):
         with zipfile.ZipFile(archive,'w',zipfile.ZIP_DEFLATED) as z:
             z.write(com,'BIN/OUTPUT.COM')
             z.write(mz,'BIN/OUTPUT.EXE')
-        listed = run(exe, '--dos-list', archive)
+        utility = exe.with_name('pil-files'+exe.suffix)
+        listed = run(utility, '--dos-list', archive)
         _, step, stop = service('--dos', f'{archive}::BIN/OUTPUT.COM', commands='step\nrun\n')
         if not step['ok'] or stop['status'] != 'halt' or stop['guest_output'] != list(b'OK\r\n'):
             raise SystemExit(f'ZIP DOS debugging failed: {stop["status"]}, {stop["text"]}')
         extracted = Path(temp)/'extracted'
-        run(exe, '--dos-extract', archive, extracted)
+        run(utility, '--dos-extract', archive, extracted)
         if ('2 executable candidates' not in listed
                 or (extracted/'BIN/OUTPUT.COM').read_bytes() != code):
             raise SystemExit('standalone ZIP list/extract failed')

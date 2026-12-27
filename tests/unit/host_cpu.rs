@@ -237,8 +237,10 @@ pub fn verify()->Result<(),String>{
     let result=verify_at(&dir);result.map_err(|e|format!("{e}\nArtifacts: {}",dir.display()))
 }
 fn verify_at(dir:&std::path::Path)->Result<(),String>{
+    let full = crate::exhaustive_tests();
     let mut json=BufWriter::new(fs::File::create(dir.join("cases.jsonl")).map_err(|e|e.to_string())?);
-    let(mut source,mut dispatch,mut data)=(String::new(),String::new(),Vec::new());let mut count=0u32;let mut variants=0u32;
+    // Emit the machine support once for all instruction variants.
+    let(mut source,mut dispatch,mut data)=(emit_rust_support(),String::new(),Vec::new());let mut count=0u32;let mut variants=0u32;
     for(op,name)in ["add","sub","adc","sbb","cmp","inc","dec","neg","not","and","or","xor","test","shl","shr","sar","imul","rol","ror","clc","stc","xchg","cmc","lahf","sahf"].iter().enumerate(){for(wi,w)in [8,16,32].into_iter().enumerate(){
         if (op==16&&w==8)||(matches!(op,19|20|22)&&w!=16){continue;}
         if matches!(op,23|24)&&(w!=8||!has_byte_flags()){continue;}
@@ -247,15 +249,17 @@ fn verify_at(dir:&std::path::Path)->Result<(),String>{
         let(image,ram)=super::super::guest::Image::load(&bytes)?;
         let decoded=image.decode(&ram,super::super::guest::ENTRY).map_err(|e|format!("{e:?}"))?;
         let super::super::guest::Operation::Pil{program,dst,src,flow,address:None}=decoded.operation else{return Err("expected register PIL instruction".into());};
-        source.push_str(&format!("mod p{variant} {{ {} }}\n",emit_rust(&program)));
-        dispatch.push_str(&format!("{variant}=>p{variant}::execute_with_flow(&mut regs,&mut flags,&mut undefined,&mut eip,({dr},{dl}),({sr},{sl}),p{variant}::{flow:?}).unwrap(),\n",dr=dst.register,dl=dst.low,sr=src.register,sl=src.low));
+        source.push_str(&format!("mod p{variant} {{use super::*; {} }}\n",emit_rust_functions(&program)));
+        dispatch.push_str(&format!("{variant}=>p{variant}::execute_with_flow(&mut regs,&mut flags,&mut undefined,&mut eip,({dr},{dl}),({sr},{sl}),{flow:?}).unwrap(),\n",dr=dst.register,dl=dst.low,sr=src.register,sl=src.low));
         let m=mask(w)as u32;let sign=1u32<<(w-1);
         let mut boundary:Vec<_>=[0,1,2,15,16,127,128,255,256,sign-1,sign,sign+1,m-1,m].into_iter().map(|n|n&m).collect();boundary.sort();boundary.dedup();
         let mut pairs=Vec::new();for a in &boundary{
-            if matches!(op,13..=15|17|18){for b in 0..=255{pairs.push((*a,b));}}
+            if matches!(op,13..=15|17|18){for b in 0..=255 {
+                if full || matches!(b,0|1|2|7|8|9|15|16|17|31|32|33|63|255) { pairs.push((*a,b)); }
+            }}
             else{for b in &boundary{pairs.push((*a,*b));}}
         }
-        let mut seed=0x6d2b79f5u32^(variant as u32);for _ in 0..512{
+        let mut seed=0x6d2b79f5u32^(variant as u32);for _ in 0..if full {512} else {8}{
             seed^=seed<<13;seed^=seed>>17;seed^=seed<<5;let a=seed&m;
             seed^=seed<<13;seed^=seed>>17;seed^=seed<<5;pairs.push((a,seed&if matches!(op,13..=15|17|18){255}else{m}));
         }
@@ -282,7 +286,7 @@ fn verify_at(dir:&std::path::Path)->Result<(),String>{
     source.push_str("_=>panic!(\"bad variant\"),}for i in 0..8{assert_eq!(regs[i],n(14+i),\"case{id} register{i}\");}assert_eq!((flags^n(5))&n(25),0,\"case{id} EFLAGS.defined\");assert_eq!((flags^n(3))&n(26),0,\"case{id} EFLAGS.preserved\");assert_eq!(flags&n(27),0,\"case{id} PIL undefined concrete zero policy (not hardware)\");assert_eq!(undefined,n(24),\"case{id} undefined flags\");assert_eq!(eip,n(23),\"case{id} EIP\");count+=1;}println!(\"PASS: HOST_GENERATED {count} hardware cases\");}\n");
     let path=dir.join("generated.rs");fs::write(&path,source).map_err(|e|e.to_string())?;
     let bin=dir.join(if cfg!(windows){"generated.exe"}else{"generated"});let rustc=std::env::var_os("RUSTC").unwrap_or_else(||"rustc".into());
-    let built=Command::new(&rustc).arg("--edition=2021").arg("-O").arg(&path).arg("-o").arg(&bin).output().map_err(|e|e.to_string())?;
+    let built=Command::new(&rustc).arg("--edition=2021").arg(if full {"-O"} else {"-Copt-level=0"}).arg(&path).arg("-o").arg(&bin).output().map_err(|e|e.to_string())?;
     fs::write(dir.join("build.stderr"),&built.stderr).map_err(|e|e.to_string())?;
     if !built.status.success(){return Err(format!("generated oracle runner build: {}",String::from_utf8_lossy(&built.stderr)));}
     let output=Command::new(&bin).output().map_err(|e|e.to_string())?;

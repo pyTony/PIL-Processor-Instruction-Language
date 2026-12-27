@@ -38,10 +38,6 @@ def main():
         parser.error("iterations must be 1..100000")
     if not 1 <= args.samples <= 9:
         parser.error("samples must be 1..9")
-    pil = ROOT / "target" / "debug" / ("pil.exe" if os.name == "nt" else "pil")
-    if not pil.is_file():
-        parser.error("missing debug PIL executable; build it first (on Termux: sh tools/build_termux.sh --compact)")
-
     details = subprocess.check_output(["rustc", "-vV"], text=True)
     host = next((line.split(": ", 1)[1] for line in details.splitlines()
                  if line.startswith("host: ")), None)
@@ -53,7 +49,8 @@ def main():
     out.mkdir(parents=True, exist_ok=True)
     source = out / "loop.rs"
     with source.open("wb") as output:
-        run([str(pil), "--emit-loop-rust", str(args.iterations),
+        run(["cargo", "run", "--quiet", "--locked", "--features", "compact-interpreter",
+             "--example", "native_loop", "--", str(args.iterations),
              str(args.samples)], stdout=output)
     print(f"Generated source: {source} ({source.stat().st_size:,} bytes)", flush=True)
     if args.emit_only:

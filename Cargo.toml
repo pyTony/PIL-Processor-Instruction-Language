@@ -1,5 +1,6 @@
 [package]
 name = "pil"
+default-run = "pil"
 version = "0.51.0-alpha.1"
 edition = "2021"
 
@@ -48,6 +49,21 @@ debug-labels = []
 [dev-dependencies]
 pil-cpu = { path = "crates/pil-cpu", features = ["test-support", "development"] }
 pil-pc = { path = "crates/pil-pc", features = ["test-support"] }
+
+[[example]]
+name = "native_loop"
+path = "programs/native_loop.rs"
+required-features = ["development"]
+
+[[example]]
+name = "native_suite"
+path = "programs/native_suite.rs"
+required-features = ["development"]
+
+[[bench]]
+name = "execution"
+harness = false
+required-features = ["development"]
 
 # Omit DWARF local-variable records for the 5,369 generated instruction forms
 # during unoptimized dev/test builds so 7 GB CI runners do not OOM.

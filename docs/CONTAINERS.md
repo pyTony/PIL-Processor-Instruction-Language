@@ -13,9 +13,9 @@ Build and use the same profile. Default Termux/Linux build:
 
 ```sh
 sh tools/build.sh
-./target/debug/pil --dos-list FD14LITE.img
+./target/debug/pil-files --dos-list FD14LITE.img
 ./target/debug/pil --dos-probe --steps 10000 FD14LITE.img > target/freedos-report.txt
-./target/debug/pil --dos-extract FD14LITE.img freedos-files
+./target/debug/pil-files --dos-extract FD14LITE.img freedos-files
 ```
 
 `freedos-files` must not already exist. The image is never modified. For release
@@ -26,13 +26,13 @@ and the release path).
 A ZIP package works with the same commands:
 
 ```sh
-./target/debug/pil --dos-list CHOICE.ZIP
+./target/debug/pil-files --dos-list CHOICE.ZIP
 ./target/debug/pil --dos-probe CHOICE.ZIP
-./target/debug/pil --dos-extract CHOICE.ZIP choice-files
+./target/debug/pil-files --dos-extract CHOICE.ZIP choice-files
 ```
 
 To inspect one file on a large FAT12 or FAT16 disk, close the guest first.
-For example, `pil --dos-read images/system.img SETUPLOG.TXT setup-log.txt`
+For example, `pil-files --dos-read images/system.img SETUPLOG.TXT setup-log.txt`
 opens the disk read-only and creates a new host file. Omit the destination
 to write the file bytes to standard output. Above 64 MiB this command uses
 the mounted image reader, loading directory metadata and the requested
@@ -45,9 +45,9 @@ whitespace-separated. Containers are selected by `.img`, `.ima` or `.zip` suffix
 
 ## What is listed, extracted and probed
 
-- `--dos-list` prints total file count, executable candidates and their sizes
+- `pil-files --dos-list` prints total file count, executable candidates and their sizes
   and original paths. It does not execute programs.
-- `--dos-extract` extracts all regular files, retaining their relative paths.
+- `pil-files --dos-extract` extracts all regular files, retaining their relative paths.
   Empty directory records are not retained. Archive expansion places package
   contents under `PACKAGE.ZIP.contents/`; original ZIP bytes are retained too.
 - One nested ZIP package level is expanded. A FAT16 installer image can thus

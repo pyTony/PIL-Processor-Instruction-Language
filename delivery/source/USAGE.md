@@ -20,7 +20,7 @@ Useful DOS options: `--config FILE`, `--mount DIR`, `--args TEXT`, `--ansi`, `--
 |---|---|
 | `pil --dos-console --boot IMAGE` | Boot a floppy or El Torito ISO image. |
 | `pil --dos-console --boot-hd DISK [--cdrom ISO]` | Boot a fixed-disk image with optional read-only CD. |
-| `pil --new-hd-image FILE MEGABYTES` | Create an empty fixed-disk image (1–504 MB). |
+| `pil-files --new-hd-image FILE MEGABYTES` | Create an empty fixed-disk image (1–504 MB). |
 
 Add `--hd-folder DIR` to expose a host folder as a FAT16 fixed disk, `--cow` to keep writes in RAM until exit, `--net` for RTL8139 networking, or `--rtc-year YEAR` for older OSes.
 
@@ -49,9 +49,9 @@ cargo build --release --locked --lib --features dine-library
 
 | Command | Purpose |
 |---|---|
-| `pil --dos-list IMAGE\|ZIP` | List entries in a FAT16 image or ZIP archive. |
-| `pil --dos-extract IMAGE\|ZIP NEW_DIR` | Extract entries safely into a new directory. |
-| `pil --dos-unpack-drive IMAGE NEW_DIR` | Copy a FAT image into a new writable folder. |
+| `pil-files --dos-list IMAGE\|ZIP` | List entries in a FAT16 image or ZIP archive. |
+| `pil-files --dos-extract IMAGE\|ZIP NEW_DIR` | Extract entries safely into a new directory. |
+| `pil-files --dos-unpack-drive IMAGE NEW_DIR` | Copy a FAT image into a new writable folder. |
 | `cargo run --release -p pil-z80 --example pil_cpm -- --dir ./cpm_disk` | Start the Z80/Z180 CP/M 2.2 runner. |
 | `pil --repl [--load PATH]` | Interactive text debugger (`step`, `run`, `break`, `regs`, `mem`, `serial tx`, `quit`). |
 | `pil --debug-service [--load PATH\|--dos PATH]` | Line-delimited JSON debugger service. |

@@ -5,7 +5,7 @@ import os
 from pathlib import Path
 import subprocess
 
-MODULES = ("core", "dos", "frontend", "web", "integration", "library", "backends", "delivery", "performance")
+MODULES = ("files", "core", "dos", "frontend", "web", "integration", "library", "backends", "delivery", "performance")
 # Only these reviewed frontend inputs bypass Rust/emulator verification.
 FRONTEND = {
     "tools/termux_web.py", "tools/termux_web.html", "tools/dos_terminal.py",
@@ -51,6 +51,10 @@ def classify(paths):
             selected.add("frontend")
             if path in {"tests/gui/test_export_runtime.py", "tests/gui/test_build_dine.py"}:
                 selected.add("delivery")
+        elif path in {"src/bin/pil-files.rs", "tools/verify_containers.py", "tools/verify_dos_probe.py", "programs/unhex.py"}:
+            selected.add("files")
+        elif path in {"benches/execution.rs", "tools/bench.sh", "tools/bench.ps1", "tools/compare.sh", "tools/compare.ps1"}:
+            selected.add("performance")
         elif path in DOS_SUPPORT or path == "src/dos.rs" or path.startswith(("crates/pil-pc/", "crates/pil-bios/", "src/dos/", "src/host/", "tests/unit/dos", "programs/dos/")):
             selected.update(("dos", "frontend", "integration", "library"))
         elif path.startswith(("src/", "crates/", "isa/", "tests/unit/", "programs/")) or path in {"Cargo.toml", "Cargo.lock"}:
@@ -81,16 +85,42 @@ def changed_paths(event, env):
     return result.stdout.decode("utf-8").rstrip("\0").split("\0") if result.stdout else []
 
 
+def select(event, env):
+    paths = changed_paths(event, env)
+    if "Cargo.toml" not in paths:
+        return classify(paths), False
+
+    import tomllib
+    def git(*args):
+        return subprocess.check_output(["git", *args], text=True).strip()
+
+    if event == "push":
+        base, head = env["BEFORE"], env["AFTER"]
+    else:
+        if event == "pull_request":
+            base, head = env["PR_BASE"], env["PR_HEAD"]
+        else:
+            base, head = f"origin/{env['BASE_REF']}", "HEAD"
+        base = git("merge-base", base, head)
+
+    def version(ref):
+        return tomllib.loads(git("show", f"{ref}:Cargo.toml"))["package"]["version"]
+    if version(base) != version(head):
+        return set(MODULES), True
+    return classify(paths), False
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--full", action="store_true")
     args = parser.parse_args()
     try:
-        selected = set(MODULES) if args.full else classify(changed_paths(os.environ["EVENT"], os.environ))
+        selected, exhaustive = (set(MODULES), True) if args.full else select(os.environ["EVENT"], os.environ)
     except (KeyError, ValueError, UnicodeError, subprocess.CalledProcessError) as error:
         print(f"Cannot determine affected paths ({error}); running all modules")
-        selected = set(MODULES)
+        selected, exhaustive = set(MODULES), True
     lines = [f"{name}={str(name in selected).lower()}" for name in MODULES]
+    lines.append(f"exhaustive={str(exhaustive).lower()}")
     print("\n".join(lines))
     with Path(os.environ["GITHUB_OUTPUT"]).open("a", encoding="utf-8") as output:
         output.write("\n".join(lines) + "\n")

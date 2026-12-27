@@ -220,6 +220,7 @@ fn large_run_batches_keep_exact_total_budget() {
     let (_,stop)=d.run_large(4).unwrap();assert!(matches!(stop,Stop::Budget(_)));
 }
 #[test]
+#[ignore = "run with the performance checks"]
 fn benchmark_is_repeatable_and_does_not_replace_debugger_state() {
     let mut d=Debugger::new("echo").unwrap();d.serial.inject_rx(&[65]).unwrap();d.command("break 0x201").unwrap();let c=d.cpu.clone();let ram=d.ram.clone();let serial=d.serial.clone();
     let output=d.command("bench 16 2").unwrap().0;
@@ -282,6 +283,7 @@ fn patched_cached_opcode_reports_error_without_cpu_or_ram_mutation() {
     assert!(matches!(d.step(),Stop::Decode{eip:0x100,..}));assert_eq!(d.cpu,cpu);assert_eq!(d.ram,ram);assert_eq!(d.cache.stats().invalidations,1);
 }
 #[test]
+#[ignore = "run with the performance checks"]
 fn benchmark_labels_and_counts_both_interpreter_modes() {
     let cached=benchmark_mode(16,2,true).unwrap();assert!(cached.contains("cache=on (cold per sample); last_sample_hits=45 misses=7 invalidations=0"));
     let plain=benchmark_mode(16,2,false).unwrap();assert!(plain.contains("cache=off (cold per sample); last_sample_hits=0 misses=0 invalidations=0"));

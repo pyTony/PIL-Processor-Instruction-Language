@@ -11,12 +11,8 @@ binary="$out/generated"
 trace="$out/generated.trace"
 case "${1:-}" in
   --emit)
-    if [ ! -x target/debug/pil ]; then
-      echo 'Missing target/debug/pil: first run sh tools/build_termux.sh --compact' >&2
-      exit 1
-    fi
     mkdir -p "$out"
-    target/debug/pil --emit-suite-rust 16 2 > "$source_file"
+    cargo run --quiet --locked --features compact-interpreter --example native_suite > "$source_file"
     echo "Generated Rust source: $source_file"
     echo "Inspect it before compiling: sed -n '1,100p' $source_file"
     ;;

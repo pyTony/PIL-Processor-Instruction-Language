@@ -1328,8 +1328,9 @@ def prepare_image_drives(engine, images, drives):
             raise ValueError(f'drive {letter}: was specified more than once')
         used.add(letter)
     for letter, image in images or []:
+        utility = Path(engine).with_name('pil-files' + Path(engine).suffix)
         def run(*args):
-            result = subprocess.run([str(engine), *args], capture_output=True, text=True,
+            result = subprocess.run([str(utility), *args], capture_output=True, text=True,
                                     encoding='utf-8', errors='replace')
             if result.returncode:
                 raise ValueError(result.stderr.strip() or result.stdout.strip() or 'drive import failed')

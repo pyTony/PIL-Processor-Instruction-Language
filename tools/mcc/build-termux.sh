@@ -104,7 +104,7 @@ create_floppy() {
   if [[ -s "$output" ]]; then
     echo "    Keeping existing $(basename "$output")"
   else
-    "$PIL" --new-tar-floppy "$output" "$@"
+    "$PIL-files" --new-tar-floppy "$output" "$@"
   fi
 }
 
@@ -150,7 +150,7 @@ if (( DO_INSTALL )); then
     echo "==> Existing hd40.img found; skipping destructive MCC Base installation"
   else
     echo "==> Creating a new 40 MB hard disk"
-    "$PIL" --new-hd-image "$IMAGE_DIR/hd40.img" 40
+    "$PIL-files" --new-hd-image "$IMAGE_DIR/hd40.img" 40
     echo "==> Installing MCC Interim Base (ext2, no swap/LILO/packages)"
     run_probe tools/mcc/install.txt 4000000000
   fi

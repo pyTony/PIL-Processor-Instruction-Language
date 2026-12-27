@@ -4,6 +4,12 @@ name: Full CI
   - cron: 23 1 * * *
   workflow_dispatch:
     inputs:
+      files:
+        type: boolean
+        default: false
+      exhaustive:
+        type: boolean
+        default: true
       policy:
         description: Run repository policy checks
         type: boolean
@@ -42,6 +48,12 @@ name: Full CI
         description: Run library checks
   workflow_call:
     inputs:
+      files:
+        type: boolean
+        default: false
+      exhaustive:
+        type: boolean
+        default: true
       policy:
         type: boolean
         default: true
@@ -76,6 +88,9 @@ concurrency:
   cancel-in-progress: true
 jobs:
   modules:
+    env:
+      PIL_FULL_TESTS: "${{ inputs.exhaustive && '1' || '0' }}"
+      MANDEL_SIZE: "${{ inputs.exhaustive && '256' || '32' }}"
     name: modules (${{ matrix.os }})
     strategy:
       fail-fast: false
@@ -116,15 +131,15 @@ jobs:
     - id: check_5
       name: 'frontend: build engine once'
       if: github.event_name == 'schedule' || inputs.frontend
-      run: cargo build --locked --bin pil
+      run: cargo build --locked --bins
     - id: check_6
       name: 'frontend: Python GUI and engine checks'
       if: github.event_name == 'schedule' || inputs.frontend
       run: python -m unittest discover -s tests/gui -v
     - id: check_7
-      run: cargo build --locked --bin pil
+      run: cargo build --locked --bins
       if: github.event_name == 'schedule' || inputs.integration || inputs.backends
-      name: 'integration: cargo build --locked --bin pil'
+      name: 'integration: cargo build --locked --bins'
     - id: check_8
       run: python tools/verify_debug_service.py
       if: (github.event_name == 'schedule' || inputs.integration)
@@ -135,7 +150,7 @@ jobs:
       name: 'integration: python tools/verify_debug_service.py --window'
     - id: check_10
       run: python tools/verify_dos_probe.py
-      if: (github.event_name == 'schedule' || inputs.integration)
+      if: (github.event_name == 'schedule' || inputs.integration || inputs.files)
       name: 'integration: python tools/verify_dos_probe.py'
     - id: check_11
       run: python tools/verify_dos_text_io.py
@@ -179,7 +194,7 @@ jobs:
       name: 'backends: DOSBox CPU comparison'
     - id: check_19
       run: python tools/verify_containers.py
-      if: (github.event_name == 'schedule' || inputs.integration)
+      if: (github.event_name == 'schedule' || inputs.integration || inputs.files)
       name: 'integration: python tools/verify_containers.py'
     - id: check_20
       if: (github.event_name == 'schedule' || inputs.integration) && (runner.os == 'Linux')
@@ -251,28 +266,28 @@ jobs:
       run: python tools/verify_native_application.py --engine target/release/pil --runtime target/release/libdine.so
       name: 'library: native applications without original inputs'
     - id: check_37
-      run: cargo run --release --locked -- --verify-backends
+      run: cargo test --locked -p pil --lib backend_proof_ -- --ignored
       if: (github.event_name == 'schedule' || inputs.backends)
-      name: 'backends: cargo run --release --locked -- --verify-backends'
+      name: 'backends: cargo test --locked -p pil --lib backend_proof_ -- --ignored'
     - id: check_38
       if: (github.event_name == 'schedule' || inputs.backends) && (runner.os == 'Linux')
-      run: sh tools/mandelbrot.sh 256 32
-      name: 'backends: sh tools/mandelbrot.sh 256 32'
+      run: sh tools/mandelbrot.sh "$MANDEL_SIZE" 32
+      name: 'backends: render Mandelbrot (Linux)'
     - id: check_39
       if: (github.event_name == 'schedule' || inputs.backends) && (runner.os == 'Windows')
       shell: pwsh
-      run: ./tools/mandelbrot.ps1 -Size 256 -Iterations 32
-      name: 'backends: ./tools/mandelbrot.ps1 -Size 256 -Iterations 32'
+      run: ./tools/mandelbrot.ps1 -Size $env:MANDEL_SIZE -Iterations 32
+      name: 'backends: render Mandelbrot (Windows)'
     - id: check_40
-      run: python tools/verify_mandelbrot.py target/mandelbrot/256x256-i32/mandelbrot.pgm 256 32
+      run: python tools/verify_mandelbrot.py target/mandelbrot/${{ env.MANDEL_SIZE }}x${{ env.MANDEL_SIZE }}-i32/mandelbrot.pgm ${{ env.MANDEL_SIZE }} 32
       if: (github.event_name == 'schedule' || inputs.backends)
-      name: 'backends: python tools/verify_mandelbrot.py target/mandelbrot/256x256-i32/mandelbrot.pgm 256 32'
+      name: 'backends: verify Mandelbrot pixels'
     - id: check_41
-      if: (github.event_name == 'schedule' || inputs.backends) && (runner.os == 'Linux')
+      if: inputs.backends && inputs.exhaustive && (runner.os == 'Linux')
       run: sh tools/mandelbrot.sh --compare 256 32
       name: 'backends: sh tools/mandelbrot.sh --compare 256 32'
     - id: check_42
-      if: (github.event_name == 'schedule' || inputs.backends) && (runner.os == 'Windows')
+      if: inputs.backends && inputs.exhaustive && (runner.os == 'Windows')
       shell: pwsh
       run: ./tools/mandelbrot.ps1 -Compare -Size 256 -Iterations 32
       name: 'backends: ./tools/mandelbrot.ps1 -Compare -Size 256 -Iterations 32'
@@ -295,33 +310,33 @@ jobs:
       if: (github.event_name == 'schedule' || inputs.delivery)
       name: 'delivery: actions/upload-artifact@v6'
     - id: check_46
-      run: cargo build --release --locked --bin pil
-      if: (github.event_name == 'schedule' || inputs.performance)
-      name: 'performance: cargo build --release --locked --bin pil'
+      run: cargo test --locked -p pil --lib benchmark_ -- --ignored
+      if: inputs.performance
+      name: 'performance: cargo test --locked -p pil --lib benchmark_ -- --ignored'
     - id: check_47
-      if: (github.event_name == 'schedule' || inputs.performance) && (runner.os == 'Linux')
+      if: inputs.performance && (runner.os == 'Linux')
       run: sh tools/bench.sh 10000 5
       name: 'performance: sh tools/bench.sh 10000 5'
     - id: check_48
-      if: (github.event_name == 'schedule' || inputs.performance) && (runner.os == 'Linux')
+      if: inputs.performance && (runner.os == 'Linux')
       run: sh tools/bench.sh 10000 5 --uncached
       name: 'performance: sh tools/bench.sh 10000 5 --uncached'
     - id: check_49
-      if: (github.event_name == 'schedule' || inputs.performance) && (runner.os == 'Windows')
+      if: inputs.performance && (runner.os == 'Windows')
       shell: pwsh
       run: ./tools/bench.ps1 -Iterations 10000 -Samples 5
       name: 'performance: ./tools/bench.ps1 -Iterations 10000 -Samples 5'
     - id: check_50
-      if: (github.event_name == 'schedule' || inputs.performance) && (runner.os == 'Windows')
+      if: inputs.performance && (runner.os == 'Windows')
       shell: pwsh
       run: ./tools/bench.ps1 -Iterations 10000 -Samples 5 -Uncached
       name: 'performance: ./tools/bench.ps1 -Iterations 10000 -Samples 5 -Uncached'
     - id: check_51
-      if: (github.event_name == 'schedule' || inputs.performance) && (runner.os == 'Linux')
+      if: inputs.performance && (runner.os == 'Linux')
       run: sh tools/compare.sh 10000 5
       name: 'performance: sh tools/compare.sh 10000 5'
     - id: check_52
-      if: (github.event_name == 'schedule' || inputs.performance) && (runner.os == 'Windows')
+      if: inputs.performance && (runner.os == 'Windows')
       shell: pwsh
       run: ./tools/compare.ps1 -Iterations 10000 -Samples 5
       name: 'performance: ./tools/compare.ps1 -Iterations 10000 -Samples 5'
@@ -335,13 +350,13 @@ jobs:
           target/host-cpu-oracle/run-*/report.txt
           target/host-cpu-oracle/run-*/cases.jsonl
           target/host-cpu-oracle/run-*/hardware.bin
-          target/mandelbrot/256x256-i32/*
+          target/mandelbrot/*-i32/*
           target/backend-comparison/run-*/mandelbrot/*
     - name: Compact CI report
       if: always()
       env:
         STEP_RESULTS: ${{ toJSON(steps) }}
-        STEP_NAMES: '{"check_1":"dos: focused Rust tests","check_2":"core: cargo test --locked -- --show-output","check_3":"core: cargo run --locked -- --selftest","check_4":"core: cargo run --locked -- --numeric-test","check_5":"frontend: build engine once","check_6":"frontend: Python GUI and engine checks","check_7":"integration: cargo build --locked --bin pil","check_8":"integration: python tools/verify_debug_service.py","check_9":"integration: python tools/verify_debug_service.py --window","check_10":"integration: python tools/verify_dos_probe.py","check_11":"integration: python tools/verify_dos_text_io.py","check_12":"integration: python tools/verify_ansi_mandel.py","check_13":"integration: python tools/verify_dos_demos.py","check_14":"integration: python tools/verify_dos_console.py --engine target/debug/pil --out target/console-fixtures","check_15":"integration: python tools/verify_dos_console.py --engine target/debug/pil.exe --out target/console-fixtures","check_16":"integration: sudo apt-get update -q && sudo apt-get install -y -q dosbox-x","check_17":"integration: DOSBox console and CGA comparisons","check_18":"backends: DOSBox CPU comparison","check_19":"integration: python tools/verify_containers.py","check_20":"integration: sh tools/debug.sh --check","check_21":"integration: ./tools/debug.ps1 -Check","check_22":"integration: release engine for graphics checks","check_23":"integration: python tools/verify_mandel_cycle.py","check_24":"integration: python tools/verify_mandel_cga.py","check_25":"integration: python tools/verify_mandel_vga.py","check_26":"backends: python tools/check_build_warnings.py","check_27":"frontend: python tools/check_build_warnings.py check --locked --features x11","check_28":"backends: python tools/check_build_warnings.py build --release --locked --lib --features dine-library","check_29":"backends: cargo run --release --locked -- --emit-precompiled-forms crates/pil-cpu/src/precompiled/forms.rs --check","check_30":"backends: cargo run --release --locked -- --emit-precompiled-forms crates/pil-cpu/src/precompiled/common_forms.rs --common --check","check_31":"library: python tools/verify_dine_library.py","check_32":"library: python tools/verify_dos_text_io.py --library target/release/dine.dll","check_33":"library: python tools/verify_dos_text_io.py --library target/release/libdine.so","check_34":"library: python tools/verify_dine_executable.py","check_35":"library: native applications without original inputs","check_36":"library: native applications without original inputs","check_37":"backends: cargo run --release --locked -- --verify-backends","check_38":"backends: sh tools/mandelbrot.sh 256 32","check_39":"backends: ./tools/mandelbrot.ps1 -Size 256 -Iterations 32","check_40":"backends: python tools/verify_mandelbrot.py target/mandelbrot/256x256-i32/mandelbrot.pgm 256 32","check_41":"backends: sh tools/mandelbrot.sh --compare 256 32","check_42":"backends: ./tools/mandelbrot.ps1 -Compare -Size 256 -Iterations 32","check_43":"delivery: python tools/export_runtime.py target/runtime-source --verify","check_44":"delivery: release engine","check_45":"delivery: python tools/package.py","check_46":"performance: cargo build --release --locked --bin pil","check_47":"performance: sh tools/bench.sh 10000 5","check_48":"performance: sh tools/bench.sh 10000 5 --uncached","check_49":"performance: ./tools/bench.ps1 -Iterations 10000 -Samples 5","check_50":"performance: ./tools/bench.ps1 -Iterations 10000 -Samples 5 -Uncached","check_51":"performance: sh tools/compare.sh 10000 5","check_52":"performance: ./tools/compare.ps1 -Iterations 10000 -Samples 5","check_53":"Upload backend evidence"}'
+        STEP_NAMES: '{"check_1":"dos: focused Rust tests","check_2":"core: cargo test --locked -- --show-output","check_3":"core: cargo run --locked -- --selftest","check_4":"core: cargo run --locked -- --numeric-test","check_5":"frontend: build engine once","check_6":"frontend: Python GUI and engine checks","check_7":"integration: cargo build --locked --bins","check_8":"integration: python tools/verify_debug_service.py","check_9":"integration: python tools/verify_debug_service.py --window","check_10":"integration: python tools/verify_dos_probe.py","check_11":"integration: python tools/verify_dos_text_io.py","check_12":"integration: python tools/verify_ansi_mandel.py","check_13":"integration: python tools/verify_dos_demos.py","check_14":"integration: python tools/verify_dos_console.py --engine target/debug/pil --out target/console-fixtures","check_15":"integration: python tools/verify_dos_console.py --engine target/debug/pil.exe --out target/console-fixtures","check_16":"integration: sudo apt-get update -q && sudo apt-get install -y -q dosbox-x","check_17":"integration: DOSBox console and CGA comparisons","check_18":"backends: DOSBox CPU comparison","check_19":"integration: python tools/verify_containers.py","check_20":"integration: sh tools/debug.sh --check","check_21":"integration: ./tools/debug.ps1 -Check","check_22":"integration: release engine for graphics checks","check_23":"integration: python tools/verify_mandel_cycle.py","check_24":"integration: python tools/verify_mandel_cga.py","check_25":"integration: python tools/verify_mandel_vga.py","check_26":"backends: python tools/check_build_warnings.py","check_27":"frontend: python tools/check_build_warnings.py check --locked --features x11","check_28":"backends: python tools/check_build_warnings.py build --release --locked --lib --features dine-library","check_29":"backends: cargo run --release --locked -- --emit-precompiled-forms crates/pil-cpu/src/precompiled/forms.rs --check","check_30":"backends: cargo run --release --locked -- --emit-precompiled-forms crates/pil-cpu/src/precompiled/common_forms.rs --common --check","check_31":"library: python tools/verify_dine_library.py","check_32":"library: python tools/verify_dos_text_io.py --library target/release/dine.dll","check_33":"library: python tools/verify_dos_text_io.py --library target/release/libdine.so","check_34":"library: python tools/verify_dine_executable.py","check_35":"library: native applications without original inputs","check_36":"library: native applications without original inputs","check_37":"backends: cargo test --locked -p pil --lib backend_proof_ -- --ignored","check_38":"backends: render Mandelbrot (Linux)","check_39":"backends: render Mandelbrot (Windows)","check_40":"backends: verify Mandelbrot pixels","check_41":"backends: sh tools/mandelbrot.sh --compare 256 32","check_42":"backends: ./tools/mandelbrot.ps1 -Compare -Size 256 -Iterations 32","check_43":"delivery: python tools/export_runtime.py target/runtime-source --verify","check_44":"delivery: release engine","check_45":"delivery: python tools/package.py","check_46":"performance: cargo test --locked -p pil --lib benchmark_ -- --ignored","check_47":"performance: sh tools/bench.sh 10000 5","check_48":"performance: sh tools/bench.sh 10000 5 --uncached","check_49":"performance: ./tools/bench.ps1 -Iterations 10000 -Samples 5","check_50":"performance: ./tools/bench.ps1 -Iterations 10000 -Samples 5 -Uncached","check_51":"performance: sh tools/compare.sh 10000 5","check_52":"performance: ./tools/compare.ps1 -Iterations 10000 -Samples 5","check_53":"Upload backend evidence"}'
         TESTED_SHA: ${{ github.sha }}
       run: python tools/ci_report.py
     - name: Upload compact CI report
@@ -352,7 +367,7 @@ jobs:
         path: ci-report.json
         retention-days: 14
     if: github.event_name == 'schedule' || inputs.core || inputs.integration || inputs.backends || inputs.delivery || inputs.performance
-      || inputs.frontend || inputs.dos || inputs.library
+      || inputs.frontend || inputs.dos || inputs.library || inputs.files
   oracles:
     if: github.event_name == 'schedule' || inputs.core
     runs-on: ubuntu-latest

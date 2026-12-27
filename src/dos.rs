@@ -337,20 +337,8 @@ fn dos_data(ram:&mut Ram)->Result<(),String>{
     xms::install(ram)?;
     nls::install(ram)
 }
-#[cfg(any(test, feature = "development"))]
-pub fn hello(format:&str)->Result<Vec<u8>,String>{
-    // Both original examples address their string relative to the initial PSP DS.
-    let mut code=vec![0xba,0x0c,0x01,0xb4,9,0xcd,0x21,0xb8,0,0x4c,0xcd,0x21];
-    code.extend_from_slice(b"Hello, DOS!\r\n$");
-    match format{
-        "com"=>Ok(code),
-        "exe"=>{let mut h=vec![0;32];h[..2].copy_from_slice(b"MZ");let size=h.len()+code.len();
-            put_word(&mut h,2,(size%512)as u16);put_word(&mut h,4,((size+511)/512)as u16);
-            put_word(&mut h,8,2);put_word(&mut h,12,0xffff);put_word(&mut h,16,0xfffe);put_word(&mut h,24,28);
-            h.extend(code);Ok(h)
-        },_=>Err("hello format must be com or exe".into()),
-    }
-}
+#[cfg(test)]
+pub(crate) use tests::hello;
 pub fn read_file(path:&Path)->Result<Vec<u8>,String>{
     let file=std::fs::File::open(path).map_err(|e|e.to_string())?;let mut bytes=Vec::new();
     file.take((MAX_FILE+1)as u64).read_to_end(&mut bytes).map_err(|e|e.to_string())?;

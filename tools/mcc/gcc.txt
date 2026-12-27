@@ -1,7 +1,7 @@
 # gcc 2.5.8 (packages gcca and gccb) onto an installed MCC hard disk, for
 #   pil --boot-probe images/mcc-1.0/nocdboot --hd-image images/mcc-1.0/hd40.img
 #       --script tools/mcc/gcc.txt --steps 4000000000 --rtc-year 1994
-# The two diskettes come from pil --new-tar-floppy (see docs/BOOT.md):
+# The two diskettes come from pil-files --new-tar-floppy (see docs/BOOT.md):
 # each holds a ustar archive with the package, read with cpio.
 run 3000000
 type ro root=301\r

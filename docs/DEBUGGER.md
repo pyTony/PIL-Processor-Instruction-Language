@@ -290,7 +290,7 @@ For representative timings, use an optimized build. From a source checkout:
 
 ```sh
 sh tools/bench.sh 10000 5
-# equivalent: cargo run --release --locked -- --bench 10000 5
+# equivalent: cargo bench --locked -p pil --bench execution -- interpreter 10000 5
 ```
 
 Windows: `./tools/bench.ps1 -Iterations 10000 -Samples 5`.
@@ -346,7 +346,7 @@ sh tools/bench.sh 10000 5
 ```
 
 Windows: add `-Uncached` to `tools/bench.ps1` for the uncached measurement.
-Native binaries accept `--bench 10000 5 --uncached` or `--bench 10000 5`.
+Use the interpreter benchmark with or without `--uncached`.
 Both modes still interpret PIL. Cached timing includes byte validation, lookup,
 cache-miss decoding/compilation and token dispatch; uncached mode decodes and
 compiles on every visit. Compare the same iteration/sample counts, host and
@@ -356,13 +356,13 @@ build profile. These are host wall-time results, not 386 clock cycles.
 ## Verifier and direct PC baseline
 
 `pil --verify-backends` runs the 39-case compiled-Rust/interpreter
-trace verifier without timing samples. `--compare-backends` must pass that
+trace verifier without timing samples. `cargo bench -p pil --bench execution -- compare` must pass that
 verifier before it starts either backend's measured comparison. A mismatch or
 compiler error returns a nonzero exit status.
 
 On an x86-64 PC the comparison also reports `PC_NATIVE`: an ADD/SUB/JNZ loop
 executed directly by the processor in 64-bit mode, using 32-bit registers. It
-checks the accumulator and final count. Run it alone with `--cpu-bench 10000 5`.
+checks the accumulator and final count. Run it alone with `cargo bench -p pil --bench execution -- cpu 10000 5`.
 This excludes the decoder, PIL, code guards and virtual RAM; function-call and
 timer overhead remain included. It is an arithmetic microbenchmark, not native
 execution of the 16-bit monitor image or an original-386 cycle estimate.
@@ -499,7 +499,7 @@ Termux/Linux/WSL: `sh tools/mandelbrot.sh 256 32`. The helpers build release
 and run `--mandelbrot SIZE ITERATIONS`. Use powers of two 2..256 and 1..64
 iterations; default 256/32. Smaller example: `--mandelbrot 64 16`. Output stays
 under CARGO_TARGET_DIR (default target)/mandelbrot/SIZExSIZE-iITERATIONS/:
-mandelbrot.bmp, mandelbrot.pgm, guest.bin and report.txt. Custom output roots
+mandelbrot.bmp, mandelbrot.pgm and report.txt. Custom output roots
 require adjusting the image path in the open command above.
 
 The actual guest executes IMUL, SAR/SHL, arithmetic and relative branches. It
@@ -669,7 +669,7 @@ PIL_REFERENCE.md. The complete documentation map is linked from their READMEs.
 reports its first blocker and reached instruction mix. The current debugger
 program, CPU and RAM are preserved. CLI `--dos-probe [--steps N] PATH...`
 accepts multiple paths and ranks first missing encodings across the corpus.
-`--write-dos-hello com|exe PATH` creates new original DOS hello fixtures.
+The [example guide](../programs/README.md) explains how to decode the DOS hello fixtures.
 See [DOS probe guide](DOS_PROBE.md). A minimal print/exit shim is separate
 from CPU interrupt execution and DOS/BIOS platform support. Raw `load`
 continues to use the original monitor environment.
@@ -678,8 +678,8 @@ continues to use the original monitor environment.
 
 The isolated `dosprobe PATH [steps]` accepts FAT16 `.img`/`.ima` and `.zip`
 containers too. It probes executable candidates and one ZIP package level,
-removing byte-identical container copies. CLI `--dos-list INPUT` inspects;
-`--dos-extract INPUT NEW_DIRECTORY` extracts. See [container guide](CONTAINERS.md).
+removing byte-identical container copies. CLI `pil-files --dos-list INPUT` inspects;
+`pil-files --dos-extract INPUT NEW_DIRECTORY` extracts. See [container guide](CONTAINERS.md).
 
 ## DOS vector services (0.33)
 
