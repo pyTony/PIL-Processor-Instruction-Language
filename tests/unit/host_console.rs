@@ -826,6 +826,67 @@ fn host_pointer_menu_marks_active_choice_and_maps_commands(){
 }
 
 #[test]
+fn guest_keymap_menu_marks_active_choice_and_maps_commands(){
+    use super::super::guest_keymap::Keymap;
+    let us_items=guest_keymap_menu_items(Keymap::Us);
+    assert_eq!(us_items.len(),3);
+    assert_eq!(us_items[0].0,33);
+    assert!(us_items[0].1.starts_with("* "));
+    assert!(!us_items[1].1.starts_with("* "));
+    assert!(!us_items[2].1.starts_with("* "));
+
+    let fi_items=guest_keymap_menu_items(Keymap::Fi);
+    assert_eq!(fi_items[2].0,35);
+    assert!(!fi_items[0].1.starts_with("* "));
+    assert!(!fi_items[1].1.starts_with("* "));
+    assert!(fi_items[2].1.starts_with("* "));
+
+    assert_eq!(guest_keymap_command(33).map(|(m,_)|m),Some(Keymap::Us));
+    assert_eq!(guest_keymap_command(34).map(|(m,_)|m),Some(Keymap::Uk));
+    assert_eq!(guest_keymap_command(35).map(|(m,_)|m),Some(Keymap::Fi));
+    assert_eq!(guest_keymap_command(32),None);
+    assert_eq!(guest_keymap_command(36),None);
+}
+
+#[test]
+fn booted_menu_has_no_dos_specific_entries(){
+    let mut loaded=load(&[0xf4],"BOOT").unwrap();
+    loaded.booted=true;
+    let mut session=Session::new(loaded);
+    session.folder_menu=super::super::session::FolderMenu::Available;
+    let front=Front{
+        tty:None,
+        #[cfg(any(windows,all(unix,feature="x11")))]
+        window:None,
+        #[cfg(windows)]
+        window_tx:None,
+        held:Vec::new(),
+        previous:None,
+        previous_cursor:None,
+        graphics_note:false,
+        graphics_cache:None,
+        selecting:select::Selecting::default(),
+        grid:(80,25),
+        host_pointer:HostPointer::Auto,
+        cpu_khz:None,
+    };
+    let groups=front.media_menu_groups(&session,false);
+    assert!(groups.iter().any(|(t,_)|t=="Second hard disk (HD1)"));
+    assert!(groups[0].1.iter().any(|(_,l)|l.contains("Paste keymap:")));
+    for (title,items) in &groups{
+        assert!(!title.to_ascii_uppercase().contains("DOS"),"group title mentions DOS: {title}");
+        assert!(!title.contains("(D:)"),"group title mentions (D:): {title}");
+        assert!(!title.contains("Drive E:"),"group title mentions Drive E: {title}");
+        for (_,label) in items{
+            assert!(!label.to_ascii_uppercase().contains("DOS"),"menu item mentions DOS: {label}");
+            if title.starts_with("Floppy "){
+                assert_ne!(label,"Mount folder...","booted floppy menu should not offer Mount folder...");
+            }
+        }
+    }
+}
+
+#[test]
 fn cpu_speed_menu_and_pacer_throttle_and_clamp_backlog(){
     let max_items=cpu_speed_menu_items(None);
     assert_eq!(max_items.len(),6);
