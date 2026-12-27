@@ -21,6 +21,7 @@ pub mod history;
 pub mod opl2;
 pub mod net_nat;
 pub mod rtl8139;
+pub mod ne2000;
 pub mod pci;
 pub mod ac97;
 pub mod acpi;
