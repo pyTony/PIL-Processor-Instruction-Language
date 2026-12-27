@@ -5,13 +5,23 @@
 - **Run PIL** — [Quick start](../README.md#quick-start), [guest environments](GUEST_ENVIRONMENTS.md), [Markdown viewer](../programs/mdview/README.md)
 - **Write and debug programs** — [Language](LANGUAGE.md), [debugger](DEBUGGER.md), [examples](#executable-examples-and-implementation)
 - **Develop PIL** — [Plans and verification](#development-plans-and-verification), [PC devices](development/PC_DEVICES.md), [CI](development/CI.md)
-- **Look up past work** — [Milestones](history/MILESTONES.md), [previous roadmap](history/TODO_through_PR_574.md), [archives](#history-sources-and-handoff)
+- **Look up past work** — [Milestones](history/MILESTONES.md), [previous roadmap](history/plans/ROADMAP_0_40.md), [archives](#history-sources-and-handoff)
 
 Start here to find the language specification, executable examples, user guides
 and development plans. The complete documentation lives on the
 [dev branch](https://github.com/pyTony/PIL-Processor-Instruction-Language/tree/dev).
 The [main branch](https://github.com/pyTony/PIL-Processor-Instruction-Language/tree/main) is a separate
 runtime delivery and contains a smaller set of user documentation.
+
+## Current guides and plans
+
+- [Active roadmap](../TODO.md), [PC validation](development/PC_VALIDATION.md)
+  and [cross-OS native targets](development/CROSS_OS_NATIVE_TARGETS_PLAN.md)
+- [Machine architecture](development/DINE_ARCHITECTURE.md), [block compiler](development/BLOCK_COMPILER.md)
+  and [prepared native applications](NATIVE_APPLICATIONS.md)
+- [Booting a PC](BOOT.md), [PC devices](development/PC_DEVICES.md),
+  [PCI audio](PCI_AUDIO.md) and [RTL8139 diagnostics](RTL8139_TRACE.md)
+- [Archived plans and their replacements](history/plans/README.md)
 
 For DOS startup, drive mounts and command-line overrides, see
 [DOS environment configuration](DOS_CONFIG.md).
@@ -21,13 +31,13 @@ mapping, limitations, and regression checks, see
 [DOS mouse support](DOS_MOUSE.md).
 
 To run a DOS session in the `pil` process, with its own keyboard and
-screen (the host terminal, or a window on Windows) and no Python, see
+screen (the host terminal, Win32 or X11) and no Python, see
 [DOS console in Rust](DOS_CONSOLE.md).
 
 PIL and Dine are **program-independent libraries**, used the same way for
 every program. The per-program builds (shadow engines, standalone
 translation) were removed on 13 November 2026;
-what was kept for a later in-engine block compiler is described in
+the shared implementation is described in
 [Block compiler](development/BLOCK_COMPILER.md). Their old documents are in
 [history/precompiled](history/precompiled/).
 [Dine executables](DINE_EXECUTABLES.md) are small launchers that carry one
@@ -37,13 +47,10 @@ guest program and load the shared dine library.
 
 The `dev` branch reports version **0.51.0-alpha.1** in
 [`Cargo.toml`](../Cargo.toml). PIL and Dine run DOS COM/MZ executables
-through a shared Rust DOS/BIOS runtime with console and graphics, mounted
-drives, and selected PC-compatible devices. The emulator remains a
-bounded compatibility environment, not a complete PC or DOS kernel.
-For commands and current limits see the [project README](../README.md),
-[Rust DOS console](DOS_CONSOLE.md), [DOS configuration](DOS_CONFIG.md),
-and [delivery feature matrix](history/archive/delivery_source/FEATURE_MATRIX.md).
-The `dev` tree and exported `main` runtime remain separate.
+through a shared Rust DOS/BIOS runtime. PIL also boots PC images, runs
+supported i386 ELF32 and PE32 applications directly, and includes a Z80
+and CP/M workspace crate. See the [usage guide](../delivery/source/USAGE.md)
+and [development status](development/STATUS.md) for scope and limitations.
 
 ## What PIL does
 
@@ -64,12 +71,10 @@ operands and context; devices and the surrounding PC platform are separate.
 | Where can I download software for a new installation? | [Software downloads](SOFTWARE_DOWNLOADS.md) — DOS, CP/M, KolibriOS, ReactOS and historical DOS; shared folders and existing CP/M disks |
 | How do I run the Z80 canary and CP/M 2.2 tests on another machine? | [Z80 canary and CP/M 2.2 testing](Z80_CPM.md) — standalone `pil-ir`/`pil-z80` tests, fresh disk setup, `ZEXDOC`/`ZEXALL`, and Z180 status |
 | Which x86 instructions and emulator features work? | [Delivery feature matrix](history/archive/delivery_source/FEATURE_MATRIX.md) and the instruction-profile sections of the [debugger guide](DEBUGGER.md) |
-| What is the larger design? | [Original language design proposal](design/processor_instruction_language_v01.md) — architectural goals and proposed syntax, including features not implemented |
+| What is the larger design? | [Original language design proposal](history/plans/processor_instruction_language_v01.md) — architectural goals and proposed syntax, including features not implemented |
 
-The **language reference** defines what the current parser accepts. The
-**design proposal** describes a broader future system. The **feature matrix**
-describes the delivered emulator subset. These documents answer different
-questions; proposed syntax and plans are not implementation claims.
+The language reference describes the x86 parser. The original proposal and
+delivery feature matrix are historical snapshots.
 
 ## Executable examples and implementation
 
@@ -93,14 +98,14 @@ questions; proposed syntax and plans are not implementation claims.
 
 | Document | Purpose |
 |---|---|
-| [FAT16 and ZIP containers](CONTAINERS.md) | Open FreeDOS images,expand packages,list/extract files and feed the DOS probe |
+| [FAT12, FAT16 and ZIP containers](CONTAINERS.md) | Open FreeDOS images, expand packages, list/extract files and feed the DOS probe |
 | [DOS COM/EXE probe](DOS_PROBE.md) | Import DOS executables, run original hello examples and rank first instruction/service blockers |
-| [Block compiler](development/BLOCK_COMPILER.md) | What was kept of the precompilers, the full blocks design status and the integration route |
+| [Block compiler](development/BLOCK_COMPILER.md) | Shared execution, guard checks and application boundaries |
 | [Debugger guide](DEBUGGER.md) | Launchers, commands, demos, memory inspection, serial, comparisons and supported instruction forms |
 | [Feature matrix](history/archive/delivery_source/FEATURE_MATRIX.md) | Supported, partial and planned delivery features (archived) |
 | [Release notes](history/archive/delivery_source/RELEASE_NOTES.md) | User-facing changes by delivered version (archived) |
 | [Guest environments](GUEST_ENVIRONMENTS.md) | Extracting portable Tiny Linux and Win95 target-side environments |
-| [Cross-OS native targets plan](development/CROSS_OS_NATIVE_TARGETS_PLAN.md) | Roadmap for dynamic ELF32, Win32, Win16, Termux, and standalone Android |
+| [Cross-OS native targets plan](development/CROSS_OS_NATIVE_TARGETS_PLAN.md) | Dynamic ELF32, Win32 and Termux packaging |
 | [Native package guide](../delivery/README.md) | Running packaged binaries and their launchers |
 | [Runtime-source README](../delivery/source/README.md) | Documentation prepared for the exported source delivery |
 | [GitHub and delivery workflow](GITHUB.md) | dev/main separation, runtime exports and contribution procedures |
@@ -109,12 +114,12 @@ questions; proposed syntax and plans are not implementation claims.
 
 | Document | Purpose |
 |---|---|
-| [Active TODO](../TODO.md) | Open issues and performance work |
-| [Development status](development/STATUS.md) | Earlier verification evidence and continuation notes |
+| [Active TODO](../TODO.md) | Current work and release goals |
+| [Development status](development/STATUS.md) | Recent work log, verification evidence, and continuation notes (newest first) |
 | [Dine architecture](development/DINE_ARCHITECTURE.md) | `pil-cpu`, `pil-pc`, `pil-bios`, and DOS boundaries |
-| [486DX, SVGA, and Windows plan](development/486DX_SVGA_WINDOWS_PLAN.md) | 486DX CPU profile, SVGA graphics, and protected-mode Windows roadmap |
-| [Linux boot plan](development/LINUX_BOOT_PLAN.md) | PC machine layer, MCC Interim Linux, and Microcore / Tiny Core targets |
-| [OS compatibility targets](development/OS_COMPATIBILITY_TARGETS.md) | Later Windows editions and machine requirements; not current boot support |
+| [PC validation](development/PC_VALIDATION.md) | Linux and Windows boot, device and display checks |
+| [Graphics compatibility](development/GRAPHICS_COMPATIBILITY.md) | DOS and Windows driver tests |
+| [RTC integration](development/RTC_INTEGRATION.md) | Alarm matching, interrupt delivery and polling |
 | [Block compiler](development/BLOCK_COMPILER.md) | Precompiled forms, run-time blocks, compact/common builds, and native app boundaries |
 | [PC devices](development/PC_DEVICES.md) | VGA/VBE 2.0 SVGA, PIT channel 0, and Sound Blaster 2.0 device profiles |
 | [Debugging and profiling](development/DEBUGGING_AND_PROFILING.md) | Runtime debugger, `PIL_DOS_HISTORY`, host profiling, and `--ignore-unassigned-out` |
@@ -122,13 +127,12 @@ questions; proposed syntax and plans are not implementation claims.
 | [Host CPU oracle](development/HOST_CPU_ORACLE.md) | Native x86-64 hardware comparisons, flag policies, and planned v2 trampoline |
 | [Modular CI](development/CI.md) | Affected-path CI routing and check jobs |
 | [DOS games](development/DOS_GAMES.md) | Bounded DOS game compatibility notes (exported to `docs/DOS_GAMES.md`) |
-| [Roadmap](history/archive/ROADMAP.md) | Runtime delivery policy and historical planning notes |
-| [Tiny386 adapter plan](platform/tiny386-adapter.md) | Proposed device/platform boundary and reuse considerations |
 
 ## History, sources and handoff
 
 | Document | Purpose |
 |---|---|
+| [Archived plans](history/plans/README.md) | Original proposals and replacement documents |
 | [Archived status log](history/STATUS_2026-10_to_2026-11-21.md) | Older `STATUS.md` entries from October through 21 November 2026 |
 | [Archived development docs](history/development/) | Completed phase notes, dated investigations, FreeDOS/benchmark reports, and early plans (e.g. `ISA_COMPLETION_PLAN.md`, `ISA_BACKLOG.json`, `X86_64_VERIFICATION_PLAN.md`, `FREEDOS_PROBE_RESULTS.md`, `IDE_PLAN.md`, `IO_SERVICE_AND_DEBUGGER_DESIGN.md`) |
 | [Archived precompiled docs](history/precompiled/) | Removed per-program compiler docs and design references (`NATIVE_DOS_ARCHITECTURE.md`, `COMPILER_REUSE.md`, `BLOCK_EXECUTION_UPGRADE.md`) |

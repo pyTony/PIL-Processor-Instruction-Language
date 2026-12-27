@@ -1,3 +1,8 @@
+# DOS compatibility probe and service records
+
+Diagnostic switches such as `--dos-probe` require the
+`development` feature, enabled by default on dev and omitted from runtime exports.
+
 # Create Child PSP (INT 21h, AH=55h) — 10 November 2026
 
 Turbo Pascal IDE in-memory execution (Ctrl+F9) prepares child processes without
@@ -101,8 +106,7 @@ interrupt to the program's handler: FLAGS, CS and the current IP are
 pushed, IF and TF cleared. IRQ0 stays in service until an EOI to port 20h,
 so a handler that never sends one gets no further ticks. The PIC holds a
 single request, so edges that pass while one is pending are not counted, as
-on hardware; the run loop samples the host clock every 256 steps, so a
-reprogrammed rate faster than that loses edges.
+on hardware. Multiple edges can fall between [host clock polls](development/RTC_INTEGRATION.md).
 
 A handler that chains to the saved vector (PUSHF; CALL FAR, or JMP FAR)
 reaches the BIOS INT 08h entry at F000:F018. There the BIOS handler adds one
@@ -340,7 +344,7 @@ what Dine now does:
   count reads 0. Another count or channel 1 still stops.
 - The timer tick at 0040:006Ch: while the session has the host clock and
   IF=1, the BIOS INT 08h handler's work (the tick count, and 0040:0070h at
-  midnight) is done every 256 steps, so programs that wait for the word to
+  midnight) runs at timer checks, so programs that wait for the word to
   change see time pass. A program's own INT 1Ch hook runs through the BIOS
   wrapper. A program's own INT 08h handler receives IRQ0 as a real-mode
   interrupt (see "IRQ0 through a program's INT 08h handler" above). The

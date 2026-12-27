@@ -1,5 +1,7 @@
 # Later operating-system compatibility targets
 
+> **Archived 27 December 2026.** Replaced by the [PC validation plan](../../development/PC_VALIDATION.md) for boot tests and the [cross-OS plan](../../development/CROSS_OS_NATIVE_TARGETS_PLAN.md) for user-mode applications.
+
 Updated 27 October 2026 following the user's comparison table. These are
 proposed acceptance targets, not current boot support or guaranteed TTGO fits.
 Pin exact edition, release/build, drivers and installation media before testing.

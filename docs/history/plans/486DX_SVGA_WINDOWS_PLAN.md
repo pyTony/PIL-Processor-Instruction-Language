@@ -1,5 +1,7 @@
 # 486DX, SVGA Graphics, and Protected-Mode Windows Plan
 
+> **Archived 27 December 2026.** Replaced by the [PC validation plan](../../development/PC_VALIDATION.md) and [graphics checks](../../development/GRAPHICS_COMPATIBILITY.md).
+
 This roadmap extends PIL from its current 386 + VGA + DOS/Linux baseline toward
 an optional **486DX** CPU profile, **PS/2 mouse** hardware, **SVGA graphics**
 (VESA VBE 1.2/2.0 + Tseng ET4000AX), and the PC/BIOS services needed to run

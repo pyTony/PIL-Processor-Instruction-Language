@@ -23,10 +23,12 @@ unless indicated otherwise.
 - **State attached** confirms that this build created a traced adapter. If
   missing, check the executable, `--net`, the environment and stderr capture.
 - **Pci** records accesses to function 00:03.0. Register 00 contains the
-  vendor and device IDs, 04 the command, 10 the I/O BAR and 3c the IRQ line.
+  vendor and device IDs, 04 the command, 10 the I/O BAR,
+  14 the memory BAR and 3c the IRQ line.
   Compare writes to later reads. PCI probing alone does not establish that
   a network driver initialized.
-- **Read / Write** records decoded I/O, including the actual port, offset,
+- **Read / Write** records port I/O or `MMIO-R` / `MMIO-W`,
+  including the port or memory address, register offset,
   transfer size in bytes and value. Check reset (37), receive buffer (30),
   interrupt mask (3c), status (3e) and receive configuration (44).
 - **Eeprom** decodes byte accesses to CFG9346 (50). CS and CLK show serial
@@ -44,7 +46,9 @@ Tracing is diagnostic and may change host timing. Review logs before sharing.
 ## Linux guests using 8139too
 
 With `--net`, PCI function 0000:00:03.0 reports 10ec:8139 revision 10
-(hex). The legacy RTL8139D model exposes port I/O through BAR0. Linux
+(hex). The legacy RTL8139D model exposes port I/O through BAR0 and
+a 256-byte MMIO window through BAR1 (initially FEA00000h). Check bit 0
+of the PCI command register for I/O and bit 1 for memory decoding. Linux
 reserves revisions 20 and higher for the enhanced 8139cp driver.
 
 If `ifconfig -a` shows no Ethernet device, check the device and driver
@@ -57,7 +61,7 @@ dmesg | grep 8139
 
 If the revision is 0x20, rebuild PIL with the revision fix and restart
 the guest. If the driver reports a missing memory resource for region 1,
-use port I/O. For a guest with an unbound 8139too module loaded, run:
+check BAR1 assignment and memory decoding before trying port I/O. For a guest with an unbound 8139too module loaded, run:
 
 ```sh
 sudo modprobe -r 8139too

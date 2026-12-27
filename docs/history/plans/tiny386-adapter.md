@@ -1,5 +1,7 @@
 # Proposed Tiny386 device adapter
 
+> **Archived 27 December 2026.** Replaced by the [Rust machine and firmware architecture](../../development/DINE_ARCHITECTURE.md).
+
 Research checked 26 October 2026. This is an interface design, not a completed
 source import, licence audit or linked module.
 

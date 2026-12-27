@@ -83,8 +83,8 @@ On Windows, terminal mode opens the existing separate graphics window when
 needed; `--rust-graphics` is accepted as an alias for `--tty`. No Python process
 is involved. `tools/PILdos.vbs --rust-text` and `sh tools/PILdos.sh --rust-text` use this route,
 forwarding remaining options. `PILDOS_ENGINE` selects another executable;
-otherwise the shortcuts use `target/release/pil`. Ordinary shortcut launches
-retain the existing Python/COM1 behavior. Existing `headless`, `com1`, `shell`,
+otherwise the shortcuts use `target/release/pil`. Default desktop launchers can run without Python.
+Use `--python` to select the optional Tk terminal. Existing `headless`, `com1`, `shell`,
 `engine` and `rust_graphics` config flags belong to the Python
 frontend; Rust text mode already supplies a terminal and native Windows graphics.
 

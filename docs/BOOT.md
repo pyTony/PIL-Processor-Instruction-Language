@@ -1,5 +1,9 @@
 # Booting a disk image
 
+Use `--dos-console` for interactive boots. The headless `--boot-probe`
+examples require the `development` feature, enabled by default on dev.
+The runtime export omits the probe.
+
 `pil` can start the PC from a disk image, without Dine's own DOS: the BIOS
 reads the boot sector to 0000:7C00 and runs it, and from then on only BIOS
 services answer INT n. Whatever the disk carries (a DOS kernel, a boot loader
@@ -43,6 +47,7 @@ steps, about 11 s headless here.
   While the guest enables DTR, RTS, OUT2 and receive interrupts on COM1,
   window pointer motion and left/right clicks go to COM1 as relative
   3-byte Microsoft packets (`Shift`+right-click still opens the host menu).
+- `--net` enables the RTL8139 adapter. Check [driver binding and BARs](RTL8139_TRACE.md).
 - `--rtc-year YEAR` (console and probe, 1980-2099) runs the real-time
   clock in that year from today's date and time. Linux 0.99 reads only the
   CMOS year's last two digits and takes `26` as 1926, a date before 1970,
@@ -85,13 +90,19 @@ the console command for a working clock.
 
 A booted PC exposes PCI bus 0 through configuration mechanism 1 (CF8h/CFCh)
 and INT 1Ah, independently of `--net`. The host bridge is at 00:00.0,
-the VGA-compatible display at 00:02.0 (class 030000h, synthetic ID
-FFFE:5049), and the optional RTL8139 at 00:03.0. The PCI BIOS implements
+PIIX3 IDE at 00:01.0 when a fixed disk or CD is attached, VGA at 00:02.0 (class 030000h, synthetic ID
+FFFE:5049), optional [RTL8139](RTL8139_TRACE.md) at 00:03.0 and
+[AC’97 audio](PCI_AUDIO.md) at 00:04.0. The PCI BIOS implements
 installation check, find device/class and byte, word and dword configuration
 reads and writes. The display has no IRQ. BAR0 maps the same prefetchable
 4 MiB as VBE, initially at E0000000h. The guest can probe its size, disable
 linear memory decoding, or move it on 4 MiB boundaries between 40000000h
 and EFC00000h. Legacy VGA ports and the bank window remain available.
+
+ACPI PCI0 `_CRS` describes bus numbers, legacy IDE ports, PCI I/O,
+VGA memory and MMIO windows. Its `_PRT` uses the BIOS `$PIR` routes.
+IDE uses compatibility ports and IRQ14/15. ATA data transfers support
+32-bit PIO. See [PC devices](development/PC_DEVICES.md).
 
 INT 10h AX=4F15h reports DDC2 for controller 0. BL=1, CX=DX=0 reads the
 128-byte EDID 1.3 base block into ES:DI. PIL Display advertises 1024×768
@@ -534,4 +545,7 @@ Hardware an operating system drives itself, beyond the BIOS:
   same compiled blocks as real-mode code; a block's code guard follows the
   page mapping.
 
-Status: docs/development/LINUX_BOOT_PLAN.md.
+See [PC validation](development/PC_VALIDATION.md) for guest checks.
+For a desktop launcher, `python tools/make_os_shortcuts.py --name Demo --image images/disk.img --boot-hd`
+boots a fixed disk. Use `--hd-image images/disk.img` with an ISO as
+`--image` to attach a companion disk instead.

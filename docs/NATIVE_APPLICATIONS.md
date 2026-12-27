@@ -8,7 +8,7 @@ contain no CPU, flag, OS, BIOS, or device implementation.
 ## OS-agnostic application boundary (`--pil` / `PILIMG02`)
 
 With `--emit-native-pil` (or `tools/compile_application.py --pil`, selected
-automatically for ELF inputs), the generated executable contains only:
+automatically for ELF and PE inputs), the generated executable contains only:
 
 - the embedded `PILIMG02` image (guest OS tag, code base, initial image,
   original resource bytes, and compiled code mask),
@@ -18,8 +18,9 @@ automatically for ELF inputs), the generated executable contains only:
 
 It has zero DOS, Linux, Windows, or host-protocol logic. The shared library
 inspects the guest OS tag, sets up the address space (16-bit real-mode DOS or
-paged 32-bit flat Linux), runs the compiled CPU blocks, and handles all OS
-calls (`INT 21h`/BIOS for DOS, `int 80h` syscalls for static i386 Linux ELF32)
+32-bit Linux or Win32), runs the compiled CPU blocks, and handles all OS
+calls (`INT 21h`/BIOS for DOS, `int 80h` syscalls for static i386 Linux ELF32,
+and builtin or guest DLL dispatch for PE32)
 as well as memory, exceptions, and modified/uncompiled-code fallback.
 
 Supported guest formats:
@@ -39,8 +40,7 @@ Supported guest formats:
 See [Guest environments](GUEST_ENVIRONMENTS.md) for extracting portable Tiny
 Linux and Win95 target-side files, and
 [Cross-OS native targets plan](development/CROSS_OS_NATIVE_TARGETS_PLAN.md)
-for the roadmap (dynamic ELF32, Win32 expansion, Win16 `NE`, Termux, and
-standalone Android).
+for the roadmap (dynamic ELF32, Win32 expansion and Termux packaging).
 
 ```powershell
 python tools/compile_application.py path/to/application.exe

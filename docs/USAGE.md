@@ -1,5 +1,9 @@
 # PIL Usage & Quickstart Guide
 
+For a native session, run `pil --dos-text` or `pil --dos-console --window`
+(Win32 or an X11 build). See [console options](DOS_CONSOLE.md).
+The [runtime usage guide](../delivery/source/USAGE.md) lists exported commands.
+
 This guide provides a central, quick reference for running, debugging, testing, and developing with PIL and its DOS environment (Dine).
 
 ---
@@ -157,6 +161,8 @@ target\release\pil.exe --repl
 ---
 
 ## 7. DOS Compatibility Probe
+
+This command requires the default dev build with the `development` feature.
 
 Test a DOS executable against PIL's DOS and instruction support without human interaction:
 ```powershell

@@ -1,5 +1,8 @@
 # Debugging and profiling
 
+The diagnostic switches `--profile`, `--stop-log` and `--ignore-unassigned-out` require the
+`development` feature, enabled by default on dev and omitted from runtime exports.
+
 Runtime diagnostics, host profiling, and port-compatibility flags across PIL
 and Dine sessions.
 

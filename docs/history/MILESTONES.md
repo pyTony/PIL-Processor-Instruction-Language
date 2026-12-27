@@ -4,7 +4,7 @@
 
 ## Windows 95 OSR2 MS-DOS Prompt (18 December 2026)
 
-The [platform plan](../development/486DX_SVGA_WINDOWS_PLAN.md) records the
+The [platform plan](plans/486DX_SVGA_WINDOWS_PLAN.md) records the
 windowed command prompt test. See [PC devices](../development/PC_DEVICES.md)
 for the BIOS interrupt and VGA implementation.
 

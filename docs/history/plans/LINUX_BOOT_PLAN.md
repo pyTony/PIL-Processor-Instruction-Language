@@ -1,5 +1,7 @@
 # Plan: a PC machine layer, booting early Linux, compiled protected-mode code
 
+> **Archived 27 December 2026.** Replaced by the [PC validation plan](../../development/PC_VALIDATION.md) and [shared block compiler](../../development/BLOCK_COMPILER.md).
+
 Tony, 21 November 2026: "Boot early linux and implement the compiled
 protected code. First modularize OS layer to have common functionality
 available for linux also."
