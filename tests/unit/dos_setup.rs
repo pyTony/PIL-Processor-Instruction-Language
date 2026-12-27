@@ -20,14 +20,15 @@ fn row_text(cells:&[u8],row:usize)->String{
 }
 fn select(s:&mut Setup,key:&str){
     s.key(Key::Home,NONE);
-    while FIELDS[s.selected].key!=key{s.key(Key::Down,NONE);}
+    s.selected=s.fields.iter().position(|f|f.key==key).expect("setting is visible");
+    s.ensure_visible();
 }
 fn typed(s:&mut Setup,text:&str){for c in text.chars(){s.key(Key::Char(c),NONE);}}
 
 #[test]
 fn every_documented_setting_has_a_field_and_the_screen_fits(){
     let keys:Vec<_>=FIELDS.iter().map(|f|f.key).collect();
-    for key in ["program","args","a","b","c","d","e","country","fpu","mouse","ansi","utc_offset","host_pointer","own_programs","com1","speaker_volume","forms_model","ram","headless","shell","rust_graphics","engine"]{
+    for key in ["program","args","a","b","c","d","e","country","fpu","mouse","ansi","utc_offset","host_pointer","own_programs","com1","speaker_volume","forms_model","ram","headless","shell","rust_graphics","engine","cpu","net","guest_keymap","mhz","boot_hd","load_state","diskset_a","diskset_b","cdrom","cow"]{
         assert!(keys.contains(&key),"{key}");
     }
     assert!(FIRST_FIELD+VISIBLE_FIELDS<=ROWS-3);
@@ -249,4 +250,47 @@ fn setup_clipboard_preserves_unicode_paths_and_edit_transaction(){
     s.paste_value("true");
     assert!(s.editing.is_none());
     assert_eq!(s.doc.get("mouse"),None);
+}
+
+#[test]
+fn shared_settings_are_displayed_without_becoming_profile_overrides(){
+    let dir=std::env::temp_dir().join(format!("pil-editor-share-{}",std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path=dir.join("guest.conf");
+    std::fs::write(&path,"program=demo.com\nram_mb=32\n").unwrap();
+    let shared=dir.join("pil.conf");
+    std::fs::write(&shared,"mouse=true\nguest-keymap=fi\nmhz=33\n").unwrap();
+    let mut setup=Setup::load(path.clone()).unwrap();
+    select(&mut setup,"mouse");
+    assert_eq!(setup.shown(setup.selected),("true  (shared)".into(),false));
+    setup.key(Key::Enter,NONE);
+    assert_eq!(setup.doc.get("mouse").as_deref(),Some("false"));
+    setup.key(Key::Delete,NONE);
+    assert_eq!(setup.effective("mouse").as_deref(),Some("true"));
+    select(&mut setup,"guest_keymap");
+    setup.key(Key::Right,NONE);
+    assert_eq!(setup.doc.get("guest_keymap").as_deref(),Some("us"));
+    setup.doc.set("ram",Some("64"));
+    assert!(setup.save());
+    let saved=std::fs::read_to_string(&path).unwrap();
+    assert_eq!(saved,"program=demo.com\nram_mb=64\nguest_keymap=us\n");
+    let mut editor=Setup::shared(&path).unwrap();
+    assert!(editor.fields.iter().all(|f|dos_config::shared_key(f.key)));
+    assert_eq!(editor.fields.len(),9);
+    editor.doc.set("net",Some("true"));
+    assert!(!editor.save());
+    assert_eq!(std::fs::read_to_string(&shared).unwrap(),"mouse=true\nguest-keymap=fi\nmhz=33\n");
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn launch_targets_include_disk_and_snapshot_profiles(){
+    for (text,label) in [("boot_hd=system.img\n","Boot hard disk"),("load_state=resume.pilstate\n","Saved machine")]{
+        let mut s=setup(Some(text));
+        assert!(row_text(&s.render_front(),4).contains(label));
+        assert_eq!(s.key(Key::F(10),NONE),Action::Start);
+    }
+    let mut s=setup(Some("load_state=resume.pilstate\ncpu=686\n"));
+    assert_eq!(s.key(Key::F(10),NONE),Action::Stay);
+    assert!(s.status().contains("load_state"));
 }

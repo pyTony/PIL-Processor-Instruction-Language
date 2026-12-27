@@ -38,6 +38,17 @@ def verify_runtime(exe, destination, script, env):
         com, mz = Path(temp)/'output.com', Path(temp)/'output.exe'
         code = bytes.fromhex('ba 0c 01 b4 09 cd 21 b8 00 4c cd 21') + b'OK\r\n$'
         com.write_bytes(code)
+        # Even old profiles with own_programs=D may mount D without installing
+        # files from a neighboring development tree or altering existing data.
+        drive = Path(temp)/'drive'
+        drive.mkdir()
+        sources = Path(temp)/'programs/dos'
+        sources.mkdir(parents=True)
+        (sources/'DEMO.COM').write_bytes(code)
+        profile = Path(temp)/'guest.conf'
+        profile.write_text('program=output.com\nD=drive\nown_programs=D\n', encoding='utf-8')
+        if run(exe, '--dos-text', '--plain', '--config', profile).strip() != 'OK' or list(drive.iterdir()):
+            raise SystemExit('runtime startup modified the mounted drive or failed to run the profile')
         header = bytearray(32)
         header[:2] = b'MZ'
         for offset, value in [(2, 32+len(code)), (4, 1), (8, 2), (12, 65535), (16, 65534), (24, 28)]:

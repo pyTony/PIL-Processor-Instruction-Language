@@ -42,10 +42,14 @@ programs never go into the repository. The project's own DOS programs
 (FACTOR, MANDEL, MANDBBC, MANDCGA, MANDVGA, TIMEIT and the rest) are in
 `programs/dos`.
 
-## The project's programs on D: stay current
+## Development builds refresh the project's DOS programs
+
+Only development builds copy the locally built examples. Runtime deliveries
+mount the folder without copying these files or changing the guest PATH.
+Browsing profiles and editing settings also leave the drive untouched.
 
 Since the folder is ignored, a pull used to leave old copies of our
-programs on D:. Now every start that reads `pildos.conf` (`PILdos.vbs`,
+programs on D:. In development builds, starting a DOS program with `pildos.conf` (`PILdos.vbs`,
 `sh tools/PILdos.sh`, `pil --pildos`, `pil --dos-console`, the Python terminal)
 copies the programs of `programs/dos` (COM, EXE, BAT and BAS files, not the
 sources or notes) into the folder `PIL` on the drive named by `own_programs`

@@ -12,8 +12,9 @@ struct Config{
     mhz:Option<Option<u32>>,
     /// `own_programs`: Some(None) for none, Some(Some(letter)) for a drive.
     own_programs:Option<Option<u8>>,
-    /// The folder of the configuration file.
-    base:PathBuf}
+    #[cfg(any(test, feature = "development"))]
+    base:PathBuf,
+}
 
 /// Whether the console window shows the host's own mouse pointer over the
 /// picture (`host_pointer` in the configuration, `--host-pointer`).
@@ -119,8 +120,18 @@ pub(crate) fn host_path(text:&str)->PathBuf{
 fn parse(text:&str,parent:&Path)->Result<Config,String>{
     parse_settings(text,parent,false)
 }
+pub(crate) fn shared_key(key:&str)->bool{
+    matches!(key,"guest_keymap"|"country"|"utc_offset"|"host_pointer"|"speaker_volume"|"mouse"|"ansi"|"forms_model"|"mhz")
+}
+pub(crate) fn check_shared(text:&str,parent:&Path)->Result<(),String>{
+    parse_settings(text,parent,true).map(|_|())
+}
 fn parse_settings(text:&str,parent:&Path,general:bool)->Result<Config,String>{
-    let mut config=Config{base:parent.to_path_buf(),..Config::default()};
+    let mut config=Config{
+        #[cfg(any(test, feature = "development"))]
+        base:parent.to_path_buf(),
+        ..Config::default()
+    };
     for (i,line) in text.trim_start_matches('\u{feff}').lines().enumerate(){
         let line=line.trim();
         let line=if let Some(setting)=line.strip_prefix("#@"){setting.trim()}else{
@@ -129,7 +140,7 @@ fn parse_settings(text:&str,parent:&Path,general:bool)->Result<Config,String>{
         let (key,value)=line.split_once('=').ok_or_else(||format!("config line {} needs KEY=VALUE",i+1))?;
         let key=key.trim();let value=value.trim();
         let normalized=key.to_ascii_lowercase().replace('-',"_");
-        if general && !matches!(normalized.as_str(),"guest_keymap"|"country"|"utc_offset"|"host_pointer"|"speaker_volume"|"mouse"|"ansi"|"forms_model"|"mhz"){
+        if general && !shared_key(&normalized){
             return Err(format!("general config cannot set {key} on line {}. Use a guest profile.",i+1));
         }
         if key.eq_ignore_ascii_case("program"){
@@ -268,28 +279,36 @@ pub(crate) fn selected_path(explicit:Option<&str>)->(PathBuf,bool){
 }
 /// Check configuration text as `load` would, with paths based on `parent`.
 pub(crate) fn check(text:&str,parent:&Path)->Result<(),String>{parse(text,parent).map(|_|())}
-fn read_settings(path:&Path,required:bool,general:bool)->Result<Option<Config>,String>{
+pub(crate) fn read_text(path:&Path,required:bool)->Result<Option<String>,String>{
     let meta=match std::fs::metadata(path){
         Ok(meta)=>meta,
         Err(e) if !required && e.kind()==std::io::ErrorKind::NotFound=>return Ok(None),
         Err(e)=>return Err(format!("cannot read {}: {e}",path.display())),
     };
     if meta.len()>32768{return Err(format!("{} is larger than 32 KiB",path.display()));}
-    let text=std::fs::read_to_string(path).map_err(|e|format!("cannot read {}: {e}",path.display()))?;
-    parse_settings(&text,path.parent().unwrap_or(Path::new(".")),general)
-        .map(Some).map_err(|e|format!("{}: {e}",path.display()))
+    std::fs::read_to_string(path).map(Some).map_err(|e|format!("cannot read {}: {e}",path.display()))
+}
+pub(crate) fn shared_path(profile:&Path)->(PathBuf,bool){
+    let global=std::env::var_os("PIL_CONFIG").filter(|p|!p.is_empty());
+    let path=global.as_ref().map(|p|p.to_str().map(host_path).unwrap_or_else(||PathBuf::from(p)))
+        .unwrap_or_else(||profile.with_file_name("pil.conf"));
+    (path,global.is_some())
+}
+pub(crate) fn shared_text(profile:&Path)->Result<Option<String>,String>{
+    let (path,required)=shared_path(profile);
+    if path==profile || matches!((profile.canonicalize(),path.canonicalize()),(Ok(a),Ok(b)) if a==b){
+        return Ok(None);
+    }
+    read_text(&path,required)
 }
 fn load(explicit:Option<&str>)->Result<Option<Config>,String>{
     let (path,required)=selected_path(explicit);
-    let profile=read_settings(&path,required,false)?;
-    let global=std::env::var_os("PIL_CONFIG").filter(|p|!p.is_empty());
-    let general=global.as_ref().map(|p|p.to_str().map(host_path).unwrap_or_else(||PathBuf::from(p)))
-        .unwrap_or_else(||path.with_file_name("pil.conf"));
-    // An explicitly selected profile named pil.conf remains a profile.
-    if general==path || matches!((path.canonicalize(),general.canonicalize()),(Ok(a),Ok(b)) if a==b){
-        return Ok(profile);
-    }
-    let Some(defaults)=read_settings(&general,global.is_some(),true)? else{return Ok(profile)};
+    let parent=path.parent().unwrap_or(Path::new("."));
+    let profile=read_text(&path,required)?.map(|s|parse(&s,parent)
+        .map_err(|e|format!("{}: {e}",path.display()))).transpose()?;
+    let Some(text)=shared_text(&path)? else{return Ok(profile)};
+    let defaults=parse_settings(&text,parent,true)
+        .map_err(|e|format!("{}: {e}",shared_path(&path).0.display()))?;
     let mut config=profile.unwrap_or_default();
     config.guest_keymap=config.guest_keymap.or(defaults.guest_keymap);
     config.country=config.country.or(defaults.country);
@@ -324,6 +343,7 @@ impl ConsoleSettings{
         folder.map(PathBuf::from).or_else(||if (drive==0x80)^has_image{self.drive_d.clone()}else{None})
     }
 }
+#[cfg(any(test, feature = "development"))]
 /// The drive `own_programs` names (default D:) and the report of copying
 /// programs/dos next to the configuration into its host folder.
 fn refresh(config:&Config,skip:Option<u8>)->Option<(u8,crate::dos_own_programs::Report)>{
@@ -333,6 +353,7 @@ fn refresh(config:&Config,skip:Option<u8>)->Option<(u8,crate::dos_own_programs::
     if !folder.is_dir(){return None;}
     Some((letter,crate::dos_own_programs::refresh(&config.base.join("programs").join("dos"),folder)))
 }
+#[cfg(any(test, feature = "development"))]
 /// Bring the project's own programs on the `own_programs` drive up to date
 /// now; a line saying what changed, if anything did.
 pub(crate) fn refresh_own_programs(explicit:Option<&str>)->Result<Option<String>,String>{
@@ -341,7 +362,8 @@ pub(crate) fn refresh_own_programs(explicit:Option<&str>)->Result<Option<String>
 }
 pub(crate) fn apply(p:&mut Loaded,explicit:Option<&str>,skip:Option<u8>)->Result<(),String>{
     let Some(config)=load(explicit)? else{return Ok(())};
-    refresh(&config,skip);
+    #[cfg(any(test, feature = "development"))]
+    {refresh(&config,skip);}
     let mut mounts=Vec::new();
     for (letter,path) in config.drives{
         if Some(letter)==skip{continue;}
@@ -351,8 +373,7 @@ pub(crate) fn apply(p:&mut Loaded,explicit:Option<&str>,skip:Option<u8>)->Result
     let choose_c=p.dos.drive.letter()==b'A'&&mounts.iter().any(|(d,_)|*d==b'C');
     for (letter,source) in mounts{p.dos.drive.mount(letter,source)?;}
     if choose_c{dos::select_startup_drive(p,b'C')?;}
-    // The own programs' folder on PATH (after the startup drive, which
-    // edits the environment at fixed places).
+    #[cfg(any(test, feature = "development"))]
     if let Some(letter)=config.own_programs.unwrap_or(Some(b'D')).filter(|&l|p.dos.drive.is_mounted(l)){
         dos::set_environment_path(p,&format!("{}:\\{}",char::from(letter),crate::dos_own_programs::FOLDER))?;
     }

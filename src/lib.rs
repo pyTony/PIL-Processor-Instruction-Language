@@ -40,6 +40,7 @@ mod dos_encoding;
 mod dos_text_io;
 #[path="host/config.rs"]
 mod dos_config;
+#[cfg(any(test, feature = "development"))]
 #[path="host/own_programs.rs"]
 mod dos_own_programs;
 mod containers;
@@ -94,9 +95,11 @@ const CLI_HELP:&str = "PIL - Processor Instruction Language
 Usage: pil [OPTIONS] COMMAND [ARGUMENTS]
 
 DOS and ROM:
+  --launcher [--tty|--window] [DIR]   Browse, edit and start guest profiles
   --pildos [--tty|--window] [CONFIG]  PILdos setup screen: edit pildos.conf
       (or CONFIG, or PILDOS_CONFIG) and start its program. With a program set
       it opens on a start page: Enter starts, S opens the setup screen.
+  --pildos --shared [CONFIG]         Edit shared defaults for this profile
   --pildos-startup [CONFIG]          Read configured program and arguments as JSON
   --dos-session [--config FILE] [--mount DIR] [--args TEXT] [--fpu none|80387] [--cpu 386|486dx|586|686] [--ram MB] PROGRAM
   --dos-media SHELL_PROGRAM [IMAGE_OR_DISK_SET]  Native Windows media browser
@@ -160,9 +163,11 @@ const CLI_HELP:&str = "PIL - Processor Instruction Language
 Usage: pil COMMAND [ARGUMENTS]
 
 DOS and PC:
+  --launcher [--tty|--window] [DIR]   Browse, edit and start guest profiles
   --pildos [--tty|--window] [CONFIG]  PILdos setup screen: edit pildos.conf
       (or CONFIG, or PILDOS_CONFIG) and start its program. With a program set
       it opens on a start page: Enter starts, S opens the setup screen.
+  --pildos --shared [CONFIG]         Edit shared defaults for this profile
   --pildos-startup [CONFIG]          Read configured program and arguments as JSON
   --dos-session [--config FILE] [--mount DIR] [--args TEXT] [--fpu none|80387] [--cpu 386|486dx|586|686] [--ram MB] PROGRAM
   --dos-media SHELL_PROGRAM [IMAGE_OR_DISK_SET]  Native Windows media browser
@@ -284,18 +289,33 @@ See programs/README.md for example files and run instructions.
         if code!=0{std::process::exit(code);}
         return Ok(());
     }
+    if dos_args.get(1).map(String::as_str)==Some("--launcher"){
+        let mut window=cfg!(windows);
+        let mut directory=None;
+        for arg in &dos_args[2..]{
+            match arg.as_str(){
+                "--tty"=>window=false,
+                "--window"=>window=true,
+                a if a.starts_with("--")||directory.is_some()=>return Err("usage: pil --launcher [--tty|--window] [DIR]".into()),
+                a=>directory=Some(dos_config::host_path(a)),
+            }
+        }
+        return dos::setup::launcher::run(directory,window,&stop_log);
+    }
     if dos_args.get(1).map(String::as_str)==Some("--pildos"){
-        let usage="usage: pil --pildos [--tty|--window] [CONFIG]";
+        let usage="usage: pil --pildos [--shared] [--tty|--window] [CONFIG]";
+        let mut shared=false;
         let mut window=cfg!(windows);let mut config=None;
         for arg in &dos_args[2..]{
             match arg.as_str(){
+                "--shared"=>shared=true,
                 "--tty"=>window=false,
                 "--window"=>window=true,
                 a if a.starts_with("--")||config.is_some()=>return Err(usage.into()),
                 a=>config=Some(a),
             }
         }
-        println!("{}",dos::setup::run(config,window,&stop_log)?);
+        println!("{}",if shared{dos::setup::edit_shared(config,window)?}else{dos::setup::run(config,window,&stop_log)?});
         return Ok(());
     }
     #[cfg(any(test, feature = "development"))]
