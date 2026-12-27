@@ -18,7 +18,8 @@ dist=root/'dist';dist.mkdir(exist_ok=True)
 with tempfile.TemporaryDirectory() as temp:
     frontend = Path(temp)/'pil_debugger.py'
     frontend.write_bytes(runtime_frontend((root/'tools/pil_debugger.py').read_bytes()))
-    files={binary:binary.name, frontend:'pil_debugger.py'}
+    utility=binary.with_name("pil-files"+binary.suffix)
+    files={binary:binary.name, utility:utility.name, frontend:'pil_debugger.py'}
     for src,dst in [('delivery/README.md','README.md'),
                     ('delivery/source/USAGE.md','USAGE.md'),
                     ('delivery/source/PYTHON_EXTRAS.md','PYTHON_EXTRAS.md'),
@@ -42,6 +43,7 @@ with tempfile.TemporaryDirectory() as temp:
     with zipfile.ZipFile(dist/(name+'.zip')) as archive:archive.extractall(unpacked)
     delivery=unpacked/'pil';exe=delivery/binary.name
     subprocess.run([sys.executable,'tools/download_software.py','--list'],cwd=delivery,check=True)
+    (delivery/utility.name).chmod(0o755)
     exe.chmod(0o755) # Python extractall does not restore ZIP Unix permissions.
     launch=['pwsh','-NoProfile','-File','debug.ps1'] if os.name=='nt' else ['sh','debug.sh']
     verify_runtime(exe, delivery, launch, os.environ.copy())

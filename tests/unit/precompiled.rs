@@ -182,6 +182,8 @@ fn partial_repeat_elements_do_not_inflate_retired_instruction_counts() {
 fn same_run(bytes:&[u8],name:&str,slices:usize){
     let mut a=load_with(bytes,name,Mode::Off);let mut b=load_with(bytes,name,Mode::On);
     let mut out_a=CaptureOutput::new(crate::host_io::DOS_OUTPUT_LIMIT);let mut out_b=CaptureOutput::new(crate::host_io::DOS_OUTPUT_LIMIT);
+    // Two cycles cover every slice boundary and warm block reuse.
+    let slices = if crate::exhaustive_tests() { slices } else { slices.min(20) };
     for budget in [1usize,3,7,16,17,100,255,256,1000,4099].into_iter().cycle().take(slices){
         let left=dos::run_with_backend(a,budget,&mut out_a,None).unwrap();
         let right=dos::run_with_backend(b,budget,&mut out_b,None).unwrap();
@@ -265,8 +267,13 @@ fn blocks_see_code_the_program_rewrites(){
 fn verify_mode_runs_both_backends_in_lockstep(){
     if forms()==0{return;}
     let mut out=CaptureOutput::new(crate::host_io::DOS_OUTPUT_LIMIT);
-    let r=dos::run_with_backend(load_with(include_bytes!("../../programs/dos/FACTOR.COM"),"FACTOR.COM",Mode::Verify),2_000,&mut out,None).unwrap();
-    assert!(r.pil_steps>100);
+    // Verify clones the machine for every instruction. Exercise repeated
+    // calls, self-modifying code, branches and an actual exit in four passes.
+    let mut code = CALL_SMC;
+    code[1] = 4;
+    let r=dos::run_with_backend(load_with(&code,"verify.com",Mode::Verify),100,&mut out,None).unwrap();
+    assert_eq!(r.stop, Stop::Exit(0));
+    assert_eq!(r.loaded.cpu.regs[3] & 0xffff, 20);
 }
 
 /// MOV CX,40; again: CALL sub; ADD AX,0000h (the callee rewrites this
@@ -465,7 +472,7 @@ fn booted(sector:&[u8],mode:Mode)->dos::Loaded{
 fn blocks_match_the_interpreter_in_paged_32_bit_protected_mode(){
     let mut a=booted(PAGED_32,Mode::Off);let mut b=booted(PAGED_32,Mode::On);
     let mut out_a=CaptureOutput::new(crate::host_io::DOS_OUTPUT_LIMIT);let mut out_b=CaptureOutput::new(crate::host_io::DOS_OUTPUT_LIMIT);
-    for budget in [1usize,3,7,16,17,100,255,256,1000,4099].into_iter().cycle().take(300){
+    for budget in [1usize,3,7,16,17,100,255,256,1000,4099].into_iter().cycle().take(if crate::exhaustive_tests() {300} else {60}){
         let left=dos::run_with_backend(a,budget,&mut out_a,None).unwrap();
         let right=dos::run_with_backend(b,budget,&mut out_b,None).unwrap();
         assert_eq!(left.stop,Stop::Budget);assert_eq!(right.stop,Stop::Budget);

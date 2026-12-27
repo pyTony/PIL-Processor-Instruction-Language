@@ -200,7 +200,7 @@ def ensure_hd_image(engine, path, size_mb):
     if path.is_file():
         return path
     path.parent.mkdir(parents=True, exist_ok=True)
-    subprocess.run([str(engine), "--new-hd-image", str(path), str(size_mb)], check=True)
+    subprocess.run([str(engine.with_name("pil-files"+engine.suffix)), "--new-hd-image", str(path), str(size_mb)], check=True)
     return path
 
 

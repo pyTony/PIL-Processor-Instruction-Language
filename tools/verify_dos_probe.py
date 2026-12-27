@@ -1,15 +1,19 @@
 #!/usr/bin/env python3
 """Original executable fixtures and CLI checks, independent of Rust loader helpers."""
 from pathlib import Path
+import sys
 import os,struct,subprocess,tempfile
 root=Path(__file__).resolve().parents[1]
+
+def fixture(name, path):
+    subprocess.run([sys.executable, 'programs/unhex.py', 'programs/dos/fixtures/'+name+'.hex', path], cwd=root, check=True)
 
 def cli(*args):
     return subprocess.check_output(['cargo','run','--quiet','--locked','--',*map(str,args)],cwd=root,text=True,stderr=subprocess.STDOUT)
 
 with tempfile.TemporaryDirectory(prefix='pil-dos-') as temp:
     directory=Path(temp);com=directory/'hello world.com';exe=directory/'hello.exe'
-    cli('--write-dos-hello','com',com);cli('--write-dos-hello','exe',exe)
+    fixture('hello.com',com);fixture('hello.exe',exe)
     want=bytes.fromhex('ba0c01 b409 cd21 b8004c cd21')+b'Hello, DOS!\r\n$'
     assert com.read_bytes()==want
     data=exe.read_bytes();words=struct.unpack_from('<14H',data)
@@ -30,6 +34,6 @@ with tempfile.TemporaryDirectory(prefix='pil-dos-') as temp:
     text=cli('--dos-probe','--steps','17',loop)
     assert 'STOP Budget' in text and 'completed=17 PIL=17 DOS_calls=0' in text,text
     # Fixture creation must refuse to overwrite any user file.
-    result=subprocess.run(['cargo','run','--quiet','--locked','--','--write-dos-hello','com',str(com)],cwd=root,capture_output=True)
+    result=subprocess.run([sys.executable,'programs/unhex.py','programs/dos/fixtures/hello.exe.hex',com],cwd=root,capture_output=True)
     assert result.returncode!=0 and com.read_bytes()==want
 print('PASS: independent DOS CLI fixtures checked COM/MZ hello, relocation/startup gap, bounded loop and overwrite refusal; no external executables imported.')

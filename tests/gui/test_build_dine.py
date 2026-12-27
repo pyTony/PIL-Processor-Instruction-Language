@@ -8,6 +8,7 @@ import importlib.util
 import contextlib
 import io
 import json
+import os
 from pathlib import Path
 import subprocess
 import tempfile
@@ -23,6 +24,9 @@ SPEC.loader.exec_module(build_dine)
 
 class DineBuildTests(unittest.TestCase):
     def setUp(self):
+        config = mock.patch.dict(os.environ, {"PILDOS_CONFIG": ""})
+        config.start()
+        self.addCleanup(config.stop)
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.root = Path(self.tmp.name)

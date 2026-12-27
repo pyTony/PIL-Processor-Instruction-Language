@@ -38,7 +38,7 @@ for driver setup and diagnostics.
   - Mode `13h` exposes `320x200` linear 8bpp VRAM at `A000:0000` backed by the
     256-entry DAC (`3C6h`–`3C9h`). Both CGA and mode `13h` support `INT 10h`
     pixel read/write (`AH=0Ch`/`0Dh`). Demos: `programs/dos/MANDCGA.COM`,
-    `programs/dos/MANDCYC.COM`, `programs/dos/CUBE2.BAS`, `--write-dos-mandel`.
+    `programs/dos/MANDCYC.COM`, `programs/dos/CUBE2.BAS`, `programs/dos/fixtures/mandel13.com.hex`.
 - **Graphics-mode text (`graphics_text.rs`):** Modes `04h`/`05h`/`06h`/`13h`
   render 8x8 character cells (`40x25`, or `80x25` in mode `06h`) from the
   original ROM font (`F000:FA6E`, `rom_font.rs`) for `00h`–`7Fh` and `INT 1Fh`

@@ -808,8 +808,6 @@ fn parse_count(text:&str)->Result<u32,String> {
     u32::try_from(number(text)?).map_err(|_|"count must fit 32 bits".into())
 }
 #[cfg(any(test, feature = "development"))]
-pub fn benchmark(iterations:u32,samples:u32)->Result<String,String> {benchmark_mode(iterations,samples,true)}
-#[cfg(any(test, feature = "development"))]
 pub fn benchmark_mode(iterations:u32,samples:u32,cached:bool)->Result<String,String> {benchmark_details(iterations,samples,cached).map(|x|x.0)}
 #[cfg(any(test, feature = "development"))]
 pub fn benchmark_details(iterations:u32,samples:u32,cached:bool)->Result<(String,f64),String> {
@@ -844,7 +842,7 @@ pub fn factorial_stress(passes:u32)->Result<String,String> {
 pub fn numeric_test()->Result<(),String> {
     let mut d=Debugger::new("factorials")?;let (steps,stop)=d.run(1000)?;
     if steps!=336 || !matches!(stop,Stop::Halt(_)){return Err("factorial execution mismatch".into());}
-    println!("{}",d.check_factorials()?);println!("{}",benchmark(16,2)?);println!("{}",factorial_stress(2)?);Ok(())
+    println!("{}",d.check_factorials()?);println!("{}",factorial_stress(2)?);Ok(())
 }
 
 // Exact architectural/transport trace used to check emitted Rust execution.

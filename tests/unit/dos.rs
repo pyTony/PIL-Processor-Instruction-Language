@@ -1,3 +1,12 @@
+pub(crate) fn hello(format:&str)->Result<Vec<u8>,String>{
+    let source = match format {
+        "com" => include_str!("../../programs/dos/fixtures/hello.com.hex"),
+        "exe" => include_str!("../../programs/dos/fixtures/hello.exe.hex"),
+        _ => return Err("hello format must be com or exe".into()),
+    };
+    source.split_whitespace().map(|s| u8::from_str_radix(s,16).map_err(|e| e.to_string())).collect()
+}
+
 #[test]
 fn optional_fm_expansion_ports_float_high_without_an_installed_synth(){
     // Sound detection must not stop DOS when an optional FM device is absent.
@@ -83,8 +92,11 @@ fn cga_mode_control_color_burst_and_blink_follow_ports_and_bios(){
 }
 #[test]
 fn dos_vectors_round_trip_all_entries_and_preserve_flags_and_upper_bx(){
+ let mut p=load(&[0xcd,0x21],"vectors.com").unwrap();
+ let mut ram=p.ram.clone();
  for vector in 0..=255u32{
-  let mut p=load(&[0xcd,0x21],"vectors.com").unwrap();
+  let es=SegmentRegister::Es.index();
+  p.selectors[es]=0;p.image.selectors[es]=0;p.image.segments[es]=SegmentCache::real_mode(0);
   let ds=SegmentRegister::Ds.index();p.image.selectors[ds]=0xfedc;p.selectors[ds]=0xfedc;
   p.image.segments[ds]=SegmentCache::real_mode(0xfedc);
   p.cpu.regs[0]=0xabcd2500|vector;p.cpu.regs[2]=0x9876ffff;p.cpu.regs[3]=0x12345678;
@@ -94,7 +106,8 @@ fn dos_vectors_round_trip_all_entries_and_preserve_flags_and_upper_bx(){
   assert_eq!(p.cpu,old);assert_eq!(p.image,image);
   assert_eq!(p.ram.load(vector*4,MemWidth::Dword).unwrap(),0xfedcffff);
   p.cpu.regs[0]=0xabcd3500|vector;let mut want=p.cpu.clone();want.regs[3]=0x1234ffff;
-  let ram=p.ram.clone();assert_eq!(service(&mut p,0x21,&mut out).unwrap(),None);
+  ram.store(vector*4,MemWidth::Dword,0xfedcffff).unwrap();
+  assert_eq!(service(&mut p,0x21,&mut out).unwrap(),None);
   assert_eq!(p.cpu,want);assert_eq!(p.ram,ram);assert_eq!(out,vec![65]);
   let es=SegmentRegister::Es.index();assert_eq!(p.selectors[es],0xfedc);
   assert_eq!(p.image.selectors[es],0xfedc);assert_eq!(p.image.segments[es],SegmentCache::real_mode(0xfedc));
@@ -264,9 +277,13 @@ fn same_outside_screen(a:&Ram,b:&Ram)->bool{
 }
 #[test]
 fn dos_character_output_preserves_other_state_and_returns_character(){
+ let mut p=load(&[0xcd,0x21],"putchar.com").unwrap();
+ let ram=p.ram.clone();
  for byte in 0..=255u32{
-  let mut p=load(&[0xcd,0x21],"putchar.com").unwrap();p.cpu.regs[0]=0xabcd02ff;p.cpu.regs[2]=0x12345600|byte;p.cpu.eflags=0xed7;p.cpu.undefined_flags=u32::MAX;
-  let mut want=p.cpu.clone();want.regs[0]=0xabcd0200|if byte==9{32}else{byte};let ram=p.ram.clone();let image=p.image.clone();let mut out=vec![];
+  p.ram.store(0x450,MemWidth::Word,0).unwrap();
+  p.ram.store(0xb8000,MemWidth::Word,0x0720).unwrap();
+  p.cpu.regs[0]=0xabcd02ff;p.cpu.regs[2]=0x12345600|byte;p.cpu.eflags=0xed7;p.cpu.undefined_flags=u32::MAX;
+  let mut want=p.cpu.clone();want.regs[0]=0xabcd0200|if byte==9{32}else{byte};let image=p.image.clone();let mut out=vec![];
   service(&mut p,0x21,&mut out).unwrap();assert_eq!(p.cpu,want);assert!(same_outside_screen(&p.ram,&ram));assert_eq!(p.image,image);assert_eq!(out,if byte==9{vec![32;8]}else{vec![byte as u8]});
   if !matches!(byte,7..=10|13){assert_eq!(p.ram.load(0xb8000,MemWidth::Word).unwrap(),0x0700|byte);assert_eq!(p.ram.load(0x450,MemWidth::Word).unwrap(),1);}
  }
@@ -288,8 +305,10 @@ fn dos_character_output_limit_is_all_or_none_including_tab_expansion(){
 }
 #[test]
 fn dos_switch_query_returns_fixed_slash_and_rejects_other_subfunctions(){
+ let mut p=load(&[0xcd,0x21],"switch.com").unwrap();
+ let ram=p.ram.clone();
  for sub in 0..=255u32{
-  let mut p=load(&[0xcd,0x21],"switch.com").unwrap();p.cpu.regs[0]=0xabcd3700|sub;p.cpu.regs[2]=0x12345678;p.cpu.eflags=0xed7;p.cpu.undefined_flags=u32::MAX;let old=p.cpu.clone();let image=p.image.clone();let ram=p.ram.clone();let mut out=vec![65];
+  p.cpu.regs[0]=0xabcd3700|sub;p.cpu.regs[2]=0x12345678;p.cpu.eflags=0xed7;p.cpu.undefined_flags=u32::MAX;let old=p.cpu.clone();let image=p.image.clone();let mut out=vec![65];
   let result=service(&mut p,0x21,&mut out);if sub==0{assert!(result.is_ok());let mut want=old;want.regs[2]=0x1234562f;assert_eq!(p.cpu,want);}else{assert!(result.is_err());assert_eq!(p.cpu,old);}assert_eq!(p.ram,ram);assert_eq!(p.image,image);assert_eq!(out,vec![65]);
  }
 }
@@ -827,7 +846,8 @@ fn bios_mode_page_and_query_services_use_bda_state(){
 
 #[test]
 fn mandelbrot_guest_writes_pixels_into_mode_13_vga_memory(){
-    let bytes=crate::mandelbrot::guest_vga_bytes(8,16).unwrap();
+    let bytes: Vec<u8> = include_str!("../../programs/dos/fixtures/mandel13-small.com.hex")
+        .split_whitespace().map(|s| u8::from_str_radix(s,16).unwrap()).collect();
     let r=run(load(&bytes,"mandel.com").unwrap(),200_000).unwrap();
     assert!(matches!(r.stop,Stop::WaitingForInput),"{:?}",r.stop);
     assert_eq!(r.loaded.ram.load(0x449,MemWidth::Byte).unwrap(),0x13);

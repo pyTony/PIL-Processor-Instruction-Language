@@ -1,8 +1,20 @@
 use super::*;
 #[test]
-fn generated_suite_matches_full_interpreter_traces_and_benchmarks() {
+#[ignore = "compiles the full generated Rust verification suite"]
+fn backend_proof_full_interpreter_traces() {
     let dir=std::env::temp_dir().join(format!("pil-native-proof-{}-{}",std::process::id(),SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos()));
-    let report=compare_at(&dir,16,2).unwrap();
+    if !crate::exhaustive_tests() {
+        let mut sample = cases().unwrap();
+        sample.retain(|c| matches!(c.name, "selftest" | "loop17" | "les_second_read_fault"
+            | "readonly_store" | "branch_fault" | "code_guard" | "rx_wait" | "tx_blocked"
+            | "f2_rep_movs" | "div_zero8" | "pm_paging" | "pm_task"));
+        assert_eq!(sample.len(), 12);
+        let proof = proof_cases(&dir, 16, 2, sample, false).unwrap();
+        assert!(proof.stdout.contains("GENERATED verify pm_paging: steps=4 stop=13"));
+        fs::remove_dir_all(dir).unwrap();
+        return;
+    }
+    let report=verify_at(&dir).unwrap();
     assert!(report.contains("byte-for-byte after every execution step across 282 cases"));
     assert!(report.contains("GENERATED verify smsw32_paging: steps=3 stop=1"),"{report}");
     assert!(report.contains("GENERATED verify debug_registers: steps=6 stop=11"),"{report}");
@@ -48,7 +60,7 @@ fn generated_suite_matches_full_interpreter_traces_and_benchmarks() {
     for name in ["far_imm16_ss16","far_imm16_ss32","far_imm32_ss16","far_imm32_ss32","far_mem16_ss16","far_mem16_ss32","far_mem32_ss16","far_mem32_ss32","far_esp16","far_esp32"]{assert!(report.contains(&format!("GENERATED verify {name}: steps=3 stop=1")),"{report}");}
     for(name,done,stop)in [("far_second_store_fault",0,6),("far_pointer_boundary",0,4),("far_target_fault",0,4),("far_mode_reject",0,4),("far_outside_window",1,7)]{assert!(report.contains(&format!("GENERATED verify {name}: steps={done} stop={stop}")),"{report}");}
     for(name,done,stop)in [("div8",4,1),("div16",3,1),("div32",3,1),("div_zero8",0,12),("div_overflow8",0,12),("div_overflow16",0,12),("div_overflow32",0,12),("div_gp_fault",0,4),("mul8",3,1),("mul16",3,1),("mul32",2,1),("mul_gp_fault",0,4),("loop16",8,1),("loop_ecx",3,1),("loop_target_fault",0,4),("jmp_indirect",3,1),("jmp_indirect_limit_fault",0,4),("lds16",1,1),("lds32",1,1),("enter16",1,1),("enter32",1,1),("enter_readonly_stack",0,6),("jmpfar_imm16",2,1),("jmpfar_mem16",2,1),("jmpfar_mem32",2,1),("jmpfar_pointer_boundary",0,4),("jmpfar_mode_reject",0,4),("imul1",4,1),("imul1_gp_fault",0,4),("xlat",3,1),("bit_test",6,1),("bit_test_readonly",0,6),("double_shift",4,1),("double_shift_count17",2,1),("rcl_rcr",6,1),("rcl_memory_readonly",0,6),("daa_das",5,1),("ascii_adjust",6,1),("aam_zero",0,12),("pusha16",4,1),("pushad32",3,1),("pusha_readonly_stack",0,6),("pusha_crossing_fault",0,5),("popa_crossing_fault",0,5),("popa_high_stack_fault",0,6),("salc_set",2,1),("salc_clear",2,1),("bound_inside",1,1),("bound_fault",0,12),("enter_nested",1,1),("popad_ss16",1,1),("rep_f2_stos",3,1),("port_io",10,1),("enter_overlap",1,1),("pm_far_jump",3,1),("pm_ss_gp",0,4),("pm_system",17,1),("pm_ltr_busy",0,4),("pm_paging",4,13),("pm_iret",1,1),("pm_rings",2,1),("pm_v86",10,4),("pm_arpl",1,4),("pm_task",2,1)]{assert!(report.contains(&format!("GENERATED verify {name}: steps={done} stop={stop}")),"{report}");}
-    assert!(report.contains("Generated Rust median="));
+    assert!(report.contains("No benchmark was run."));
     let expected=fs::read(dir.join("interpreter.trace")).unwrap();let actual=fs::read(dir.join("generated.trace")).unwrap();assert_eq!(expected,actual);
     fs::remove_dir_all(dir).unwrap();
 }
@@ -64,7 +76,8 @@ fn invalid_comparison_limits_are_rejected_before_creating_artifacts() {
 }
 
 #[test]
-fn native_cpu_baseline_is_checked_or_explicitly_unavailable() {
+#[ignore = "run with the performance checks"]
+fn benchmark_native_cpu_baseline() {
     let report=cpu_benchmark(100,2).unwrap();
     #[cfg(target_arch="x86_64")] assert!(report.contains("PC_NATIVE x86_64 ADD/SUB/JNZ"));
     #[cfg(not(target_arch="x86_64"))] assert!(report.contains("PC_NATIVE unavailable"));
@@ -95,7 +108,8 @@ fn verifier_rejects_malformed_equal_traces_and_extra_records() {
 }
 
 #[test]
-fn full_image_backend_compares_pixels_and_serial_boundary_state(){
+#[ignore = "compiles and runs the generated image"]
+fn backend_proof_pixels_and_serial_boundary_state(){
     let dir=std::env::temp_dir().join(format!("pil-mandel-proof-{}-{}",std::process::id(),SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos()));
     let report=compare_mandelbrot_at(&dir,32,8).unwrap();
     assert!(report.contains("1024 pixels match interpreter and independent Q12 reference"),"{report}");

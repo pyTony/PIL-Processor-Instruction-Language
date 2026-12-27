@@ -1314,20 +1314,15 @@ first missing CPU encodings across a collection of programs.
 
 ## First run: original hello-world programs
 
-After `sh tools/build.sh` on Termux/Linux, create the supplied examples:
+From the development checkout, decode the [text examples](../programs/README.md)
+into new files and run both in one probe. These commands work in PowerShell
+and POSIX shells with Python 3 and Cargo.
 
 ```sh
-./target/debug/pil --write-dos-hello com target/dos-hello.com
-./target/debug/pil --write-dos-hello exe target/dos-hello.exe
-./target/debug/pil --dos-probe target/dos-hello.com target/dos-hello.exe
-```
-
-PowerShell, after `.\tools\build.ps1`:
-
-```powershell
-.\target\debug\pil.exe --write-dos-hello com target/dos-hello.com
-.\target\debug\pil.exe --write-dos-hello exe target/dos-hello.exe
-.\target\debug\pil.exe --dos-probe target/dos-hello.com target/dos-hello.exe
+cargo build --locked -p pil
+python programs/unhex.py programs/dos/fixtures/hello.com.hex target/dos-hello.com
+python programs/unhex.py programs/dos/fixtures/hello.exe.hex target/dos-hello.exe
+cargo run --locked -p pil -- --dos-probe target/dos-hello.com target/dos-hello.exe
 ```
 
 Expected: both produce `OUTPUT (escaped bytes): Hello, DOS!\r\n`, stop with
@@ -1483,7 +1478,7 @@ suite also passed; it does not compare DOS-shim execution with generated Rust.
 ## Disk images and ZIP packages (0.20 alpha)
 
 `--dos-probe` and REPL `dosprobe` also accept FAT16 `.img`/`.ima` and `.zip`
-inputs. `--dos-list PATH` lists candidates; `--dos-extract PATH NEW_DIRECTORY`
+inputs. `pil-files --dos-list PATH` lists candidates; `pil-files --dos-extract PATH NEW_DIRECTORY`
 extracts regular files and one package ZIP level without changing the source.
 See [container guide](CONTAINERS.md) for FreeDOS commands, formats and bounds.
 Container executables are deduplicated by full byte equality before probing.

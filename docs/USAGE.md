@@ -151,7 +151,7 @@ target\release\pil.exe --repl
   ```
 * **Run full-suite benchmark comparison**:
   ```powershell
-  target\release\pil.exe --compare-backends 10000 5
+  cargo bench --locked -p pil --bench execution -- compare 10000 5
   ```
 * **Render Mandelbrot benchmark**:
   ```powershell

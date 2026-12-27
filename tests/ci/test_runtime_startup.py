@@ -17,6 +17,10 @@ SPEC.loader.exec_module(startup)
 
 class RuntimeStartupTests(unittest.TestCase):
     def setUp(self):
+        # The user's active DOS profile must not select the fixture's CPU forms.
+        config = mock.patch.dict(os.environ, {"PILDOS_CONFIG": ""})
+        config.start()
+        self.addCleanup(config.stop)
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)

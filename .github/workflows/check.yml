@@ -25,6 +25,8 @@ jobs:
   changes:
     runs-on: ubuntu-latest
     outputs:
+      files: ${{ steps.diff.outputs.files }}
+      exhaustive: ${{ steps.diff.outputs.exhaustive }}
       core: ${{ steps.diff.outputs.core }}
       frontend: ${{ steps.diff.outputs.frontend }}
       integration: ${{ steps.diff.outputs.integration }}
@@ -92,11 +94,13 @@ jobs:
     needs: changes
     if: needs.changes.outputs.core == 'true' || needs.changes.outputs.integration == 'true' || needs.changes.outputs.backends
       == 'true' || needs.changes.outputs.delivery == 'true' || needs.changes.outputs.performance == 'true' || needs.changes.outputs.frontend
-      == 'true' || needs.changes.outputs.dos == 'true' || needs.changes.outputs.library == 'true'
+      == 'true' || needs.changes.outputs.dos == 'true' || needs.changes.outputs.library == 'true' || needs.changes.outputs.files == 'true'
     uses: ./.github/workflows/full.yml
     with:
       core: ${{ needs.changes.outputs.core == 'true' }}
       frontend: ${{ needs.changes.outputs.frontend == 'true' }}
+      files: ${{ needs.changes.outputs.files == 'true' }}
+      exhaustive: ${{ needs.changes.outputs.exhaustive == 'true' }}
       policy: false
       integration: ${{ needs.changes.outputs.integration == 'true' }}
       backends: ${{ needs.changes.outputs.backends == 'true' }}

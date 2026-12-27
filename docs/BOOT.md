@@ -53,7 +53,7 @@ steps, about 11 s headless here.
   CMOS year's last two digits and takes `26` as 1926, a date before 1970,
   so its clock shows 23:59:59 of 31 December 1969; with `--rtc-year 1993`
   `date` gives today's date and time in 1993, as on a machine of its time.
-- `pil --new-hd-image FILE MEGABYTES` creates an empty fixed-disk image of
+- `pil-files --new-hd-image FILE MEGABYTES` creates an empty fixed-disk image of
   whole cylinders (16 heads, 63 sectors; 1-504 MB). It refuses an existing
   file.
 - `--hd-folder DIR` (console and probe) adds a host folder as a fixed
@@ -72,7 +72,7 @@ Installing MCC Interim onto a hard disk (on the console; the same keys work
 through `--boot-probe --type`):
 
 ```powershell
-pil --new-hd-image images/mcc-interim/hd40.img 40
+pil-files --new-hd-image images/mcc-interim/hd40.img 40
 ```
 ```powershell
 pil --dos-console --boot images/mcc-interim/boot --hd-image images/mcc-interim/hd40.img
@@ -163,7 +163,7 @@ Both files are 1,228,800 bytes. SHA256: `nocdboot` 9ae65a42...b59048c,
 **2. Make an empty 40 MB hard disk** (it refuses a file that exists):
 
 ```powershell
-pil --new-hd-image images/mcc-1.0/hd40.img 40
+pil-files --new-hd-image images/mcc-1.0/hd40.img 40
 ```
 
 **3. Start the boot disk with the root disk and the hard disk** (the same
@@ -283,7 +283,7 @@ The output streams as the script runs. A script ends at its last step,
 at `--steps` or when the guest waits for a key no step will give.
 `--script` replaces `--keys`, `--type` and `--change-floppy`.
 
-`pil --new-tar-floppy IMAGE [--size 360|720|1200|1440|2880] FILE...`
+`pil-files --new-tar-floppy IMAGE [--size 360|720|1200|1440|2880] FILE...`
 writes a diskette image that holds one ustar archive with the files (by
 their names, without folders). Linux reads it with
 `cpio -imV -H ustar </dev/fd0`; that is how packages reach MCC before a
@@ -298,9 +298,9 @@ From the checkout's root folder, with `nocdboot`, `root`, `gcca.tgz` and
 ```powershell
 cargo build --release --locked
 $pil = ".\target\release\pil.exe"
-& $pil --new-tar-floppy images/mcc-1.0/gcca.flp images/mcc-1.0/gcca.tgz programs/linux/mandel.c
-& $pil --new-tar-floppy images/mcc-1.0/gccb.flp images/mcc-1.0/gccb.tgz
-& $pil --new-hd-image images/mcc-1.0/hd40.img 40
+& .\target\release\pil-files.exe --new-tar-floppy images/mcc-1.0/gcca.flp images/mcc-1.0/gcca.tgz programs/linux/mandel.c
+& .\target\release\pil-files.exe --new-tar-floppy images/mcc-1.0/gccb.flp images/mcc-1.0/gccb.tgz
+& .\target\release\pil-files.exe --new-hd-image images/mcc-1.0/hd40.img 40
 & $pil --boot-probe images/mcc-1.0/nocdboot --hd-image images/mcc-1.0/hd40.img --script tools/mcc/install.txt --steps 4000000000 --rtc-year 1994
 & $pil --boot-probe images/mcc-1.0/nocdboot --hd-image images/mcc-1.0/hd40.img --script tools/mcc/gcc.txt --steps 4000000000 --rtc-year 1994
 & $pil --boot-probe images/mcc-1.0/nocdboot --hd-image images/mcc-1.0/hd40.img --script tools/mcc/mandel.txt --fpu 80387 --steps 9000000000 --rtc-year 1994
@@ -331,7 +331,7 @@ itself (see the register list below), with `chipset VGA` in
 
 ```powershell
 python tools/mcc/ustar_repack.py images/mcc-1.0/svgalib111.tar.gz images/mcc-1.0/svga.tgz
-& $pil --new-tar-floppy images/mcc-1.0/svga.flp images/mcc-1.0/svga.tgz tools/mcc/svgabld.sh programs/linux/vgamand.c
+& .\target\release\pil-files.exe --new-tar-floppy images/mcc-1.0/svga.flp images/mcc-1.0/svga.tgz tools/mcc/svgabld.sh programs/linux/vgamand.c
 & $pil --boot-probe images/mcc-1.0/nocdboot --hd-image images/mcc-1.0/hd40.img --script tools/mcc/svgalib.txt --fpu 80387 --steps 4000000000 --rtc-year 1994
 & $pil --boot-probe images/mcc-1.0/nocdboot --hd-image images/mcc-1.0/hd40.img --script tools/mcc/vgatest.txt --fpu 80387 --steps 3000000000 --rtc-year 1994
 & $pil --boot-probe images/mcc-1.0/nocdboot --hd-image images/mcc-1.0/hd40.img --script tools/mcc/vgamand.txt --fpu 80387 --steps 3000000000 --rtc-year 1994
@@ -385,8 +385,8 @@ Use the current image to check what Setup left behind. Both commands open
 the image read-only and run no guest code.
 
 ```powershell
-pil --check-hd images/system.img
-pil --dos-read images/system.img SETUPLOG.TXT setup-log.txt
+pil-files --check-hd images/system.img
+pil-files --dos-read images/system.img SETUPLOG.TXT setup-log.txt
 ```
 
 The second command applies to a FAT12 or FAT16 disk with that file in the

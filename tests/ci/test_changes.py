@@ -31,6 +31,35 @@ class ChangesTests(unittest.TestCase):
             self.assertNotIn("backends", selected)
         self.assertIn("core", ci.classify(["src/dos/services.rs", "crates/pil-cpu/src/guest.rs"]))
 
+    def test_standalone_tools_do_not_schedule_cpu_suites(self):
+        for path in ["src/bin/pil-files.rs", "tools/verify_containers.py", "programs/unhex.py"]:
+            self.assertEqual(ci.classify([path]), {"files"})
+        for path in ["benches/execution.rs", "tools/bench.sh", "tools/compare.ps1"]:
+            self.assertEqual(ci.classify([path]), {"performance"})
+
+    def test_version_bump_enables_full_verification(self):
+        env = {"PR_BASE": "base", "PR_HEAD": "head"}
+        with patch.object(ci, "changed_paths", return_value=["Cargo.toml"]):
+            for new in ("1.0", "1.1"):
+                manifests = ["ancestor", '[package]\nversion="1.0"', f'[package]\nversion="{new}"']
+                with patch.object(ci.subprocess, "check_output", side_effect=manifests) as git:
+                    selected, exhaustive = ci.select("pull_request", env)
+                    self.assertIn("ancestor:Cargo.toml", git.call_args_list[1].args[0])
+                    self.assertEqual(exhaustive, new == "1.1")
+                    self.assertEqual("performance" in selected, exhaustive)
+
+    def test_no_manifest_change_skips_version_lookup(self):
+        with patch.object(ci, "changed_paths", return_value=["tools/bench.sh"]):
+            self.assertEqual(ci.select("push", {}), ({"performance"}, False))
+
+    def test_push_version_change_uses_both_push_endpoints(self):
+        env = {"BEFORE": "old", "AFTER": "new"}
+        with patch.object(ci, "changed_paths", return_value=["Cargo.toml"]):
+            manifests = ['[package]\nversion="1.0"', '[package]\nversion="1.1"']
+            with patch.object(ci.subprocess, "check_output", side_effect=manifests) as git:
+                self.assertEqual(ci.select("push", env), (set(ci.MODULES), True))
+                self.assertEqual([c.args[0][-1] for c in git.call_args_list], ["old:Cargo.toml", "new:Cargo.toml"])
+
     def test_delivery(self):
         for path in ["tools/package.py", "tools/export_runtime.py", "tools/verify_runtime.py", "tools/runtime_filter/src/main.rs", "tests/gui/test_export_runtime.py", "tests/gui/test_build_dine.py"]:
             self.assertEqual(ci.classify([path, "tools/termux_web.html"]), {"frontend", "web", "delivery"})
@@ -65,7 +94,7 @@ class ChangesTests(unittest.TestCase):
             self.assertEqual(ci.classify([path]), set(ci.MODULES))
 
     def test_mixed_changes_accumulate(self):
-        self.assertEqual(ci.classify(["src/main.rs", "tools/package.py", "tools/bench.sh", "tools/termux_web.html"]), set(ci.MODULES))
+        self.assertEqual(ci.classify(["src/main.rs", "src/bin/pil-files.rs", "tools/package.py", "tools/bench.sh", "tools/termux_web.html"]), set(ci.MODULES))
 
     def test_diff_preserves_both_sides_of_rename(self):
         env = {"PR_BASE": "base", "PR_HEAD": "head"}

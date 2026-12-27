@@ -287,7 +287,7 @@ class TermuxWebTests(unittest.TestCase):
         self.assertIn("CARGO_BUILD_JOBS=1", script)
         self.assertIn("CARGO_INCREMENTAL=0", script)
         self.assertIn("CARGO_PROFILE_DEV_DEBUG=0", script)
-        self.assertIn("cargo build --locked --bin pil -j 1", script)
+        self.assertIn("cargo build --locked --bins -j 1", script)
         self.assertNotIn("\ncargo run ", script)
 
 

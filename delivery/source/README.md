@@ -32,7 +32,7 @@ cargo build --release --locked
 | **Win32 (PE32)** | Run i386 PE32 binaries (`--run-pe`) with builtin Rust `kernel32`/`user32`/`advapi32` handlers and hybrid guest DLL loading (`PIL_WIN32_DLL_PATH`). |
 | **AOT native compiler** | Emit OS-agnostic Rust source (`--emit-native-pil`, `--emit-native-application`) calling `pil_run_application_v1` in the shared `dine` library. |
 | **Z80 / CP/M 2.2** | Run Z80/Z180 `.COM` programs and the built-in CCP shell (`cargo run --release -p pil-z80 --example pil_cpm`). |
-| **Containers & debugger** | Inspect/extract FAT16 and ZIP files (`--dos-list`, `--dos-extract`) and debug binaries interactively (`--repl`, `--debug-service`). |
+| **Containers & debugger** | Inspect/extract FAT16 and ZIP files (`pil-files --dos-list`, `pil-files --dos-extract`) and debug binaries interactively (`--repl`, `--debug-service`). |
 
 ## Quick start
 

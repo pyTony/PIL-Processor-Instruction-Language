@@ -1,6 +1,6 @@
 #!/bin/sh
 # Memory-constrained native Termux build; no GUI toolkit or X11 required.
-# Build only the CLI binary, not the optional Dine shared library.
+# Build both command-line programs without the optional Dine exports.
 set -eu
 root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 cd "$root"
@@ -59,9 +59,9 @@ export CARGO_PROFILE_DEV_CODEGEN_UNITS=4
 export CARGO_PROFILE_RELEASE_CODEGEN_UNITS=4
 
 if [ "$mode" = release ]; then
-  cargo build --locked --bin pil -j 1 --release "$@"
+  cargo build --locked --bins -j 1 --release "$@"
 else
-  cargo build --locked --bin pil -j 1 "$@"
+  cargo build --locked --bins -j 1 "$@"
 fi
 echo "Ready: ./target/$mode/pil"
 echo "Run the built binary directly (not cargo run): ./target/$mode/pil --help"

@@ -1,9 +1,16 @@
 #!/usr/bin/env python3
 """Independent ZIP/zlib and synthetic FAT16 CLI interoperability checks."""
 from pathlib import Path
+import sys
 import io,struct,subprocess,tempfile,zipfile,hashlib
 ROOT=Path(__file__).resolve().parents[1]
-def cli(*args):return subprocess.check_output(['cargo','run','--quiet','--locked','--',*map(str,args)],cwd=ROOT,text=True,stderr=subprocess.STDOUT)
+def fixture(name, path):
+    subprocess.run([sys.executable, 'programs/unhex.py', 'programs/dos/fixtures/'+name+'.hex', path], cwd=ROOT, check=True)
+
+def cli(*args):
+    binary = 'pil' if args[0] == '--dos-probe' else 'pil-files'
+    return subprocess.check_output(['cargo','run','--quiet','--locked','--bin',binary,'--',*map(str,args)],
+                                   cwd=ROOT,text=True,stderr=subprocess.STDOUT)
 def w16(b,n,v):struct.pack_into('<H',b,n,v)
 def w32(b,n,v):struct.pack_into('<I',b,n,v)
 def de(name,attrs,c,size):
@@ -22,10 +29,20 @@ class Streaming(io.BytesIO):
  def seekable(self):return False
  def seek(self,*args):raise io.UnsupportedOperation('stream')
 with tempfile.TemporaryDirectory(prefix='pil-containers-')as temp:
- d=Path(temp);com=d/'hello.com';exe=d/'hello.exe';cli('--write-dos-hello','com',com);cli('--write-dos-hello','exe',exe)
+ d=Path(temp);com=d/'hello.com';exe=d/'hello.exe';fixture('hello.com',com);fixture('hello.exe',exe)
  stream=Streaming()
  with zipfile.ZipFile(stream,'w',compression=zipfile.ZIP_DEFLATED)as z:z.writestr('BIN/HELLO.COM',com.read_bytes());z.writestr('BIN/HELLO.EXE',exe.read_bytes())
  package=stream.getvalue();archive=d/'programs.zip';archive.write_bytes(package)
+ single=d/'single.com'
+ cli('--dos-read',archive,'BIN/HELLO.COM',single)
+ assert single.read_bytes()==com.read_bytes()
+ disk=d/'empty.img'
+ cli('--new-hd-image',disk,1)
+ assert disk.stat().st_size==2*16*63*512
+ cli('--check-hd',disk)
+ floppy=d/'disk.flp'
+ cli('--new-tar-floppy',floppy,'--size',360,com)
+ assert floppy.stat().st_size==360*1024
  image=d/'programs.img';image.write_bytes(fat(com.read_bytes(),package))
  for p in [archive,image]:
   before=hashlib.sha256(p.read_bytes()).hexdigest();listing=cli('--dos-list',p);assert 'HELLO.COM'in listing and 'HELLO.EXE'in listing,listing
@@ -34,7 +51,7 @@ with tempfile.TemporaryDirectory(prefix='pil-containers-')as temp:
   prefix=out if p==archive else out/'PKGS/PACKAGE.ZIP.contents'
   assert(prefix/'BIN/HELLO.COM').read_bytes()==com.read_bytes();assert(prefix/'BIN/HELLO.EXE').read_bytes()==exe.read_bytes()
   assert hashlib.sha256(p.read_bytes()).hexdigest()==before
-  proc=subprocess.run(['cargo','run','--quiet','--locked','--','--dos-extract',str(p),str(out)],cwd=ROOT,capture_output=True);assert proc.returncode!=0
+  proc=subprocess.run(['cargo','run','--quiet','--locked','--bin','pil-files','--','--dos-extract',str(p),str(out)],cwd=ROOT,capture_output=True);assert proc.returncode!=0
  # Multiple independently compressed payloads cover stored/fixed/dynamic data.
  blob=(bytes(range(256))*16)+(b'original container interoperability '*1000)
  many=d/'vectors.zip'
@@ -42,6 +59,6 @@ with tempfile.TemporaryDirectory(prefix='pil-containers-')as temp:
  out=d/'vectors-out';cli('--dos-extract',many,out);assert(out/'DATA/VECTOR.DAT').read_bytes()==blob
  bad=d/'traversal.zip'
  with zipfile.ZipFile(bad,'w')as z:z.writestr('../escape.com',com.read_bytes())
- proc=subprocess.run(['cargo','run','--quiet','--locked','--','--dos-extract',str(bad),str(d/'bad-out')],cwd=ROOT,capture_output=True)
+ proc=subprocess.run(['cargo','run','--quiet','--locked','--bin','pil-files','--','--dos-extract',str(bad),str(d/'bad-out')],cwd=ROOT,capture_output=True)
  assert proc.returncode!=0 and not(d/'bad-out').exists()and not(d/'escape.com').exists()
 print('PASS: independent FAT16/ZIP CLI checks passed MBR image, streaming deflate/data descriptors, DOS probe deduplication, extraction byte equality, input immutability, overwrite and traversal rejection.')
