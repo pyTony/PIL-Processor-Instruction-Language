@@ -10,7 +10,9 @@
 //! When the file exists and names a program, `run` first shows a start page:
 //! Enter starts the program at once, S (or F2, Tab) opens the setup screen,
 //! and Esc on the setup screen comes back to it.
-use super::host_console::{self,Event,Front,Key,Mods,Options};
+#[path="launcher.rs"]
+pub(crate) mod launcher;
+use super::host_console::{self,Event,Front,Key,Mods};
 use crate::dos_config::{self,edit::{self,Document,Kind,FIELDS}};
 use std::path::{Path,PathBuf};
 use std::sync::mpsc;
@@ -46,6 +48,10 @@ struct Editing{text:Vec<char>,cursor:usize}
 pub(crate) struct Setup{
     pub(crate) doc:Document,
     path:PathBuf,
+    fields:Vec<edit::Field>,
+    shared:bool,
+    inherited:Option<Document>,
+    create_only:bool,
     selected:usize,
     scroll:usize,
     editing:Option<Editing>,
@@ -93,21 +99,42 @@ impl Setup{
             (None,Some(t))=>(Document::parse(t),true,("New file from pildos.conf.example: F2 saves it.".to_string(),false)),
             (None,None)=>(Document::parse(""),true,("New file: F2 saves it.".to_string(),false)),
         };
-        let mut setup=Self{doc,path,selected:0,scroll:0,editing:None,dirty,status,quit_armed:false,front:None,on_front:false,edit_only:false};
+        let mut setup=Self{doc,path,fields:FIELDS.to_vec(),shared:false,inherited:None,create_only:false,selected:0,scroll:0,editing:None,dirty,status,quit_armed:false,front:None,on_front:false,edit_only:false};
         if let Err(e)=setup.doc.check(setup.parent()){setup.status=(e,true);}
         setup
     }
     /// Read the file at `path`, or the example next to it if it is missing.
     pub(crate) fn load(path:PathBuf)->Result<Self,String>{
-        if path.exists(){
-            let meta=std::fs::metadata(&path).map_err(|e|format!("cannot read {}: {e}",path.display()))?;
-            if meta.len()>32768{return Err(format!("{} is larger than 32 KiB",path.display()));}
-            let text=std::fs::read_to_string(&path).map_err(|e|format!("cannot read {}: {e}",path.display()))?;
-            return Ok(Self::new(path,Some(&text),None));
+        let text=dos_config::read_text(&path,false)?;
+        let parent=path.parent().unwrap_or(Path::new("."));
+        let template=if text.is_none(){std::fs::read_to_string(parent.join("pildos.conf.example")).ok()}else{None};
+        Self::profile(path,text.as_deref(),template.as_deref())
+    }
+    fn profile(path:PathBuf,text:Option<&str>,template:Option<&str>)->Result<Self,String>{
+        let mut setup=Self::new(path,text,template);
+        if let Some(defaults)=dos_config::shared_text(setup.path())?{
+            dos_config::check_shared(&defaults,setup.parent())
+                .map_err(|e|format!("{}: {e}",dos_config::shared_path(setup.path()).0.display()))?;
+            setup.inherited=Some(Document::parse(&defaults));
         }
-        let parent=path.parent().filter(|p|!p.as_os_str().is_empty()).unwrap_or(Path::new("."));
-        let template=std::fs::read_to_string(parent.join("pildos.conf.example")).ok();
-        Ok(Self::new(path,None,template.as_deref()))
+        Ok(setup)
+    }
+    fn shared(profile:&Path)->Result<Self,String>{
+        let (path,_)=dos_config::shared_path(profile);
+        let text=dos_config::read_text(&path,false)?;
+        let mut setup=Self::new(path,text.as_deref(),None);
+        setup.shared=true;
+        setup.edit_only=true;
+        setup.fields.retain(|f|dos_config::shared_key(f.key));
+        if let Err(e)=setup.check(){setup.report(e,true);}
+        Ok(setup)
+    }
+    fn check(&self)->Result<(),String>{
+        if self.shared{dos_config::check_shared(&self.doc.text(),self.parent())}
+        else{self.doc.check(self.parent())}
+    }
+    fn effective(&self,key:&str)->Option<String>{
+        self.doc.get(key).or_else(||self.inherited.as_ref()?.get(key))
     }
     /// Show the start page first, when the file is saved, valid and names a
     /// program; otherwise the setup screen stays. True if it is shown.
@@ -118,7 +145,9 @@ impl Setup{
     }
     /// After a run: the start page again, if there is one.
     pub(crate) fn back_to_front(&mut self){self.on_front=self.front.is_some();}
-    fn program(&self)->Option<String>{self.doc.get("program").filter(|p|!p.is_empty())}
+    fn program(&self)->Option<String>{
+        ["load_state","boot_hd","program"].iter().find_map(|k|self.doc.get(k).filter(|p|!p.is_empty()))
+    }
     fn parent(&self)->&Path{
         self.path.parent().filter(|p|!p.as_os_str().is_empty()).unwrap_or(Path::new("."))
     }
@@ -128,7 +157,10 @@ impl Setup{
 
     /// What the selected field shows when it is not being edited.
     fn shown(&self,index:usize)->(String,bool){
-        let f=&FIELDS[index];
+        let f=&self.fields[index];
+        if self.doc.get(f.key).is_none(){
+            if let Some(value)=self.effective(f.key){return (format!("{value}  (shared)"),false);}
+        }
         let value=self.doc.get(f.key).filter(|v|!v.is_empty());
         match f.kind{
             Kind::Bool=>{
@@ -136,10 +168,10 @@ impl Setup{
                 (format!("[{}] {}",if on{'X'}else{' '},if on{"on"}else{"off"}),value.is_some())
             },
             Kind::Choice(_)=>{
-                let name=|v:&str|match (f.key,v){("country","1")=>"USA",("country","358")=>"Finland",("fpu","none")=>"no coprocessor",("fpu","80387")=>"partial 80387",("host_pointer","auto")=>"hidden while the DOS cursor shows",("host_pointer","show")=>"always shown",("host_pointer","hide")=>"always hidden",("own_programs","none")=>"never updated",("own_programs",_)=>"updated from programs/dos",("forms_model","full")=>"all precompiled forms",("forms_model","compact")=>"common forms (smaller build)",("forms_model","none")=>"interpreter only (no forms)",_=>""};
+                let name=|v:&str|match (f.key,v){("country","1")=>"USA",("country","358")=>"Finland",("fpu","none")=>"no coprocessor",("fpu","80387")=>"partial 80387",("host_pointer","auto")=>"hidden while the DOS cursor shows",("host_pointer","show")=>"always shown",("host_pointer","hide")=>"always hidden",("forms_model","full")=>"all precompiled forms",("forms_model","compact")=>"common forms (smaller build)",("forms_model","none")=>"interpreter only (no forms)",_=>""};
                 match value{
                     Some(v)=>{let n=name(&v);(if n.is_empty(){v}else{format!("{v}  {n}")},true)},
-                    None=>(match f.key{"country"=>"(default: 1 USA)","fpu"=>"(default: none)","host_pointer"=>"(default: auto)","own_programs"=>"(default: D)","forms_model"=>"(default: full)",_=>"(default)"}.to_string(),false),
+                    None=>(match f.key{"country"=>"(default: 1 USA)","fpu"=>"(default: none)","host_pointer"=>"(default: auto)","forms_model"=>"(default: full)",_=>"(default)"}.to_string(),false),
                 }
             },
             Kind::Text=>match value{
@@ -157,7 +189,7 @@ impl Setup{
         put(&mut cells,0,0,COLUMNS,&title,TITLE);
         let line:String=std::iter::repeat('\u{2500}').take(COLUMNS).collect();
         put(&mut cells,1,0,COLUMNS,&line,SCREEN);
-        let mut rows:Vec<(&str,String)>=vec![("Program",self.program().unwrap_or_default())];
+        let mut rows:Vec<(&str,String)>=vec![(if self.doc.get("load_state").is_some(){"Saved machine"}else if self.doc.get("boot_hd").is_some(){"Boot hard disk"}else{"Program"},self.program().unwrap_or_default())];
         if let Some(args)=self.doc.get("args").filter(|a|!a.is_empty()){rows.push(("Command line",args));}
         for (key,label) in [("a","Drive A:"),("b","Drive B:"),("c","Drive C:"),("d","Drive D:"),("e","Drive E:")]{
             if let Some(v)=self.doc.get(key).filter(|v|!v.is_empty()){rows.push((label,v));}
@@ -182,17 +214,18 @@ impl Setup{
         for row in 0..ROWS{put(&mut cells,row,0,COLUMNS,"",SCREEN);}
         // Title and file share the top row, so every field fits above the help.
         let changed=if self.dirty{"  (changed)"}else{""};
-        let title=format!(" PILdos setup   File: {}{changed}",tail(&self.path.display().to_string(),COLUMNS-35));
+        let heading=if self.shared{"Shared settings"}else{"PILdos setup"};
+        let title=format!(" {heading}   File: {}{changed}",tail(&self.path.display().to_string(),COLUMNS-35));
         put(&mut cells,0,0,COLUMNS,&title,TITLE);
         let line:String=std::iter::repeat('\u{2500}').take(COLUMNS).collect();
         put(&mut cells,1,0,COLUMNS,&line,SCREEN);
         if self.scroll>0{put(&mut cells,1,COLUMNS-3,1,"\u{18}",SCREEN);}
-        if self.scroll+VISIBLE_FIELDS<FIELDS.len(){put(&mut cells,1,COLUMNS-2,1,"\u{19}",SCREEN);}
+        if self.scroll+VISIBLE_FIELDS<self.fields.len(){put(&mut cells,1,COLUMNS-2,1,"\u{19}",SCREEN);}
         // The rule under the fields, when it does not take the help row.
-        let shown_count=FIELDS.len().saturating_sub(self.scroll).min(VISIBLE_FIELDS);
+        let shown_count=self.fields.len().saturating_sub(self.scroll).min(VISIBLE_FIELDS);
         if FIRST_FIELD+shown_count<ROWS-3{put(&mut cells,FIRST_FIELD+shown_count,0,COLUMNS,&line,SCREEN);}
         let mut cursor=None;
-        for (i,f) in FIELDS.iter().enumerate().skip(self.scroll).take(VISIBLE_FIELDS){
+        for (i,f) in self.fields.iter().enumerate().skip(self.scroll).take(VISIBLE_FIELDS){
             let row=FIRST_FIELD+(i-self.scroll);
             let here=i==self.selected;
             let label=format!("{}{}",f.label,if f.terminal_only{" *"}else{""});
@@ -210,7 +243,7 @@ impl Setup{
             let attr=if here{VALUE_SELECTED}else if set{VALUE}else{VALUE_UNSET};
             put(&mut cells,row,VALUE_COLUMN,VALUE_WIDTH,&format!(" {}",tail(&text,VALUE_WIDTH-1)),attr);
         }
-        let f=&FIELDS[self.selected];
+        let f=&self.fields[self.selected];
         let help=format!(" {}{}",f.help,if f.terminal_only{"  * Python terminal only."}else{""});
         put(&mut cells,ROWS-3,0,COLUMNS,&tail(&help,COLUMNS),SCREEN);
         let (status,error)=&self.status;
@@ -231,13 +264,13 @@ impl Setup{
     /// The next (or previous) value of a choice; a boolean toggles, and
     /// "not set" counts as off. The line stays where it is.
     fn cycle(&mut self,forward:bool){
-        let f=FIELDS[self.selected];
-        let current=self.doc.get(f.key).unwrap_or_default().to_ascii_lowercase();
+        let f=self.fields[self.selected];
+        let current=self.effective(f.key).unwrap_or_default().to_ascii_lowercase();
         let value=match f.kind{
             Kind::Bool=>if matches!(current.as_str(),"true"|"1"){"false"}else{"true"},
             Kind::Choice(values)=>{
                 // From "not set", the first value (or the last going back).
-                match values.iter().position(|v|*v==current){
+                match values.iter().position(|v|v.eq_ignore_ascii_case(&current)){
                     Some(at)=>values[if forward{(at+1)%values.len()}else{(at+values.len()-1)%values.len()}],
                     None=>values[if forward{0}else{values.len()-1}],
                 }
@@ -248,19 +281,19 @@ impl Setup{
         self.mark();
     }
     fn path_field(&self)->bool{
-        !self.on_front&&matches!(FIELDS[self.selected].key,"program"|"a"|"b"|"c"|"d"|"e"|"engine"|"boot_hd"|"cdrom")
+        !self.on_front&&matches!(self.fields[self.selected].key,"program"|"a"|"b"|"c"|"d"|"e"|"engine"|"boot_hd"|"cdrom"|"load_state"|"diskset_a"|"diskset_b")
     }
     /// Copy the complete field, including uncommitted text, not its clipped
     /// CP437 screen representation.
     fn copy_value(&self)->Option<String>{
-        if self.on_front||FIELDS[self.selected].kind!=Kind::Text{return None;}
+        if self.on_front||self.fields[self.selected].kind!=Kind::Text{return None;}
         Some(self.editing.as_ref().map(|e|e.text.iter().collect())
-            .unwrap_or_else(||self.doc.get(FIELDS[self.selected].key).unwrap_or_default()))
+            .unwrap_or_else(||self.doc.get(self.fields[self.selected].key).unwrap_or_default()))
     }
     /// Paste Unicode into the host configuration editor. On a selected
     /// field replace its value; in an active edit insert at the caret.
     fn paste_value(&mut self,text:&str){
-        if self.on_front||FIELDS[self.selected].kind!=Kind::Text{return;}
+        if self.on_front||self.fields[self.selected].kind!=Kind::Text{return;}
         let text=if self.path_field(){
             let value=text.trim();
             value.strip_prefix('"').and_then(|v|v.strip_suffix('"'))
@@ -287,14 +320,14 @@ impl Setup{
     /// Browse only host path fields. Do not mount anything or save until
     /// the user accepts the value with the ordinary editor controls.
     fn browse(&mut self,folder:bool){
-        if !self.path_field()||(folder&&!matches!(FIELDS[self.selected].key,"a"|"b"|"c"|"d"|"e")){
+        if !self.path_field()||(folder&&!matches!(self.fields[self.selected].key,"a"|"b"|"c"|"d"|"e")){
             self.report("Select a host path field (folder: drive A-E).".into(),true);
             return;
         }
         #[cfg(windows)]
         {
             use super::host_console::media_dialog;
-            let chosen=if folder{media_dialog::folder()}else{media_dialog::config_file(FIELDS[self.selected].key)};
+            let chosen=if folder{media_dialog::folder()}else{media_dialog::config_file(self.fields[self.selected].key)};
             match chosen{
                 Ok(Some(path))=>{
                     if let Some(text)=path.to_str(){
@@ -310,13 +343,13 @@ impl Setup{
         self.report("Native path browsing is currently Windows-only; enter or paste a path.".into(),true);
     }
     fn begin_edit(&mut self){
-        let text:Vec<char>=self.doc.get(FIELDS[self.selected].key).unwrap_or_default().chars().collect();
+        let text:Vec<char>=self.doc.get(self.fields[self.selected].key).unwrap_or_default().chars().collect();
         self.editing=Some(Editing{cursor:text.len(),text});
     }
     /// Store the edited value; false (and an error line) if it is refused.
     fn commit(&mut self)->bool{
         let Some(e)=self.editing.as_ref() else{return true};
-        let f=FIELDS[self.selected];
+        let f=self.fields[self.selected];
         let value:String=e.text.iter().collect();
         let value=value.trim().to_string();
         if !value.is_empty(){
@@ -335,7 +368,7 @@ impl Setup{
     }
     /// The host path a program or drive setting names, if it is not there.
     fn missing(&self,key:&str)->Option<String>{
-        if !(key=="program"||(key.len()==1&&key.as_bytes()[0].is_ascii_lowercase())){return None;}
+        if !(matches!(key,"program"|"boot_hd"|"cdrom"|"load_state"|"diskset_a"|"diskset_b")||(key.len()==1&&key.as_bytes()[0].is_ascii_lowercase())){return None;}
         let value=self.doc.get(key)?;
         let host=crate::containers::split_container_path(&value).map_or(value.as_str(),|(outer,_)|outer);
         let path=dos_config::host_path(host);
@@ -344,10 +377,14 @@ impl Setup{
     }
     /// Write the document after the parser accepts it.
     pub(crate) fn save(&mut self)->bool{
-        if let Err(e)=self.doc.check(self.parent()){self.status=(e,true);return false;}
-        match std::fs::write(&self.path,self.doc.text()){
+        if let Err(e)=self.check(){self.status=(e,true);return false;}
+        let result=if self.create_only{
+            use std::io::Write;
+            std::fs::File::create_new(&self.path).and_then(|mut file|file.write_all(self.doc.text().as_bytes()))
+        }else{std::fs::write(&self.path,self.doc.text())};
+        match result{
             Ok(())=>{
-                self.dirty=false;self.quit_armed=false;self.status=(format!("Saved {}.",self.path.display()),false);
+                self.create_only=false;self.dirty=false;self.quit_armed=false;self.status=(format!("Saved {}.",self.path.display()),false);
                 if self.front.is_some(){self.front=Some(self.doc.text());}
                 true
             },
@@ -359,7 +396,7 @@ impl Setup{
         else if self.selected>=self.scroll+VISIBLE_FIELDS{self.scroll=self.selected+1-VISIBLE_FIELDS;}
     }
     fn move_by(&mut self,delta:isize){
-        let n=FIELDS.len() as isize;
+        let n=self.fields.len() as isize;
         self.selected=((self.selected as isize+delta).rem_euclid(n)) as usize;
         self.ensure_visible();
     }
@@ -396,13 +433,13 @@ impl Setup{
             }
             return Action::Stay;
         }
-        let kind=FIELDS[self.selected].kind;
+        let kind=self.fields[self.selected].kind;
         match key{
             Key::Up=>self.move_by(-1),
             Key::Down=>self.move_by(1),
             Key::Tab=>self.move_by(if m.shift{-1}else{1}),
             Key::Home|Key::PageUp=>{self.selected=0;self.ensure_visible();},
-            Key::End|Key::PageDown=>{self.selected=FIELDS.len()-1;self.ensure_visible();},
+            Key::End|Key::PageDown=>{self.selected=self.fields.len()-1;self.ensure_visible();},
             Key::Enter|Key::Char(' ') if kind!=Kind::Text=>self.cycle(true),
             Key::Right if kind!=Kind::Text=>self.cycle(true),
             Key::Left if kind!=Kind::Text=>self.cycle(false),
@@ -412,7 +449,7 @@ impl Setup{
                 if let Some(e)=self.editing.as_mut(){e.text.insert(e.cursor,c);e.cursor+=1;}
             },
             Key::Delete|Key::Backspace=>{
-                let key=FIELDS[self.selected].key;
+                let key=self.fields[self.selected].key;
                 if self.doc.get(key).is_some(){self.doc.set(key,None);self.mark();}
             },
             Key::F(2)=>{self.save();},
@@ -437,10 +474,11 @@ impl Setup{
         Action::Stay
     }
     fn start(&mut self)->Action{
-        if !self.edit_only&&self.doc.get("program").filter(|p|!p.is_empty()).is_none(){
+        if !self.edit_only&&self.program().is_none(){
             self.selected=0;self.ensure_visible();self.status=("Set the program to start first.".into(),true);
             return Action::Stay;
         }
+        if let Err(e)=self.check(){self.report(e,true);return Action::Stay;}
         if self.dirty&&!self.save(){return Action::Stay;}
         Action::Start
     }
@@ -451,27 +489,20 @@ fn launch(path:&Path,window:bool,stop_log:&str,front:&mut Front,rx:&mpsc::Receiv
     // Replace the setup page before synchronous program/drive loading starts.
     let mut cells=vec![0;COLUMNS*ROWS*2];
     put(&mut cells,0,0,COLUMNS," PILdos",TITLE);
-    put(&mut cells,2,2,COLUMNS-2,"Starting DOS...",VALUE);
+    put(&mut cells,2,2,COLUMNS-2,"Starting guest...",VALUE);
     put(&mut cells,4,2,COLUMNS-2,"Loading the program and drives.",VALUE);
     front.present_text(&cells,None)?;
-    let started=std::time::Instant::now();
     let config=path.to_str().ok_or("the configuration path is not Unicode")?;
-    let (program,args)=dos_config::startup(Some(config))?;
-    let settings=dos_config::console_settings(Some(config))?;
-    let fpu=settings.fpu.map(|on|if on{"80387"}else{"none"});
-    let cpu=settings.cpu.map(|c|c.name());
-    let mut session=super::session::open(&program,None,args.as_deref(),Some(config),fpu,cpu,settings.ram_mb)?;
-    #[cfg(windows)]
-    crate::dine_display::debug_log(&format!("PILdos program and drives loaded in {:.1} ms",started.elapsed().as_secs_f64()*1000.0));
-    #[cfg(not(windows))]
-    let _=started;
-    let mut logger=super::stoplog::Logger::new(stop_log,&program);
-    let options=Options{window,mouse:settings.mouse,ansi:settings.ansi,country:None,utc_offset:settings.utc_offset,host_pointer:settings.host_pointer.unwrap_or_default(),speaker_volume:settings.speaker_volume.unwrap_or(super::host_console::speaker::DEFAULT_VOLUME),rtc_year:None,guest_keymap:None,cpu_khz:settings.cpu_khz};
-    let result=host_console::run_on(&mut session,&options,front,rx);
-    session.log_stop(&mut logger);
-    let line=match &result{Ok(line)=>line.clone(),Err(e)=>e.clone()};
-    if !line.contains("closed"){pause(&session,&line,front,rx)?;}
-    result
+    let args=[String::from("--config"),config.to_owned()];
+    let mut line=String::new();
+    crate::dos_text_io::with_runner(&args,false,stop_log,|session,options,_|{
+        options.window=window;
+        let result=host_console::run_on(session,options,front,rx);
+        line=match &result{Ok(line)=>line.clone(),Err(e)=>e.clone()};
+        if !line.contains("closed"){pause(session,&line,front,rx)?;}
+        result.map(|_|0)
+    })?;
+    Ok(line)
 }
 /// Keep the program's last screen until a key, with `line` at the bottom.
 fn pause(session:&super::session::Session,line:&str,front:&mut Front,rx:&mpsc::Receiver<Event>)->Result<(),String>{
@@ -496,26 +527,25 @@ fn pause(session:&super::session::Session,line:&str,front:&mut Front,rx:&mpsc::R
 
 /// `pil --pildos [--tty|--window] [CONFIG]`: the setup screen, until Esc.
 pub(crate) fn run(explicit:Option<&str>,window:bool,stop_log:&str)->Result<String,String>{
-    run_mode(explicit,window,stop_log,false)
+    run_mode(explicit,window,stop_log,false,false)
 }
 #[cfg_attr(not(feature="dine-library"),allow(dead_code))]
 pub(crate) fn edit(explicit:Option<&str>,window:bool)->Result<String,String>{
-    run_mode(explicit,window,"",true)
+    run_mode(explicit,window,"",true,false)
 }
-fn run_mode(explicit:Option<&str>,window:bool,stop_log:&str,edit_only:bool)->Result<String,String>{
+pub(crate) fn edit_shared(explicit:Option<&str>,window:bool)->Result<String,String>{
+    run_mode(explicit,window,"",true,true)
+}
+fn run_mode(explicit:Option<&str>,window:bool,stop_log:&str,edit_only:bool,shared:bool)->Result<String,String>{
     let (path,_)=dos_config::selected_path(explicit);
-    let mut setup=Setup::load(path)?;
+    let mut setup=if shared{Setup::shared(&path)?}else{Setup::load(path)?};
     setup.edit_only=edit_only;
     if !edit_only{setup.open_front();}
-    // The project's own programs on the drive follow programs/dos.
-    if let Some(config)=setup.path().to_str().filter(|_|setup.path().exists()){
-        match dos_config::refresh_own_programs(Some(config)){
-            Ok(Some(line))=>{let error=line.contains("could not");setup.report(line,error);},
-            Ok(None)|Err(_)=>{},
-        }
-    }
     let (tx,rx)=mpsc::channel();
     let mut front=Front::open(window,tx)?;
+    manage(setup,window,stop_log,&mut front,&rx)
+}
+fn manage(mut setup:Setup,window:bool,stop_log:&str,front:&mut Front,rx:&mpsc::Receiver<Event>)->Result<String,String>{
     front.reset();
     loop{
         let (cells,cursor)=setup.render();
@@ -564,8 +594,8 @@ fn run_mode(explicit:Option<&str>,window:bool,stop_log:&str,edit_only:bool)->Res
                 Action::Stay=>{},
                 Action::Quit=>return Ok(if setup.dirty(){"PILdos setup: quit without saving".into()}else{"PILdos setup: done".into()}),
                 Action::Start=>{
-                    if edit_only{return Ok("Dine settings saved".into());}
-                    let (text,error)=match launch(setup.path(),window,stop_log,&mut front,&rx){
+                    if setup.edit_only{return Ok("Settings saved".into());}
+                    let (text,error)=match launch(setup.path(),window,stop_log,front,rx){
                         Ok(line)=>(line,false),
                         Err(e)=>(e,true),
                     };
