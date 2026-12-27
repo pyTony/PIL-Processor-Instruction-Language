@@ -5,7 +5,7 @@ import sys
 import io,struct,subprocess,tempfile,zipfile,hashlib
 ROOT=Path(__file__).resolve().parents[1]
 def fixture(name, path):
-    subprocess.run([sys.executable, 'programs/unhex.py', 'programs/dos/'+name+'.hex', path], cwd=ROOT, check=True)
+    subprocess.run([sys.executable, 'programs/unhex.py', 'programs/dos/fixtures/'+name+'.hex', path], cwd=ROOT, check=True)
 
 def cli(*args):
     binary = 'pil' if args[0] == '--dos-probe' else 'pil-files'

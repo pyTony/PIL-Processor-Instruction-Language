@@ -5,15 +5,15 @@ Use `python3` if that is how your system names Python.
 
 ## DOS programs
 
-The files in [dos](dos/) ending in `.com.hex` or `.exe.hex` contain complete
+The files in [dos/fixtures](dos/fixtures/) ending in `.com.hex` or `.exe.hex` contain complete
 programs as pairs of hexadecimal digits. Each EXE includes its MZ header.
 [unhex.py](unhex.py) decodes the bytes and refuses to replace an existing file.
 Reuse the decoded files for later runs, or choose new output names after edits.
 
 ```sh
 cargo build --locked -p pil --bins
-python programs/unhex.py programs/dos/hello.com.hex target/hello.com
-python programs/unhex.py programs/dos/hello.exe.hex target/hello.exe
+python programs/unhex.py programs/dos/fixtures/hello.com.hex target/hello.com
+python programs/unhex.py programs/dos/fixtures/hello.exe.hex target/hello.exe
 cargo run --locked -p pil -- --dos-probe target/hello.com target/hello.exe
 ```
 
@@ -24,11 +24,11 @@ To see the 128 × 128 VGA image on Windows, run the following and press a key
 to exit. On Linux with X11, add `--features x11` before Cargo's `--` separator.
 
 ```sh
-python programs/unhex.py programs/dos/mandel13.com.hex target/mandel13.com
+python programs/unhex.py programs/dos/fixtures/mandel13.com.hex target/mandel13.com
 cargo run --locked -p pil -- --dos-console --window target/mandel13.com
 ```
 
-The [8 × 8 fixture](dos/mandel13-small.com.hex) lets a test check every
+The [8 × 8 fixture](dos/fixtures/mandel13-small.com.hex) lets a test check every
 pixel quickly. Run it with `cargo test -p pil mandelbrot_guest_writes_pixels`.
 
 ## Monitor programs

@@ -6,7 +6,7 @@ import os,struct,subprocess,tempfile
 root=Path(__file__).resolve().parents[1]
 
 def fixture(name, path):
-    subprocess.run([sys.executable, 'programs/unhex.py', 'programs/dos/'+name+'.hex', path], cwd=root, check=True)
+    subprocess.run([sys.executable, 'programs/unhex.py', 'programs/dos/fixtures/'+name+'.hex', path], cwd=root, check=True)
 
 def cli(*args):
     return subprocess.check_output(['cargo','run','--quiet','--locked','--',*map(str,args)],cwd=root,text=True,stderr=subprocess.STDOUT)
@@ -34,6 +34,6 @@ with tempfile.TemporaryDirectory(prefix='pil-dos-') as temp:
     text=cli('--dos-probe','--steps','17',loop)
     assert 'STOP Budget' in text and 'completed=17 PIL=17 DOS_calls=0' in text,text
     # Fixture creation must refuse to overwrite any user file.
-    result=subprocess.run([sys.executable,'programs/unhex.py','programs/dos/hello.exe.hex',com],cwd=root,capture_output=True)
+    result=subprocess.run([sys.executable,'programs/unhex.py','programs/dos/fixtures/hello.exe.hex',com],cwd=root,capture_output=True)
     assert result.returncode!=0 and com.read_bytes()==want
 print('PASS: independent DOS CLI fixtures checked COM/MZ hello, relocation/startup gap, bounded loop and overwrite refusal; no external executables imported.')

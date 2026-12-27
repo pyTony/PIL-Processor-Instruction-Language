@@ -1,7 +1,7 @@
 pub(crate) fn hello(format:&str)->Result<Vec<u8>,String>{
     let source = match format {
-        "com" => include_str!("../../programs/dos/hello.com.hex"),
-        "exe" => include_str!("../../programs/dos/hello.exe.hex"),
+        "com" => include_str!("../../programs/dos/fixtures/hello.com.hex"),
+        "exe" => include_str!("../../programs/dos/fixtures/hello.exe.hex"),
         _ => return Err("hello format must be com or exe".into()),
     };
     source.split_whitespace().map(|s| u8::from_str_radix(s,16).map_err(|e| e.to_string())).collect()
@@ -846,7 +846,7 @@ fn bios_mode_page_and_query_services_use_bda_state(){
 
 #[test]
 fn mandelbrot_guest_writes_pixels_into_mode_13_vga_memory(){
-    let bytes: Vec<u8> = include_str!("../../programs/dos/mandel13-small.com.hex")
+    let bytes: Vec<u8> = include_str!("../../programs/dos/fixtures/mandel13-small.com.hex")
         .split_whitespace().map(|s| u8::from_str_radix(s,16).unwrap()).collect();
     let r=run(load(&bytes,"mandel.com").unwrap(),200_000).unwrap();
     assert!(matches!(r.stop,Stop::WaitingForInput),"{:?}",r.stop);

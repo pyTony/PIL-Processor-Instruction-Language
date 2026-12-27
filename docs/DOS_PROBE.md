@@ -1320,8 +1320,8 @@ and POSIX shells with Python 3 and Cargo.
 
 ```sh
 cargo build --locked -p pil
-python programs/unhex.py programs/dos/hello.com.hex target/dos-hello.com
-python programs/unhex.py programs/dos/hello.exe.hex target/dos-hello.exe
+python programs/unhex.py programs/dos/fixtures/hello.com.hex target/dos-hello.com
+python programs/unhex.py programs/dos/fixtures/hello.exe.hex target/dos-hello.exe
 cargo run --locked -p pil -- --dos-probe target/dos-hello.com target/dos-hello.exe
 ```
 
