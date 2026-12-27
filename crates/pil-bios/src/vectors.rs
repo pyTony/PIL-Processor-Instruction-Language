@@ -57,10 +57,26 @@ pub const VBE_WINFUNC_PTR:u32=((SEGMENT as u32)<<16)|(VBE_WINFUNC_OFFSET as u32)
 // bit 7 of 0040:008E, then EOI to the slave and the master PIC.
 pub const DISK_IRQ_OFFSET:u16=VBE_WINFUNC_OFFSET+VBE_WINFUNC_CODE.len() as u16;
 const DISK_IRQ_CODE:&[u8]=&[0x50,0x1e,0x31,0xc0,0x8e,0xd8,0x80,0x0e,0x8e,0x04,0x80,0xb0,0x20,0xe6,0xa0,0xe6,0x20,0x1f,0x58,0xcf];
+// The BIOS RTC IRQ8 handler (INT 70h): read Status C to clear pending flags,
+// mask against Status B enables, send EOI to both PICs, and invoke INT 4Ah
+// when AF & AIE are set and a handler is installed.
+pub const RTC_IRQ_OFFSET:u16=DISK_IRQ_OFFSET+DISK_IRQ_CODE.len() as u16;
+const RTC_IRQ_CODE:&[u8]=&[
+    0x50,0x53,                   // PUSH AX; PUSH BX
+    0xb0,0x0c,0xe6,0x70,0xe4,0x71,0x88,0xc4, // MOV AL,0Ch; OUT 70h,AL; IN AL,71h; MOV AH,AL
+    0xb0,0x0b,0xe6,0x70,0xe4,0x71,0x20,0xc4, // MOV AL,0Bh; OUT 70h,AL; IN AL,71h; AND AH,AL
+    0xb0,0x20,0xe6,0xa0,0xe6,0x20,           // MOV AL,20h; OUT A0h,AL; OUT 20h,AL
+    0xf6,0xc4,0x20,0x74,0x12,                // TEST AH,20h; JZ done (+18 -> 2Fh)
+    0x1e,0x31,0xdb,0x8e,0xdb,                // PUSH DS; XOR BX,BX; MOV DS,BX
+    0x8b,0x1e,0x28,0x01,0x0b,0x1e,0x2a,0x01, // MOV BX,[0128h]; OR BX,[012Ah]
+    0x1f,0x74,0x02,                          // POP DS; JZ done (+2 -> 2Fh)
+    0xcd,0x4a,                               // INT 4Ah
+    0x5b,0x58,0xcf,                          // done: POP BX; POP AX; IRET
+];
 // Default BIOS hardware-IRQ EOI handlers for master IRQs 2-7 (0Ah-0Fh) and
-// slave IRQs 8-15 (70h-77h), so reflected/unhooked IRQs acknowledge the PIC
+// slave IRQs 9-15 (71h-77h), so reflected/unhooked IRQs acknowledge the PIC
 // instead of jumping to 0000:0000.
-pub const IRQ_MASTER_OFFSET:u16=DISK_IRQ_OFFSET+DISK_IRQ_CODE.len() as u16;
+pub const IRQ_MASTER_OFFSET:u16=RTC_IRQ_OFFSET+RTC_IRQ_CODE.len() as u16;
 const IRQ_MASTER_CODE:&[u8]=&[0x50,0xb0,0x20,0xe6,0x20,0x58,0xcf];
 pub const IRQ_SLAVE_OFFSET:u16=IRQ_MASTER_OFFSET+IRQ_MASTER_CODE.len() as u16;
 const IRQ_SLAVE_CODE:&[u8]=&[0x50,0xb0,0x20,0xe6,0xa0,0xe6,0x20,0x58,0xcf];
@@ -181,6 +197,7 @@ pub fn install(ram:&mut Ram)->Result<(),String>{
     code.extend_from_slice(TIMER_CODE);code.extend_from_slice(BREAK_CODE);
     code.push(0xf4); // callback continuation, never executed by the guest
     code.extend_from_slice(VBE_WINFUNC_CODE);code.extend_from_slice(DISK_IRQ_CODE);
+    code.extend_from_slice(RTC_IRQ_CODE);
     code.extend_from_slice(IRQ_MASTER_CODE);code.extend_from_slice(IRQ_SLAVE_CODE);
     debug_assert_eq!(ENTRIES+code.len() as u32,0xf0000+u32::from(TIMER_GUEST_OFFSET));
     code.extend_from_slice(TIMER_GUEST_PREFIX);
@@ -206,8 +223,10 @@ pub fn install(ram:&mut Ram)->Result<(),String>{
     for n in ANSWERED{ram.store(u32::from(n)*4,MemWidth::Dword,entry(n)).map_err(|e|format!("INT {n:02x}h vector: {e:?}"))?;}
     let master_eoi=u32::from(SEGMENT)<<16|u32::from(IRQ_MASTER_OFFSET);
     for n in 0x0a..=0x0fu8{ram.store(u32::from(n)*4,MemWidth::Dword,master_eoi).map_err(|e|format!("INT {n:02x}h vector: {e:?}"))?;}
+    let rtc_irq=u32::from(SEGMENT)<<16|u32::from(RTC_IRQ_OFFSET);
+    ram.store(0x70*4,MemWidth::Dword,rtc_irq).map_err(|e|format!("INT 70h vector: {e:?}"))?;
     let slave_eoi=u32::from(SEGMENT)<<16|u32::from(IRQ_SLAVE_OFFSET);
-    for n in 0x70..=0x77u8{ram.store(u32::from(n)*4,MemWidth::Dword,slave_eoi).map_err(|e|format!("INT {n:02x}h vector: {e:?}"))?;}
+    for n in 0x71..=0x77u8{ram.store(u32::from(n)*4,MemWidth::Dword,slave_eoi).map_err(|e|format!("INT {n:02x}h vector: {e:?}"))?;}
     Ok(())
 }
 /// Whether vector n still leads to firmware: its entry, or 0 for a vector that

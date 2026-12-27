@@ -19,8 +19,16 @@ pub const SUBNET_MASK: [u8; 4] = [255, 255, 255, 0];
 const UPSTREAM_DNS: [u8; 4] = [1, 1, 1, 1];
 const MAX_UDP_FLOWS: usize = 32;
 const MAX_TCP_FLOWS: usize = 64;
+const MAX_ICMP_IN_FLIGHT: usize = 16;
 const TCP_MSS: usize = 1460;
 const TCP_WINDOW: u16 = 32768;
+
+struct IcmpPending {
+    src_ip: [u8; 4],
+    dst_ip: [u8; 4],
+    reply_body: Vec<u8>,
+    rx: mpsc::Receiver<bool>,
+}
 
 type FlowKey = ([u8; 4], u16, [u8; 4], u16);
 
@@ -66,6 +74,7 @@ pub struct NatStack {
     isn_seed: u32,
     udp_flows: HashMap<FlowKey, UdpFlow>,
     tcp_flows: HashMap<FlowKey, TcpFlow>,
+    icmp_pending: Vec<IcmpPending>,
     last_poll: Instant,
     poll_skip: u8,
     /// Allow external host sockets (`true` in `--net`, `false` in offline unit tests).
@@ -85,6 +94,7 @@ impl std::fmt::Debug for NatStack {
             .field("rx_queued", &self.rx_queue.len())
             .field("udp_flows", &self.udp_flows.len())
             .field("tcp_flows", &self.tcp_flows.len())
+            .field("icmp_pending", &self.icmp_pending.len())
             .finish()
     }
 }
@@ -97,6 +107,7 @@ fn nat_log(msg: &str) {
 }
 
 impl NatStack {
+    pub(crate) fn allows_host_io(&self) -> bool { self.allow_host_io }
     pub fn new(allow_host_io: bool) -> Self {
         Self {
             guest_mac: GUEST_MAC,
@@ -105,6 +116,7 @@ impl NatStack {
             isn_seed: 0x1020_3040,
             udp_flows: HashMap::new(),
             tcp_flows: HashMap::new(),
+            icmp_pending: Vec::new(),
             last_poll: Instant::now(),
             poll_skip: 0,
             allow_host_io,
@@ -117,6 +129,7 @@ impl NatStack {
         self.ip_id = 1;
         self.udp_flows.clear();
         self.tcp_flows.clear();
+        self.icmp_pending.clear();
         self.last_poll = Instant::now();
         self.poll_skip = 0;
     }
@@ -151,9 +164,11 @@ impl NatStack {
         }
     }
 
-    /// Poll non-blocking host UDP and TCP sockets and enqueue reply Ethernet frames.
+    /// Poll non-blocking host UDP, TCP, and ICMP probes and enqueue reply Ethernet frames.
     pub fn poll(&mut self, force: bool) {
-        if !self.allow_host_io || (self.udp_flows.is_empty() && self.tcp_flows.is_empty()) {
+        if !self.allow_host_io
+            || (self.udp_flows.is_empty() && self.tcp_flows.is_empty() && self.icmp_pending.is_empty())
+        {
             return;
         }
         // Poll host OS sockets at most once per ~4 ms while busy so active
@@ -341,6 +356,21 @@ impl NatStack {
         for ((gip, gport, rip, rport), flags, seq, ack, data) in tcp_events {
             self.send_tcp(rip, rport, gip, gport, seq, ack, flags, &data);
         }
+
+        // 3. Drain completed external ICMP echo probes.
+        let mut icmp_replies = Vec::new();
+        self.icmp_pending.retain(|entry| match entry.rx.try_recv() {
+            Ok(true) => {
+                icmp_replies.push((entry.src_ip, entry.dst_ip, entry.reply_body.clone()));
+                false
+            }
+            Ok(false) | Err(mpsc::TryRecvError::Disconnected) => false,
+            Err(mpsc::TryRecvError::Empty) => true,
+        });
+        for (src_ip, dst_ip, reply_body) in icmp_replies {
+            nat_log(&format!("ICMP echo reply {dst_ip:?} -> {src_ip:?} ({} bytes)", reply_body.len()));
+            self.send_ipv4(self.guest_mac, dst_ip, src_ip, 1, &reply_body);
+        }
     }
 
     fn push_eth(&mut self, dst_mac: [u8; 6], ethertype: u16, payload: &[u8]) {
@@ -432,16 +462,40 @@ impl NatStack {
         if body.len() < 8 || body[0] != 8 {
             return;
         }
-        if dst_ip != GATEWAY_IP && dst_ip != DNS_IP {
-            return;
-        }
         let mut reply = body.to_vec();
         reply[0] = 0; // Echo reply
+        reply[1] = 0;
         reply[2] = 0;
         reply[3] = 0;
         let csum = internet_checksum(&reply);
         reply[2..4].copy_from_slice(&csum.to_be_bytes());
-        self.send_ipv4(self.guest_mac, dst_ip, src_ip, 1, &reply);
+        if dst_ip == GATEWAY_IP || dst_ip == DNS_IP {
+            self.send_ipv4(self.guest_mac, dst_ip, src_ip, 1, &reply);
+            return;
+        }
+        if !self.allow_host_io
+            || body.len() > 1480
+            || self.icmp_pending.len() >= MAX_ICMP_IN_FLIGHT
+            || (dst_ip[0] == 10 && dst_ip[1] == 0 && dst_ip[2] == 2)
+            || dst_ip == [0, 0, 0, 0]
+            || dst_ip == [255, 255, 255, 255]
+            || (dst_ip[0] & 0xf0) == 0xe0
+        {
+            return;
+        }
+        let payload = body[8..].to_vec();
+        let (tx, rx) = mpsc::channel();
+        std::thread::spawn(move || {
+            let ok = host_icmp_echo(dst_ip, &payload, 2000);
+            let _ = tx.send(ok);
+        });
+        self.icmp_pending.push(IcmpPending {
+            src_ip,
+            dst_ip,
+            reply_body: reply,
+            rx,
+        });
+        self.poll_skip = 0;
     }
 
     fn handle_udp(&mut self, src_ip: [u8; 4], dst_ip: [u8; 4], body: &[u8]) {
@@ -756,6 +810,128 @@ impl NatStack {
         let csum = pseudo_checksum(src_ip, dst_ip, 6, &tcp);
         tcp[16..18].copy_from_slice(&csum.to_be_bytes());
         self.send_ipv4(self.guest_mac, src_ip, dst_ip, 6, &tcp);
+    }
+}
+
+fn host_icmp_echo(dst_ip: [u8; 4], payload: &[u8], timeout_ms: u32) -> bool {
+    #[cfg(windows)]
+    {
+        use core::ffi::c_void;
+        #[link(name = "iphlpapi")]
+        extern "system" {
+            fn IcmpCreateFile() -> *mut c_void;
+            fn IcmpCloseHandle(icmp_handle: *mut c_void) -> i32;
+            fn IcmpSendEcho(
+                icmp_handle: *mut c_void,
+                destination_address: u32,
+                request_data: *const u8,
+                request_size: u16,
+                request_options: *const c_void,
+                reply_buffer: *mut u8,
+                reply_size: u32,
+                timeout: u32,
+            ) -> u32;
+        }
+        let invalid = (-1isize) as *mut c_void;
+        let handle = unsafe { IcmpCreateFile() };
+        if handle.is_null() || handle == invalid {
+            return false;
+        }
+        let mut reply_buf = vec![0u8; 64 + payload.len() + 64];
+        let req_ptr = if payload.is_empty() { std::ptr::null() } else { payload.as_ptr() };
+        let req_len = u16::try_from(payload.len()).unwrap_or(0);
+        let addr = u32::from_ne_bytes(dst_ip);
+        let replies = unsafe {
+            IcmpSendEcho(
+                handle,
+                addr,
+                req_ptr,
+                req_len,
+                std::ptr::null(),
+                reply_buf.as_mut_ptr(),
+                reply_buf.len() as u32,
+                timeout_ms,
+            )
+        };
+        unsafe {
+            IcmpCloseHandle(handle);
+        }
+        // IP_STATUS sits at offset 4 in both ICMP_ECHO_REPLY and ICMP_ECHO_REPLY32.
+        replies > 0 && u32::from_ne_bytes([reply_buf[4], reply_buf[5], reply_buf[6], reply_buf[7]]) == 0
+    }
+    #[cfg(target_os = "linux")]
+    {
+        #[repr(C)]
+        struct SockAddrIn {
+            sin_family: u16,
+            sin_port: u16,
+            sin_addr: [u8; 4],
+            sin_zero: [u8; 8],
+        }
+        #[repr(C)]
+        struct PollFd {
+            fd: i32,
+            events: i16,
+            revents: i16,
+        }
+        extern "C" {
+            fn socket(domain: i32, sock_type: i32, protocol: i32) -> i32;
+            fn sendto(
+                fd: i32,
+                buf: *const u8,
+                len: usize,
+                flags: i32,
+                dest_addr: *const SockAddrIn,
+                addrlen: u32,
+            ) -> isize;
+            fn poll(fds: *mut PollFd, nfds: usize, timeout: i32) -> i32;
+            fn recv(fd: i32, buf: *mut u8, len: usize, flags: i32) -> isize;
+            fn close(fd: i32) -> i32;
+        }
+        let fd = unsafe { socket(2, 2, 1) }; // AF_INET, SOCK_DGRAM, IPPROTO_ICMP
+        if fd < 0 {
+            return false;
+        }
+        let mut req = Vec::with_capacity(8 + payload.len());
+        req.extend_from_slice(&[8, 0, 0, 0, 0, 1, 0, 1]);
+        req.extend_from_slice(payload);
+        let csum = internet_checksum(&req);
+        req[2..4].copy_from_slice(&csum.to_be_bytes());
+        let addr = SockAddrIn {
+            sin_family: 2,
+            sin_port: 0,
+            sin_addr: dst_ip,
+            sin_zero: [0; 8],
+        };
+        let sent = unsafe {
+            sendto(
+                fd,
+                req.as_ptr(),
+                req.len(),
+                0,
+                &addr,
+                std::mem::size_of::<SockAddrIn>() as u32,
+            )
+        };
+        let mut ok = false;
+        if sent == req.len() as isize {
+            let mut pfd = PollFd { fd, events: 1, revents: 0 }; // POLLIN
+            let ready = unsafe { poll(&mut pfd, 1, timeout_ms.min(i32::MAX as u32) as i32) };
+            if ready > 0 && pfd.revents & 1 != 0 {
+                let mut rbuf = vec![0u8; 8 + payload.len() + 64];
+                let n = unsafe { recv(fd, rbuf.as_mut_ptr(), rbuf.len(), 0) };
+                ok = n >= 8 && rbuf[0] == 0;
+            }
+        }
+        unsafe {
+            close(fd);
+        }
+        ok
+    }
+    #[cfg(not(any(windows, target_os = "linux")))]
+    {
+        let _ = (dst_ip, payload, timeout_ms);
+        false
     }
 }
 

@@ -39,6 +39,11 @@ mod dos_config;
 #[path="host/own_programs.rs"]
 mod dos_own_programs;
 mod containers;
+pub mod media_files {
+    pub use crate::containers::{drive_image_name, extract, extract_drive, listing, listing_all, read_entry};
+    pub use crate::dos::tar_floppy;
+    pub use crate::hd_check::report;
+}
 #[path="host/hd_check.rs"]
 mod hd_check;
 mod inflate;
@@ -73,22 +78,21 @@ DOS and PC:
       --guest-keymap us|uk|fi is the booted system's keyboard layout for
       pasted text. In DOS mode --hd-image DISK gives the program a fixed
       disk for INT 13h and the AT controller (not a DOS drive).
+      --load-state FILE resumes a trusted booted PC snapshot. Omit --cpu,
+      --ram and --fpu. --force-load-state skips the disk fingerprint check.
       --cow keeps booted fixed disks and folder changes in RAM until exit.
+      Shared preferences use pil.conf or PIL_CONFIG.
       With --config FILE, boot_hd and cdrom can select a hard disk and CD.
       Without a boot image or PROGRAM, the configuration's program and args start. Its
       fpu, mouse, ansi, utc_offset and host_pointer apply unless options
       are given. --host-pointer: the window's own arrow is hidden while the
       DOS mouse cursor shows (auto, default), never (show) or always (hide).
-  --check-hd IMAGE                   Inspect MBR and partition boot sectors read-only
-  --dos-list [--all] IMAGE|ZIP       List container entries
-  --dos-read IMAGE|ZIP INNER [DEST]  Read/extract one entry
-  --dos-extract IMAGE|ZIP NEW_DIR    Extract a container
-  --dos-unpack-drive IMAGE NEW_DIR   Copy a FAT image into a new writable folder
-  --dos-drive-name IMAGE             Suggest a labelled host-folder name
 
 Linux and Win32:
   --run-elf PATH [ARGS...]           Run a static i386 Linux ELF32 executable
   --run-pe PATH [ARGS...]            Run a 32-bit i386 Win32 PE32 executable
+
+For archives and disk images, see pil-files --help.
 
 Debugger:
   --repl [--load PATH]               Interactive debugger
@@ -117,34 +121,6 @@ pub fn run_cli() -> Result<(), String> {
         return Ok(());
     }
     let stop_log = String::new();
-    if dos_args.get(1).map(String::as_str)==Some("--dos-list"){
-        if dos_args.len()<3||dos_args.len()>4{return Err("usage: pil --dos-list [--all] IMAGE.img|ARCHIVE.zip".into());}
-        let(all,path)=if dos_args[2]=="--all"{(true,dos_args.get(3).ok_or("missing image path")?)}else{(false,&dos_args[2])};
-        println!("{}",if all{containers::listing_all(std::path::Path::new(path))?}else{containers::listing(std::path::Path::new(path))?});return Ok(());
-    }
-    if dos_args.get(1).map(String::as_str)==Some("--dos-read"){
-        if dos_args.len()<4||dos_args.len()>5{return Err("usage: pil --dos-read IMAGE.img|ARCHIVE.zip INNER_PATH [DEST]".into());}
-        let bytes=containers::read_entry(std::path::Path::new(&dos_args[2]),&dos_args[3])?;
-        if let Some(dest)=dos_args.get(4){
-            use std::io::Write;
-            let mut f=std::fs::OpenOptions::new().write(true).create_new(true).open(dest).map_err(|e|e.to_string())?;
-            f.write_all(&bytes).map_err(|e|e.to_string())?;println!("extracted {} ({} bytes) to {}",dos_args[3],bytes.len(),dest);
-        }else{
-            use std::io::Write;std::io::stdout().write_all(&bytes).map_err(|e|e.to_string())?;
-        }return Ok(());
-    }
-    if dos_args.get(1).map(String::as_str)==Some("--dos-extract"){
-        if dos_args.len()!=4{return Err("usage: pil --dos-extract IMAGE.img|ARCHIVE.zip NEW_DIRECTORY".into());}
-        println!("{}",containers::extract(std::path::Path::new(&dos_args[2]),std::path::Path::new(&dos_args[3]))?);return Ok(());
-    }
-    if dos_args.get(1).map(String::as_str)==Some("--dos-unpack-drive"){
-        if dos_args.len()!=4{return Err("usage: pil --dos-unpack-drive IMAGE.img NEW_DIRECTORY".into());}
-        println!("{}",containers::extract_drive(std::path::Path::new(&dos_args[2]),std::path::Path::new(&dos_args[3]))?);return Ok(());
-    }
-    if dos_args.get(1).map(String::as_str)==Some("--dos-drive-name"){
-        if dos_args.len()!=3{return Err("usage: pil --dos-drive-name IMAGE.img".into());}
-        println!("{}",containers::drive_image_name(std::path::Path::new(&dos_args[2]))?);return Ok(());
-    }
     if dos_args.get(1).map(String::as_str)==Some("--dos-catalog"){
         if dos_args.len()!=4{return Err("usage: pil --dos-catalog SHELL_PROGRAM CATALOG_TSV".into());}
         return dos::host_console::catalog::run(&dos_args[2],&dos_args[3]).map_err(Into::into);
@@ -182,38 +158,6 @@ pub fn run_cli() -> Result<(), String> {
         }
         println!("{}",dos::setup::run(config,window,&stop_log)?);
         return Ok(());
-    }
-    if dos_args.get(1).map(String::as_str)==Some("--new-tar-floppy"){
-        let usage="usage: pil --new-tar-floppy IMAGE [--size 360|720|1200|1440|2880] FILE... (a diskette holding a ustar archive of the files, read in the guest with `cpio -i -H ustar </dev/fd0` or `tar xf /dev/fd0`)";
-        let image=dos_args.get(2).ok_or(usage)?;
-        let mut kilobytes=1200usize;let mut files=Vec::new();let mut at=3;
-        while at<dos_args.len(){
-            if dos_args[at]=="--size"{kilobytes=dos_args.get(at+1).ok_or(usage)?.parse().map_err(|_|usage)?;at+=2;continue;}
-            files.push(dos_args[at].clone());at+=1;
-        }
-        if files.is_empty()||![360,720,1200,1440,2880].contains(&kilobytes){return Err(usage.into());}
-        use std::io::Write;let bytes=dos::tar_floppy(&files,kilobytes*1024)?;
-        let mut f=std::fs::OpenOptions::new().write(true).create_new(true).open(image).map_err(|e|format!("{image}: {e}"))?;
-        f.write_all(&bytes).map_err(|e|format!("{image}: {e}"))?;
-        println!("{image}: {} file(s) in a {kilobytes} KB ustar diskette",files.len());return Ok(());
-    }
-    if dos_args.get(1).map(String::as_str)==Some("--check-hd"){
-        let [_,_,file]=dos_args.as_slice() else{return Err("usage: pil --check-hd IMAGE".into())};
-        let disk=pc::storage::FileStorage::open(std::path::Path::new(file),false)
-            .map_err(|e|format!("{file}: {e}"))?;
-        print!("{}",hd_check::report(&disk).map_err(|e|format!("{file}: {e}"))?);
-        return Ok(());
-    }
-    if dos_args.get(1).map(String::as_str)==Some("--new-hd-image"){
-        let usage="usage: pil --new-hd-image FILE MEGABYTES (a new, empty fixed-disk image: 16 heads, 63 sectors, up to 1024 cylinders)";
-        let (Some(file),Some(size),None)=(dos_args.get(2),dos_args.get(3),dos_args.get(4))else{return Err(usage.into())};
-        let megabytes:u64=size.parse().map_err(|_|usage)?;
-        let cylinders=megabytes*1024*1024/(16*63*512);
-        if !(1..=1024).contains(&cylinders){return Err(format!("{megabytes} MB gives {cylinders} cylinders; 1-1024 (1-504 MB) fit"));}
-        let bytes=cylinders*16*63*512;
-        let f=std::fs::OpenOptions::new().write(true).create_new(true).open(file).map_err(|e|format!("{file}: {e}"))?;
-        f.set_len(bytes).map_err(|e|format!("{file}: {e}"))?;
-        println!("{file}: {cylinders} cylinders, 16 heads, 63 sectors ({bytes} bytes)");return Ok(());
     }
 
     let args = dos_args;

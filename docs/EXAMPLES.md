@@ -59,10 +59,10 @@ cargo build --release --locked --lib --features dine-library
 ## 5. Inspect and extract FAT16 / ZIP containers
 
 ```sh
-./target/release/pil --dos-list image.img
-./target/release/pil --dos-extract image.img unpacked
-./target/release/pil --dos-unpack-drive image.img writable_drive
-./target/release/pil --check-hd disk.img
+./target/release/pil-files --dos-list image.img
+./target/release/pil-files --dos-extract image.img unpacked
+./target/release/pil-files --dos-unpack-drive image.img writable_drive
+./target/release/pil-files --check-hd disk.img
 ```
 
 ## 6. Step a raw x86 binary in the built-in debugger

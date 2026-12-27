@@ -59,7 +59,7 @@ fn system_files(root:&[u8;512])->String{
     if files.is_empty(){"none seen".into()}else{files.join(", ")}
 }
 
-pub(crate) fn report(disk:&dyn Storage)->std::io::Result<String>{
+pub fn report(disk:&dyn Storage)->std::io::Result<String>{
     let sectors=disk.len()/512;
     let mut out=format!("Raw disk, read-only, {sectors} full 512-byte sectors\n");
     if sectors==0{out.push_str("Missing sector 0\n");return Ok(out);}

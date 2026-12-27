@@ -62,6 +62,8 @@ mod folder_disk;
 pub(crate) use folder_disk::FolderDisk;
 #[path="host/boot.rs"]
 mod boot;
+#[path="host/savestate.rs"]
+pub(crate) mod savestate;
 #[path="host/guest_keymap.rs"]
 pub(crate) mod guest_keymap;
 pub use boot::tar_floppy;
@@ -792,6 +794,32 @@ pub(crate) fn mouse_state(p:&Loaded)->(u16,u16,bool){
     let view=p.dos.mouse.view();
     (view.max_x,view.max_y,view.visible)
 }
+#[cfg(any(windows,feature="x11",test))]
+pub(crate) fn desktop_graphics_stamp(p:&Loaded)->(u64,u64,u8,Option<(u16,u16,u16,u16,u64)>){
+    let frame_vblank=p.speaker.pit_peek().map(|now|crate::pc::ports::retrace_frame(now,p.vga.crtc()));
+    let visible_start=p.vga.visible_start(frame_vblank);
+    let flags=u8::from(p.booted)
+        |(u8::from(p.vga.free)<<1)
+        |(u8::from(p.ram.planar().is_some())<<2)
+        |(u8::from(p.ram.svga().is_some())<<3)
+        |(u8::from(p.vga.font.is_some())<<4)
+        |(u8::from(p.vga.graphics_vram.is_some())<<5);
+    let hw_mouse=p.booted&&(p.speaker.ps2_mouse_active()
+        ||p.com1.as_ref().is_some_and(crate::pc::serial::Serial::mouse_active));
+    let mouse_stamp=if hw_mouse{None}else{
+        let view=p.dos.mouse.view();
+        if !view.visible{None}else{
+            let (hx,hy,rows)=p.dos.mouse.shape().unwrap_or(DEFAULT_GRAPHICS_MOUSE_ARROW);
+            let mut sh:u64=0xcbf2_9ce4_8422_2325;
+            for b in hx.to_le_bytes().into_iter().chain(hy.to_le_bytes()){sh=(sh^u64::from(b)).wrapping_mul(0x100_0000_01b3);}
+            for w in &rows{
+                for b in w.to_le_bytes(){sh=(sh^u64::from(b)).wrapping_mul(0x100_0000_01b3);}
+            }
+            Some((view.x,view.y,view.max_x,view.max_y,sh))
+        }
+    };
+    (p.ram.video_generation(),p.vga.render_hash(visible_start),flags,mouse_stamp)
+}
 #[cfg(any(windows,unix,test))]
 pub(crate) fn desktop_vga_frame(p:&Loaded)->Option<(usize,usize,Vec<u32>)>{
     let (width,height,mut pixels)=desktop_vga_raw(p)?;
@@ -828,22 +856,22 @@ fn desktop_vbe_frame(p:&Loaded,vbe:pil_pc::vga::VbeMode)->Option<(usize,usize,Ve
         return Some((width,height,pixels));
     }
     let vram=p.ram.svga()?.bytes();
-    let mut pixels=Vec::with_capacity(width*height);
+    let mut pixels=vec![0u32;width*height];
     match vbe.format{
         PixelFormat::Indexed8=>{
             let mut colors=[0u32;256];
             for(i,slot)in colors.iter_mut().enumerate(){*slot=color(p.vga.dac_rgb8(i));}
-            for y in 0..height{
+            for(y,dst)in pixels.chunks_exact_mut(width).enumerate(){
                 let row=vram.get((sy+y)*stride+sx..(sy+y)*stride+sx+width)?;
-                for &idx in row{pixels.push(colors[usize::from(idx)]);}
+                for(out,&idx)in dst.iter_mut().zip(row){*out=colors[usize::from(idx)];}
             }
         }
         PixelFormat::Rgb555|PixelFormat::Rgb565=>{
             let is_565=vbe.format==PixelFormat::Rgb565;
-            for y in 0..height{
+            for(y,dst)in pixels.chunks_exact_mut(width).enumerate(){
                 let off=(sy+y)*stride+sx*2;
                 let row=vram.get(off..off+width*2)?;
-                for pair in row.chunks_exact(2){
+                for(out,pair)in dst.iter_mut().zip(row.chunks_exact(2)){
                     let val=u16::from_le_bytes([pair[0],pair[1]]);
                     let(r,g,b)=if is_565{
                         let r5=((val>>11)&0x1f)as u32;
@@ -856,25 +884,25 @@ fn desktop_vbe_frame(p:&Loaded,vbe:pil_pc::vga::VbeMode)->Option<(usize,usize,Ve
                         let b5=(val&0x1f)as u32;
                         ((r5<<3)|(r5>>2),(g5<<3)|(g5>>2),(b5<<3)|(b5>>2))
                     };
-                    pixels.push((r<<16)|(g<<8)|b);
+                    *out=(r<<16)|(g<<8)|b;
                 }
             }
         }
         PixelFormat::Rgb888=>{
-            for y in 0..height{
+            for(y,dst)in pixels.chunks_exact_mut(width).enumerate(){
                 let off=(sy+y)*stride+sx*3;
                 let row=vram.get(off..off+width*3)?;
-                for bgr in row.chunks_exact(3){
-                    pixels.push(u32::from(bgr[2])<<16|u32::from(bgr[1])<<8|u32::from(bgr[0]));
+                for(out,bgr)in dst.iter_mut().zip(row.chunks_exact(3)){
+                    *out=u32::from(bgr[2])<<16|u32::from(bgr[1])<<8|u32::from(bgr[0]);
                 }
             }
         }
         PixelFormat::Xrgb8888=>{
-            for y in 0..height{
+            for(y,dst)in pixels.chunks_exact_mut(width).enumerate(){
                 let off=(sy+y)*stride+sx*4;
                 let row=vram.get(off..off+width*4)?;
-                for bgra in row.chunks_exact(4){
-                    pixels.push(u32::from(bgra[2])<<16|u32::from(bgra[1])<<8|u32::from(bgra[0]));
+                for(out,bgra)in dst.iter_mut().zip(row.chunks_exact(4)){
+                    *out=u32::from(bgra[2])<<16|u32::from(bgra[1])<<8|u32::from(bgra[0]);
                 }
             }
         }
@@ -1065,6 +1093,7 @@ fn run_with_backend_inner(mut p:Loaded,budget:usize,output:&mut impl crate::host
     // Between runs RAM is in host view (see Ram::host_access); the CPU's
     // paging comes back here.
     p.ram.set_paging(p.image.segment_state().ram_paging());
+    if let Some(nic)=&p.nic{nic.sync_mmio(&mut p.ram);}
     let(mut completed,mut pil_steps,mut dos_calls)=(0,0,0);let mut execution_steps=0;let mut next_timer_check=0usize;let mut instructions=BTreeMap::new();let mut native_block_count=0usize;
     let mut exceptions=Vec::new();let mut exception_count=0;
     let mut lazy=super::LazyFlags::None;
@@ -1117,17 +1146,18 @@ fn run_with_backend_inner(mut p:Loaded,budget:usize,output:&mut impl crate::host
             Err(message)=>break Stop::Service(message),
         }
         }
-        // The host clock is checked every 256 steps (about 0.1 ms of work here),
+        // The host clock is checked adaptively (4096 steps when idle, 512 with
+        // active audio DMA, or exact 256 steps deterministically without a host clock),
         // or immediately while the CPU is halted waiting for an interrupt.
         if execution_steps>=next_timer_check||p.halted{
-            next_timer_check=execution_steps+256;
+            next_timer_check=execution_steps+poll_stride(p.clock_offset.is_some(),p.sb.dma_active()||(p.booted&&p.speaker.pci.audio.dma_active()));
             // An asynchronous hook observes the flags of the interrupted instruction.
             lazy.flush(&mut p.cpu.eflags,&mut p.cpu.undefined_flags);
             if let Err(message)=services::timer_interrupt(&mut p){break Stop::Service(message);}
             // Share one PIT-clock sample between RTC scheduling and DSP DMA.
             // Without a host clock, deterministic progress advances one poll.
             let now=p.clock_offset.map(|_|p.speaker.pit_now(p.clock_offset));
-            p.rtc.tick(now,&mut p.speaker.pic);
+            p.rtc.tick_clock(p.clock_offset,now,&mut p.speaker.pic);
             if p.booted{p.speaker.pci.audio.tick(now,&p.ram,&mut p.speaker.pic);}
             if let Err(message)=p.sb.tick(now,&p.ram,&mut p.speaker.pic){break Stop::Service(message);}
             if let Some(mut nic)=p.nic.take(){
@@ -1211,25 +1241,27 @@ fn run_with_backend_inner(mut p:Loaded,budget:usize,output:&mut impl crate::host
             }
         }
         // IRQ4 from COM1 (16450 UART), through the master PIC.
-        if p.com1.as_ref().is_some_and(serial::Serial::irq_active)
-            &&p.cpu.eflags&0x200!=0&&p.image.sti_shadow==0&&p.image.ss_shadow==0{
-            p.speaker.pic.raise(4);
-            if p.speaker.pic.master_ready(4){
-                let vector=p.speaker.pic.master_vector(4);
-                let installed=if p.image.real_mode{vectors::reachable(&p,vector)}else{Ok(true)};
-                match installed{
-                    Ok(true)=>{
-                        lazy.flush(&mut p.cpu.eflags,&mut p.cpu.undefined_flags);
-                        match vectors::deliver_irq(&mut p,vector){
-                            Ok(())=>{
-                                p.speaker.pic.acknowledge_master(4);execution_steps+=1;
-                                *instructions.entry(format!("COM1 IRQ4 to INT {vector:02X}h")).or_insert(0)+=1;continue;},
-                            Err(message)=>break Stop::Service(message),
-                        }
-                    },
-                    Ok(false)=>{},
-                    Err(message)=>break Stop::Service(message),
-                }
+        // ISA IRQ4 is edge-triggered on the 8259 PIC: `Serial::update_irq`
+        // raises master IRR on rising edges and lowers unacknowledged IRR when
+        // the interrupt output drops, so the step loop must not re-raise IRR
+        // while `irq_active()` remains high during an ISR.
+        if p.com1.is_some()
+            &&p.cpu.eflags&0x200!=0&&p.image.sti_shadow==0&&p.image.ss_shadow==0
+            &&p.speaker.pic.master_ready(4){
+            let vector=p.speaker.pic.master_vector(4);
+            let installed=if p.image.real_mode{vectors::reachable(&p,vector)}else{Ok(true)};
+            match installed{
+                Ok(true)=>{
+                    lazy.flush(&mut p.cpu.eflags,&mut p.cpu.undefined_flags);
+                    match vectors::deliver_irq(&mut p,vector){
+                        Ok(())=>{
+                            p.speaker.pic.acknowledge_master(4);execution_steps+=1;
+                            *instructions.entry(format!("COM1 IRQ4 to INT {vector:02X}h")).or_insert(0)+=1;continue;},
+                        Err(message)=>break Stop::Service(message),
+                    }
+                },
+                Ok(false)=>{},
+                Err(message)=>break Stop::Service(message),
             }
         }
         // IRQ5/IRQ7 from the Sound Blaster DSP. A DOS game installs its own
@@ -1295,11 +1327,23 @@ fn run_with_backend_inner(mut p:Loaded,budget:usize,output:&mut impl crate::host
             }
         }
         // Dynamic PCI IRQ routing (default IRQ11, slave PIC IR3) from the RTL8139 Ethernet NIC.
+        if p.nic.as_ref().is_some_and(crate::pc::rtl8139::Rtl8139::has_work_hint){
+        if p.nic.as_mut().is_some_and(crate::pc::rtl8139::Rtl8139::take_tx_needs_tick){
+            if let Some(mut nic)=p.nic.take(){
+                nic.tick(&mut p.ram,false);
+                p.nic=Some(nic);
+            }
+        }
+        if let Some(nic)=p.nic.as_mut(){
+            nic.sync_pic_lower(&mut p.speaker.pic,p.speaker.pci.audio.irq_asserted());
+        }
         if let Some(irq)=p.nic.as_ref().filter(|n|n.irq_pending()).map(crate::pc::rtl8139::Rtl8139::irq_line){
             if (8..=15).contains(&irq){
                 p.speaker.pic.raise_slave(irq-8);
+                p.nic.as_mut().unwrap().note_pic_raised(irq);
             }else if (3..=7).contains(&irq){
                 p.speaker.pic.raise(irq);
+                p.nic.as_mut().unwrap().note_pic_raised(irq);
             }
             if p.cpu.eflags&0x200!=0&&p.image.sti_shadow==0&&p.image.ss_shadow==0{
                 let (ready,vector)=if (8..=15).contains(&irq){
@@ -1329,6 +1373,7 @@ fn run_with_backend_inner(mut p:Loaded,budget:usize,output:&mut impl crate::host
                     }
                 }
             }
+        }
         }
         // Mouse callbacks behave as asynchronous far calls, not hardware IRQ12.
         // Defer them while IF is clear, the interrupt shadow is active, or a
@@ -1636,9 +1681,13 @@ fn run_with_backend_inner(mut p:Loaded,budget:usize,output:&mut impl crate::host
         if !stepping&&!history_enabled&&!watched{
             let mut machine=p.image.segment_state();
             if machine.ss_shadow==0&&machine.sti_shadow==0{
-                // Never step over a multiple of 256 steps: the timer check
-                // at the top of the loop runs there.
-                let block_budget=(budget-execution_steps).min(256-execution_steps%256);
+                // Never step past the next device poll boundary.
+                let to_poll=if p.clock_offset.is_none(){
+                    256-execution_steps%256
+                }else{
+                    next_timer_check.saturating_sub(execution_steps).max(1)
+                };
+                let block_budget=(budget-execution_steps).min(to_poll);
                 if let Some(b)=backend.as_deref_mut(){
                     let chain=!p.rom_mode&&!p.speaker.kbd.pending()&&!mouse::ready(&p)&&!p.sb.pending_irq();
                     let may_compiled=b.may_block(&p.image,&p.ram,p.cpu.eip);
@@ -1987,7 +2036,7 @@ fn run_with_backend_inner(mut p:Loaded,budget:usize,output:&mut impl crate::host
                 lazy.flush(&mut p.cpu.eflags,&mut p.cpu.undefined_flags);
                 let protected=!p.image.real_mode&&!p.image.segment_state().v86();
                 let program_irq=!p.rom_mode&&p.clock_offset.is_some()
-                    &&(protected||p.rtc.status_b()&0x50!=0||vectors::answered(&p,p.speaker.pic.timer_vector())==Ok(false));
+                    &&(protected||p.rtc.status_b()&0x70!=0||vectors::answered(&p,p.speaker.pic.timer_vector())==Ok(false));
                 p.cpu.eip=if protected{p.cpu.eip.wrapping_add(decoded.length)}else{(p.cpu.eip+decoded.length)&0xffff};
                 p.image.retired();
                 if program_irq{
@@ -2234,4 +2283,11 @@ pub fn report(paths:&[String],budget:usize)->Result<String,String>{
 fn is_port_access(label:&str)->bool{
     let name=label.strip_prefix("REP ").unwrap_or(label);
     name.starts_with("IN ")||name.starts_with("OUT ")||name.starts_with("INS")||name.starts_with("OUTS")
+}
+
+/// Device poll stride in execution steps: deterministic 256 without a host clock,
+/// 512 while audio DMA is active, and 4096 during normal host-clock execution.
+#[inline]
+fn poll_stride(host_clock:bool,audio_dma_active:bool)->usize{
+    if !host_clock{256}else if audio_dma_active{512}else{4096}
 }

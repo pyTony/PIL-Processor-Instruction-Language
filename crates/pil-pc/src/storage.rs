@@ -66,13 +66,83 @@ impl FileStorage {
         }
         Ok(disk)
     }
-    pub(crate) fn from_file(file: File, writable: bool) -> io::Result<Self> {
+    pub fn from_file(file: File, writable: bool) -> io::Result<Self> {
         let metadata = file.metadata()?;
         if !metadata.is_file() {
             return Err(io::Error::new(io::ErrorKind::InvalidInput, "not a regular image file"));
         }
         Ok(Self { file: Mutex::new(file), len: metadata.len(), writable, overlay: None })
     }
+    /// Fast sampled FNV-1a 64-bit fingerprint over the backing file bytes
+    /// (ignoring any in-memory COW overlay).
+    pub fn base_fingerprint(&self) -> io::Result<u64> {
+        let mut file = self.file.lock().map_err(|_| io::Error::other("storage lock poisoned"))?;
+        let mut hash = fnv_init(self.len);
+        let mut buf = vec![0u8; 64 * 1024];
+        for (offset, size) in sample_ranges(self.len) {
+            let chunk = &mut buf[..size];
+            file.seek(SeekFrom::Start(offset))?;
+            file.read_exact(chunk)?;
+            hash = fnv_update(hash, chunk);
+        }
+        Ok(hash)
+    }
+    pub fn overlay_entries(&self) -> Option<Vec<(u64, [u8; 512])>> {
+        self.overlay.as_ref().map(|map| map.iter().map(|(&s, b)| (s, **b)).collect())
+    }
+    pub(crate) fn overlay_mut(&mut self) -> Option<&mut std::collections::BTreeMap<u64, Box<[u8; 512]>>> {
+        self.overlay.as_mut()
+    }
+}
+/// Same sampled FNV-1a 64-bit fingerprint over an in-memory disk slice.
+pub fn memory_fingerprint(data: &[u8]) -> u64 {
+    let mut hash = fnv_init(data.len() as u64);
+    for (offset, size) in sample_ranges(data.len() as u64) {
+        let start = offset as usize;
+        hash = fnv_update(hash, &data[start..start + size]);
+    }
+    hash
+}
+fn fnv_init(len: u64) -> u64 {
+    fnv_update(0xcbf2_9ce4_8422_2325, &len.to_le_bytes())
+}
+fn fnv_update(mut hash: u64, bytes: &[u8]) -> u64 {
+    for &b in bytes {
+        hash ^= u64::from(b);
+        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    hash
+}
+/// First 64 KiB, last 64 KiB, and 64 evenly-spaced 4 KiB blocks.
+fn sample_ranges(len: u64) -> Vec<(u64, usize)> {
+    const EDGE: u64 = 64 * 1024;
+    const BLOCK: u64 = 4096;
+    const SAMPLES: u64 = 64;
+    if len == 0 {
+        return Vec::new();
+    }
+    if len <= EDGE * 2 {
+        let mut ranges = Vec::new();
+        let first = len.min(EDGE) as usize;
+        ranges.push((0, first));
+        if len > EDGE {
+            ranges.push((EDGE, (len - EDGE) as usize));
+        }
+        return ranges;
+    }
+    let mut ranges = Vec::with_capacity(2 + SAMPLES as usize);
+    ranges.push((0, EDGE as usize));
+    let span = len - EDGE * 2;
+    if span > BLOCK {
+        let step = (span - BLOCK) / SAMPLES.max(1);
+        for i in 0..SAMPLES {
+            ranges.push((EDGE + i * step, BLOCK as usize));
+        }
+    } else {
+        ranges.push((EDGE, span as usize));
+    }
+    ranges.push((len - EDGE, EDGE as usize));
+    ranges
 }
 impl Storage for FileStorage {
     fn len(&self) -> u64 { self.len }

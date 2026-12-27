@@ -40,9 +40,9 @@ pub(crate) use self::windows::{Window,set_clipboard,set_clipboard_bmp,clipboard}
 pub(crate) use crate::dine_x11::{Window,set_clipboard,set_clipboard_bmp,clipboard};
 
 /// Shared host scaling preference. Integer scaling remains the default.
-#[cfg(any(windows,all(unix,feature="x11")))]
+#[cfg(any(windows,all(unix,feature="x11"),test))]
 static FREE_SCALING:std::sync::atomic::AtomicBool=std::sync::atomic::AtomicBool::new(false);
-#[cfg(any(windows,all(unix,feature="x11")))]
+#[cfg(any(windows,all(unix,feature="x11"),test))]
 pub(crate) fn free_scaling()->bool{FREE_SCALING.load(std::sync::atomic::Ordering::Relaxed)}
 #[cfg(any(windows,all(unix,feature="x11")))]
 pub(crate) fn set_free_scaling(free:bool){FREE_SCALING.store(free,std::sync::atomic::Ordering::Relaxed);}
@@ -145,12 +145,16 @@ impl MouseButtonGate{
 struct AltGrFilter{fake_ctrl:bool,right_alt:bool}
 #[cfg(any(windows,test))]
 impl AltGrFilter{
-    fn skip(&mut self,vk:u16,extended:bool,down:bool,paired:bool)->bool{
+    fn skip(&mut self,vk:u16,extended:bool,down:bool,paired:bool,booted:bool)->bool{
         if matches!(vk,0x11|0xa2)&&!extended{
-            if down&&paired{self.fake_ctrl=true;self.right_alt=true;return true;}
+            if down&&(paired||self.fake_ctrl){
+                self.fake_ctrl=true;
+                if !booted{self.right_alt=true;}
+                return true;
+            }
             if !down&&self.fake_ctrl{self.fake_ctrl=false;return true;}
         }
-        if matches!(vk,0x12|0xa5)&&extended&&self.right_alt{
+        if !booted&&matches!(vk,0x12|0xa5)&&extended&&self.right_alt{
             if !down{self.right_alt=false;}
             return true;
         }
@@ -288,7 +292,9 @@ mod windows {
 
     fn translated_modifiers()->(bool,bool){
         let filter=ALTGR.with(|s|s.get());
-        if BOOTED_KEYBOARD.load(Ordering::Acquire){return (held(VK_CONTROL),held(VK_MENU));}
+        if BOOTED_KEYBOARD.load(Ordering::Acquire){
+            return (if filter.fake_ctrl{held(0xa3)}else{held(VK_CONTROL)},held(VK_MENU));
+        }
         (if filter.fake_ctrl{held(0xa3)}else{held(VK_CONTROL)},
          if filter.right_alt{held(0xa4)}else{held(VK_MENU)})
     }
@@ -665,15 +671,14 @@ mod windows {
             WM_KEYDOWN|WM_SYSKEYDOWN|WM_KEYUP|WM_SYSKEYUP=>{
                 let down=matches!(msg,WM_KEYDOWN|WM_SYSKEYDOWN);
                 let extended=l&(1<<24)!=0;
-                if !BOOTED_KEYBOARD.load(Ordering::Acquire){
-                    let paired=altgr_pair(hwnd,w as u16,extended,down);
-                    if ALTGR.with(|slot|{
-                        let mut filter=slot.get();
-                        let skip=filter.skip(w as u16,extended,down,paired);
-                        slot.set(filter);
-                        skip
-                    }){return 0;}
-                }
+                let booted=BOOTED_KEYBOARD.load(Ordering::Acquire);
+                let paired=altgr_pair(hwnd,w as u16,extended,down);
+                if ALTGR.with(|slot|{
+                    let mut filter=slot.get();
+                    let skip=filter.skip(w as u16,extended,down,paired,booted);
+                    slot.set(filter);
+                    skip
+                }){return 0;}
                 let (ctrl,alt)=translated_modifiers();
                 if w!=VK_NUMLOCK as usize||!down{
                     send(Input::NumLock(GetKeyState(VK_NUMLOCK)&1!=0));

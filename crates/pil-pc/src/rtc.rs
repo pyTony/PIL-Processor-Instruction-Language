@@ -3,8 +3,8 @@
 //! The SET bit of status register B freezes the clock registers: writes
 //! while it is set are staged and take effect together when it is cleared,
 //! as an OS's clock program sets the time. Status A rate selection (RS 0..15),
-//! Status B PIE/UIE/SQWE, Status C (IRQF/PF/UF, read-to-clear), and slave PIC
-//! IRQ8 are modelled for BCD 24-hour mode; binary, 12-hour, alarm interrupt, and DSE
+//! Status B PIE/AIE/UIE/SQWE, Status C (IRQF/PF/AF/UF, read-to-clear), and slave PIC
+//! IRQ8 are modelled for BCD 24-hour mode; binary, 12-hour, and DSE
 //! modes remain unsupported.
 use std::time::{SystemTime,UNIX_EPOCH};
 #[derive(Clone,Debug,PartialEq,Eq)]
@@ -22,16 +22,19 @@ pub struct Rtc{
     divider_reset:bool,
     /// Status A periodic rate selector (low 4 bits, default 6 = 1024 Hz).
     rate:u8,
-    /// Status B interrupt/output enables: PIE (bit 6), UIE (bit 4), SQWE (bit 3).
+    /// Status B interrupt/output enables: PIE (bit 6), AIE (bit 5), UIE (bit 4), SQWE (bit 3).
     pie:bool,
+    aie:bool,
     uie:bool,
     sqwe:bool,
-    /// Status C flags (bit 7 IRQF, bit 6 PF, bit 4 UF), cleared on read.
+    /// Status C flags (bit 7 IRQF, bit 6 PF, bit 5 AF, bit 4 UF), cleared on read.
     status_c:u8,
     /// True while the RTC IRQ pin is asserted; C reads or disabled enables release it.
     irq_raised:bool,
     periodic_edge:Option<u64>,
     update_edge:Option<u64>,
+    /// Last checked RTC second (`now_secs + adjust_seconds`) for alarm matching.
+    alarm_checked_second:Option<i64>,
     /// PIT-clock deadline; checking it needs no wide arithmetic.
     next_event:Option<u64>,
     probe_ticks:u64}
@@ -39,9 +42,36 @@ impl Default for Rtc{
     fn default()->Self{
         Self{
             alarm:[0;3],adjust_seconds:0,weekday_adjust:0,setup:None,frozen:None,divider_reset:false,
-            rate:6,pie:false,uie:false,sqwe:false,status_c:0,irq_raised:false,
-            periodic_edge:None,update_edge:None,next_event:None,probe_ticks:0,
+            rate:6,pie:false,aie:false,uie:false,sqwe:false,status_c:0,irq_raised:false,
+            periodic_edge:None,update_edge:None,alarm_checked_second:None,next_event:None,probe_ticks:0,
         }
+    }
+}
+impl Rtc {
+    pub(crate) fn save_state<W:std::io::Write>(&self,w:&mut pil_cpu::savestate::Writer<W>)->Result<(),String>{
+        w.write_raw(&self.alarm)?;
+        w.write_i64(self.adjust_seconds)?;w.write_i64(self.weekday_adjust)?;
+        match &self.setup{None=>w.write_bool(false)?,Some(s)=>{w.write_bool(true)?;w.write_raw(s.as_ref())?;}}
+        match self.frozen{None=>w.write_bool(false)?,Some(f)=>{w.write_bool(true)?;w.write_raw(&f)?;}}
+        w.write_bool(self.divider_reset)?;w.write_u8(self.rate)?;
+        w.write_bool(self.pie)?;w.write_bool(self.aie)?;w.write_bool(self.uie)?;w.write_bool(self.sqwe)?;
+        w.write_u8(self.status_c)?;w.write_bool(self.irq_raised)?;
+        w.write_opt_u64(self.periodic_edge)?;w.write_opt_u64(self.update_edge)?;
+        match self.alarm_checked_second{None=>w.write_bool(false)?,Some(s)=>{w.write_bool(true)?;w.write_i64(s)?;}}
+        w.write_opt_u64(self.next_event)?;w.write_u64(self.probe_ticks)
+    }
+    pub(crate) fn load_state<R:std::io::Read>(r:&mut pil_cpu::savestate::Reader<R>)->Result<Self,String>{
+        let mut alarm=[0u8;3];r.read_raw(&mut alarm)?;
+        let adjust_seconds=r.read_i64()?;let weekday_adjust=r.read_i64()?;
+        let setup=if r.read_bool()?{let mut s=[0u8;48];r.read_raw(&mut s)?;Some(Box::new(s))}else{None};
+        let frozen=if r.read_bool()?{let mut f=[0u8;8];r.read_raw(&mut f)?;Some(f)}else{None};
+        let divider_reset=r.read_bool()?;let rate=r.read_u8()?;
+        let pie=r.read_bool()?;let aie=r.read_bool()?;let uie=r.read_bool()?;let sqwe=r.read_bool()?;
+        let status_c=r.read_u8()?;let irq_raised=r.read_bool()?;
+        let periodic_edge=r.read_opt_u64()?;let update_edge=r.read_opt_u64()?;
+        let alarm_checked_second=if r.read_bool()?{Some(r.read_i64()?)}else{None};
+        let next_event=r.read_opt_u64()?;let probe_ticks=r.read_u64()?;
+        Ok(Self{alarm,adjust_seconds,weekday_adjust,setup,frozen,divider_reset,rate,pie,aie,uie,sqwe,status_c,irq_raised,periodic_edge,update_edge,alarm_checked_second,next_event,probe_ticks})
     }
 }
 /// The position of a clock register in a frozen set.
@@ -103,23 +133,24 @@ impl Rtc{
         let year=match index{9=>d.year/100*100+number,0x32=>number*100+d.year%100,_=>return Err("not a CMOS year register".into())};
         if !valid(year,d.month,d.day){return Err(format!("CMOS date {year:04}-{:02}-{:02} is not valid",d.month,d.day));}
         let before=days(d.year,d.month,d.day);let after=days(year,d.month,d.day);
-        self.adjust_seconds+=(after-before)*86400;self.weekday_adjust=(self.weekday_adjust+before-after).rem_euclid(7);Ok(())
+        self.adjust_seconds+=(after-before)*86400;self.weekday_adjust=(self.weekday_adjust+before-after).rem_euclid(7);self.alarm_checked_second=None;Ok(())
     }
     /// Periodic interrupt frequency in Hz for Status Register A rate `0..=15`.
     pub fn periodic_hz(rate:u8)->u32{
         match rate{0=>0,1=>256,2=>128,3..=15=>32_768u32>>(rate-1),_=>0}
     }
-    /// Status register B: BCD, 24-hour; SET (7), PIE (6), UIE (4), SQWE (3).
+    /// Status register B: BCD, 24-hour; SET (7), PIE (6), AIE (5), UIE (4), SQWE (3).
     /// Status A: 32.768 kHz time base (DV 010b, or the reset written),
     /// selected rate `RS` (`0..=15`, default 6 = 1024 Hz); UIP stays clear.
     pub fn status_a(&self)->u8{(if self.divider_reset{0x60}else{0x20})|(self.rate&0x0f)}
     pub fn status_b(&self)->u8{
         0x02|if self.frozen.is_some(){0x80}else{0}
             |if self.pie{0x40}else{0}
+            |if self.aie{0x20}else{0}
             |if self.uie{0x10}else{0}
             |if self.sqwe{0x08}else{0}
     }
-    /// Non-destructive Status Register C value (`IRQF` bit 7, `PF` bit 6, `UF` bit 4).
+    /// Non-destructive Status Register C value (`IRQF` bit 7, `PF` bit 6, `AF` bit 5, `UF` bit 4).
     pub fn status_c(&self)->u8{self.status_c}
     pub fn diagnostic(&self)->(u8,u8,u8,bool){
         (self.status_a(),self.status_b(),self.status_c(),self.irq_raised)
@@ -139,9 +170,42 @@ impl Rtc{
         if was_raised{pic.lower_slave(0);}
         value
     }
-    /// Advance periodic/update flags from `pit_now` (or deterministic poll ticks)
+    fn alarm_matches(&self,second_of_day:i64)->bool{
+        let sec=second_of_day.rem_euclid(86400);
+        let to_bcd=|v:i64|((v/10)<<4|v%10)as u8;
+        let current=[to_bcd(sec%60),to_bcd(sec/60%60),to_bcd(sec/3600)];
+        self.alarm.iter().zip(current).all(|(&a,c)|(a&0xc0)==0xc0||a==c)
+    }
+    /// INT 1Ah AH=06h: arm the BCD alarm registers and enable AIE while
+    /// unmasking slave IR0 (IRQ8) and master cascade IR2. Returns `false`
+    /// without changing state when the alarm is already enabled or the RTC
+    /// is stopped.
+    pub fn set_bios_alarm(&mut self,offset:Option<i64>,hour:u8,minute:u8,second:u8,pic:&mut crate::ports::pic::Pair)->bool{
+        if self.aie||self.frozen.is_some()||self.divider_reset{return false;}
+        self.alarm=[second,minute,hour];
+        self.aie=true;
+        self.alarm_checked_second=Some(base(offset)+self.adjust_seconds);
+        self.next_event=None;
+        self.update_irq(pic);
+        pic.unmask_slave(0);
+        true
+    }
+    /// INT 1Ah AH=07h: disable AIE and release IRQ8 if no other source keeps it active.
+    pub fn reset_bios_alarm(&mut self,pic:&mut crate::ports::pic::Pair){
+        self.aie=false;
+        self.update_irq(pic);
+    }
+    /// Advance periodic/alarm/update flags from `pit_now` (or deterministic poll ticks)
     /// and raise slave PIC IR0 (IRQ8) once when `IRQF` becomes active.
     pub fn tick(&mut self,pit_now:Option<u64>,pic:&mut crate::ports::pic::Pair){
+        self.tick_at(base(None),pit_now,pic);
+    }
+    /// Like `tick`, using the session's wall clock offset for alarm matching.
+    pub fn tick_clock(&mut self,offset:Option<i64>,pit_now:Option<u64>,pic:&mut crate::ports::pic::Pair){
+        self.tick_at(base(offset),pit_now,pic);
+    }
+    /// Advance periodic/alarm/update flags at wall-clock second `now_secs`.
+    pub fn tick_at(&mut self,now_secs:i64,pit_now:Option<u64>,pic:&mut crate::ports::pic::Pair){
         const PIT_HZ:u128=1_193_182;
         if let Some(now)=pit_now{
             if self.next_event.is_some_and(|deadline|now<deadline){
@@ -161,11 +225,24 @@ impl Rtc{
                     let sec=now/1_193_182;
                     if self.update_edge.is_some_and(|prev|prev!=sec){self.status_c|=0x10;}
                     self.update_edge=Some(sec);
+                    let wall=now_secs+self.adjust_seconds;
+                    match self.alarm_checked_second{
+                        None=>{self.alarm_checked_second=Some(wall);},
+                        Some(prev) if wall>prev=>{
+                            let start=prev.saturating_add(1).max(wall.saturating_sub(59));
+                            for s in start..=wall{
+                                if self.alarm_matches(s){self.status_c|=0x20;break;}
+                            }
+                            self.alarm_checked_second=Some(wall);
+                        },
+                        Some(prev) if wall<prev=>{self.alarm_checked_second=Some(wall);},
+                        _=>{},
+                    }
                     deadline=deadline.min(sec.saturating_add(1).saturating_mul(1_193_182));
                 }
             }
             self.next_event=Some(deadline);
-        }else if !self.divider_reset&&(self.pie||self.uie){
+        }else if !self.divider_reset&&(self.pie||self.aie||self.uie){
             self.probe_ticks=self.probe_ticks.wrapping_add(1);
             if self.pie{
                 let hz=Self::periodic_hz(self.rate);
@@ -174,7 +251,10 @@ impl Rtc{
                     if self.probe_ticks%period==0{self.status_c|=0x40;}
                 }
             }
-            if self.uie&&self.frozen.is_none()&&self.probe_ticks%1024==0{self.status_c|=0x10;}
+            if self.frozen.is_none()&&self.probe_ticks%1024==0{
+                if self.uie{self.status_c|=0x10;}
+                if self.aie&&self.alarm_matches(now_secs+self.adjust_seconds){self.status_c|=0x20;}
+            }
         }
         self.update_irq(pic);
     }
@@ -185,18 +265,22 @@ impl Rtc{
         self.divider_reset=false;
         self.rate=6;
         self.pie=false;
+        self.aie=false;
         self.uie=false;
         self.sqwe=false;
         self.status_c=0;
         self.irq_raised=false;
         self.periodic_edge=None;
         self.update_edge=None;
+        self.alarm_checked_second=None;
         self.next_event=None;
         self.probe_ticks=0;
     }
     /// Recompute the IRQ pin after changing enables, without advancing time.
     pub fn update_irq(&mut self,pic:&mut crate::ports::pic::Pair){
-        let active=(self.status_c&0x40!=0&&self.pie)||(self.status_c&0x10!=0&&self.uie);
+        let active=(self.status_c&0x40!=0&&self.pie)
+            ||(self.status_c&0x20!=0&&self.aie)
+            ||(self.status_c&0x10!=0&&self.uie);
         if active{
             self.status_c|=0x80;
             if !self.irq_raised{
@@ -223,19 +307,19 @@ impl Rtc{
             // Divider normal (010b) or held in reset (11xb), any RS rate 0..=15.
             if !matches!(value>>4&7,2|6|7){return Err(format!("CMOS status A value {value:02X}h is not modelled (32.768 kHz base only)"));}
             let rate=value&0x0f;
-            if self.divider_reset!=(value>>4&7!=2){self.periodic_edge=None;self.update_edge=None;}
+            if self.divider_reset!=(value>>4&7!=2){self.periodic_edge=None;self.update_edge=None;self.alarm_checked_second=None;}
             self.divider_reset=value>>4&7!=2;
             if self.rate!=rate{self.rate=rate;self.periodic_edge=None;}
             self.next_event=None;
             return Ok(());
         }
         if index==0x0b{
-            if value&0x25!=0||value&0x02==0{return Err(format!("CMOS status B value {value:02X}h is not modelled (BCD, 24-hour; SET/PIE/UIE/SQWE only)"));}
-            let pie=value&0x40!=0;let uie=value&0x10!=0&&value&0x80==0;let sqwe=value&0x08!=0;
+            if value&0x05!=0||value&0x02==0{return Err(format!("CMOS status B value {value:02X}h is not modelled (BCD, 24-hour; SET/PIE/AIE/UIE/SQWE only)"));}
+            let pie=value&0x40!=0;let aie=value&0x20!=0;let uie=value&0x10!=0&&value&0x80==0;let sqwe=value&0x08!=0;
             let mut next=self.clone();
-            next.pie=pie;next.uie=uie;next.sqwe=sqwe;
+            next.pie=pie;next.aie=aie;next.uie=uie;next.sqwe=sqwe;
             next.next_event=None;
-            if self.frozen.is_some()!=(value&0x80!=0){next.update_edge=None;}
+            if self.frozen.is_some()!=(value&0x80!=0){next.update_edge=None;next.alarm_checked_second=None;}
             match(value&0x80!=0,next.frozen){
                 (true,None)=>{let d=next.date_at(now);let b=next.bios_at(now);next.frozen=Some([b[6],b[5],b[4],d.weekday as u8,b[3],b[2],b[1],b[0]]);},
                 (false,Some(regs))=>{next.frozen=None;next.commit(now,regs)?;},
@@ -266,7 +350,7 @@ impl Rtc{
     fn set_bios_time_at(&mut self,now:i64,hour:u8,minute:u8,second:u8)->Result<(),String>{
         let [h,m,s]=[hour,minute,second].map(bcd);
         match (h,m,s){(Some(h),Some(m),Some(s)) if h<24&&m<60&&s<60=>{
-            let d=self.date_at(now);self.adjust_seconds+=(h*60+m)*60+s-d.seconds;Ok(())
+            let d=self.date_at(now);self.adjust_seconds+=(h*60+m)*60+s-d.seconds;self.alarm_checked_second=None;Ok(())
         },_=>Err(format!("RTC time {hour:02X}:{minute:02X}:{second:02X} is not a valid BCD time"))}
     }
     /// INT 1Ah AH=05h: set the RTC's date (BCD century, year, month, day)
@@ -277,7 +361,7 @@ impl Rtc{
         let (Some(c),Some(y),Some(m),Some(dd))=(c,y,m,dd) else{return Err(format!("RTC date {century:02X}{year:02X}-{month:02X}-{day:02X} is not valid BCD"));};
         if !valid(c*100+y,m,dd){return Err(format!("RTC date {century:02X}{year:02X}-{month:02X}-{day:02X} is not a valid date"));}
         let d=self.date_at(now);
-        self.adjust_seconds+=(days(c*100+y,m,dd)-days(d.year,d.month,d.day))*86400;self.weekday_adjust=0;Ok(())
+        self.adjust_seconds+=(days(c*100+y,m,dd)-days(d.year,d.month,d.day))*86400;self.weekday_adjust=0;self.alarm_checked_second=None;Ok(())
     }
     /// Today's month and day in `year` (28 February for 29 February in a
     /// common year), for a clock that runs in another year.
@@ -290,11 +374,11 @@ impl Rtc{
     /// Set the RTC and DOS calendar date, preserving their time of day.
     pub fn set_dos_date(&mut self,offset:Option<i64>,adjust:i64,year:u32,month:u32,day:u32)->i64{
         let now=base(offset);let d=self.date_at(now);let before=days(d.year,d.month,d.day);let after=days(i64::from(year),i64::from(month),i64::from(day));
-        self.adjust_seconds+=(after-before)*86400;self.weekday_adjust=0;
+        self.adjust_seconds+=(after-before)*86400;self.weekday_adjust=0;self.alarm_checked_second=None;
         adjust+(after-(now+adjust).div_euclid(86400))*86400
     }
     pub fn set_dos_time(&mut self,offset:Option<i64>,adjust:i64,seconds:u32)->i64{
-        let now=base(offset);let d=self.date_at(now);self.adjust_seconds+=i64::from(seconds)-d.seconds;
+        let now=base(offset);let d=self.date_at(now);self.adjust_seconds+=i64::from(seconds)-d.seconds;self.alarm_checked_second=None;
         adjust+i64::from(seconds)-(now+adjust).rem_euclid(86400)
     }
 }
