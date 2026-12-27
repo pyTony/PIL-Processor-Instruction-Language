@@ -157,6 +157,8 @@ pub struct Speaker{
     tsc_offset:u64,
     /// `IA32_TSC_ADJUST` (MSR 3Bh) architectural offset.
     tsc_adjust:u64,
+    /// Base counter value for the 24-bit ACPI PM timer on host-clock resume.
+    pm_base:u32,
     /// 8042 keyboard controller command byte (default 45h), and pending port 60h data state.
     kbc_cmd_byte:Option<u8>,
     kbc_write_cmd:bool,
@@ -230,12 +232,90 @@ impl Speaker{
         let (start,initial)=self.clock_anchor(offset);
         initial+(start.elapsed().as_nanos()*u128::from(PIT_HZ)/1_000_000_000)as u64
     }
+    pub(crate) fn clear_clock_anchor(&mut self){self.pit_clock=None;self.tsc_offset=0;self.pm_base=0;}
     /// Host ACPI PM timer counter (3.579545 MHz, 24-bit) anchored to the same
     /// monotonic clock as the PIT; `None` when running without a host clock.
     pub fn pm_timer_now(&mut self,clock:Option<i64>)->Option<u32>{
         let offset=clock?;
         let (start,_)=self.clock_anchor(offset);
-        Some(((start.elapsed().as_nanos()*u128::from(crate::acpi::PM_TMR_HZ)/1_000_000_000)as u32)&0x00ff_ffff)
+        let elapsed=(start.elapsed().as_nanos()*u128::from(crate::acpi::PM_TMR_HZ)/1_000_000_000)as u32;
+        Some(self.pm_base.wrapping_add(elapsed)&0x00ff_ffff)
+    }
+    pub(crate) fn save_state<W:std::io::Write>(&mut self,clock:Option<i64>,w:&mut pil_cpu::savestate::Writer<W>)->Result<(),String>{
+        let saved_pit_now=self.pit_now(clock);
+        let saved_tsc=self.tsc_read(clock,false);
+        let saved_pm=self.pm_timer_now(clock).unwrap_or(0);
+        self.pci.save_state(w)?;
+        self.acpi.save_state(w)?;
+        w.write_u8(self.control)?;w.write_bool(self.refresh)?;
+        self.counter2.save_state(w)?;
+        self.pic.save_state(w)?;
+        self.secondary_dma.save_state(w)?;
+        w.write_opt_u32(self.irq_edges)?;
+        w.write_u64(self.beeps)?;
+        self.pit.save_state(w)?;
+        w.write_u64(saved_pit_now)?;
+        w.write_u64(saved_tsc)?;
+        w.write_u32(saved_pm)?;
+        w.write_u64(self.pit_last_io)?;
+        w.write_u64(self.tsc_adjust)?;
+        w.write_opt_u8(self.kbc_cmd_byte)?;
+        w.write_bool(self.kbc_write_cmd)?;w.write_bool(self.kbc_write_aux)?;
+        w.write_bool(self.kbc_write_kbd_out)?;w.write_bool(self.kbc_write_aux_out)?;
+        w.write_bool(self.kbc_aux_expect)?;
+        w.write_bool(self.ps2_mouse_enabled)?;w.write_u8(self.ps2_mouse_buttons)?;
+        w.write_bool(self.ps2_mouse_irq_signalled)?;
+        w.write_u32(self.retrace)?;
+        w.write_u32(self.ignored_out.len() as u32)?;
+        for &p in &self.ignored_out{w.write_u16(p)?;}
+        w.write_u8(self.fast_a20)?;w.write_bool(self.kbc_a20)?;w.write_bool(self.kbc_write_output)?;
+        w.write_u32(self.kbc_reply.len() as u32)?;
+        for &(b,aux) in &self.kbc_reply{w.write_u8(b)?;w.write_bool(aux)?;}
+        w.write_u8(self.pnp_register)?;w.write_opt_u16(self.pnp_read_port)?;
+        self.kbd.save_state(w)
+    }
+    pub(crate) fn load_state<R:std::io::Read>(r:&mut pil_cpu::savestate::Reader<R>)->Result<Self,String>{
+        let pci=crate::pci::Bus::load_state(r)?;
+        let acpi=crate::acpi::Acpi::load_state(r)?;
+        let control=r.read_u8()?;let refresh=r.read_bool()?;
+        let counter2=pit::Counter2::load_state(r)?;
+        let pic=pic::Pair::load_state(r)?;
+        let secondary_dma=secondary_dma::SecondaryDma::load_state(r)?;
+        let irq_edges=r.read_opt_u32()?;
+        let beeps=r.read_u64()?;
+        let pit=pit::Counter0::load_state(r)?;
+        let saved_pit_now=r.read_u64()?;
+        let saved_tsc=r.read_u64()?;
+        let saved_pm=r.read_u32()?;
+        let pit_last_io=r.read_u64()?;
+        let tsc_adjust=r.read_u64()?;
+        let kbc_cmd_byte=r.read_opt_u8()?;
+        let kbc_write_cmd=r.read_bool()?;let kbc_write_aux=r.read_bool()?;
+        let kbc_write_kbd_out=r.read_bool()?;let kbc_write_aux_out=r.read_bool()?;
+        let kbc_aux_expect=r.read_bool()?;
+        let ps2_mouse_enabled=r.read_bool()?;let ps2_mouse_buttons=r.read_u8()?;
+        let ps2_mouse_irq_signalled=r.read_bool()?;
+        let retrace=r.read_u32()?;
+        let n_ign=r.read_u32()? as usize;
+        if n_ign>65536{return Err("ignored_out too large in save-state".into());}
+        let mut ignored_out=std::collections::BTreeSet::new();
+        for _ in 0..n_ign{ignored_out.insert(r.read_u16()?);}
+        let fast_a20=r.read_u8()?;let kbc_a20=r.read_bool()?;let kbc_write_output=r.read_bool()?;
+        let n_rep=r.read_u32()? as usize;
+        if n_rep>4096{return Err("kbc_reply too large in save-state".into());}
+        let mut kbc_reply=std::collections::VecDeque::with_capacity(n_rep);
+        for _ in 0..n_rep{kbc_reply.push_back((r.read_u8()?,r.read_bool()?));}
+        let pnp_register=r.read_u8()?;let pnp_read_port=r.read_opt_u16()?;
+        let kbd=keyboard::Keyboard::load_state(r)?;
+        let (pit_clock,tsc_offset,pm_base)=(Some((std::time::Instant::now(),saved_pit_now)),saved_tsc,saved_pm);
+        Ok(Self{
+            pci,acpi,reset_request:None,control,refresh,counter2,pic,secondary_dma,irq_edges,beeps,
+            signal:None,changes:Vec::new(),bells:Vec::new(),pit,pit_trace:None,vga_trace:None,
+            pit_clock,pit_last_io,tsc:saved_tsc,tsc_offset,tsc_adjust,pm_base,
+            kbc_cmd_byte,kbc_write_cmd,kbc_write_aux,kbc_write_kbd_out,kbc_write_aux_out,kbc_aux_expect,
+            ps2_mouse_enabled,ps2_mouse_buttons,ps2_mouse_irq_signalled,retrace,ignored_out,
+            fast_a20,kbc_a20,kbc_write_output,kbc_reply,pnp_register,pnp_read_port,kbd,
+        })
     }
     fn tsc_raw(&mut self,clock:Option<i64>)->Option<u64>{
         let offset=clock?;

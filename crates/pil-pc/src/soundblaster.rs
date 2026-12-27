@@ -373,6 +373,79 @@ impl Default for SoundBlaster{
     }}
 }
 impl SoundBlaster{
+    pub(crate) fn save_state<W:std::io::Write>(&self,w:&mut pil_cpu::savestate::Writer<W>)->Result<(),String>{
+        let d1=&self.dma;
+        w.write_u16(d1.base)?;w.write_u16(d1.count)?;w.write_u16(d1.addr)?;w.write_u16(d1.left)?;
+        w.write_u8(d1.page)?;w.write_bool(d1.flip)?;w.write_u8(d1.mode)?;w.write_bool(d1.masked)?;w.write_bool(d1.terminal)?;
+        let d5=&self.dma5;
+        w.write_u16(d5.base)?;w.write_u16(d5.count)?;w.write_u16(d5.addr)?;w.write_u16(d5.left)?;
+        w.write_u8(d5.page)?;w.write_bool(d5.flip)?;w.write_u8(d5.mode)?;w.write_bool(d5.masked)?;w.write_bool(d5.terminal)?;
+        w.write_bool(self.reset_high)?;
+        w.write_u32(self.reply.len() as u32)?;
+        for &b in &self.reply{w.write_u8(b)?;}
+        match &self.pending{
+            None=>w.write_bool(false)?,
+            Some((cmd,args,need))=>{w.write_bool(true)?;w.write_u8(*cmd)?;w.write_bytes(args)?;w.write_u64(*need as u64)?;}
+        }
+        w.write_bool(self.speaker_on)?;w.write_u32(self.rate)?;w.write_u32(self.input_rate)?;
+        w.write_u16(self.block_length)?;w.write_u8(self.mixer_index)?;
+        let m=&self.mixer;
+        w.write_raw(&m.master)?;w.write_raw(&m.voice)?;w.write_raw(&m.midi)?;w.write_raw(&m.cd)?;w.write_raw(&m.line)?;
+        w.write_u8(m.mic)?;w.write_u8(m.pc_speaker)?;w.write_u8(m.output_switches)?;
+        w.write_raw(&m.input_switches)?;w.write_raw(&m.input_gain)?;w.write_raw(&m.output_gain)?;
+        w.write_u8(m.mic_agc)?;w.write_raw(&m.treble)?;w.write_raw(&m.bass)?;
+        w.write_u8(m.sbpro_input)?;w.write_u8(m.sbpro_output)?;
+        w.write_u8(self.irq)?;w.write_bool(self.hdma_enabled)?;
+        w.write_bool(self.irq8_pending)?;w.write_bool(self.irq16_pending)?;w.write_u8(self.test_byte)?;
+        match &self.playback{
+            None=>w.write_bool(false)?,
+            Some(pb)=>{
+                w.write_bool(true)?;
+                w.write_u64(pb.deadline)?;w.write_opt_u64(pb.remaining)?;w.write_bool(pb.auto)?;
+                w.write_bool(pb.waiting_dma)?;w.write_bool(pb.is_16bit)?;w.write_bool(pb.stereo)?;
+                w.write_bool(pb.signed)?;w.write_u64(pb.samples as u64)?;w.write_bool(pb.legacy)?;w.write_bool(pb.is_silence)?;
+            }
+        }
+        w.write_u64(self.now)?;
+        self.opl.save_state(w)
+    }
+    pub(crate) fn load_state<R:std::io::Read>(r:&mut pil_cpu::savestate::Reader<R>)->Result<Self,String>{
+        let dma=Dma1{base:r.read_u16()?,count:r.read_u16()?,addr:r.read_u16()?,left:r.read_u16()?,page:r.read_u8()?,flip:r.read_bool()?,mode:r.read_u8()?,masked:r.read_bool()?,terminal:r.read_bool()?};
+        let dma5=Dma5{base:r.read_u16()?,count:r.read_u16()?,addr:r.read_u16()?,left:r.read_u16()?,page:r.read_u8()?,flip:r.read_bool()?,mode:r.read_u8()?,masked:r.read_bool()?,terminal:r.read_bool()?};
+        let reset_high=r.read_bool()?;
+        let n_rep=r.read_u32()? as usize;
+        if n_rep>4096{return Err("SB reply queue too large in save-state".into());}
+        let mut reply=VecDeque::with_capacity(n_rep);
+        for _ in 0..n_rep{reply.push_back(r.read_u8()?);}
+        let pending=if r.read_bool()?{
+            let cmd=r.read_u8()?;let args=r.read_bytes(1024)?;let need=usize::try_from(r.read_u64()?).map_err(|_|"SB pending len overflow")?;
+            Some((cmd,args,need))
+        }else{None};
+        let speaker_on=r.read_bool()?;let rate=r.read_u32()?;let input_rate=r.read_u32()?;
+        let block_length=r.read_u16()?;let mixer_index=r.read_u8()?;
+        let mut master=[0;2];let mut voice=[0;2];let mut midi=[0;2];let mut cd=[0;2];let mut line=[0;2];
+        r.read_raw(&mut master)?;r.read_raw(&mut voice)?;r.read_raw(&mut midi)?;r.read_raw(&mut cd)?;r.read_raw(&mut line)?;
+        let mic=r.read_u8()?;let pc_speaker=r.read_u8()?;let output_switches=r.read_u8()?;
+        let mut input_switches=[0;2];let mut input_gain=[0;2];let mut output_gain=[0;2];
+        r.read_raw(&mut input_switches)?;r.read_raw(&mut input_gain)?;r.read_raw(&mut output_gain)?;
+        let mic_agc=r.read_u8()?;let mut treble=[0;2];let mut bass=[0;2];
+        r.read_raw(&mut treble)?;r.read_raw(&mut bass)?;
+        let sbpro_input=r.read_u8()?;let sbpro_output=r.read_u8()?;
+        let mixer=Mixer{master,voice,midi,cd,line,mic,pc_speaker,output_switches,input_switches,input_gain,output_gain,mic_agc,treble,bass,sbpro_input,sbpro_output};
+        let irq=r.read_u8()?;let hdma_enabled=r.read_bool()?;
+        let irq8_pending=r.read_bool()?;let irq16_pending=r.read_bool()?;let test_byte=r.read_u8()?;
+        let playback=if r.read_bool()?{
+            Some(Playback{
+                deadline:r.read_u64()?,remaining:r.read_opt_u64()?,auto:r.read_bool()?,
+                waiting_dma:r.read_bool()?,is_16bit:r.read_bool()?,stereo:r.read_bool()?,
+                signed:r.read_bool()?,samples:usize::try_from(r.read_u64()?).map_err(|_|"SB samples overflow")?,
+                legacy:r.read_bool()?,is_silence:r.read_bool()?,
+            })
+        }else{None};
+        let now=r.read_u64()?;
+        let opl=super::opl2::Opl2::load_state(r)?;
+        Ok(Self{dma,dma5,reset_high,reply,pending,speaker_on,rate,input_rate,block_length,mixer_index,mixer,irq,hdma_enabled,irq8_pending,irq16_pending,test_byte,playback,pcm:VecDeque::new(),now,opl,trace:None})
+    }
     pub fn enable_trace(&mut self){if self.trace.is_none(){self.trace=Some(AudioTrace::default());}}
     pub fn disable_trace(&mut self){self.trace=None;}
     fn record(&mut self,kind:&'static str,port:u16,value:u32){

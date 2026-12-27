@@ -38,6 +38,32 @@ pub struct Serial{
     pub column:usize,
 }
 impl Serial{
+    pub(crate) fn save_state<W:std::io::Write>(&self,w:&mut pil_cpu::savestate::Writer<W>)->Result<(),String>{
+        w.write_bytes(&self.tx)?;
+        w.write_u32(self.rx.len() as u32)?;
+        for &b in &self.rx{w.write_u8(b)?;}
+        w.write_u8(self.lcr)?;w.write_u8(self.mcr)?;w.write_u8(self.ier)?;
+        w.write_u8(self.scratch)?;w.write_u16(self.divisor)?;
+        w.write_bool(self.thre_int)?;w.write_u8(self.msr_state)?;w.write_u8(self.msr_delta)?;
+        w.write_bool(self.irq_line)?;w.write_bool(self.mouse)?;
+        w.write_u8(self.info)?;w.write_u64(self.column as u64)
+    }
+    pub(crate) fn load_state<R:std::io::Read>(r:&mut pil_cpu::savestate::Reader<R>)->Result<Self,String>{
+        let tx=r.read_bytes(1024*1024)?;
+        let n_rx=r.read_u32()? as usize;
+        if n_rx>1024*1024{return Err("serial rx queue too large in save-state".into());}
+        let mut rx=VecDeque::with_capacity(n_rx);
+        for _ in 0..n_rx{rx.push_back(r.read_u8()?);}
+        Ok(Self{
+            tx,rx,
+            lcr:r.read_u8()?,mcr:r.read_u8()?,ier:r.read_u8()?,
+            scratch:r.read_u8()?,divisor:r.read_u16()?,
+            thre_int:r.read_bool()?,msr_state:r.read_u8()?,msr_delta:r.read_u8()?,
+            irq_line:r.read_bool()?,mouse:r.read_bool()?,
+            info:r.read_u8()?,
+            column:usize::try_from(r.read_u64()?).map_err(|_|"serial column overflow")?,
+        })
+    }
     pub fn lsr(&self)->u8{LSR_EMPTY|u8::from(!self.rx.is_empty())}
     fn msr_lines(&self)->u8{
         if self.mcr&0x10!=0{
