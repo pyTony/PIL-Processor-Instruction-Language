@@ -41,6 +41,30 @@ impl Bus {
     pub fn framebuffer(&self) -> u32 {
         self.base
     }
+    pub(crate) fn save_state<W: std::io::Write>(&self, w: &mut pil_cpu::savestate::Writer<W>) -> Result<(), String> {
+        self.audio.save_state(w)?;
+        w.write_u32(self.address)?;
+        w.write_u16(self.command)?;
+        w.write_u16(self.ide_command)?;
+        w.write_opt_u16(self.ide_tim0)?;
+        w.write_opt_u16(self.ide_tim1)?;
+        w.write_u8(self.ide_sidetim)?;
+        w.write_u32(self.base)?;
+        w.write_bool(self.probing)
+    }
+    pub(crate) fn load_state<R: std::io::Read>(r: &mut pil_cpu::savestate::Reader<R>) -> Result<Self, String> {
+        Ok(Self {
+            audio: crate::ac97::Audio::load_state(r)?,
+            address: r.read_u32()?,
+            command: r.read_u16()?,
+            ide_command: r.read_u16()?,
+            ide_tim0: r.read_opt_u16()?,
+            ide_tim1: r.read_opt_u16()?,
+            ide_sidetim: r.read_u8()?,
+            base: r.read_u32()?,
+            probing: r.read_bool()?,
+        })
+    }
     fn ide(&self, reg: u8, has_fixed: bool, has_cdrom: bool) -> u32 {
         match reg {
             0 | 0x2c => IDE_ID,

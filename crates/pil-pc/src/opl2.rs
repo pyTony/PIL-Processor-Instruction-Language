@@ -158,6 +158,106 @@ impl Default for Opl2 {
 }
 
 impl Opl2 {
+    pub(crate) fn save_state<W: std::io::Write>(&self, w: &mut pil_cpu::savestate::Writer<W>) -> Result<(), String> {
+        w.write_u8(self.reg_index)?;
+        w.write_bool(self.waveform_enable)?;
+        w.write_u8(self.t1_preset)?;
+        w.write_u8(self.t2_preset)?;
+        w.write_opt_u64(self.t1_rem)?;
+        w.write_opt_u64(self.t2_rem)?;
+        w.write_bool(self.t1_masked)?;
+        w.write_bool(self.t2_masked)?;
+        w.write_u8(self.status)?;
+        for op in &self.ops {
+            w.write_u8(op.mult)?;
+            w.write_bool(op.eg_type)?;
+            w.write_u8(op.total_level)?;
+            w.write_u8(op.attack)?;
+            w.write_u8(op.decay)?;
+            w.write_u8(op.sustain)?;
+            w.write_u8(op.release)?;
+            w.write_u8(op.waveform)?;
+            w.write_f32(op.phase)?;
+            w.write_u8(match op.env_state {
+                EnvState::Off => 0,
+                EnvState::Attack => 1,
+                EnvState::Decay => 2,
+                EnvState::Sustain => 3,
+                EnvState::Release => 4,
+            })?;
+            w.write_f32(op.env_level)?;
+            w.write_f32(op.prev_out[0])?;
+            w.write_f32(op.prev_out[1])?;
+        }
+        for ch in &self.channels {
+            w.write_u16(ch.f_num)?;
+            w.write_u8(ch.block)?;
+            w.write_bool(ch.key_on)?;
+            w.write_u8(ch.feedback)?;
+            w.write_bool(ch.additive)?;
+        }
+        w.write_u64(self.last_now)?;
+        w.write_u64(self.sample_rem)
+    }
+
+    pub(crate) fn load_state<R: std::io::Read>(r: &mut pil_cpu::savestate::Reader<R>) -> Result<Self, String> {
+        let reg_index = r.read_u8()?;
+        let waveform_enable = r.read_bool()?;
+        let t1_preset = r.read_u8()?;
+        let t2_preset = r.read_u8()?;
+        let t1_rem = r.read_opt_u64()?;
+        let t2_rem = r.read_opt_u64()?;
+        let t1_masked = r.read_bool()?;
+        let t2_masked = r.read_bool()?;
+        let status = r.read_u8()?;
+        let mut ops = [Operator::default(); 0x16];
+        for op in &mut ops {
+            op.mult = r.read_u8()?;
+            op.eg_type = r.read_bool()?;
+            op.total_level = r.read_u8()?;
+            op.attack = r.read_u8()?;
+            op.decay = r.read_u8()?;
+            op.sustain = r.read_u8()?;
+            op.release = r.read_u8()?;
+            op.waveform = r.read_u8()?;
+            op.phase = r.read_f32()?;
+            op.env_state = match r.read_u8()? {
+                0 => EnvState::Off,
+                1 => EnvState::Attack,
+                2 => EnvState::Decay,
+                3 => EnvState::Sustain,
+                4 => EnvState::Release,
+                v => return Err(format!("invalid OPL2 env state {v}")),
+            };
+            op.env_level = r.read_f32()?;
+            op.prev_out = [r.read_f32()?, r.read_f32()?];
+        }
+        let mut channels = [Channel::default(); 9];
+        for ch in &mut channels {
+            ch.f_num = r.read_u16()?;
+            ch.block = r.read_u8()?;
+            ch.key_on = r.read_bool()?;
+            ch.feedback = r.read_u8()?;
+            ch.additive = r.read_bool()?;
+        }
+        Ok(Self {
+            reg_index,
+            waveform_enable,
+            t1_preset,
+            t2_preset,
+            t1_rem,
+            t2_rem,
+            t1_masked,
+            t2_masked,
+            status,
+            ops,
+            channels,
+            last_now: r.read_u64()?,
+            sample_rem: r.read_u64()?,
+            samples: VecDeque::new(),
+        })
+    }
+
     fn advance_timers(&mut self, ticks: u64) {
         if let Some(rem) = self.t1_rem {
             if ticks >= rem {
