@@ -19,6 +19,8 @@ __pycache__/
 /DriveD/
 /drive95/
 /pildos.conf
+*.pilstate
+*.pilstate.tmp
 /programs/compiled/
 # Writable copies of imported DOS images.
 /drives/

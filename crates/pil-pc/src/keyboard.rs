@@ -92,6 +92,29 @@ impl Keyboard{
     pub fn diagnostic(&self)->(usize,bool,Option<u8>){
         (self.queue.len(),self.unread,self.latch.map(|c|c.raw))
     }
+    pub(crate) fn save_state<W:std::io::Write>(&self,w:&mut pil_cpu::savestate::Writer<W>)->Result<(),String>{
+        w.write_u32(self.queue.len() as u32)?;
+        for c in &self.queue{w.write_u8(c.raw)?;w.write_opt_u16(c.word)?;}
+        match self.latch{None=>w.write_bool(false)?,Some(c)=>{w.write_bool(true)?;w.write_u8(c.raw)?;w.write_opt_u16(c.word)?;}}
+        w.write_bool(self.unread)?;w.write_bool(self.signalled)?;
+        w.write_opt_u8(self.expect)?;w.write_opt_u8(self.leds)?;
+        w.write_bool(self.disabled)?;
+        w.write_u64(self.queued_replies as u64)?;
+        w.write_bool(self.refill_wait)
+    }
+    pub(crate) fn load_state<R:std::io::Read>(r:&mut pil_cpu::savestate::Reader<R>)->Result<Self,String>{
+        let n=r.read_u32()? as usize;
+        if n>1024{return Err("keyboard queue too large in save-state".into());}
+        let mut queue=VecDeque::with_capacity(n);
+        for _ in 0..n{queue.push_back(Code{raw:r.read_u8()?,word:r.read_opt_u16()?});}
+        let latch=if r.read_bool()?{Some(Code{raw:r.read_u8()?,word:r.read_opt_u16()?})}else{None};
+        let unread=r.read_bool()?;let signalled=r.read_bool()?;
+        let expect=r.read_opt_u8()?;let leds=r.read_opt_u8()?;
+        let disabled=r.read_bool()?;
+        let queued_replies=usize::try_from(r.read_u64()?).map_err(|_|"queued_replies overflow")?;
+        let refill_wait=r.read_bool()?;
+        Ok(Self{queue,latch,unread,signalled,expect,leds,disabled,queued_replies,refill_wait})
+    }
 }
 /// Whether keys go through IRQ1 to a program's INT 09h handler. A handler
 /// left behind in memory Dine cannot run (a resident program's) is passed

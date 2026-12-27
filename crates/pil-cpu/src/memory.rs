@@ -1242,9 +1242,94 @@ impl Ram {
     }
 }
 
+// Standalone instruction checks embed the code above the first test module.
+// The VM snapshot codec depends on the full machine.
 #[cfg(test)]
 #[path = "../../../tests/unit/memory.rs"]
 mod tests;
+
+impl Ram {
+    pub(crate) fn save_state<W: std::io::Write>(&mut self, w: &mut crate::savestate::Writer<W>) -> Result<(), String> {
+        self.settle();
+        w.write_sparse_pages(&self.data)?;
+        w.write_u32(self.readonly.len() as u32)?;
+        for r in &self.readonly {
+            w.write_u64(r.start as u64)?;
+            w.write_u64(r.end as u64)?;
+        }
+        w.write_u64(self.readonly_end as u64)?;
+        w.write_u32(self.rom.len() as u32)?;
+        for r in &self.rom {
+            w.write_u64(r.start as u64)?;
+            w.write_u64(r.end as u64)?;
+        }
+        w.write_bool(self.a20_enabled)?;
+        w.write_bool(self.pc_high_pci_reads)?;
+        match &self.planar {
+            None => w.write_bool(false)?,
+            Some(p) => { w.write_bool(true)?; crate::savestate::save_planar(p, w)?; }
+        }
+        match &self.svga {
+            None => w.write_bool(false)?,
+            Some(s) => { w.write_bool(true)?; crate::savestate::save_svga(s, w)?; }
+        }
+        w.write_opt_u32(self.lfb_base)?;
+        crate::savestate::save_paging(self.paging.get(), w)
+    }
+    pub(crate) fn load_state<R: std::io::Read>(r: &mut crate::savestate::Reader<R>) -> Result<Self, String> {
+        let data = r.read_sparse_pages(crate::savestate::MAX_RAM_BYTES)?;
+        let len = data.len();
+        let n_ro = r.read_u32()? as usize;
+        if n_ro > 4096 { return Err("too many readonly ranges in save-state".into()); }
+        let mut readonly = Vec::with_capacity(n_ro);
+        for _ in 0..n_ro {
+            let start = usize::try_from(r.read_u64()?).map_err(|_| "readonly range start overflow")?;
+            let end = usize::try_from(r.read_u64()?).map_err(|_| "readonly range end overflow")?;
+            if start > end || end > len { return Err("readonly range outside RAM in save-state".into()); }
+            readonly.push(start..end);
+        }
+        let readonly_end = usize::try_from(r.read_u64()?).map_err(|_| "readonly_end overflow")?;
+        if readonly_end > len { return Err("readonly_end outside RAM in save-state".into()); }
+        let n_rom = r.read_u32()? as usize;
+        if n_rom > 4096 { return Err("too many rom ranges in save-state".into()); }
+        let mut rom = Vec::with_capacity(n_rom);
+        for _ in 0..n_rom {
+            let start = usize::try_from(r.read_u64()?).map_err(|_| "rom range start overflow")?;
+            let end = usize::try_from(r.read_u64()?).map_err(|_| "rom range end overflow")?;
+            if start > end || end > len { return Err("rom range outside RAM in save-state".into()); }
+            rom.push(start..end);
+        }
+        let a20_enabled = r.read_bool()?;
+        let pc_high_pci_reads = r.read_bool()?;
+        let planar = if r.read_bool()? { Some(Box::new(crate::savestate::load_planar(r)?)) } else { None };
+        let svga = if r.read_bool()? { Some(Box::new(crate::savestate::load_svga(r)?)) } else { None };
+        let lfb_base = r.read_opt_u32()?;
+        let paging = crate::savestate::load_paging(r)?;
+        Ok(Self {
+            data,
+            readonly,
+            readonly_end,
+            rom,
+            a20_enabled,
+            pc_high_pci_reads,
+            planar,
+            svga,
+            lfb_base,
+            mmio: None,
+            video_gen: VideoGen(1),
+            paging: std::cell::Cell::new(paging),
+            micro_tlb: Default::default(),
+            marks: Default::default(),
+            has_marks: std::cell::Cell::new(false),
+            tlb: std::cell::RefCell::new(Tlb::new(len)),
+            code_watch: CodeWatch::new(len),
+            text_watch: None,
+            video_watch: None,
+            planar_trace: None,
+            code_origins: Default::default(),
+        })
+    }
+}
 
 #[cfg(test)]
 mod micro_tlb_tests {

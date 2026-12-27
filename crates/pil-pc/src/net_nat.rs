@@ -107,6 +107,7 @@ fn nat_log(msg: &str) {
 }
 
 impl NatStack {
+    pub(crate) fn allows_host_io(&self) -> bool { self.allow_host_io }
     pub fn new(allow_host_io: bool) -> Self {
         Self {
             guest_mac: GUEST_MAC,

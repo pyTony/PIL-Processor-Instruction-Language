@@ -24,6 +24,7 @@ pub mod rtl8139;
 pub mod pci;
 pub mod ac97;
 pub mod acpi;
+pub mod savestate;
 
 /// The machine, with `dos` holding the state of what runs on it: Dine's DOS
 /// (the pil crate's `dos::Loaded` is `Machine<Dos>`). Code in this module never looks

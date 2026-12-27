@@ -47,6 +47,33 @@ impl Default for Rtc{
         }
     }
 }
+impl Rtc {
+    pub(crate) fn save_state<W:std::io::Write>(&self,w:&mut pil_cpu::savestate::Writer<W>)->Result<(),String>{
+        w.write_raw(&self.alarm)?;
+        w.write_i64(self.adjust_seconds)?;w.write_i64(self.weekday_adjust)?;
+        match &self.setup{None=>w.write_bool(false)?,Some(s)=>{w.write_bool(true)?;w.write_raw(s.as_ref())?;}}
+        match self.frozen{None=>w.write_bool(false)?,Some(f)=>{w.write_bool(true)?;w.write_raw(&f)?;}}
+        w.write_bool(self.divider_reset)?;w.write_u8(self.rate)?;
+        w.write_bool(self.pie)?;w.write_bool(self.aie)?;w.write_bool(self.uie)?;w.write_bool(self.sqwe)?;
+        w.write_u8(self.status_c)?;w.write_bool(self.irq_raised)?;
+        w.write_opt_u64(self.periodic_edge)?;w.write_opt_u64(self.update_edge)?;
+        match self.alarm_checked_second{None=>w.write_bool(false)?,Some(s)=>{w.write_bool(true)?;w.write_i64(s)?;}}
+        w.write_opt_u64(self.next_event)?;w.write_u64(self.probe_ticks)
+    }
+    pub(crate) fn load_state<R:std::io::Read>(r:&mut pil_cpu::savestate::Reader<R>)->Result<Self,String>{
+        let mut alarm=[0u8;3];r.read_raw(&mut alarm)?;
+        let adjust_seconds=r.read_i64()?;let weekday_adjust=r.read_i64()?;
+        let setup=if r.read_bool()?{let mut s=[0u8;48];r.read_raw(&mut s)?;Some(Box::new(s))}else{None};
+        let frozen=if r.read_bool()?{let mut f=[0u8;8];r.read_raw(&mut f)?;Some(f)}else{None};
+        let divider_reset=r.read_bool()?;let rate=r.read_u8()?;
+        let pie=r.read_bool()?;let aie=r.read_bool()?;let uie=r.read_bool()?;let sqwe=r.read_bool()?;
+        let status_c=r.read_u8()?;let irq_raised=r.read_bool()?;
+        let periodic_edge=r.read_opt_u64()?;let update_edge=r.read_opt_u64()?;
+        let alarm_checked_second=if r.read_bool()?{Some(r.read_i64()?)}else{None};
+        let next_event=r.read_opt_u64()?;let probe_ticks=r.read_u64()?;
+        Ok(Self{alarm,adjust_seconds,weekday_adjust,setup,frozen,divider_reset,rate,pie,aie,uie,sqwe,status_c,irq_raised,periodic_edge,update_edge,alarm_checked_second,next_event,probe_ticks})
+    }
+}
 /// The position of a clock register in a frozen set.
 fn slot(index:u8)->Option<usize>{Some(match index{0=>0,2=>1,4=>2,6=>3,7=>4,8=>5,9=>6,0x32=>7,_=>return None})}
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]

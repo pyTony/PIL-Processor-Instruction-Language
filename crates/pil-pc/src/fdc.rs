@@ -72,6 +72,37 @@ fn length(op:u8)->usize{
 }
 
 impl Fdc{
+    pub(crate) fn save_state<W:std::io::Write>(&self,w:&mut pil_cpu::savestate::Writer<W>)->Result<(),String>{
+        w.write_u8(self.dor)?;
+        let d=&self.dma;
+        w.write_u16(d.base)?;w.write_u16(d.addr)?;w.write_u16(d.count)?;w.write_u16(d.left)?;
+        w.write_u8(d.page)?;w.write_u8(d.mode)?;w.write_bool(d.masked)?;w.write_bool(d.flip)?;w.write_bool(d.terminal)?;
+        w.write_bytes(&self.command)?;
+        w.write_u32(self.result.len() as u32)?;
+        for &b in &self.result{w.write_u8(b)?;}
+        w.write_raw(&self.cylinder)?;
+        w.write_u32(self.sense.len() as u32)?;
+        for &(a,b) in &self.sense{w.write_u8(a)?;w.write_u8(b)?;}
+        Ok(())
+    }
+    pub(crate) fn load_state<R:std::io::Read>(r:&mut pil_cpu::savestate::Reader<R>)->Result<Self,String>{
+        let dor=r.read_u8()?;
+        let dma=Dma2{
+            base:r.read_u16()?,addr:r.read_u16()?,count:r.read_u16()?,left:r.read_u16()?,
+            page:r.read_u8()?,mode:r.read_u8()?,masked:r.read_bool()?,flip:r.read_bool()?,terminal:r.read_bool()?,
+        };
+        let command=r.read_bytes(1024)?;
+        let n_res=r.read_u32()? as usize;
+        if n_res>1024{return Err("FDC result queue too large in save-state".into());}
+        let mut result=VecDeque::with_capacity(n_res);
+        for _ in 0..n_res{result.push_back(r.read_u8()?);}
+        let mut cylinder=[0u8;4];r.read_raw(&mut cylinder)?;
+        let n_sense=r.read_u32()? as usize;
+        if n_sense>1024{return Err("FDC sense queue too large in save-state".into());}
+        let mut sense=VecDeque::with_capacity(n_sense);
+        for _ in 0..n_sense{sense.push_back((r.read_u8()?,r.read_u8()?));}
+        Ok(Self{dor,dma,command,result,cylinder,sense})
+    }
     /// Port I/O for the controller and DMA channel 2; None for other ports.
     pub fn io<F>(p:&mut Machine<F>,port:u16,input:bool,value:u8)->Result<Option<u8>,String>{
         // Dine's DOS reads disks through INT 13h; the controller is the
