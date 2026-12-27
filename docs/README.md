@@ -1,5 +1,12 @@
 # PIL documentation overview
 
+[Current TODO](../TODO.md) · [Recently completed](../RECENT.md)
+
+- **Run PIL** — [Quick start](../README.md#quick-start), [guest environments](GUEST_ENVIRONMENTS.md), [Markdown viewer](../programs/mdview/README.md)
+- **Write and debug programs** — [Language](LANGUAGE.md), [debugger](DEBUGGER.md), [examples](#executable-examples-and-implementation)
+- **Develop PIL** — [Plans and verification](#development-plans-and-verification), [PC devices](development/PC_DEVICES.md), [CI](development/CI.md)
+- **Look up past work** — [Milestones](history/MILESTONES.md), [previous roadmap](history/TODO_through_PR_574.md), [archives](#history-sources-and-handoff)
+
 Start here to find the language specification, executable examples, user guides
 and development plans. The complete documentation lives on the
 [dev branch](https://github.com/pyTony/PIL-Processor-Instruction-Language/tree/dev).
@@ -37,27 +44,6 @@ For commands and current limits see the [project README](../README.md),
 [Rust DOS console](DOS_CONSOLE.md), [DOS configuration](DOS_CONFIG.md),
 and [delivery feature matrix](history/archive/delivery_source/FEATURE_MATRIX.md).
 The `dev` tree and exported `main` runtime remain separate.
-
-## Historical development increments
-
-The entries below record earlier milestones, not the current project status.
-
-### 0.34.0-alpha.1
-
-AH02 character capture, AX3700 switch query and real-mode LES are implemented;
-Windows/Linux CI40624671136 passed328 tests and199 backend cases. Reports now identify version and step budget.
-See [current status](development/STATUS.md) and the
-[feature matrix](history/archive/delivery_source/FEATURE_MATRIX.md) for contracts and limits.
-
-## Previous delivery: 0.33.0-alpha.1
-
-[PR38](https://github.com/pyTony/PIL-Processor-Instruction-Language/pull/38) adds DOS AH25/35 vector
-services and ordinary-RAM memory XCHG86/87, including explicit memory LOCK.
-[Windows/Linux CI40621030314](https://github.com/pyTony/PIL-Processor-Instruction-Language/actions/runs/40621030314)
-passed319 Rust tests,185 full-state cases (7,224,306 trace bytes), standalone
-build/package checks and full Mandelbrot comparisons. No new full FreeDOS-image,
-ARM or legacy hardware run is claimed. Details: [current status](development/STATUS.md),
-[DOS service contracts](DOS_PROBE.md), [feature matrix](history/archive/delivery_source/FEATURE_MATRIX.md).
 
 ## What PIL does
 
@@ -123,8 +109,8 @@ questions; proposed syntax and plans are not implementation claims.
 
 | Document | Purpose |
 |---|---|
-| [Active TODO](../TODO.md) | `0.40`/`0.90`/`1.00` milestones, staged branches, and post-486 roadmap |
-| [Development status](development/STATUS.md) | Recent work log, verification evidence, and continuation notes (newest first) |
+| [Active TODO](../TODO.md) | Open issues and performance work |
+| [Development status](development/STATUS.md) | Earlier verification evidence and continuation notes |
 | [Dine architecture](development/DINE_ARCHITECTURE.md) | `pil-cpu`, `pil-pc`, `pil-bios`, and DOS boundaries |
 | [486DX, SVGA, and Windows plan](development/486DX_SVGA_WINDOWS_PLAN.md) | 486DX CPU profile, SVGA graphics, and protected-mode Windows roadmap |
 | [Linux boot plan](development/LINUX_BOOT_PLAN.md) | PC machine layer, MCC Interim Linux, and Microcore / Tiny Core targets |
@@ -157,23 +143,3 @@ questions; proposed syntax and plans are not implementation claims.
 Use the current language reference and executable sources for exact behavior.
 Consult release-specific evidence for what was tested: a passing backend
 comparison does not by itself establish full 386 or operating-system compatibility.
-
-## Windows 95 OSR2 MS-DOS Prompt (18 December 2026)
-
-The [platform plan](development/486DX_SVGA_WINDOWS_PLAN.md) records the
-windowed command prompt test. See [PC devices](development/PC_DEVICES.md)
-for the BIOS interrupt and VGA implementation.
-
-## Windows 95 OSR2 milestone (15 December 2026)
-
-User-verified on the local Windows host: Windows 95 OSR2 installation completed,
-Normal Mode reached the desktop with instruction history disabled, Calculator
-returned 2 for 1+1, Notepad accepted typing, and shutdown reached the
-safe-to-turn-off screen. These are manual observations, not automated CI
-coverage or a general Windows compatibility guarantee.
-
-Known limitations: VGA cursor trails and bitmap corruption, defective boot-logo
-display, and warm restart and file persistence not yet verified. The full
-486DX platform milestone remains open. This is an alpha development milestone,
-not a published runtime release. Proprietary installation media, disk images
-and private diagnostic logs are not included.
