@@ -27,6 +27,14 @@ pub(super) fn file(manifest:bool)->Result<Option<PathBuf>,String>{
     let title=if manifest{"Select ordered disk-set manifest"}else{"Mount read-only disk image"};
     choose_file(filter,title,false).map(|selection|selection.map(|(path,_)|path))
 }
+pub(super) fn save_state()->Result<Option<PathBuf>,String>{
+    let filter="PIL VM state (*.pilstate)\0*.pilstate\0All files\0*.*\0\0";
+    choose_file_ext(filter,"Save VM state",true,"pilstate").map(|s|s.map(|(path,_)|path))
+}
+pub(super) fn load_state()->Result<Option<PathBuf>,String>{
+    let filter="PIL VM state (*.pilstate)\0*.pilstate\0All files\0*.*\0\0";
+    choose_file_ext(filter,"Load VM state",false,"pilstate").map(|s|s.map(|(path,_)|path))
+}
 /// Choose an existing host path for the configuration editor.
 pub(crate) fn config_file(key:&str)->Result<Option<PathBuf>,String>{
     let filter=match key{
@@ -50,6 +58,9 @@ pub(super) fn new_floppy(drive:u8)->Result<Option<(PathBuf,u16)>,String>{
     Ok(Some((path,*size)))
 }
 fn choose_file(filter:&str,title:&str,save:bool)->Result<Option<(PathBuf,u32)>,String>{
+    choose_file_ext(filter,title,save,"img")
+}
+fn choose_file_ext(filter:&str,title:&str,save:bool,default_ext:&str)->Result<Option<(PathBuf,u32)>,String>{
     let filter:Vec<u16>=filter.encode_utf16().collect();
     let title:Vec<u16>=title.encode_utf16().chain(Some(0)).collect();
     let mut buffer=vec![0u16;32768];
@@ -67,7 +78,7 @@ fn choose_file(filter:&str,title:&str,save:bool)->Result<Option<(PathBuf,u32)>,S
     // exclusive creation. Disable the Save dialog's own test-file creation.
     info.flags=0x800|0x8|0x80000;
     info.filter_index=1;
-    let extension=[105u16,109,103,0]; // img
+    let extension:Vec<u16>=default_ext.encode_utf16().chain(Some(0)).collect();
     let ok=if save{
         info.flags|=0x10000;
         info.default_extension=extension.as_ptr();

@@ -24,6 +24,38 @@ impl Default for Cdrom {
 }
 
 impl Cdrom {
+    pub(super) fn save_state<W:std::io::Write>(&self,w:&mut pil_cpu::savestate::Writer<W>)->Result<(),String>{
+        w.write_u8(self.error)?;w.write_u8(self.features)?;w.write_u8(self.reason)?;
+        w.write_u8(self.sector)?;w.write_u16(self.count)?;w.write_u8(self.head)?;
+        w.write_u8(self.control)?;w.write_u8(self.status)?;
+        w.write_u8(self.sense.0)?;w.write_u8(self.sense.1)?;
+        w.write_u8(match self.phase{Phase::Idle=>0,Phase::Packet=>1,Phase::Identify=>2,Phase::Reply=>3,Phase::Disc=>4})?;
+        w.write_u64(self.limit as u64)?;w.write_bool(self.irq_pending)?;
+        w.write_u64(self.pos as u64)?;w.write_u64(self.end as u64)?;w.write_u64(self.phase_end as u64)?;
+        w.write_raw(&self.buf)
+    }
+    pub(super) fn load_state<R:std::io::Read>(r:&mut pil_cpu::savestate::Reader<R>)->Result<Self,String>{
+        let error=r.read_u8()?;let features=r.read_u8()?;let reason=r.read_u8()?;
+        let sector=r.read_u8()?;let count=r.read_u16()?;let head=r.read_u8()?;
+        let control=r.read_u8()?;let status=r.read_u8()?;
+        let sense=(r.read_u8()?,r.read_u8()?);
+        let phase=match r.read_u8()?{0=>Phase::Idle,1=>Phase::Packet,2=>Phase::Identify,3=>Phase::Reply,4=>Phase::Disc,v=>return Err(format!("invalid ATAPI phase {v}"))};
+        let limit=usize::try_from(r.read_u64()?).map_err(|_|"ATAPI limit overflow")?;
+        let irq_pending=r.read_bool()?;
+        let pos=usize::try_from(r.read_u64()?).map_err(|_|"ATAPI pos overflow")?;
+        let end=usize::try_from(r.read_u64()?).map_err(|_|"ATAPI end overflow")?;
+        let phase_end=usize::try_from(r.read_u64()?).map_err(|_|"ATAPI phase_end overflow")?;
+        let mut buf=[0u8;512];r.read_raw(&mut buf)?;
+        let valid=match phase{
+            Phase::Idle=>true,
+            Phase::Packet=>pos<12 && pos%2==0,
+            Phase::Identify=>pos<phase_end && phase_end==512,
+            Phase::Reply|Phase::Disc=>pos<phase_end && phase_end<=end && limit>0
+                && (phase==Phase::Disc || end<=buf.len()),
+        };
+        if !valid{return Err("invalid ATAPI transfer bounds in save-state".into());}
+        Ok(Self{error,features,reason,sector,count,head,control,status,sense,phase,limit,irq_pending,pos,end,phase_end,buf})
+    }
     pub(super) fn io(&mut self,port:u16,input:bool,word:bool,value:u16,cd:&mut Disk,pic:&mut Pair)->u16 {
         let v=value as u8;
         if port==0x376 && !input {

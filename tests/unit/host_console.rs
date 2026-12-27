@@ -871,6 +871,7 @@ fn booted_menu_has_no_dos_specific_entries(){
         cpu_khz:None,
     };
     let groups=front.media_menu_groups(&session,false);
+    assert!(groups.iter().any(|(t,_)|t=="State"));
     assert!(groups.iter().any(|(t,_)|t=="Second hard disk (HD1)"));
     assert!(groups[0].1.iter().any(|(_,l)|l.contains("Paste keymap:")));
     for (title,items) in &groups{

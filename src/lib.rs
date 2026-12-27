@@ -106,7 +106,10 @@ DOS and ROM:
       --guest-keymap us|uk|fi is the booted system's keyboard layout for
       pasted text. In DOS mode --hd-image DISK gives the program a fixed
       disk for INT 13h and the AT controller (not a DOS drive).
-      --cow keeps booted fixed disks and folder changes in RAM until exit.\n      Shared preferences use pil.conf or PIL_CONFIG.
+      --load-state FILE resumes a trusted booted PC snapshot. Omit --cpu,
+      --ram and --fpu. --force-load-state skips the disk fingerprint check.
+      --cow keeps booted fixed disks and folder changes in RAM until exit.
+      Shared preferences use pil.conf or PIL_CONFIG.
       With --config FILE, boot_hd and cdrom can select a hard disk and CD.
       Without a boot image or PROGRAM, the configuration's program and args start. Its
       fpu, mouse, ansi, utc_offset and host_pointer apply unless options
@@ -173,6 +176,8 @@ DOS and PC:
       --guest-keymap us|uk|fi is the booted system's keyboard layout for
       pasted text. In DOS mode --hd-image DISK gives the program a fixed
       disk for INT 13h and the AT controller (not a DOS drive).
+      --load-state FILE resumes a trusted booted PC snapshot. Omit --cpu,
+      --ram and --fpu. --force-load-state skips the disk fingerprint check.
       --cow keeps booted fixed disks and folder changes in RAM until exit.
       Shared preferences use pil.conf or PIL_CONFIG.
       With --config FILE, boot_hd and cdrom can select a hard disk and CD.

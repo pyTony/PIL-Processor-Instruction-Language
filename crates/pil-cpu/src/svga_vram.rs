@@ -32,6 +32,10 @@ impl SvgaVram {
         }
     }
 
+    pub(crate) fn from_parts(vram: Vec<u8>, bank: u16, banked: bool, lfb: bool) -> Self {
+        Self { vram, bank, banked, lfb }
+    }
+
     pub fn clear(&mut self) {
         self.vram.fill(0);
     }

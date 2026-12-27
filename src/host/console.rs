@@ -470,8 +470,16 @@ pub(crate) fn last_lines(text:&[u8],columns:u32,count:usize)->String{
 /// Apply the same console settings to interactive and redirected sessions.
 pub(crate) fn configure(session:&mut Session,options:&Options)->Result<(),String>{
     let offset=options.utc_offset.unwrap_or_else(local_utc_offset);
-    for command in [Some(format!("clock {offset}")),options.country.map(|c|format!("country {c}")),
-        options.rtc_year.map(|y|format!("rtc-year {y}")),options.guest_keymap.map(|k|format!("guest-keymap {}",k.name())),options.ansi.then(||"ansi on".to_string()),options.mouse.then(||"mouse on".to_string())].into_iter().flatten(){
+    let commands:Vec<String>=if session.restored_state{
+        let need_clock=session.machine().is_some_and(|p|p.clock_offset.is_none());
+        [need_clock.then(||format!("clock {offset}")),options.guest_keymap.map(|k|format!("guest-keymap {}",k.name()))]
+            .into_iter().flatten().collect()
+    }else{
+        [Some(format!("clock {offset}")),options.country.map(|c|format!("country {c}")),
+            options.rtc_year.map(|y|format!("rtc-year {y}")),options.guest_keymap.map(|k|format!("guest-keymap {}",k.name())),options.ansi.then(||"ansi on".to_string()),options.mouse.then(||"mouse on".to_string())]
+            .into_iter().flatten().collect()
+    };
+    for command in commands{
         let (reply,_)=session.command(0,&command)?;
         if reply.contains("\"ok\":false"){return Err(format!("{command}: {reply}"));}
     }
@@ -897,6 +905,45 @@ fn drive(session:&mut Session,front:&mut Front,rx:&mpsc::Receiver<Event>,sound:&
                     else if let Some(keys)=guest_shortcut(session,id){pending.extend(keys);}
                     else if let Some((mode,msg))=host_pointer_command(id){front.host_pointer=mode;note=Some(msg.into());}
                     else if let Some((keymap,msg))=guest_keymap_command(id){session.keymap=keymap;note=Some(msg.into());}
+                    else if matches!(id,36|37|38|39){
+                        let chosen=match id{
+                            38=>{
+                                #[cfg(windows)]{match media_dialog::save_state(){Ok(p)=>p,Err(e)=>{note=Some(e);None}}}
+                                #[cfg(not(windows))]{None}
+                            },
+                            39=>{
+                                #[cfg(windows)]{match media_dialog::load_state(){Ok(p)=>p,Err(e)=>{note=Some(e);None}}}
+                                #[cfg(not(windows))]{None}
+                            },
+                            _=>Some(session.state_path.clone().unwrap_or_else(||std::path::PathBuf::from("PILstate.pilstate"))),
+                        };
+                        if let Some(target)=chosen{
+                            if matches!(id,36|38){
+                                let folder_path=session.boot_folder_path.clone();
+                                let cd_path=session.cdrom_path.clone();
+                                match super::savestate::save_session(session,&target,folder_path.as_deref(),cd_path.as_deref()){
+                                    Ok(msg)=>{session.state_path=Some(target);note=Some(msg);},
+                                    Err(e)=>note=Some(e),
+                                }
+                            }else{
+                                let res=session.machine_mut().ok_or_else(||"session state lost".to_string())
+                                    .and_then(|m|super::savestate::load_into_machine(m,&target,false));
+                                match res{
+                                    Ok(msg)=>{
+                                        session.state_path=Some(target);
+                                        session.after_state_load();
+                                        pending.clear();
+                                        front.previous=None;
+                                        front.graphics_cache=None;
+                                        prev_disks=sample_disks(session);
+                                        resample=true;
+                                        note=Some(msg);
+                                    },
+                                    Err(e)=>note=Some(e),
+                                }
+                            }
+                        }
+                    }
                     else if let Some((khz,msg))=cpu_speed_command(id){front.cpu_khz=khz;cpu_pacer.set_khz(khz,now);resample=true;note=Some(msg);}
                     else if id>=100{
                         note=front.media_command(session,id);
@@ -1415,6 +1462,12 @@ impl Front{
         if booted{
             groups[0].1.push((18,"Cancel paste".into()));
             groups[0].1.extend(guest_keymap_menu_items(session.keymap));
+            let state_items=vec![
+                (36,"Quick save state".into()), (37,"Quick load state".into()),
+                #[cfg(windows)] (38,"Save state as...".into()),
+                #[cfg(windows)] (39,"Load state from...".into()),
+            ];
+            groups.push(("State".into(),state_items));
             let items=GUEST_SHORTCUTS.iter().map(|&(id,label,_,_)|(id,label.into())).collect();
             groups.push(("Send to guest".into(),items));
         }

@@ -102,6 +102,40 @@ impl Audio {
     pub fn irq_asserted(&self) -> bool {
         self.asserted
     }
+    pub(crate) fn save_state<W: std::io::Write>(&self, w: &mut pil_cpu::savestate::Writer<W>) -> Result<(), String> {
+        w.write_u32(self.command)?;
+        for &b in &self.bars { w.write_u32(b)?; }
+        for &m in &self.mixer { w.write_u16(m)?; }
+        w.write_u32(self.global)?;
+        for s in &self.streams { w.write_raw(s)?; }
+        w.write_u32(self.addr)?;
+        w.write_bool(self.ioc)?;
+        w.write_bool(self.asserted)?;
+        w.write_opt_u64(self.prev)?;
+        w.write_u64(self.phase)
+    }
+    pub(crate) fn load_state<R: std::io::Read>(r: &mut pil_cpu::savestate::Reader<R>) -> Result<Self, String> {
+        let command = r.read_u32()?;
+        let bars = [r.read_u32()?, r.read_u32()?];
+        let mut mixer = [0u16; 64];
+        for slot in &mut mixer { *slot = r.read_u16()?; }
+        let global = r.read_u32()?;
+        let mut streams = [[0u8; 16]; 3];
+        for s in &mut streams { r.read_raw(s)?; }
+        Ok(Self {
+            command,
+            bars,
+            mixer,
+            global,
+            streams,
+            addr: r.read_u32()?,
+            ioc: r.read_bool()?,
+            asserted: r.read_bool()?,
+            prev: r.read_opt_u64()?,
+            phase: r.read_u64()?,
+            pcm: Vec::new(),
+        })
+    }
     fn irq(&mut self, pic: &mut Pair) {
         let high = self.pending();
         if high && !self.asserted {

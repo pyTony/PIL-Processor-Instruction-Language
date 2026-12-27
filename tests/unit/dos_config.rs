@@ -260,3 +260,27 @@ fn general_pil_conf_rejects_guest_specific_keys(){
         assert!(parse_settings(bad,Path::new("base"),true).is_err(),"expected reject for: {bad}");
     }
 }
+
+#[test]
+fn load_state_config_parses_and_rejects_hardware_conflicts(){
+    let root=std::env::temp_dir().join(format!("pil-loadstate-conf-{}",std::process::id()));
+    let _=std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    let profile=root.join("resume.conf");
+    std::fs::write(&profile,"load_state=images/foo.pilstate\ncow=true\n").unwrap();
+    let settings=console_settings(Some(profile.to_str().unwrap())).unwrap();
+    assert_eq!(settings.load_state.as_deref(),root.join("images/foo.pilstate").to_str());
+    assert!(settings.cow);
+    for bad in [
+        "load_state=",
+        "load_state=a.pilstate\nload_state=b.pilstate",
+        "load_state=a.pilstate\ncpu=686",
+        "load_state=a.pilstate\nfpu=80387",
+        "load_state=a.pilstate\nram=256",
+        "load_state=a.pilstate\nprogram=HELLO.COM",
+        "load_state=a.pilstate\nargs=/k",
+    ]{
+        assert!(parse(bad,Path::new("base")).is_err(),"expected reject for: {bad}");
+    }
+    let _=std::fs::remove_dir_all(&root);
+}

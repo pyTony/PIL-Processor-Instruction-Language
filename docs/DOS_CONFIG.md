@@ -92,6 +92,37 @@ If the driver finds no device, check the active profile and ISO path.
 If the driver succeeds but MSCDEX fails, check the executable path,
 matching `/D:` names and drive letter availability.
 
+## Saving a booted PC
+
+In the graphical console, open the menu with Ctrl+Shift+M to quick-save or
+quick-load a booted machine. The default file uses the boot image name with
+a `.pilstate` extension. Windows also offers file pickers for saving and
+loading. To resume from the command line, run
+
+```text
+pil --dos-console --load-state images/system.pilstate
+```
+
+An explicit `--config` profile can use `load_state=images/system.pilstate`.
+Omit program, arguments, CPU, FPU and RAM settings. The snapshot restores
+the booted PC, including processor, memory and device state. It does not
+support individual DOS application sessions. Use trusted snapshots from
+the same build only. PILSTAT1 files contain guest RAM and may include secrets.
+
+Saving does **not** undo writes to backing images. The snapshot includes
+in-memory floppies and copy-on-write changes. Keep the original backing
+media unchanged. Resume can locate images under the snapshot directory.
+Automatically located fixed disks use copy-on-write, so save again to retain
+changes. Use `--boot-hd` for the first fixed image, `--hd-image` for the
+second and `--cdrom` for an external CD image. Explicit fixed images can be
+writable. Add `--cow` for disposable writes. Supply the original
+`--hd-folder` explicitly for a folder-backed disk.
+
+Media checks sample the image and cannot detect every change. Only use
+`--force-load-state` to bypass a known fingerprint mismatch. Size checks
+still apply. Host network access requires `--net` or an enabled network
+setting in the current configuration. Live host connections do not resume.
+
 ## Disposable hard disk sessions
 
 Run this command twice for two independent sessions using one base image.
