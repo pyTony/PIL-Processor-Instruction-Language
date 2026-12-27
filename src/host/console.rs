@@ -849,13 +849,16 @@ fn drive(session:&mut Session,front:&mut Front,rx:&mpsc::Receiver<Event>,sound:&
                     else if id==4{note=Some(session.disable_live_trace().map(|_|"Dispatch history disabled".to_string()).unwrap_or_else(|e|e));}
                     else if id==5{
                         paused=!paused;
-                        note=Some(if paused{"DOS debugger paused (Ctrl+Shift+F12 resumes)".into()}
-                            else{"DOS debugger resumed".into()});
+                        note=Some(if paused{"Guest paused (Ctrl+Shift+F12 resumes)".into()}
+                            else{"Guest resumed".into()});
                     }
-                    else if id==6{note=Some(session.enable_live_trace(256).map(|_|"256-entry DOS dispatch history enabled".to_string()).unwrap_or_else(|e|e));}
+                    else if id==6{note=Some(session.enable_live_trace(256).map(|_|"256-entry dispatch history enabled".to_string()).unwrap_or_else(|e|e));}
                     else if id==7{note=Some(session.start_text_write_watch().map(|_|"Text memory write watch enabled (B0000-BFFFF)".to_string()).unwrap_or_else(|e|e));}
                     else if id==8{note=Some(session.stop_text_write_watch().map(|_|"Text memory write watch disabled".to_string()).unwrap_or_else(|e|e));}
-                    else if id==9{note=Some(session.enable_service_trace().map(|_|"INT 10h/16h/21h service trace enabled".to_string()).unwrap_or_else(|e|e));}
+                    else if id==9{
+                        let msg=if session.machine().is_some_and(|p|p.booted){"INT 10h/16h service trace enabled"}else{"INT 10h/16h/21h service trace enabled"};
+                        note=Some(session.enable_service_trace().map(|_|msg.to_string()).unwrap_or_else(|e|e));
+                    }
                     else if id==10{note=Some(session.disable_service_trace().map(|_|"Service trace disabled".to_string()).unwrap_or_else(|e|e));}
                     else if id==15{note=Some(session.start_planar_trace().map(|_|"Planar write trace enabled (slow; columns 6,22,38,49,65 rows 370-429)".to_string()).unwrap_or_else(|e|e));}
                     else if id==16{note=Some(session.stop_planar_trace().map(|_|"Planar write trace disabled".to_string()).unwrap_or_else(|e|e));}
@@ -901,6 +904,7 @@ fn drive(session:&mut Session,front:&mut Front,rx:&mpsc::Receiver<Event>,sound:&
                     }
                     else if let Some(keys)=guest_shortcut(session,id){pending.extend(keys);}
                     else if let Some((mode,msg))=host_pointer_command(id){front.host_pointer=mode;note=Some(msg.into());}
+                    else if let Some((keymap,msg))=guest_keymap_command(id){session.keymap=keymap;note=Some(msg.into());}
                     else if matches!(id,36|37|38|39){
                         let chosen=match id{
                             38=>{
@@ -1351,7 +1355,7 @@ fn clipboard_mount_path(text:&str)->Result<&str,String>{
 pub(crate) fn host_pointer_menu_items(current:HostPointer)->Vec<(u16,String)>{
     let label=|mode:HostPointer,text:&str|if current==mode{format!("* {text}")}else{text.into()};
     vec![
-        (11,label(HostPointer::Auto,"Auto (hide while DOS cursor shows)")),
+        (11,label(HostPointer::Auto,"Auto (hide while guest cursor shows)")),
         (12,label(HostPointer::Show,"Always show host pointer")),
         (13,label(HostPointer::Hide,"Always hide host pointer")),
     ]
@@ -1361,6 +1365,26 @@ pub(crate) fn host_pointer_command(id:u16)->Option<(HostPointer,&'static str)>{
         11=>Some((HostPointer::Auto,"Host pointer: auto")),
         12=>Some((HostPointer::Show,"Host pointer: always shown")),
         13=>Some((HostPointer::Hide,"Host pointer: always hidden")),
+        _=>None,
+    }
+}
+
+#[cfg(any(windows,all(unix,feature="x11"),test))]
+pub(crate) fn guest_keymap_menu_items(current:super::guest_keymap::Keymap)->Vec<(u16,String)>{
+    use super::guest_keymap::Keymap;
+    let label=|map:Keymap,text:&str|if current==map{format!("* {text}")}else{text.into()};
+    vec![
+        (33,label(Keymap::Us,"Paste keymap: US")),
+        (34,label(Keymap::Uk,"Paste keymap: UK")),
+        (35,label(Keymap::Fi,"Paste keymap: Finnish")),
+    ]
+}
+pub(crate) fn guest_keymap_command(id:u16)->Option<(super::guest_keymap::Keymap,&'static str)>{
+    use super::guest_keymap::Keymap;
+    match id{
+        33=>Some((Keymap::Us,"Paste keymap: US")),
+        34=>Some((Keymap::Uk,"Paste keymap: UK")),
+        35=>Some((Keymap::Fi,"Paste keymap: Finnish")),
         _=>None,
     }
 }
@@ -1431,77 +1455,90 @@ impl Front{
         if let Some(window)=self.window.as_ref(){window.window.title(title);}
         let _=title;
     }
+    #[cfg(any(windows,all(unix,feature="x11"),test))]
+    fn media_menu_groups(&self,session:&Session,capturing:bool)->Vec<(String,Vec<(u16,String)>)>{
+        let booted=session.machine().is_some_and(|p|p.booted);
+        let mut groups=vec![("Clipboard".into(),vec![(1,"Copy".into()),(2,"Paste".into())])];
+        if booted{
+            groups[0].1.push((18,"Cancel paste".into()));
+            groups[0].1.extend(guest_keymap_menu_items(session.keymap));
+            let state_items=vec![
+                (36,"Quick save state".into()), (37,"Quick load state".into()),
+                #[cfg(windows)] (38,"Save state as...".into()),
+                #[cfg(windows)] (39,"Load state from...".into()),
+            ];
+            groups.push(("State".into(),state_items));
+            let items=GUEST_SHORTCUTS.iter().map(|&(id,label,_,_)|(id,label.into())).collect();
+            groups.push(("Send to guest".into(),items));
+        }
+        #[cfg(windows)]
+        {
+            let drives:&[char]=if booted{&['A','B']}else{&['A','B','D','E']};
+            for (index,drive) in drives.iter().enumerate(){
+                let base=100+index as u16*10;
+                let mut items=vec![(base+1,"Mount image...".into())];
+                if !booted{items.push((base+2,"Mount folder...".into()));}
+                if index<2{items.extend([(base+9,"New blank floppy...".into()),(base+3,"Open disk set...".into()),(base+4,"Next disk".into()),(base+5,"Previous disk".into()),(base+6,"Current disk".into())]);}
+                items.push((base+8,"Mount clipboard path".into()));
+                items.push((base+7,"Unmount".into()));
+                let title=if booted{format!("Floppy {drive}")}else{format!("Drive {drive}:")};
+                groups.push((title,items));
+            }
+        }
+        #[cfg(all(unix,feature="x11"))]
+        for (index,drive) in ['A','B'].iter().enumerate(){
+            let base=100+index as u16*10;
+            let items=vec![
+                (base+9,"New blank floppy (clipboard: KiB path)".into()),
+                (base+4,"Next disk".into()),
+                (base+5,"Previous disk".into()),
+                (base+6,"Current disk".into()),
+                (base+8,"Mount clipboard path".into()),
+                (base+7,"Unmount".into()),
+            ];
+            let title=if booted{format!("Floppy {drive}")}else{format!("Drive {drive}:")};
+            groups.push((title,items));
+        }
+        use super::session::FolderMenu;
+        if matches!(session.folder_menu,FolderMenu::Available|FolderMenu::Mounted){
+            let mut items=Vec::new();
+            #[cfg(windows)]
+            items.push((122,"Mount folder and restart guest...".into()));
+            items.push((128,"Mount clipboard folder and restart guest".into()));
+            if matches!(session.folder_menu,FolderMenu::Mounted){
+                items.push((127,"Unmount folder and restart guest".into()));
+            }
+            groups.push(("Second hard disk (HD1)".into(),items));
+        }
+        groups.push(("Mouse pointer".into(),host_pointer_menu_items(self.host_pointer)));
+        groups.push(("CPU speed".into(),cpu_speed_menu_items(self.cpu_khz)));
+        let free=crate::dine_window::free_scaling();
+        groups.push(("Display scaling".into(),vec![
+            (31,if free{"* Free scaling (keep aspect ratio)"}else{"Free scaling (keep aspect ratio)"}.into()),
+            (32,if !free{"* Integer scaling"}else{"Integer scaling"}.into()),
+        ]));
+        groups.push(("Diagnostics".into(),vec![
+            (17,format!("{} text capture (Ctrl+Shift+F11)",if capturing{"Stop"}else{"Start"})),
+            (3,"Save live guest snapshot".into()),
+            (14,"Save raw VGA framebuffer BMP (no host cursor)".into()),
+            (4,"Disable instruction history".into()),
+            (5,"Pause / resume guest execution (Ctrl+Shift+F12)".into()),
+            (6,"Enable 256-entry dispatch history".into()),
+            (7,"Watch all text video-memory writes (off by default)".into()),
+            (8,"Disable text video-memory watch".into()),
+            (9,if booted{"Trace BIOS video/keyboard calls"}else{"Trace BIOS video/keyboard and DOS calls"}.into()),
+            (10,if booted{"Disable BIOS service trace"}else{"Disable BIOS/DOS service trace"}.into()),
+            (15,"Trace writes to planar video columns 6,22,38,49,65 (slow)".into()),
+            (16,"Disable planar write trace".into()),
+            (30,"Toggle live performance monitor (title + CSV)".into()),
+        ]));
+        groups
+    }
     fn media_menu(&self,session:&Session,capturing:bool)->bool{
         let _=(session,capturing);
         #[cfg(any(windows,all(unix,feature="x11")))]
         if let Some(w)=self.window.as_ref(){
-            let mut groups=vec![("Clipboard".into(),vec![(1,"Copy".into()),(2,"Paste".into())])];
-            if session.machine().is_some_and(|p|p.booted){
-                groups[0].1.push((18,"Cancel paste".into()));
-                let items=GUEST_SHORTCUTS.iter().map(|&(id,label,_,_)|(id,label.into())).collect();
-                groups.push(("Send to guest".into(),items));
-                let state_items=vec![
-                    (36,"Quick save state".into()), (37,"Quick load state".into()),
-                    #[cfg(windows)] (38,"Save state as...".into()),
-                    #[cfg(windows)] (39,"Load state from...".into()),
-                ];
-                groups.push(("State".into(),state_items));
-            }
-            #[cfg(windows)]
-            for (index,drive) in ['A','B','D','E'].iter().enumerate(){
-                let base=100+index as u16*10;
-                if *drive=='D' && session.machine().is_some_and(|p|p.booted){continue;}
-                let mut items=vec![(base+1,"Mount image...".into()),(base+2,"Mount folder...".into())];
-                if index<2{items.extend([(base+9,"New blank floppy...".into()),(base+3,"Open disk set...".into()),(base+4,"Next disk".into()),(base+5,"Previous disk".into()),(base+6,"Current disk".into())]);}
-                items.push((base+8,"Mount clipboard path".into()));
-                items.push((base+7,"Unmount".into()));groups.push((format!("Drive {drive}:"),items));
-            }
-            #[cfg(all(unix,feature="x11"))]
-            for (index,drive) in ['A','B'].iter().enumerate(){
-                let base=100+index as u16*10;
-                let items=vec![
-                    (base+9,"New blank floppy (clipboard: KiB path)".into()),
-                    (base+4,"Next disk".into()),
-                    (base+5,"Previous disk".into()),
-                    (base+6,"Current disk".into()),
-                    (base+8,"Mount clipboard path".into()),
-                    (base+7,"Unmount".into()),
-                ];
-                groups.push((format!("Drive {drive}:"),items));
-            }
-            use super::session::FolderMenu;
-            if matches!(session.folder_menu,FolderMenu::Available|FolderMenu::Mounted){
-                let mut items=Vec::new();
-                #[cfg(windows)]
-                items.push((122,"Mount folder and restart guest...".into()));
-                items.push((128,"Mount clipboard folder and restart guest".into()));
-                if matches!(session.folder_menu,FolderMenu::Mounted){
-                    items.push((127,"Unmount folder and restart guest".into()));
-                }
-                groups.push(("Second hard disk (D:)".into(),items));
-            }
-            groups.push(("Mouse pointer".into(),host_pointer_menu_items(self.host_pointer)));
-            groups.push(("CPU speed".into(),cpu_speed_menu_items(self.cpu_khz)));
-            let free=crate::dine_window::free_scaling();
-            groups.push(("Display scaling".into(),vec![
-                (31,if free{"* Free scaling (keep aspect ratio)"}else{"Free scaling (keep aspect ratio)"}.into()),
-                (32,if !free{"* Integer scaling"}else{"Integer scaling"}.into()),
-            ]));
-            groups.push(("Diagnostics".into(),vec![
-                (17,format!("{} text capture (Ctrl+Shift+F11)",if capturing{"Stop"}else{"Start"})),
-                (3,"Save live guest snapshot".into()),
-                (14,"Save raw VGA framebuffer BMP (no host cursor)".into()),
-                (4,"Disable instruction history".into()),
-                (5,"Pause / resume guest execution (Ctrl+Shift+F12)".into()),
-                (6,"Enable 256-entry dispatch history".into()),
-                (7,"Watch all text video-memory writes (off by default)".into()),
-                (8,"Disable text video-memory watch".into()),
-                (9,"Trace BIOS video/keyboard and DOS calls".into()),
-                (10,"Disable BIOS/DOS service trace".into()),
-                (15,"Trace writes to planar video columns 6,22,38,49,65 (slow)".into()),
-                (16,"Disable planar write trace".into()),
-                (30,"Toggle live performance monitor (title + CSV)".into()),
-            ]));
+            let groups=self.media_menu_groups(session,capturing);
             w.window.popup(groups);return true;
         }
         false

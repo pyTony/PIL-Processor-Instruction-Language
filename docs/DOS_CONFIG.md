@@ -8,6 +8,22 @@ The Python-free Rust route is `pil --dos-text` (Windows:
 `sh tools/PILdos.sh --rust-text`. It reads the same startup and drive configuration.
 See [Rust DOS console](DOS_CONSOLE.md) for options and redirected I/O behavior.
 
+## Shared host preferences
+
+An optional `pil.conf` beside the selected profile supplies defaults. With
+no profile selected, PIL looks in the working directory. Set `PIL_CONFIG`
+to use a specific shared file. Profile settings override shared preferences
+and command-line options have highest priority. A file explicitly selected
+as the guest profile is read once as a profile.
+
+Shared files accept only `guest_keymap`, `country`, `utc_offset`,
+`host_pointer`, `speaker_volume`, `mouse`, `ansi`, `forms_model` and
+`mhz`. Keep media, network and program settings in the guest profile.
+
+In the graphical console for a booted PC, Ctrl+Shift+M opens the menu.
+Choose US, UK or Finnish under Clipboard to match the guest keyboard
+layout for pasted text. This selection lasts for the session.
+
 ## Separate disk boot profiles
 
 Start the supplied Windows 95 profile `win95.conf` from the project directory.
