@@ -131,6 +131,32 @@ class ShortcutTests(unittest.TestCase):
             self.assertTrue(ico_path.is_file())
             self.assertTrue(png_path.is_file())
 
+    def test_os_shortcut_win95_mbr_and_mouse_args(self):
+        os_spec = importlib.util.spec_from_file_location('os_shortcuts_ext', ROOT / 'tools/make_os_shortcuts.py')
+        os_mod = importlib.util.module_from_spec(os_spec)
+        os_spec.loader.exec_module(os_mod)
+
+        fake_root = Path(self.temp.name) / 'checkout'
+        (fake_root / 'images').mkdir(parents=True)
+        ico_path, png_path = os_mod.icons_for('pil-win95', fake_root)
+        self.assertEqual(ico_path, fake_root / 'tools/PILwin95.ico')
+        self.assertEqual(png_path, fake_root / 'tools/PILwin95.png')
+
+        blank = fake_root / 'images/blank.img'
+        blank.write_bytes(bytes(512))
+        self.assertFalse(os_mod.has_mbr_boot_signature(blank))
+        bootable = fake_root / 'images/boot.img'
+        bootable.write_bytes(bytes(510) + b'\x55\xaa')
+        self.assertTrue(os_mod.has_mbr_boot_signature(bootable))
+
+        conf = fake_root / 'win95.conf'
+        conf.write_text('cpu=686\n', encoding='utf-8')
+        with patch.object(os_mod, 'emit_shortcut') as emit:
+            os_mod.make_config_shortcut(fake_root, 'pil-win95', 'PIL Windows 95', 'desc', conf, True, mouse=True)
+            self.assertEqual(emit.call_args.args[4], ['--config', 'win95.conf', '--mouse', '--net'])
+            os_mod.make_shortcut(fake_root, 'pil-linux', 'PIL Linux', 'desc', bootable, '686', 1024, True, mouse=True, boot_hd=True)
+            self.assertEqual(emit.call_args.args[4], ['--boot-hd', 'images/boot.img', '--cpu', '686', '--ram', '1024', '--mouse', '--net'])
+
 
 if __name__ == '__main__':
     unittest.main()
