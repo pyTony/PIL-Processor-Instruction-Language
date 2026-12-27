@@ -1,5 +1,7 @@
 # PIL PC boot handoff · 14 December 2026
 
+> **Archived 27 December 2026.** Replaced by the [later desktop and command prompt evidence](486DX_SVGA_WINDOWS_PLAN.md) and [PC validation plan](../../development/PC_VALIDATION.md).
+
 **Next checkpoint:** Capture the control transfer preceding the VM86 #GP at `0174:10000`. Normal and Safe mode both show the Windows protection error.
 
 ## Reproduce
@@ -10,7 +12,7 @@ The user reached the hard disk startup menu and **Command prompt only** on the 6
 .\target\release\pil.exe --dos-console --window --config .\win95.conf
 ```
 
-[win95.conf](../../win95.conf) selects the 686 CPU, unlimited speed, Finnish keyboard, mouse, installation CD and shared DOS programs on D:. Adjust relative paths in a working copy. Comment out the CD and D lines if those resources are absent. For a minimal comparison use the same disk without the profile.
+[win95.conf](../../../win95.conf) selects the 686 CPU, unlimited speed, Finnish keyboard, mouse, installation CD and shared DOS programs on D:. Adjust relative paths in a working copy. Comment out the CD and D lines if those resources are absent. For a minimal comparison use the same disk without the profile.
 
 ```powershell
 .\target\release\pil.exe --dos-console --window --boot-hd .\images\win95-install-ready.img --cpu 686
@@ -105,14 +107,14 @@ the short instruction ring will likely have overwritten the transition.
 
 1. For a stop, compare the newest matching record in `PILdos-stops.jsonl` with the tested build and launch command. Check CPU model, location, instruction bytes, exception history and transitions.
 2. For a stall, use **Diagnostics → Save live guest snapshot** twice several seconds apart. Compare execution locations and disk activity. Enable 256-entry dispatch history near the failure if repeatable. Keep the matching performance CSV when investigating throughput.
-3. Reproduce the smallest supported hardware operation with an original fixture in [boot tests](../../tests/unit/dos_boot.rs). Check [PC devices](PC_DEVICES.md) and [repository guidance](../../AGENTS.md). Keep device logic in `crates/pil-pc`, firmware in `crates/pil-bios` and UI in `src/host`. Avoid guest-specific instruction skips or hard-coded addresses.
+3. Reproduce the smallest supported hardware operation with an original fixture in [boot tests](../../../tests/unit/dos_boot.rs). Check [PC devices](../../development/PC_DEVICES.md) and [repository guidance](../../../AGENTS.md). Keep device logic in `crates/pil-pc`, firmware in `crates/pil-bios` and UI in `src/host`. Avoid guest-specific instruction skips or hard-coded addresses.
 4. Open small PRs against `dev` with tests and updated documentation. Use GitHub CI for validation. Distinguish synthetic test results from live guest observations. Keep private logs, disk images and installation media out of commits.
 
 ## Follow-up priorities
 
 - Verify startup disk creation and Windows normal boot before expanding hardware support. Implement further DMA behavior when a trace demonstrates the need.
 - Tiny Core reached a shell. Check clipboard selection after releasing mouse capture and use text capture around `dmesg`. Investigate the observed TSC watchdog skew separately from boot failures.
-- Termux defaults to terminal rendering. Full VGA and the popup menu require a build with `--features x11`, Termux:X11 and `--window`. See [console controls](../DOS_CONSOLE.md) and [media handling](../DOS_INSTALL_MEDIA.md).
+- Termux defaults to terminal rendering. Full VGA and the popup menu require a build with `--features x11`, Termux:X11 and `--window`. See [console controls](../../DOS_CONSOLE.md) and [media handling](../../DOS_INSTALL_MEDIA.md).
 - Defer accelerated PCI graphics until boot is repeatable. A separate 3dfx device alongside VGA/VBE with a host wgpu backend is a design proposal. Evaluate PCI discovery, BAR mapping and framebuffer coherence before selecting a renderer.
 
 ## Follow-up after #444

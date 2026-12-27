@@ -256,5 +256,5 @@ for the detailed run record.
 [386 completion](../history/development/ISA_COMPLETION_PLAN.md) orders the CPU/effect/system work.
 [Modern CPU/x86-64 verification](../history/development/X86_64_VERIFICATION_PLAN.md) adds a parallel
 oracle for defined overlapping behavior and later true64-bit operations.
-It cannot replace the386-specific hardware lane. [OS targets](OS_COMPATIBILITY_TARGETS.md)
+It cannot replace the386-specific hardware lane. [OS targets](../history/plans/OS_COMPATIBILITY_TARGETS.md)
 describe later machine milestones,not suite passes or current boot support.

@@ -1,3 +1,25 @@
+# Development status · 27 December 2026
+
+The [active roadmap](../../TODO.md) tracks remaining work. The
+[archive index](../history/plans/README.md) maps superseded proposals to their replacements.
+See [recent merges](../../RECENT.md) for the latest changes, including NAT ping forwarding and Windows 95 shortcuts.
+
+- [PC boot](../BOOT.md) now includes PIIX3 IDE, PCI audio, optional RTL8139
+  I/O and MMIO, ACPI root bridge resources and RTC alarms. See the
+  [guest validation plan](PC_VALIDATION.md) for checks still outstanding.
+- The 686 profile gained x87 conditional moves and comparisons that set
+  integer flags. [Block execution](BLOCK_COMPILER.md) uses larger caches,
+  flat native steps and adaptive polling. Native windows skip unchanged
+  graphics frames.
+- [FAT imports](../CONTAINERS.md) preserve valid VFAT names. The
+  [DOS drive guide](../DRIVE_D.md) covers writable copies.
+- [Native applications](../NATIVE_APPLICATIONS.md) share a loader interface
+  for DOS, static i386 ELF32 and Win32 PE32. New examples include
+  [console filters](../../programs/win95/filters/README.md) and
+  [MDView](../../programs/mdview/README.md).
+
+The entries below retain their original dates and test results.
+
 # PIL_SERVICE_TRACE snapshot reports its result — 10 December 2026
 
 Tony saw no snapshot after closing the window of a ReactOS boot and could not
@@ -180,7 +202,7 @@ emitter of #332 was not reviewed.
 
 # 80387 IRQ13 exceptions and x87 instructions inside blocks — 25 November 2026
 
-Follow-on to Linux boot plan milestone 5 (`docs/development/LINUX_BOOT_PLAN.md`).
+Follow-on to Linux boot plan milestone 5 (`docs/history/plans/LINUX_BOOT_PLAN.md`).
 - `crates/pil-cpu/src/fpu_math.rs`, `crates/pil-cpu/src/fpu_present.rs`:
   complete unmasked 80387 exceptions on the AT `ERROR#` / `IRQ13` path when
   `error_irq` is set: stack underflow/overflow (`IE|SF`, `C1`), invalid
@@ -211,7 +233,7 @@ f 100` runs `44.51M` steps in `1.57 s` (`28.4M` steps/s, `sum 15584`, up
 from `3.7M` steps/s).
 # Protected-mode and 32-bit-stack precompiled forms — 25 November 2026
 
-Linux boot plan milestone 5 (`docs/development/LINUX_BOOT_PLAN.md`).
+Linux boot plan milestone 5 (`docs/history/plans/LINUX_BOOT_PLAN.md`).
 - `form_machines` (`src/lib.rs`) and `FILLS` (`crates/pil-cpu/src/precompiled/mod.rs`)
   now enumerate 16-bit real mode, 32-bit protected mode with a 32-bit stack,
   16-bit ring-3 protected mode, real mode with a 32-bit stack, and `[ESP]`
@@ -854,7 +876,7 @@ FreeDOS kernel boot not tried. Not run on Linux.
 
 Tony: "Boot early linux and implement the compiled protected code. First
 modularize OS layer to have common functionality available for linux
-also." Plan: docs/development/LINUX_BOOT_PLAN.md (separate PR). A booted
+also." Plan: docs/history/plans/LINUX_BOOT_PLAN.md (separate PR). A booted
 kernel uses no DOS, so the DOS run by Dine has to be a layer over the PC,
 not part of it.
 - dos::Loaded keeps the machine: CPU, RAM, segment state, FPU, devices

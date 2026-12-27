@@ -1,11 +1,13 @@
 # PIL reference — implemented language
 
+For the ISA-independent parser and its Z80 consumer, see [pil-ir](../crates/pil-ir/src/lib.rs) and [Z80 and CP/M](Z80_CPM.md).
+
 [All PIL documentation](https://github.com/pyTony/PIL-Processor-Instruction-Language/blob/dev/docs/README.md)
 
-This is the reference for the executable PIL grammar in the current repository,
+This reference covers the x86 PIL grammar,
 checked against the parser, interpreter and Rust emitter in
 [crates/pil-cpu/src/lib.rs](https://github.com/pyTony/PIL-Processor-Instruction-Language/blob/dev/crates/pil-cpu/src/lib.rs).
-The [original v0.1 proposal](https://github.com/pyTony/PIL-Processor-Instruction-Language/blob/dev/docs/design/processor_instruction_language_v01.md)
+The [original v0.1 proposal](https://github.com/pyTony/PIL-Processor-Instruction-Language/blob/dev/docs/history/plans/processor_instruction_language_v01.md)
 is a separate design document. Its architecture declarations, encoding DSL,
 effect graphs, helpers and restart checkpoints are not executable syntax.
 

@@ -398,7 +398,7 @@ added. References consulted:
   https://gitlab.com/x86-psABIs/x86-64-ABI
 - Microsoft archived KB126746 (WfW),KB138349 (Windows95),KB182751 (Windows98),
   KB126690 (NT4); exact archive URLs and NT3.51 vendor-announcement evidence/
-  retrieval caveats in docs/development/OS_COMPATIBILITY_TARGETS.md.
+  retrieval caveats in docs/history/plans/OS_COMPATIBILITY_TARGETS.md.
 
 No manual prose,OS media,implementation or test vectors imported. Modern-CPU
 evidence is explicitly distinct from386-specific behavior and machine boot tests.

@@ -1,11 +1,13 @@
 # Processor Instruction Language (PIL) v0.1
 
-[All PIL documentation](../README.md)
+> **Archived 27 December 2026.** Replaced by the [implemented x86 grammar](../../LANGUAGE.md) and [shared IR architecture](../../development/DINE_ARCHITECTURE.md).
+
+[All PIL documentation](../../README.md)
 Design proposal — 26 October 2026
 
 This document preserves the proposed architecture and future language. It is
 not the executable grammar or a current implementation-status report. See
-[the implemented PIL reference](../LANGUAGE.md) for supported syntax and APIs.
+[the implemented PIL reference](../../LANGUAGE.md) for supported syntax and APIs.
 Statements about the first proof/toolchain below describe the original milestone.
 
 ## Purpose and first target
@@ -229,7 +231,7 @@ CPU correctness alone does not boot Windows. Supply an AT-compatible platform wi
 
 Device callbacks receive guest physical addresses or port numbers. Never expose raw host pointers in PIL. Machine state serialization includes device and event state. Disk image mounting must preserve explicit geometry/controller assumptions.
 
-Selected Tiny386 devices are now the preferred platform starting point, behind a separate C ABI. See [the platform adapter plan](../platform/tiny386-adapter.md) for the proposed boundary, CPU coupling and checked licence notes. No upstream sources have been imported yet.
+Selected Tiny386 devices are now the preferred platform starting point, behind a separate C ABI. See [the platform adapter plan](tiny386-adapter.md) for the proposed boundary, CPU coupling and checked licence notes. No upstream sources have been imported yet.
 
 ## 10. ESP32 execution strategy
 
@@ -368,4 +370,3 @@ https://github.com/hchunhui/tiny386
 
 [S13] Tiny386 instruction definitions:
 https://github.com/hchunhui/tiny386/blob/master/i386ins.def
-

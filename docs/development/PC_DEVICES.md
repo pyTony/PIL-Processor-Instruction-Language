@@ -3,6 +3,16 @@
 Hardware device profiles inside the shared PC machine layer (`crates/pil-pc`
 and `crates/pil-bios`), independent of any guest program.
 
+## PCI and storage
+
+Configuration mechanism 1 and the PCI BIOS expose the same bus. The
+[boot guide](../BOOT.md) lists the functions and ACPI resource windows.
+PIIX3 IDE (`8086:7010`) exposes channel timing registers at 40h and 42h
+and side timing at 44h. Primary and secondary channels use legacy ports
+and IRQ14/15. Dword ATA data I/O is PIO. Bus-master DMA is absent.
+See [AC’97 playback](../PCI_AUDIO.md) and [RTL8139 BARs](../RTL8139_TRACE.md)
+for driver setup and diagnostics.
+
 ## VGA and VESA VBE 2.0 SVGA
 
 - **CRTC & I/O address selection:** Colour-text CRTC registers (`3B4h`/`3D4h`
@@ -465,7 +475,8 @@ CheckIt stopped on a write of `11h` to CMOS register `01h`. Ports
 `70h/71h` now expose independent alarm seconds, minutes and hours at
 `01h`, `03h` and `05h`. All three start at zero and retain raw bytes,
 including wildcard bits, across calendar SET changes. Writes affect only
-the emulated RTC. Alarm matching and alarm interrupts remain unsupported.
+the emulated RTC. Status B AIE enables matching. Status C AF records
+a match. See [RTC integration](RTC_INTEGRATION.md) for IRQ8 and BIOS calls.
 
 ## Optional floppy tape register
 

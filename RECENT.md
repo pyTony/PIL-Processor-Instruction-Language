@@ -6,6 +6,7 @@ These changes are in the development branch. The runtime on main ships separatel
 
 ## 27 December 2026
 
+- [#576](https://github.com/pyTony/PIL-Processor-Instruction-Language/pull/576) — Added a Windows 95 shortcut, explicit mouse selection and bootable hard disk detection.
 - [#574](https://github.com/pyTony/PIL-Processor-Instruction-Language/pull/574) — User-mode NAT forwards external ICMP echo requests so guests can ping outside the virtual network.
 - [#573](https://github.com/pyTony/PIL-Processor-Instruction-Language/pull/573) — ACPI now reports the PCI root bridge windows for legacy IDE and PCI device resources.
 - [#572](https://github.com/pyTony/PIL-Processor-Instruction-Language/pull/572) — The CPU runs blocks from a flat instruction array, caches more address translations and adjusts polling frequency to device activity.

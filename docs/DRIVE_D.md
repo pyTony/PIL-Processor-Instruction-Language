@@ -1,5 +1,9 @@
 # Drive D: (your own DOS programs)
 
+PILdos accepts long directory names in classic INT 21h directory calls
+and supports long-name searches and 8.3 aliases. Mounted VFAT images are
+read-only. Use a host folder for changes that should persist.
+
 ## Writable copies of FAT images
 
 For a FAT12 or FAT16 floppy or hard-disk image, the terminal can copy the
@@ -24,7 +28,8 @@ python3 tools/dos_terminal.py --headless --drive A=drives/A/LABEL-IDENTIFIER ima
 DOS changes persist in the host folder and do not alter the original image.
 This is a file-level copy, not a writable image or a bootable disk: raw sector
 access and disk capacity are not replicated. Empty directories and ZIP files
-are retained, but FAT volume metadata, long filenames, file attributes and
+are retained along with valid VFAT long names. A failed VFAT checksum
+falls back to the short name. FAT volume metadata, file attributes and
 timestamps are not preserved. Unsupported names cause the import to fail.
 If an I/O error leaves an incomplete new folder, the error identifies it; remove
 that incomplete folder before retrying. The `drives` folder is git-ignored.

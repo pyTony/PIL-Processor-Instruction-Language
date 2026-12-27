@@ -1,4 +1,4 @@
-See the [current runtime release notes](../delivery/source/RELEASE_NOTES.md). The following document covers the historical 0.35 alpha.
+See the [archived runtime release notes](history/archive/delivery_source/RELEASE_NOTES.md). The following document covers the historical 0.35 alpha.
 
 # PIL 0.35.0-alpha.1
 

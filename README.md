@@ -12,7 +12,7 @@ This `dev` branch holds the full source, tests, verification scripts, design pla
 
 - Verify that Windows 95 keeps saved files after a cold boot from disk.
 - Boot the ReactOS LiveCD to a desktop that accepts keyboard and mouse input.
-- Move graphics conversion and network/audio polling off the CPU thread.
+- Measure graphics conversion and network/audio polling before moving them off the CPU thread.
 
 [Full TODO](TODO.md) · [Documentation index](docs/README.md)
 
@@ -62,6 +62,7 @@ binary is in `target/debug`.
 ## Development & archive
 
 - [Documentation index](docs/README.md)
+- [Active roadmap](TODO.md) and [archived plans](docs/history/plans/README.md)
 - [Target-side guest environments](docs/GUEST_ENVIRONMENTS.md)
 - [Cross-OS native targets plan](docs/development/CROSS_OS_NATIVE_TARGETS_PLAN.md)
 - [GitHub and delivery workflow](docs/GITHUB.md)

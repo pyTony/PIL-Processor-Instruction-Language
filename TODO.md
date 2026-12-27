@@ -4,7 +4,7 @@
 
 ## Guest compatibility
 
-- [ ] **Windows 95 OSR2** — Save a file, shut down, cold boot from the installed disk and verify the file survives. Setup and the desktop have already been [demonstrated](docs/development/486DX_SVGA_WINDOWS_PLAN.md). [#411](https://github.com/pyTony/PIL-Processor-Instruction-Language/issues/411)
+- [ ] **Windows 95 OSR2** — Save a file, shut down, cold boot from the installed disk and verify the file survives. Setup and the desktop have already been [demonstrated](docs/history/plans/486DX_SVGA_WINDOWS_PLAN.md). [#411](https://github.com/pyTony/PIL-Processor-Instruction-Language/issues/411)
 - [ ] **ReactOS** — Boot the LiveCD and verify keyboard and mouse interaction on the desktop. [#510](https://github.com/pyTony/PIL-Processor-Instruction-Language/issues/510)
 - [ ] **BIOS** — Warn and return an unsupported result for probes of absent optional firmware. [#414](https://github.com/pyTony/PIL-Processor-Instruction-Language/issues/414)
 - [ ] **Mouse** — Let the host menu select COM1, PS/2 or no mouse and apply the selection on guest restart. [#412](https://github.com/pyTony/PIL-Processor-Instruction-Language/issues/412)
@@ -16,17 +16,41 @@
 
 ## Performance
 
+The cache, graphics, polling and block changes are recorded in
+[development status](docs/development/STATUS.md). Measure frame conversion,
+scaling and network/audio polling separately before moving work off the
+execution thread. Compare the same guest interval and check input latency,
+audio continuity and frame contents.
+
 - [ ] Move framebuffer conversion and scaling to the window thread.
 - [ ] Move NAT and audio polling to helper threads.
 - [ ] Longer term, compile hot PIL blocks in the background while precompiled forms continue to run. See the [block compiler plan](docs/development/BLOCK_COMPILER.md).
 
-## Further planning
+## Development plans
 
-See the [hardware oracle](docs/development/HOST_CPU_ORACLE.md),
-[Linux boot plan](docs/development/LINUX_BOOT_PLAN.md) and
-[OS compatibility targets](docs/development/OS_COMPATIBILITY_TARGETS.md).
-The [previous roadmap](docs/history/TODO_through_PR_574.md) preserves the
-milestones, completed baseline and longer-term proposals.
+The workspace is at `0.51.0-alpha.1`. The [archived roadmap](docs/history/plans/ROADMAP_0_40.md)
+keeps the original release goals, issue list and longer-term proposals.
+
+- [PC validation](docs/development/PC_VALIDATION.md) covers booted Linux and
+  Windows guests, PCI resource discovery, graphics, persistence and restart.
+- [Cross-OS native targets](docs/development/CROSS_OS_NATIVE_TARGETS_PLAN.md)
+  covers direct guest applications. Start with dynamic ELF32 loading and
+  missing PE32 imports identified by small test programs.
+- [Host CPU oracle](docs/development/HOST_CPU_ORACLE.md) describes the
+  remaining differential testing work for post-486 forms. Compare registers,
+  defined flags and modified memory against the shared CPU implementation.
+- [Block compiler](docs/development/BLOCK_COMPILER.md) follow-up work includes
+  side exits across stores and branches. Check fault state and event deadlines
+  against scalar execution before measuring throughput.
+- [Z80 and CP/M](docs/Z80_CPM.md) already exercise a second ISA through
+  `pil-ir`. Track CPU conformance separately from the proposed application
+  wrapper integration.
+
+## Release goals
+
+The proposed 0.90 gate covers cross-backend and guest validation, packaging
+and a freeze of the language, CLI, configuration, file formats and Dine ABI.
+The 1.0 goal adds compatibility guarantees after a stable testing period.
 
 ## Standing rules
 

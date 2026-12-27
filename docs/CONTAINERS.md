@@ -1,6 +1,9 @@
-# FAT16 disk images and ZIP packages
+# FAT12 and FAT16 disk images and ZIP packages
 
-PIL can read FAT16 `.img`/`.ima` files and `.zip` archives directly. These are
+The diagnostic switches such as `--dos-probe` require the
+`development` feature, enabled by default on dev and omitted from runtime exports.
+
+PIL can read FAT12 and FAT16 `.img`/`.ima` files and `.zip` archives directly. These are
 read-only host import tools feeding the existing DOS executable probe; they do
 not mount a guest drive, boot FreeDOS or implement DOS filesystem calls.
 
@@ -69,8 +72,12 @@ first observed blockers and reached instructions, not whole-program coverage.
 
 | Input | Supported | Not currently supported |
 |---|---|---|
-| Disk image | First FAT16 MBR partition (types04/06/0E), or FAT16 superfloppy;512-byte sectors;8.3 ASCII names | FAT12,FAT32,ISO,GPT,extended/logical partitions,long filenames,legacy non-ASCII short names |
+| Disk image | First supported MBR partition (01/04/06/0E) or FAT12/FAT16 superfloppy, 512-byte sectors, ASCII 8.3 names and valid VFAT long names | FAT32, ISO, GPT, extended/logical partitions, legacy non-ASCII short names |
 | ZIP | Stored(method0) and DEFLATE(method8);fixed/dynamic/stored DEFLATE blocks;central-directory sizes;data descriptors;ASCII or flagged UTF8 names | ZIP64,multi-disk,encryption,other compression methods,legacy non-ASCII filenames,symlinks |
+
+Listing and extraction retain valid VFAT directory and file names. Entry
+lookup accepts the long path or its 8.3 aliases. An invalid long-name
+checksum falls back to the short name. See [writable copies](DRIVE_D.md).
 
 The implementation uses Rust standard-library code without new crates or host
 Python/unzip/mount dependencies. ZIP checks compare local/central headers,
