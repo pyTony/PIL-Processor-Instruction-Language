@@ -211,6 +211,57 @@ fn boot_profile_is_separate_from_dos_startup(){
 }
 
 #[test]
+fn general_pil_conf_provides_defaults_and_profile_overrides_win(){
+    let root=std::env::temp_dir().join(format!("pil-general-conf-{}",std::process::id()));
+    let _=std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::write(
+        root.join("pil.conf"),
+        "guest_keymap=fi\nmouse=true\nspeaker_volume=50\nhost_pointer=auto\ncountry=358\nforms_model=compact\nansi=true\nmhz=33\n",
+    ).unwrap();
+    let profile=root.join("guest.conf");
+    std::fs::write(
+        &profile,
+        "boot_hd=disk.img\nspeaker_volume=25\ncpu=686\nansi=false\nmhz=max\n",
+    ).unwrap();
+    let settings=console_settings(Some(profile.to_str().unwrap())).unwrap();
+    assert_eq!(settings.guest_keymap,Some(dos::guest_keymap::Keymap::Fi));
+    assert!(settings.mouse);
+    assert_eq!(settings.host_pointer,Some(HostPointer::Auto));
+    assert_eq!(settings.forms_model,Some(FormsModel::Compact));
+    assert_eq!(settings.speaker_volume,Some(25));
+    assert!(!settings.ansi);
+    assert_eq!(settings.cpu_khz,None);
+    assert_eq!(settings.cpu,Some(crate::address::CpuModel::I686));
+    assert_eq!(settings.boot_hd.as_deref(),root.join("disk.img").to_str());
+    let _=std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn general_pil_conf_rejects_guest_specific_keys(){
+    for bad in [
+        "boot_hd=disk.img",
+        "cdrom=disc.iso",
+        "load_state=disk.pilstate",
+        "program=HELLO.COM",
+        "args=/k",
+        "cpu=686",
+        "fpu=80387",
+        "ram=256",
+        "cow=true",
+        "net=true",
+        "#@shell=true",
+        "own_programs=none",
+        "load_state=image.pilstate",
+        "own_programs=D",
+        "D=driveD",
+        "diskset_a=set.lst",
+    ]{
+        assert!(parse_settings(bad,Path::new("base"),true).is_err(),"expected reject for: {bad}");
+    }
+}
+
+#[test]
 fn load_state_config_parses_and_rejects_hardware_conflicts(){
     let root=std::env::temp_dir().join(format!("pil-loadstate-conf-{}",std::process::id()));
     let _=std::fs::remove_dir_all(&root);

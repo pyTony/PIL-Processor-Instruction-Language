@@ -117,6 +117,9 @@ pub(crate) fn host_path(text:&str)->PathBuf{
     PathBuf::from(text)
 }
 fn parse(text:&str,parent:&Path)->Result<Config,String>{
+    parse_settings(text,parent,false)
+}
+fn parse_settings(text:&str,parent:&Path,general:bool)->Result<Config,String>{
     let mut config=Config{base:parent.to_path_buf(),..Config::default()};
     for (i,line) in text.trim_start_matches('\u{feff}').lines().enumerate(){
         let line=line.trim();
@@ -125,6 +128,10 @@ fn parse(text:&str,parent:&Path)->Result<Config,String>{
         };
         let (key,value)=line.split_once('=').ok_or_else(||format!("config line {} needs KEY=VALUE",i+1))?;
         let key=key.trim();let value=value.trim();
+        let normalized=key.to_ascii_lowercase().replace('-',"_");
+        if general && !matches!(normalized.as_str(),"guest_keymap"|"country"|"utc_offset"|"host_pointer"|"speaker_volume"|"mouse"|"ansi"|"forms_model"|"mhz"){
+            return Err(format!("general config cannot set {key} on line {}. Use a guest profile.",i+1));
+        }
         if key.eq_ignore_ascii_case("program"){
             if value.is_empty()||config.program.is_some(){return Err(format!("invalid or duplicate program on config line {}",i+1));}
             let (outer,inner)=crate::containers::split_container_path(value).map_or((value,None),|(a,b)|(a,Some(b)));
@@ -142,7 +149,7 @@ fn parse(text:&str,parent:&Path)->Result<Config,String>{
             if !matches!(country,1|358)||config.country.replace(country).is_some(){return Err(format!("invalid or duplicate country on config line {}",i+1));}
             continue;
         }
-        let lower=key.to_ascii_lowercase().replace('-',"_");
+        let lower=normalized;
         let once=|seen:bool|if seen{Err(format!("duplicate {key} on config line {}",i+1))}else{Ok(())};
         match lower.as_str(){
             "boot_hd"|"cdrom"|"load_state"=>{
@@ -261,13 +268,39 @@ pub(crate) fn selected_path(explicit:Option<&str>)->(PathBuf,bool){
 }
 /// Check configuration text as `load` would, with paths based on `parent`.
 pub(crate) fn check(text:&str,parent:&Path)->Result<(),String>{parse(text,parent).map(|_|())}
+fn read_settings(path:&Path,required:bool,general:bool)->Result<Option<Config>,String>{
+    let meta=match std::fs::metadata(path){
+        Ok(meta)=>meta,
+        Err(e) if !required && e.kind()==std::io::ErrorKind::NotFound=>return Ok(None),
+        Err(e)=>return Err(format!("cannot read {}: {e}",path.display())),
+    };
+    if meta.len()>32768{return Err(format!("{} is larger than 32 KiB",path.display()));}
+    let text=std::fs::read_to_string(path).map_err(|e|format!("cannot read {}: {e}",path.display()))?;
+    parse_settings(&text,path.parent().unwrap_or(Path::new(".")),general)
+        .map(Some).map_err(|e|format!("{}: {e}",path.display()))
+}
 fn load(explicit:Option<&str>)->Result<Option<Config>,String>{
     let (path,required)=selected_path(explicit);
-    if !required&&!path.exists(){return Ok(None);}
-    let meta=std::fs::metadata(&path).map_err(|e|format!("cannot read DOS config {}: {e}",path.display()))?;
-    if meta.len()>32768{return Err("DOS config is larger than 32 KiB".into());}
-    let text=std::fs::read_to_string(&path).map_err(|e|format!("cannot read DOS config {}: {e}",path.display()))?;
-    Ok(Some(parse(&text,path.parent().unwrap_or_else(||Path::new(".")))?))
+    let profile=read_settings(&path,required,false)?;
+    let global=std::env::var_os("PIL_CONFIG").filter(|p|!p.is_empty());
+    let general=global.as_ref().map(|p|p.to_str().map(host_path).unwrap_or_else(||PathBuf::from(p)))
+        .unwrap_or_else(||path.with_file_name("pil.conf"));
+    // An explicitly selected profile named pil.conf remains a profile.
+    if general==path || matches!((path.canonicalize(),general.canonicalize()),(Ok(a),Ok(b)) if a==b){
+        return Ok(profile);
+    }
+    let Some(defaults)=read_settings(&general,global.is_some(),true)? else{return Ok(profile)};
+    let mut config=profile.unwrap_or_default();
+    config.guest_keymap=config.guest_keymap.or(defaults.guest_keymap);
+    config.country=config.country.or(defaults.country);
+    config.utc_offset=config.utc_offset.or(defaults.utc_offset);
+    config.host_pointer=config.host_pointer.or(defaults.host_pointer);
+    config.speaker_volume=config.speaker_volume.or(defaults.speaker_volume);
+    config.mouse=config.mouse.or(defaults.mouse);
+    config.ansi=config.ansi.or(defaults.ansi);
+    config.forms_model=config.forms_model.or(defaults.forms_model);
+    config.mhz=config.mhz.or(defaults.mhz);
+    Ok(Some(config))
 }
 pub(crate) fn startup(explicit:Option<&str>)->Result<(String,Option<String>),String>{
     startup_optional(explicit)?.ok_or_else(||"DOS configuration needs #@program=...".to_string())
