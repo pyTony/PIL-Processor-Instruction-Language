@@ -157,6 +157,32 @@ impl X87State {
         let physical = self.physical(logical);
         self.tags[physical] = Tag::Empty;
     }
+    pub(crate) fn raw_registers(&self) -> &[Extended80; 8] { &self.registers }
+    pub(crate) fn raw_tags(&self) -> &[Tag; 8] { &self.tags }
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn from_parts(
+        registers: [Extended80; 8],
+        tags: [Tag; 8],
+        control: u16,
+        status: u16,
+        instruction_pointer: u32,
+        instruction_selector: u16,
+        operand_pointer: u32,
+        operand_selector: u16,
+        last_opcode: u16,
+    ) -> Self {
+        Self {
+            registers,
+            tags,
+            control,
+            status,
+            instruction_pointer,
+            instruction_selector,
+            operand_pointer,
+            operand_selector,
+            last_opcode,
+        }
+    }
 }
 #[cfg(test)]
 #[path = "../../../tests/unit/fpu_state.rs"]

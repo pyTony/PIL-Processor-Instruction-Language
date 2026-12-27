@@ -66,6 +66,8 @@ mod folder_disk;
 pub(crate) use folder_disk::FolderDisk;
 #[path="host/boot.rs"]
 mod boot;
+#[path="host/savestate.rs"]
+pub(crate) mod savestate;
 #[path="host/guest_keymap.rs"]
 pub(crate) mod guest_keymap;
 pub use boot::tar_floppy;

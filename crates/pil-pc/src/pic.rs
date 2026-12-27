@@ -88,6 +88,27 @@ impl Pair{
     pub fn diagnostic(&self)->[(u8,u8,u8,u8);2]{
         [&self.master,&self.slave].map(|c|(c.base,c.mask,c.request,c.in_service))
     }
+    pub(crate) fn save_state<W:std::io::Write>(&self,w:&mut pil_cpu::savestate::Writer<W>)->Result<(),String>{
+        for c in [&self.master,&self.slave]{
+            w.write_u8(c.mask)?;w.write_u8(c.request)?;w.write_u8(c.in_service)?;
+            w.write_bool(c.read_service)?;w.write_bool(c.special_mask)?;
+            w.write_u8(c.base)?;w.write_bool(c.auto_eoi)?;
+            w.write_u8(match c.init{Init::Ready=>0,Init::Icw2=>1,Init::Icw3=>2,Init::Icw4=>3})?;
+            w.write_bool(c.slave)?;
+        }
+        Ok(())
+    }
+    pub(crate) fn load_state<R:std::io::Read>(r:&mut pil_cpu::savestate::Reader<R>)->Result<Self,String>{
+        let read_ctrl=|r:&mut pil_cpu::savestate::Reader<R>|->Result<Controller,String>{
+            let mask=r.read_u8()?;let request=r.read_u8()?;let in_service=r.read_u8()?;
+            let read_service=r.read_bool()?;let special_mask=r.read_bool()?;
+            let base=r.read_u8()?;let auto_eoi=r.read_bool()?;
+            let init=match r.read_u8()?{0=>Init::Ready,1=>Init::Icw2,2=>Init::Icw3,3=>Init::Icw4,v=>return Err(format!("invalid PIC init tag {v}"))};
+            let slave=r.read_bool()?;
+            Ok(Controller{mask,request,in_service,read_service,special_mask,base,auto_eoi,init,slave})
+        };
+        Ok(Self{master:read_ctrl(r)?,slave:read_ctrl(r)?})
+    }
     pub fn read(&self,port:u16)->u8{let c=if port&0x80!=0{&self.slave}else{&self.master};if port&1!=0{c.mask}else{c.read_command()}}
     pub fn write(&mut self,port:u16,value:u8)->Result<(),String>{let c=if port&0x80!=0{&mut self.slave}else{&mut self.master};if port&1!=0{c.data(value)}else{c.command(value)}}
     /// The vector IRQ0 is delivered through (INT 08h after the BIOS).

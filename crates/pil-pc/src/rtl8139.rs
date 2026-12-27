@@ -224,6 +224,127 @@ impl Rtl8139 {
         Self { state: Arc::new(Mutex::new(state)), work_hint }
     }
 
+    pub(crate) fn allows_host_io(&self) -> bool {
+        self.state.lock().is_ok_and(|s| s.nat.allows_host_io())
+    }
+
+    pub(crate) fn save_state<W: std::io::Write>(&self, w: &mut pil_cpu::savestate::Writer<W>) -> Result<(), String> {
+        let s = self.state.lock().unwrap();
+        w.write_u32(s.pci_addr)?;
+        w.write_u16(s.pci_command)?;
+        w.write_u32(s.bar0)?;
+        w.write_u32(s.bar1)?;
+        w.write_u8(s.cache_line_size)?;
+        w.write_u8(s.latency_timer)?;
+        w.write_u8(s.irq_line)?;
+        w.write_raw(&s.mac)?;
+        w.write_raw(&s.mar)?;
+        for &v in &s.tsd { w.write_u32(v)?; }
+        for &v in &s.tsad { w.write_u32(v)?; }
+        w.write_u32(s.rbstart)?;
+        w.write_u8(s.cr)?;
+        w.write_u16(s.capr)?;
+        w.write_u16(s.cbr)?;
+        w.write_u16(s.imr)?;
+        w.write_u16(s.isr)?;
+        w.write_u32(s.tcr)?;
+        w.write_u32(s.rcr)?;
+        w.write_u32(s.tctr)?;
+        w.write_u32(s.mpc)?;
+        w.write_u8(s.cfg9346)?;
+        w.write_u8(s.config0)?;
+        w.write_u8(s.config1)?;
+        w.write_u32(s.timer_int)?;
+        w.write_u8(s.msr)?;
+        w.write_u8(s.config3)?;
+        w.write_u8(s.config4)?;
+        w.write_u16(s.mulint)?;
+        w.write_u16(s.bmcr)?;
+        w.write_u16(s.anar)?;
+        w.write_u16(s.nwaytr)?;
+        w.write_u16(s.cscr)?;
+        w.write_raw(&s.pm_regs)?;
+        w.write_u8(s.config5)?;
+        let e = &s.eeprom;
+        for &word in &e.words { w.write_u16(word)?; }
+        w.write_bool(e.cs)?;
+        w.write_bool(e.sk)?;
+        w.write_u16(e.shift_in)?;
+        w.write_u8(e.in_bits)?;
+        w.write_u16(e.out_word)?;
+        w.write_u8(e.out_bits)?;
+        w.write_bool(e.do_bit)?;
+        w.write_bool(s.irq_signalled)?;
+        w.write_opt_u8(s.pic_raised)?;
+        w.write_bool(s.tx_needs_tick)
+    }
+
+    pub(crate) fn load_state<R: std::io::Read>(
+        allow_host_io: bool,
+        r: &mut pil_cpu::savestate::Reader<R>,
+    ) -> Result<Self, String> {
+        let pci_addr = r.read_u32()?;
+        let pci_command = r.read_u16()?;
+        let bar0 = r.read_u32()?;
+        let bar1 = r.read_u32()?;
+        let cache_line_size = r.read_u8()?;
+        let latency_timer = r.read_u8()?;
+        let irq_line = r.read_u8()?;
+        let mut mac = [0u8; 6]; r.read_raw(&mut mac)?;
+        let mut mar = [0u8; 8]; r.read_raw(&mut mar)?;
+        let mut tsd = [0u32; 4]; for v in &mut tsd { *v = r.read_u32()?; }
+        let mut tsad = [0u32; 4]; for v in &mut tsad { *v = r.read_u32()?; }
+        let rbstart = r.read_u32()?;
+        let cr = r.read_u8()?;
+        let capr = r.read_u16()?;
+        let cbr = r.read_u16()?;
+        let imr = r.read_u16()?;
+        let isr = r.read_u16()?;
+        let tcr = r.read_u32()?;
+        let rcr = r.read_u32()?;
+        let tctr = r.read_u32()?;
+        let mpc = r.read_u32()?;
+        let cfg9346 = r.read_u8()?;
+        let config0 = r.read_u8()?;
+        let config1 = r.read_u8()?;
+        let timer_int = r.read_u32()?;
+        let msr = r.read_u8()?;
+        let config3 = r.read_u8()?;
+        let config4 = r.read_u8()?;
+        let mulint = r.read_u16()?;
+        let bmcr = r.read_u16()?;
+        let anar = r.read_u16()?;
+        let nwaytr = r.read_u16()?;
+        let cscr = r.read_u16()?;
+        let mut pm_regs = [0u8; PM_REGS_LEN]; r.read_raw(&mut pm_regs)?;
+        let config5 = r.read_u8()?;
+        let mut words = [0u16; 64]; for w in &mut words { *w = r.read_u16()?; }
+        let eeprom = Eeprom9346 {
+            words,
+            cs: r.read_bool()?,
+            sk: r.read_bool()?,
+            shift_in: r.read_u16()?,
+            in_bits: r.read_u8()?,
+            out_word: r.read_u16()?,
+            out_bits: r.read_u8()?,
+            do_bit: r.read_bool()?,
+        };
+        let irq_signalled = r.read_bool()?;
+        let pic_raised = r.read_opt_u8()?;
+        let tx_needs_tick = r.read_bool()?;
+        let work_hint = Arc::new(AtomicBool::new(false));
+        let state = Rtl8139State {
+            pci_addr, trace: None, pci_command, bar0, bar1, cache_line_size, latency_timer, irq_line,
+            mac, mar, tsd, tsad, rbstart, cr, capr, cbr, imr, isr, tcr, rcr, tctr, mpc,
+            cfg9346, config0, config1, timer_int, msr, config3, config4, mulint,
+            bmcr, anar, nwaytr, cscr, pm_regs, config5, eeprom,
+            irq_signalled, pic_raised, tx_needs_tick, work_hint: work_hint.clone(),
+            nat: NatStack::new(allow_host_io),
+        };
+        work_hint.store(state.work_needed(), Ordering::Release);
+        Ok(Self { state: Arc::new(Mutex::new(state)), work_hint })
+    }
+
     #[inline]
     pub fn has_work_hint(&self) -> bool {
         self.work_hint.load(Ordering::Acquire)

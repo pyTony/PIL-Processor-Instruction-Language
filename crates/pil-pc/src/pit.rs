@@ -77,6 +77,19 @@ impl Counter2{
         if self.latch.is_some(){if self.access!=3||high{self.latch=None}else{self.latch=Some((count,true));}}
         self.read_high=self.access==3&&!high;Ok(value)
     }
+    pub(crate) fn save_state<W:std::io::Write>(&self,w:&mut pil_cpu::savestate::Writer<W>)->Result<(),String>{
+        w.write_u8(self.mode)?;w.write_u8(self.access)?;w.write_u32(self.reload)?;w.write_u64(self.epoch)?;
+        w.write_u32(self.frozen)?;w.write_bool(self.gate)?;w.write_bool(self.armed)?;w.write_bool(self.mode0_done)?;
+        w.write_opt_u8(self.low)?;w.write_bool(self.read_high)?;
+        match self.latch{None=>w.write_bool(false),Some((v,h))=>{w.write_bool(true)?;w.write_u16(v)?;w.write_bool(h)}}
+    }
+    pub(crate) fn load_state<R:std::io::Read>(r:&mut pil_cpu::savestate::Reader<R>)->Result<Self,String>{
+        let mode=r.read_u8()?;let access=r.read_u8()?;let reload=r.read_u32()?;let epoch=r.read_u64()?;
+        let frozen=r.read_u32()?;let gate=r.read_bool()?;let armed=r.read_bool()?;let mode0_done=r.read_bool()?;
+        let low=r.read_opt_u8()?;let read_high=r.read_bool()?;
+        let latch=if r.read_bool()?{Some((r.read_u16()?,r.read_bool()?))}else{None};
+        Ok(Self{mode,access,reload,epoch,frozen,gate,armed,mode0_done,low,read_high,latch})
+    }
 }
 #[derive(Clone,Debug,PartialEq,Eq)]
 pub struct Counter0{mode:u8,access:u8,reload:u32,epoch:u64,irq_base:u64,running:bool,frozen:u16,frozen_irqs:u64,armed:bool,low:Option<u8>,read_high:bool,latch:Option<(u16,bool)>,
@@ -115,6 +128,21 @@ impl Counter0{
     }
     pub fn mode_for_trace(&self)->u8{self.mode}
     pub fn reload_for_trace(&self)->u32{self.reload}
+    pub(crate) fn save_state<W:std::io::Write>(&self,w:&mut pil_cpu::savestate::Writer<W>)->Result<(),String>{
+        w.write_u8(self.mode)?;w.write_u8(self.access)?;w.write_u32(self.reload)?;w.write_u64(self.epoch)?;
+        w.write_u64(self.irq_base)?;w.write_bool(self.running)?;w.write_u16(self.frozen)?;w.write_u64(self.frozen_irqs)?;
+        w.write_bool(self.armed)?;w.write_opt_u8(self.low)?;w.write_bool(self.read_high)?;
+        match self.latch{None=>w.write_bool(false)?,Some((v,h))=>{w.write_bool(true)?;w.write_u16(v)?;w.write_bool(h)?;}}
+        match self.next{None=>w.write_bool(false),Some((a,rl))=>{w.write_bool(true)?;w.write_u64(a)?;w.write_u32(rl)}}
+    }
+    pub(crate) fn load_state<R:std::io::Read>(r:&mut pil_cpu::savestate::Reader<R>)->Result<Self,String>{
+        let mode=r.read_u8()?;let access=r.read_u8()?;let reload=r.read_u32()?;let epoch=r.read_u64()?;
+        let irq_base=r.read_u64()?;let running=r.read_bool()?;let frozen=r.read_u16()?;let frozen_irqs=r.read_u64()?;
+        let armed=r.read_bool()?;let low=r.read_opt_u8()?;let read_high=r.read_bool()?;
+        let latch=if r.read_bool()?{Some((r.read_u16()?,r.read_bool()?))}else{None};
+        let next=if r.read_bool()?{Some((r.read_u64()?,r.read_u32()?))}else{None};
+        Ok(Self{mode,access,reload,epoch,irq_base,running,frozen,frozen_irqs,armed,low,read_high,latch,next})
+    }
     pub fn interrupts(&self,now:u64)->u64{
         if !self.running{return self.frozen_irqs;}
         if self.mode==0{return self.irq_base+u64::from(now.saturating_sub(self.epoch)>=u64::from(self.reload));}

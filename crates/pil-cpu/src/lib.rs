@@ -22,6 +22,7 @@ pub mod mmx;
 pub mod cache;
 pub mod trace;
 pub mod interrupt;
+pub mod savestate;
 pub use flow::{ExecError, FlowContext};
 pub use pil_ir::{
     define, mask, number, slot, value, width, Binary, Binding, FlagSpec, IsaSpec, Shift, Value,

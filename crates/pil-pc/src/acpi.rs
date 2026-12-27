@@ -62,6 +62,26 @@ impl Acpi {
         std::mem::take(&mut self.power_off_request)
     }
 
+    pub(crate) fn save_state<W: std::io::Write>(&self, w: &mut pil_cpu::savestate::Writer<W>) -> Result<(), String> {
+        w.write_u8(self.smi_data)?;
+        w.write_u16(self.pm1_sts)?;
+        w.write_u16(self.pm1_en)?;
+        w.write_u16(self.pm1_cnt)?;
+        w.write_u32(self.unclocked_tmr)?;
+        w.write_bool(self.power_off_request)
+    }
+
+    pub(crate) fn load_state<R: std::io::Read>(r: &mut pil_cpu::savestate::Reader<R>) -> Result<Self, String> {
+        Ok(Self {
+            smi_data: r.read_u8()?,
+            pm1_sts: r.read_u16()?,
+            pm1_en: r.read_u16()?,
+            pm1_cnt: r.read_u16()?,
+            unclocked_tmr: r.read_u32()?,
+            power_off_request: r.read_bool()?,
+        })
+    }
+
     pub fn read(&mut self, port: u16, width: u8, timer_ticks: Option<u32>) -> Result<u32, String> {
         let mask = width_mask(width)?;
         let end = port
