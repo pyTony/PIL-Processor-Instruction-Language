@@ -10,7 +10,7 @@ tools/dos_terminal.py | images/FD14LITE.img::COMMAND.COM | Usage example in the 
 tools/dos_terminal.py | have COMMAND.COM run a batch file first | --args help text example
 src/native.rs | "generated.exe" | host executable built by the fixed-image backend comparison, not a guest program
 src/native.rs | "mandelbrot.exe" | host executable of the built-in --compare-mandelbrot image check, not a DOS guest
-src/lib.rs | "FORMS.COM" | Name of the two-byte COM image the form enumeration decodes in; no guest program is involved
+src/form_generator.rs | "FORMS.COM" | Name of the two-byte COM image the form enumeration decodes in; no guest program is involved
 tools/PILdos.sh | '/K D:\AUTOEXEC.BAT' | Legacy --python launcher fallback default for DOS shell startup; no guest switch
 tools/PILdos.vbs | "/K D:\AUTOEXEC.BAT" | Legacy --python launcher fallback default for DOS shell startup; no guest switch
 tools/PILimages.cmd | images/FD14LITE.img::COMMAND.COM | Default FreeDOS shell image passed to --dos-media; no guest switch

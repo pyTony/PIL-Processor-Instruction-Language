@@ -21,12 +21,47 @@ class ChangesTests(unittest.TestCase):
 
     def test_engine_and_descriptions(self):
         for path in ["crates/pil-cpu/src/guest.rs", "crates/pil-cpu/src/memory.rs", "isa/i386/add.pil", "Cargo.lock", "tests/unit/cpu.rs", "programs/selftest.hex"]:
-            self.assertEqual(ci.classify([path]), {"core", "dos", "frontend", "integration", "library", "backends"})
+            self.assertTrue({"core", "dos", "frontend", "integration", "library", "backends"}.issubset(ci.classify([path])))
+
+    def test_form_generation_inputs(self):
+        for path in ["src/form_generator.rs", "src/dos.rs", "Cargo.toml", "Cargo.lock",
+                     "crates/pil-ir/src/lib.rs", "crates/pil-cpu/src/guest.rs",
+                     "crates/pil-cpu/src/rust_codegen.rs", "isa/i686/cmovcc.pil",
+                     "crates/pil-cpu/src/precompiled/mod.rs",
+                     "crates/pil-cpu/src/precompiled/forms.rs",
+                     "crates/pil-cpu/src/precompiled/common_forms.rs"]:
+            with self.subTest(path=path):
+                self.assertIn("forms", ci.classify(["tools/verify_dosbox_cpu.py", path]))
+
+    def test_backend_execution_does_not_imply_form_generation(self):
+        paths = ["src/lib.rs", "src/dine_window.rs", "src/host/config.rs",
+                 "src/host/console.rs", "crates/pil-pc/src/ne2000.rs",
+                 "crates/pil-pc/src/ports.rs", "src/dos/services.rs",
+                 "tools/verify_dosbox_cpu.py", "tools/bench.sh", "tests/unit/cpu.rs",
+                 "programs/selftest.hex", "tests/unit/host_console.rs"]
+        selected = ci.classify(paths)
+        self.assertIn("backends", selected)
+        self.assertNotIn("forms", selected)
+
+    def test_forms_checks_only_run_on_linux(self):
+        workflow = (ROOT / ".github/workflows/full.yml").read_text(encoding="utf-8")
+        steps = [step for step in workflow.split("    - id: ")[1:]
+                 if "run: cargo run --release --locked -- --emit-precompiled-forms " in step]
+        self.assertEqual(len(steps), 2)
+        for step in steps:
+            self.assertIn("if: runner.os == 'Linux' && (github.event_name == 'schedule' || inputs.forms)", step)
+        proof = next(step for step in workflow.split("    - id: ")[1:]
+                     if "run: cargo test --locked -p pil --lib backend_proof_" in step)
+        self.assertIn("if: (github.event_name == 'schedule' || inputs.backends)", proof)
+        self.assertNotIn("runner.os", proof)
+        check = (ROOT / ".github/workflows/check.yml").read_text(encoding="utf-8")
+        self.assertIn("forms: ${{ steps.diff.outputs.forms }}", check)
+        self.assertIn("forms: ${{ needs.changes.outputs.forms == 'true' }}", check)
 
     def test_dos_changes_do_not_select_instruction_suites(self):
         for path in ["src/dos.rs", "src/dos/services.rs", "crates/pil-pc/src/ports.rs", "crates/pil-bios/src/console.rs", "tests/unit/dos.rs", "programs/dos/fixture.asm"]:
             selected = ci.classify([path])
-            self.assertEqual(selected, {"dos", "frontend", "integration", "library"})
+            self.assertEqual(selected - {"forms"}, {"dos", "frontend", "integration", "library"})
             self.assertNotIn("core", selected)
             self.assertNotIn("backends", selected)
         self.assertIn("core", ci.classify(["src/dos/services.rs", "crates/pil-cpu/src/guest.rs"]))
@@ -90,11 +125,11 @@ class ChangesTests(unittest.TestCase):
                 self.assertTrue({"core", "backends"}.issubset(selected))
 
     def test_unknown_and_ci_fail_closed(self):
-        for path in ["new/input.dat", ".github/workflows/check.yml", "tools/ci_changes.py", "tools/verify_dosbox_cpu.py"]:
+        for path in ["new/input.dat", ".github/workflows/check.yml", "tools/ci_changes.py"]:
             self.assertEqual(ci.classify([path]), set(ci.MODULES))
 
     def test_mixed_changes_accumulate(self):
-        self.assertEqual(ci.classify(["src/main.rs", "src/bin/pil-files.rs", "tools/package.py", "tools/bench.sh", "tools/termux_web.html"]), set(ci.MODULES))
+        self.assertEqual(ci.classify(["src/main.rs", "src/bin/pil-files.rs", "tools/package.py", "tools/bench.sh", "tools/termux_web.html"]), set(ci.MODULES) - {"forms"})
 
     def test_diff_preserves_both_sides_of_rename(self):
         env = {"PR_BASE": "base", "PR_HEAD": "head"}

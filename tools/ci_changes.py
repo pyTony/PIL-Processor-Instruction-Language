@@ -5,7 +5,7 @@ import os
 from pathlib import Path
 import subprocess
 
-MODULES = ("files", "core", "dos", "frontend", "web", "integration", "library", "backends", "delivery", "performance")
+MODULES = ("forms", "files", "core", "dos", "frontend", "web", "integration", "library", "backends", "delivery", "performance")
 # Only these reviewed frontend inputs bypass Rust/emulator verification.
 FRONTEND = {
     "tools/termux_web.py", "tools/termux_web.html", "tools/dos_terminal.py",
@@ -36,11 +36,22 @@ DOS_SUPPORT = {
 }
 
 
+# The generator builds machine images with dos::load, decodes ISA descriptions
+# and renders Rust through pil-cpu and pil-ir. Both checked-in tables live
+# under pil-cpu. Keep this independent of the wider backend execution suite.
+def affects_forms(path):
+    return path.startswith(("crates/pil-cpu/", "crates/pil-ir/", "isa/")) or path in {
+        "src/form_generator.rs", "src/dos.rs", "Cargo.toml", "Cargo.lock",
+    }
+
+
 def classify(paths):
     selected = set()
     for path in paths:
         if path.endswith(".md") or path == "docs/SHA256SUMS":
             continue  # Documentation is still checked in the always-running job.
+        if affects_forms(path):
+            selected.add("forms")
         if path == "tests/ci/test_runtime_startup.py":
             continue  # Already executed by Check's always-running selection job.
         if path in {"tools/termux_web.html", "tools/termux_web.py", "tests/gui/test_termux_web.py"}:
@@ -63,6 +74,9 @@ def classify(paths):
             selected.update(("core", "performance"))
         elif path in {"tools/package.py", "tools/export_runtime.py", "tools/verify_runtime.py"} or path.startswith("tools/runtime_filter/"):
             selected.update(("frontend", "delivery"))
+        elif path.startswith(("tools/", "tests/")) and path != "tools/ci_changes.py":
+            # Other host scripts still get the conservative execution suite.
+            selected.update(set(MODULES) - {"forms"})
         else:
             return set(MODULES)
     return selected
