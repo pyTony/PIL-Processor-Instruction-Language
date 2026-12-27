@@ -1131,7 +1131,7 @@ fn width_mask(width: u8) -> u32 {
     }
 }
 
-fn ethernet_crc32(data: &[u8]) -> u32 {
+pub(crate) fn ethernet_crc32(data: &[u8]) -> u32 {
     let mut crc = 0xffff_ffffu32;
     for &b in data {
         crc ^= u32::from(b);

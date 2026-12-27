@@ -526,3 +526,20 @@ For a Windows 95 Code 10 report, record the affected controller's port
 range and IRQ. Compare C: alone with C: plus the shared D: disk on separate
 working copies, keeping the secondary CD attached. Check IOS.LOG and the
 Performance tab before attributing the fallback to a particular command.
+
+## ISA NE2000 library model
+
+The `pil_pc::ne2000::Ne2000` device models a DP8390 register interface,
+16 KiB of packet memory, remote DMA, an IRQ latch and Ethernet frames.
+Construct it with `Ne2000::new(false)` for offline tests. The virtual NAT
+gateway answers ARP even with host networking disabled. Only opt into
+host I/O when the caller has explicitly enabled networking.
+
+The caller supplies offsets relative to the board base (default 0x300)
+and widths in bytes to `read` and `write`. Call `tick` to poll for replies,
+check `irq_pending` and call `mark_irq_signalled` after delivery. Run
+`cargo test --locked -p pil-pc --lib ne2000` for examples.
+
+This is a standalone device model. The console still uses the PCI RTL8139
+for `--net`. ISA bus registration, PIC routing and snapshot support for
+this adapter remain separate work.
