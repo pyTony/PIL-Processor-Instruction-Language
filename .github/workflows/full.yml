@@ -115,6 +115,7 @@ jobs:
       if: (github.event_name == 'schedule' || inputs.dos) && !inputs.core && github.event_name != 'schedule'
       run: |
         cargo test --locked dos -- --show-output
+        cargo test --locked -p pil-pc -- --show-output
         cargo test --locked containers:: -- --show-output
     - id: check_2
       run: cargo test --locked -- --show-output
