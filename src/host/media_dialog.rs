@@ -43,6 +43,7 @@ pub(crate) fn config_file(key:&str)->Result<Option<PathBuf>,String>{
         "load_state"=>"Saved machines\0*.pilstate\0All files\0*.*\0\0",
         "diskset_a"|"diskset_b"=>"Disk lists\0*.lst;*.txt\0All files\0*.*\0\0",
         "cdrom"=>"CD-ROM images\0*.iso\0All files\0*.*\0\0",
+        "boot_hd"=>"Fixed disk images\0*.img;*.ima;*.vmdk\0All files\0*.*\0\0",
         _=>"Disk images\0*.img;*.ima\0All files\0*.*\0\0",
     };
     choose_file(filter,"Select configuration file path",false).map(|selection|selection.map(|(path,_)|path))
