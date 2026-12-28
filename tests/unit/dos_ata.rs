@@ -567,3 +567,57 @@ fn cdrom_rejects_bios_chs_writes(){
     assert_eq!((p.cpu.eflags&1,p.cpu.regs[0]>>8&255),(1,3));
     assert_eq!(p.disks.cdrom.as_ref().unwrap().data,before);
 }
+
+#[test]
+fn post_ide_handlers_release_cascade_and_allow_following_interrupts(){
+    // STI; NOP; CLI; HLT. Both controller interrupts are already pending.
+    let mut p=machine(&[0xfb,0x90,0xfa,0xf4]);
+    attach_cd(&mut p);
+    p.speaker.pic.write(0x21,0xfb).unwrap(); // unmask only cascade
+    p.ram.store(0x48e,MemWidth::Byte,0).unwrap();
+    out(&mut p,0x1f7,0x10); // ATA RECALIBRATE
+    out(&mut p,0x177,0xa1); // ATAPI IDENTIFY PACKET
+    // Queue a real NIC TX completion and latch IRQ11 before enabling IF.
+    // The tiny guest handler acknowledges the NIC and both PICs.
+    let mut nic=crate::pc::rtl8139::Rtl8139::new(false);
+    let base=nic.io_base();
+    nic.io_write(base+0x37,1,4,&mut p.ram);
+    nic.io_write(base+0x3c,2,4,&mut p.ram);
+    p.ram.write_bytes(0x8000,&[0u8;60]).unwrap();
+    nic.io_write(base+0x20,4,0x8000,&mut p.ram);
+    nic.io_write(base+0x10,4,60,&mut p.ram);
+    assert!(nic.irq_pending());
+    let [lo,hi]=(base+0x3e).to_le_bytes();
+    p.ram.write_bytes(0x600,&[
+        0x50,0x52,0xba,lo,hi,0xb8,4,0,0xef, // clear TOK
+        0xc6,0x06,0x50,0x06,1, // record IRQ11
+        0xb0,0x20,0xe6,0xa0,0xe6,0x20,0x5a,0x58,0xcf,
+    ]).unwrap();
+    p.ram.store(0x73*4,MemWidth::Dword,0x600).unwrap();
+    p.speaker.pic.raise_slave(3);
+    nic.note_pic_raised(11);
+    p.nic=Some(nic);
+    assert_eq!(p.speaker.pic.diagnostic()[1].2&0xc8,0xc8);
+    let r=run(p,1000).unwrap();
+    assert!(matches!(r.stop,Stop::Monitor(_)),"{:?}",r.stop);
+    let mut p=r.loaded;
+    assert_eq!(p.ram.load(0x650,MemWidth::Byte).unwrap(),1);
+    assert!(!p.nic.as_ref().unwrap().irq_active());
+    assert_eq!(p.ram.load(0x48e,MemWidth::Byte).unwrap()&0x80,0x80);
+    assert_eq!(p.speaker.pic.diagnostic()[0].3&4,0);
+    assert_eq!(p.speaker.pic.diagnostic()[1].3&0xc0,0);
+    assert_eq!(p.speaker.pic.diagnostic()[1].2&0xc0,0);
+    p.speaker.pic.raise_slave(3);
+    assert!(p.speaker.pic.slave_ready(3),"IRQ11 no longer blocked by IDE");
+}
+
+#[test]
+fn post_reset_restores_disk_irq_vector(){
+    let mut p=machine(&[0xfa,0xf4]);
+    let expected=0xf000_0000|u32::from(vectors::DISK_IRQ_OFFSET);
+    assert_eq!(p.ram.load(0x76*4,MemWidth::Dword).unwrap(),expected);
+    p.ram.store(0x76*4,MemWidth::Dword,0x1234_5678).unwrap();
+    crate::bios::boot::reset(&mut p).unwrap();
+    assert_eq!(p.ram.load(0x76*4,MemWidth::Dword).unwrap(),expected);
+    assert_eq!(p.ram.load(0x77*4,MemWidth::Dword).unwrap(),0xf000_0000|u32::from(vectors::IRQ_SLAVE_OFFSET));
+}
