@@ -294,14 +294,26 @@ public final class Viewer extends Activity {
             paint.setFilterBitmap(!exact);
             c.drawBitmap(bitmap,null,dst,paint);
         }
+        private void sendPointer(int down,float ex,float ey) {
+            int x=(int)((ex-dst.left)*65536/dst.width());
+            int y=(int)((ey-dst.top)*65536/dst.height());
+            enqueue(2,down,Math.min(65535,Math.max(0,x)),Math.min(65535,Math.max(0,y)));
+        }
+        @Override public boolean onHoverEvent(MotionEvent e) {
+            if (bitmap==null || dst.isEmpty()) return false;
+            int action=e.getActionMasked();
+            if (action!=MotionEvent.ACTION_HOVER_MOVE && action!=MotionEvent.ACTION_HOVER_ENTER) return false;
+            if (!dst.contains((int)e.getX(),(int)e.getY())) return false;
+            sendPointer(0,e.getX(),e.getY());
+            return true;
+        }
         @Override public boolean onTouchEvent(MotionEvent e) {
             if (bitmap==null || dst.isEmpty()) return false;
             int action=e.getActionMasked();
             if (action==MotionEvent.ACTION_DOWN && !dst.contains((int)e.getX(),(int)e.getY())) return false;
-            int x=(int)((e.getX()-dst.left)*65536/dst.width());
-            int y=(int)((e.getY()-dst.top)*65536/dst.height());
+            if (action==MotionEvent.ACTION_DOWN) sendPointer(0,e.getX(),e.getY());
             int down=action==MotionEvent.ACTION_UP || action==MotionEvent.ACTION_CANCEL?0:1;
-            enqueue(2,down,Math.min(65535,Math.max(0,x)),Math.min(65535,Math.max(0,y)));
+            sendPointer(down,e.getX(),e.getY());
             return true;
         }
     }
