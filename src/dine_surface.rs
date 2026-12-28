@@ -36,7 +36,7 @@ pub(crate) enum DirtyRegion {
 }
 
 impl DirtyRegion {
-    #[cfg_attr(not(any(windows, all(unix, feature = "x11"), test)), allow(dead_code))]
+    #[cfg_attr(not(any(windows, test)), allow(dead_code))]
     pub(crate) fn merge(self, next: Self) -> Self {
         match (self, next) {
             (Self::Full, _) | (_, Self::Full) => Self::Full,
