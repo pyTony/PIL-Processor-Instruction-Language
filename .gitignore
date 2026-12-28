@@ -1,6 +1,7 @@
 /target/
 /shadow/
-/images/
+/images/*
+!/images/probe.img
 __pycache__/
 *.py[cod]
 .DS_Store
