@@ -543,3 +543,22 @@ check `irq_pending` and call `mark_irq_signalled` after delivery. Run
 This is a standalone device model. The console still uses the PCI RTL8139
 for `--net`. ISA bus registration, PIC routing and snapshot support for
 this adapter remain separate work.
+
+### IDE IRQ acknowledgements and RTL8139 timer
+
+POST and reset install a real INT 76h disk handler (BDA disk-interrupt flag
+and EOI to both PICs) and an INT 77h EOI handler. Guest drivers can replace
+these vectors as before. In normal fully nested mode, an unacknowledged
+slave interrupt blocks further slave interrupts at the master cascade.
+A regression fixture queues IRQ11, IRQ14 and IRQ15 together; another checks
+that pending slave requests drain in priority order after both EOIs.
+
+The RTL8139 TCTR register is a wrapping 32-bit counter driven by nominal
+33 MHz host-monotonic time. Writes restart it at zero, and reads sample it
+once per port or MMIO access. Saved states retain the sampled count and
+resume from it. TimerInt comparison/timeout IRQs are still unmodelled.
+
+FreeDOS extended-memory copy faults require the hidden DS/ES limits, not
+just the visible selectors. Non-page exception records now record the six
+segment caches (ES, CS, SS, DS, FS, GS) even without instruction history.
+The real-mode limits are not relaxed.
