@@ -27,10 +27,10 @@ changed frames. It does not expose a network server or use GPU passthrough.
    DINE_TEXT=viewer ./target/light/pil --dos-console --mouse programs/dos/MANDCYC.COM
    ```
 
-4. Open **Dine Display**. Enter the port and 12-digit PIN printed by PIL
-   as one sequence of digits, omitting the hyphen. Keep leading zeros in
-   the PIN. Tap **Connect**. The first render may take a while. Any guest
-   key exits this demo.
+4. Open **Dine Display**. Enter or paste the `port-PIN` code printed by PIL
+   (with or without the hyphen). Keep leading zeros in the PIN. Tap
+   **Connect**. The first render may take a while. Any guest key exits this
+   demo.
 
 The same prefix works with `--dos-console --boot` and `--boot-hd`. Use a
 disposable image for initial testing. Leave Termux running. Android can
