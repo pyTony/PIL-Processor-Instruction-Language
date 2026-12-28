@@ -1790,6 +1790,39 @@ fn int1a_ah07_resets_rtc_alarm_in_real_and_vm86_modes(){
 }
 
 #[test]
+fn vm86_int1a_timer_read_and_set_use_guest_bda_and_clear_rollover(){
+    let mut vp=vm86_disk_frame();
+    vp.cpu.eip=0xf04e;
+    vp.ram.store(0x046c,MemWidth::Dword,0x0012_3456).unwrap();
+    vp.ram.store(0x0470,MemWidth::Byte,1).unwrap();
+    vp.timer_ticks=0x9999;
+    vp.cpu.regs[0]=0xabcd_0055;
+    vp.cpu.regs[1]=0x1111_0000;
+    vp.cpu.regs[2]=0x2222_0000;
+    vp.cpu.eflags|=1;
+    vp.ram.store(0x9004,MemWidth::Word,0x3243).unwrap();
+    assert!(crate::bios::services::vm86_rtc_entry(&mut vp).unwrap());
+    assert_eq!(vp.cpu.regs[0],0xabcd_0001);
+    assert_eq!(vp.cpu.regs[1],0x1111_0012);
+    assert_eq!(vp.cpu.regs[2],0x2222_3456);
+    assert_eq!(vp.ram.load(0x046c,MemWidth::Dword).unwrap(),0x0012_3456);
+    assert_eq!(vp.ram.load(0x0470,MemWidth::Byte).unwrap(),0);
+    assert_eq!(vp.ram.load(0x9004,MemWidth::Word).unwrap()&1,0);
+
+    vp.cpu.eip=0xf04e;
+    vp.ram.store(0x0470,MemWidth::Byte,1).unwrap();
+    vp.cpu.regs[0]=0xabcd_0155;
+    vp.cpu.regs[1]=0x3333_0003;
+    vp.cpu.regs[2]=0x4444_4567;
+    vp.cpu.eflags|=1;
+    vp.ram.store(0x9004,MemWidth::Word,0x3243).unwrap();
+    assert!(crate::bios::services::vm86_rtc_entry(&mut vp).unwrap());
+    assert_eq!(vp.ram.load(0x046c,MemWidth::Dword).unwrap(),0x0003_4567);
+    assert_eq!(vp.ram.load(0x0470,MemWidth::Byte).unwrap(),0);
+    assert_eq!(vp.ram.load(0x9004,MemWidth::Word).unwrap()&1,0);
+}
+
+#[test]
 fn vm86_rtc_callback_does_not_claim_unmodelled_functions_or_replacement_rom(){
     let mut p=vm86_disk_frame();
     p.cpu.eip=0xf04e;p.cpu.regs[0]=0x0800;
