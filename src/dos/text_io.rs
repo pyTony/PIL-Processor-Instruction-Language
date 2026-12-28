@@ -80,6 +80,13 @@ pub(crate) fn run(session:&mut Session,options:&host_console::Options,plain:bool
     }
 }
 pub(crate) fn cli(args:&[String],text_alias:bool,log_path:&str)->Result<i32,String>{
+    with_runner(args,text_alias,log_path,|session,options,plain|run(session,options,plain))
+}
+
+/// Setup and the command line use the same profile resolution and machine lifecycle.
+pub(crate) fn with_runner(args:&[String],text_alias:bool,log_path:&str,
+    mut run:impl FnMut(&mut Session,&mut host_console::Options,bool)->Result<i32,String>
+)->Result<i32,String>{
     let(mut config,mut mount,mut tail,mut fpu,mut cpu,mut ram_mb,mut program)=(None,None,None,None,None,None,None);
     let mut options=host_console::Options{window:cfg!(windows)&&!text_alias,mouse:false,ansi:false,country:None,utc_offset:None,host_pointer:Default::default(),speaker_volume:host_console::speaker::DEFAULT_VOLUME,rtc_year:None,guest_keymap:None,cpu_khz:None};
     let mut plain=false;
@@ -179,7 +186,7 @@ pub(crate) fn cli(args:&[String],text_alias:bool,log_path:&str)->Result<i32,Stri
                 cow,net||defaults.net,force_load_state)?;
             session.boot_folder_path=directory;
             resumed=true;
-            let result=run(&mut session,&options,plain);
+            let result=run(&mut session,&mut options,plain);
             session.log_stop(&mut dos::stoplog::Logger::new(log_path,&state_path.to_string_lossy()));
             result
         })();
@@ -229,7 +236,7 @@ pub(crate) fn cli(args:&[String],text_alias:bool,log_path:&str)->Result<i32,Stri
                     let disks=std::iter::once(std::path::PathBuf::from(&image)).chain(floppies.iter().cloned()).collect();
                     session.boot_diskettes(disks)?;
                 }
-                let result=run(&mut session,&options,plain);
+                let result=run(&mut session,&mut options,plain);
                 session.log_stop(&mut dos::stoplog::Logger::new(log_path,&image));
                 if let FolderMenu::Restart(next)=session.folder_menu{restart=Some(next);}
                 result
@@ -258,7 +265,7 @@ pub(crate) fn cli(args:&[String],text_alias:bool,log_path:&str)->Result<i32,Stri
     // its mounted drives.
     if let Some(disk)=&hard_disk{session.attach_fixed_disk(crate::pc::disks::Disk::fixed_file(std::path::Path::new(disk))?)?;}
     if net{if let Some(m)=session.machine_mut(){let nic=crate::pc::rtl8139::Rtl8139::new(true);nic.sync_mmio(&mut m.ram);m.nic=Some(nic);}}
-    let result=run(&mut session,&options,plain);
+    let result=run(&mut session,&mut options,plain);
     session.log_stop(&mut dos::stoplog::Logger::new(log_path,path));
     result
 }

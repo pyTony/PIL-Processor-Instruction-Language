@@ -22,6 +22,19 @@ class RuntimeExportTests(unittest.TestCase):
         exporter.filter_sources(files)
         self.assertEqual(files["module.rs"], b"pub fn entry() {}\npub fn after() {}\n")
 
+    def test_program_copy_is_development_only(self):
+        self.assertIn("src/host/own_programs.rs", exporter.DEV_FILES)
+        files = {path: (exporter.ROOT / path).read_bytes() for path in
+                 ("src/lib.rs", "src/host/config.rs", "src/host/config_edit.rs",
+                  "src/host/setup.rs", "src/dos.rs")}
+        exporter.filter_sources(files)
+        for data in files.values():
+            for marker in (b"dos_own_programs", b"refresh_own_programs", b"set_environment_path", b"Own programs"):
+                self.assertNotIn(marker, data)
+        example = (exporter.ROOT / "pildos.conf.example").read_bytes()
+        self.assertNotIn(b"own_programs", example)
+        self.assertIn(b"D=driveD", example)
+
     def test_gui_has_no_demo_or_case_controls(self):
         data = exporter.runtime_frontend((exporter.ROOT / "tools/pil_debugger.py").read_bytes())
         for marker in (b"demo hello", b"self.demo", b"cases.json", b"self.case_", b"load_case_index",

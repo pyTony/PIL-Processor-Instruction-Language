@@ -18,6 +18,9 @@ PATTERNS += ('tools/download_software.py', 'tools/makecpmshortcut.py',
 DEV_FILES = {"src/form_generator.rs", "src/native.rs", "src/mandelbrot.rs", "crates/pil-z80/src/tests.rs"}
 DEV_ATTR = re.compile(rb'(?m)^\s*#\[(?:test\]|cfg\((?:test\)|all\(test,|.*"(?:development|test-support)"))')
 
+# Only a development checkout builds the guest programs installed on D.
+DEV_FILES.add("src/host/own_programs.rs")
+
 
 def release_notes():
     notes = (ROOT / 'delivery/source/RELEASE_NOTES.md').read_bytes()

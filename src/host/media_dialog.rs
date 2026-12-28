@@ -40,6 +40,8 @@ pub(crate) fn config_file(key:&str)->Result<Option<PathBuf>,String>{
     let filter=match key{
         "program"=>"DOS programs and images\0*.com;*.exe;*.img;*.ima\0All files\0*.*\0\0",
         "engine"=>"Executables\0*.exe\0All files\0*.*\0\0",
+        "load_state"=>"Saved machines\0*.pilstate\0All files\0*.*\0\0",
+        "diskset_a"|"diskset_b"=>"Disk lists\0*.lst;*.txt\0All files\0*.*\0\0",
         "cdrom"=>"CD-ROM images\0*.iso\0All files\0*.*\0\0",
         _=>"Disk images\0*.img;*.ima\0All files\0*.*\0\0",
     };

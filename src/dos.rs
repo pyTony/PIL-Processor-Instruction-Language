@@ -373,6 +373,7 @@ pub(crate) fn select_startup_drive(p:&mut Loaded,letter:u8)->Result<(),String>{
     Ok(())
 }
 use nls::COUNTRIES;
+#[cfg(any(test, feature = "development"))]
 /// Set PATH in the first program's environment (added, or replaced when
 /// there is one), keeping the other strings and the program path after
 /// them. The whole block must still fit the environment's paragraphs.
@@ -444,6 +445,7 @@ fn with_program(block:&[u8],value:&[u8])->Option<Vec<u8>>{
     out.resize(block.len(),0);
     Some(out)
 }
+#[cfg(any(test, feature = "development"))]
 /// `block` (an environment: strings, an empty one, count word, program
 /// path) with PATH=`value`, the same size, or None when it does not fit
 /// or the block is not an environment.

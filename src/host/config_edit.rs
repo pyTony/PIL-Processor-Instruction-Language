@@ -33,7 +33,7 @@ const fn field(key:&'static str,label:&'static str,kind:Kind,help:&'static str,t
 }
 /// Every setting docs/DOS_CONFIG.md lists, in screen order.
 pub(crate) const FIELDS:&[Field]=&[
-    field("program","Program",Kind::Text,"Host DOS COM/EXE file, or IMAGE.img::PATH\\PROGRAM inside an image. Needed to start.",false),
+    field("program","Program",Kind::Text,"Host DOS COM/EXE file, or IMAGE.img::PATH\\PROGRAM inside an image. Leave empty for disk boot.",false),
     field("args","Command line",Kind::Text,"DOS command tail (printable ASCII, at most 125 characters).",false),
     field("a","Drive A:",Kind::Text,"Host folder (writable) or FAT .img/.ima image (read-only).",false),
     field("b","Drive B:",Kind::Text,"Host folder (writable) or FAT .img/.ima image (read-only).",false),
@@ -46,11 +46,22 @@ pub(crate) const FIELDS:&[Field]=&[
     field("ansi","ANSI driver",Kind::Bool,"ANSI.SYS-style console driver: ESC [ colours and cursor moves.",false),
     field("utc_offset","UTC offset",Kind::Text,"Hours of the DOS clock from UTC: 2, -5, 5.5 or +02:00. Empty: this computer's.",false),
     field("host_pointer","Host pointer",Kind::Choice(&["auto","show","hide"]),"auto: hide the host arrow while the DOS mouse cursor shows. show/hide: always.",false),
+    #[cfg(any(test, feature = "development"))]
     field("own_programs","Own programs",Kind::Choice(&["A","B","C","D","E","none"]),"Drive whose \\PIL folder (on PATH) gets the programs of programs/dos at start (default D); none: never.",false),
     field("com1","COM1",Kind::Text,"console or tcp:PORT.",true),
     field("speaker_volume","Speaker volume",Kind::Text,"PC speaker volume 0..100 (0 mutes; default 5).",false),
     field("forms_model","Forms model",Kind::Choice(&["full","compact","none"]),"Precompiled forms: full (default), compact (common forms) or none (interpreter only).",false),
     field("ram","RAM (MiB)",Kind::Text,"Physical RAM in MiB: 2..1024 (default 16).",false),
+    field("guest_keymap","Guest keyboard",Kind::Choice(&["us","uk","fi"]),"Keyboard layout for text pasted into a booted guest.",false),
+    field("mhz","CPU speed",Kind::Text,"MHz from 0.1 to 1000, or max for unlimited speed.",false),
+    field("cpu","CPU model",Kind::Choice(&["386","486dx","586","686"]),"CPU presented to the guest. Clear for a saved machine.",false),
+    field("net","Networking",Kind::Bool,"Enable guest network access through the host.",false),
+    field("boot_hd","Boot hard disk",Kind::Text,"Boot a fixed disk image instead of a DOS program.",false),
+    field("cdrom","CD image",Kind::Text,"CD-ROM image for the booted machine.",false),
+    field("cow","Discard writes",Kind::Bool,"Keep changes to booted fixed disks in memory until exit.",false),
+    field("load_state","Saved machine",Kind::Text,"Resume a trusted snapshot. Clear program, args, CPU, FPU and RAM.",false),
+    field("diskset_a","Disk set A:",Kind::Text,"Disk list for drive A. Clear the A drive mapping first.",false),
+    field("diskset_b","Disk set B:",Kind::Text,"Disk list for drive B. Clear the B drive mapping first.",false),
     field("headless","Headless",Kind::Bool,"Run without a window, through the terminal.",true),
     field("shell","Shell",Kind::Bool,"The program is a command shell (for headless: /K CTTY COM1).",true),
     field("rust_graphics","Rust graphics",Kind::Bool,"Native Windows CGA/VGA with headless.",true),
@@ -76,6 +87,7 @@ pub(crate) struct Document{
 fn canonical(key:&str)->Option<&'static str>{
     let lower=key.trim().to_ascii_lowercase().replace('-',"_");
     let lower=if lower.len()==2&&lower.ends_with(':'){lower[..1].to_string()}else{lower};
+    if lower=="ram_mb"{return Some("ram");}
     FIELDS.iter().map(|f|f.key).find(|k|*k==lower)
 }
 
@@ -145,6 +157,7 @@ impl Document{
 pub(crate) fn check_value(key:&str,value:&str)->Result<(),String>{
     let value=value.trim();
     match key{
+        "mhz"=>super::parse_mhz(value).map(|_|()),
         "utc_offset"=>super::parse_offset(value).map(|_|()),
         "ram"=>crate::bios::boot::parse_ram_mb(value).map(|_|()),
         "speaker_volume"=>if value.parse::<u8>().is_ok_and(|v|v<=100){Ok(())}else{Err("speaker volume must be 0..100".into())},
