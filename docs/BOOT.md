@@ -546,6 +546,38 @@ Hardware an operating system drives itself, beyond the BIOS:
   page mapping.
 
 See [PC validation](development/PC_VALIDATION.md) for guest checks.
-For a desktop launcher, `python tools/make_os_shortcuts.py --name Demo --image images/disk.img --boot-hd`
+Run `PILlauncher` on Windows with the checkout's `tools` directory on PATH,
+or run `python tools/pil_launcher.py` with Tk installed. Search with Ctrl+K
+and rescan with F5. The window uses local media and does not create disk
+images. Linux prefers `linux.conf`, then a bootable Tiny Core or Linux disk,
+then a matching ISO. Windows 95 prefers `win95.conf`. A detected config
+can still refer to missing media. See the [tools audit](development/TOOLS_AUDIT.md).
+
+### Choose a fresh boot or a saved machine
+
+**Fresh start** boots the configured media normally. It does not erase the
+disk or restore an earlier disk image. **Resume** lists matching snapshots
+by boot disk or snapshot name. **Snapshots** lists all saved machines from
+the checkout root and the `images/` and `snapshots/` trees. Use **Browse**
+for other locations. Only open trusted snapshots.
+
+Review the disks before pressing **Resume**. PIL Launcher reads the
+`PILSTAT1` header and uses the saved disk slots, RAM and network status.
+If a folder is missing beside the snapshot, it checks the checkout for the
+saved folder name. If the header omitted an external path, the matching
+profile can supply the boot disk, D folder or CD. **Change** reconnects
+an original hard disk, host folder or CD. The launcher remembers this
+selection per snapshot path, slot and disk fingerprint in
+`%LOCALAPPDATA%/PIL/media.sqlite` on Windows or
+`~/.config/PIL/media.sqlite` elsewhere. File-backed floppies must remain
+at their saved relative paths. Embedded floppies need no external file.
+
+Resume uses copy-on-write. Save a snapshot to retain guest changes.
+Close any other machine using a locked disk. If disk contents changed,
+prefer reconnecting the original media. The optional one-time retry
+ignores fingerprint differences for all disks and may resume with stale
+filesystem data. Keep the original snapshot intact.
+
+For an individual shortcut, `python tools/make_os_shortcuts.py --name Demo --image images/disk.img --boot-hd`
 boots a fixed disk. Use `--hd-image images/disk.img` with an ISO as
 `--image` to attach a companion disk instead.
