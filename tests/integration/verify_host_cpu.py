@@ -2,7 +2,7 @@
 """Run the development-only actual-x86-64 CPU oracle; never claim an ARM pass."""
 from pathlib import Path
 import platform,subprocess,sys
-root=Path(__file__).resolve().parents[1]
+root=Path(__file__).resolve().parents[2]
 if platform.machine().lower() not in ('x86_64','amd64'):
     print(f'UNAVAILABLE: actual x86-64 CPU oracle on {platform.machine()}; no hardware verification performed.')
     raise SystemExit(2)

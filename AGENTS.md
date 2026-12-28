@@ -95,7 +95,7 @@ holds the four planes and is Ram's only MMIO window, at A0000h while a
 planar mode is set. It covers latches, write modes 0-3, read modes 0/1 and
 the map mask, and both backends embed it. src/dos_planar.rs: modes
 0D/0E/10/12, ports 3C0/3C4/3CE, AH10 palette/DAC, AX1130, AH12 BL10, AH1A.
-MANDVGA.COM and tools/verify_mandel_vga.py check 296,960 pixels.
+MANDVGA.COM and tests/integration/verify_mandel_vga.py check 296,960 pixels.
 Local Linux: 554 Rust tests, 41 GUI tests. Probe at 10,000 steps:
 151/156, 53 exits unchanged; IDLEDPMS now passes its EGA check.
 
@@ -107,7 +107,7 @@ an original ROM font at F000:FA6E (src/dos_font8x8.txt) and INT 1Fh for
 80h-FFh (stops when INT 1Fh is 0). AH0E/09/0A/08/06/07 in graphics, DOS
 output colour 7 (FreeDOS INT 29h BX=0007h), mode 5, BDA 0465h. New
 programs/dos/MANDCGA.COM (8086, mode 4, P palette, key exits). Local Linux:
-544 Rust, 40 GUI tests; tools/verify_mandel_cga.py checks 61,440 pixels.
+544 Rust, 40 GUI tests; tests/integration/verify_mandel_cga.py checks 61,440 pixels.
 No probe rerun, no EGA/VGA planar modes or SVGA.
 
 # 4DOS 8.00 under Dine — 2 November 2026
@@ -672,7 +672,7 @@ Keep these semantics in PIL,not hand-coded in one execution backend. Retain
 literal/native separate encodings,independent defined/preserved/undefined masks,
 zero-count retirement/permission checks,alias snapshots and full fault state.
 
-User can stay ondev and run python tools/verify_host_cpu.py onx86-64. Phone
+User can stay ondev and run python tests/integration/verify_host_cpu.py onx86-64. Phone
 may run cargo test --locked; its hardware test is ignored and must not be counted
 as native verification. Main contains no dev test files or handoff. Generated
 artifacts stay under target/dist; do not create extra home-version directories.
@@ -752,7 +752,7 @@ bytes,CF/flags snapshots and source/sentinel/upper-half checks precede both
 PIL comparisons; guest and long-mode encodings are separately recorded.
 Six known-answer stub checks; original cases only,not external386 vectors.
 Artifacts:target/host-cpu-oracle/run-*/ includingdata,source,CPU/toolchain/source
-provenance and first-field failures. Helper python tools/verify_host_cpu.py.
+provenance and first-field failures. Helper python tests/integration/verify_host_cpu.py.
 CI40415384652 passed on Linux/Intel and Windows/AMD:167 tests per host,
 20,280 native CPU cases per host checked against both PIL backends. Source
 24d28740c8d63a0ce393cec05b56320b7833b5c4. ARM hardware test remains ignored;
@@ -1414,7 +1414,7 @@ User-confirmed Termux result on 26 October 2026: 65 Rust tests passed,
 0 failed, 0 ignored, 0 measured, 0 filtered out, in 9.47 s.
 The authoring environment has no Rust compiler; Rust verification is from
 the user's phone.
-Run cargo test --locked, python3 tools/verify_memory.py, and the existing
+Run cargo test --locked, python3 tests/integration/verify_memory.py, and the existing
 Python oracles. Generated Rust embeds flow.rs and the non-test portion of
 memory.rs. A generated-memory test compares 560 cases, including cancelled
 stores and protection/bounds errors. Legacy arithmetic/flow tests remain.
@@ -1498,7 +1498,7 @@ Expected layout:
 - src/debugger.rs: predecoded demos, breakpoints, commands, stdio REPL.
 - isa/i386/: instruction and condition descriptions.
 - tests/unit/{cpu,serial,debugger}.rs: unit-test modules.
-- tools/verify_descriptions.py and tools/verify_flow.py: independent oracles.
+- tests/integration/verify_descriptions.py and tests/integration/verify_flow.py: independent oracles.
 - docs/: language, debugger, roadmap, reference/credits, history and Git notes.
 - Cargo.toml, Cargo.lock, README.md, AGENTS.md and Git rules at root.
 
@@ -1507,8 +1507,8 @@ Expected layout:
 ```sh
 cd ~/pil_proof
 cargo test
-python3 tools/verify_descriptions.py
-python3 tools/verify_flow.py
+python3 tests/integration/verify_descriptions.py
+python3 tests/integration/verify_flow.py
 cargo run -- --repl
 ```
 

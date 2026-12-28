@@ -13,10 +13,10 @@ from pathlib import Path
 import os
 import sys
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools"))
 from dos_terminal import Session, find_engine
 
-root = Path(__file__).resolve().parents[1]
+root = Path(__file__).resolve().parents[2]
 engine = Path(os.environ.get('PIL_TEST_ENGINE', root / 'target' / 'release' / ('pil.exe' if sys.platform == 'win32' else 'pil')))
 CAPTION = b'VGA 640x480 Mandelbrot  any key=exit'
 STEP = 21

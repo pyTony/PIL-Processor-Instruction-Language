@@ -581,5 +581,5 @@ imported. Native hardware/whole-image verification is not implied by this audit.
 Reviewed [pyTony/z80-cpm](https://github.com/pyTony/z80-cpm) Console, AnsiScreen
 and GuiConsole for separation of input, display and guest execution. No code
 was copied. DOS uses BIOS scan/ASCII words and RAM-backed text pages.
-Original tools/verify_dos_console.py fixtures compare the implemented subset
+Original tests/integration/verify_dos_console.py fixtures compare the implemented subset
 against DOSBox-X, not physical hardware.

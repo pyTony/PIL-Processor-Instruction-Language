@@ -179,7 +179,7 @@ Review of `--emit-native-pil` (#332 and later), asked for by Tony.
   instructions); with `PIL_PRECOMPILED=off` it was 99%. The fallback now runs
   one shared block per pass (src/dos.rs), so the next compiled start is seen.
   Untested: programs that are mostly not compiled may chain less.
-- tools/verify_native_application.py asserts `pil_compiled_instructions` for
+- tests/integration/verify_native_application.py asserts `pil_compiled_instructions` for
   `--pil` builds; `native_total_instructions` also counts the shared engine.
 - `.native.json` of a `--pil` build described the older shared-forms path.
 - Not fixed: data written inside the span of compiled code (min to max byte)
@@ -338,7 +338,7 @@ half-block characters). The same console loop now has an X11 window.
   and the tty-to-window graphics upgrade stay Windows only. cfg sites that
   said `windows` for the window now say `any(windows, all(unix,
   feature = "x11"))`; Windows behaviour is unchanged.
-- tools/verify_x11_window.py (by hand; needs Xvfb and python-xlib, skips
+- tests/integration/verify_x11_window.py (by hand; needs Xvfb and python-xlib, skips
   without them): an original boot sector that polls port 60h and prints each
   byte, keys pressed through XTEST, the screen read back from the window and
   recognised against src/bios/font8x16.txt. docs/DOS_CONSOLE.md has the new

@@ -32,7 +32,7 @@ The final EIP is compared one past the result, because every capture ends after
 the following HLT. Registers, selectors, CR0 MSW bits, EFLAGS (with the suite's
 RM32 masks) and every listed RAM byte (written and unchanged) are compared.
 
-Run it with `python tools/verify_sst80386.py [--files 00,6601] [--no-generated]`.
+Run it with `python tests/integration/verify_sst80386.py [--files 00,6601] [--no-generated]`.
 The script clones the suite at the pinned revision into
 `target/external-tests/SingleStepTests-80386`; nothing is committed or run by
 plain `cargo test`. The report goes to `target/external-tests/sst80386/report/`
@@ -42,7 +42,7 @@ Where a network drops long git transfers (git reports `curl 56 Recv failure`
 partway through the clone), add `--download`: the script then fetches only the
 needed files from raw.githubusercontent.com at the pinned revision, one at a
 time, resumes a cut transfer with an HTTP range request, and checks every file
-against its git blob SHA-1 in `tools/sst80386_manifest.txt` (941 MOO files plus
+against its git blob SHA-1 in `tests/integration/sst80386_manifest.txt` (941 MOO files plus
 LICENSE, README.md and revocation_list.txt, taken from `git ls-tree` at
 459d49fb). `--fetch-only` stops after fetching.
 
@@ -247,7 +247,7 @@ test386.asm contributors; PCjs/IBMulator ancestry as documented by that project.
 ### DOSBox-X same-binary comparison
 
 Measured on 29 October 2026: an original self-checking DOS COM smoke fixture
-(`tools/verify_dosbox_cpu.py`) matched `548/548` checks against DOSBox-X. See
+(`tests/integration/verify_dosbox_cpu.py`) matched `548/548` checks against DOSBox-X. See
 [DOSBOX_CPU_COMPARISON.md](../history/development/DOSBOX_CPU_COMPARISON.md)
 for the detailed run record.
 

@@ -1,0 +1,810 @@
+#!/usr/bin/env python3
+"""Host-side headless Chromium bridge for the PIL local guest browser.
+
+Renders modern HTTPS/JS web pages on the host via Chrome/Edge DevTools Protocol
+(CDP) and streams dirty 64x64 top-down 24-bit BGR tiles plus vertical scroll
+hints over TCP to a tiny Win95-compatible client (`pilbrow.exe`).
+
+Uses only the Python standard library and Pillow (no Playwright/websockets).
+"""
+
+from __future__ import annotations
+
+import argparse
+import base64
+import hashlib
+import io
+import json
+import os
+import shutil
+import socket
+import struct
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import urllib.parse
+import urllib.request
+from typing import Any
+
+from PIL import Image
+
+# Binary protocol opcodes (little-endian '<II' header: opcode, payload_len)
+OP_HELLO = 1      # C->H: u16 w, u16 h, u16 bpp, u16 reserved
+OP_RESIZE = 2     # C->H: u16 w, u16 h
+OP_NAV = 3        # C->H: utf-8 url
+OP_ACTION = 4     # C->H: u8 act (1=back, 2=fwd, 3=reload, 4=stop, 5=pgup, 6=pgdn)
+OP_MOUSE = 5      # C->H: u8 kind, u8 btn, i16 x, i16 y, i16 delta
+OP_KEY = 6        # C->H: u8 kind, u16 vk, u16 ch
+
+OP_SCROLL = 10    # H->C: i16 dy, u16 reserved
+OP_TILE = 11      # H->C: u16 x, u16 y, u16 w, u16 h + raw top-down BGR bytes
+OP_FILL = 12      # H->C: u16 x, u16 y, u16 w, u16 h, u8 b, u8 g, u8 r, u8 pad
+OP_COMMIT = 13    # H->C: empty
+OP_META = 14      # H->C: u8 kind (1=url, 2=title, 3=status) + text bytes
+
+TILE_SIZE = 64
+
+# Map common Win32 virtual-key codes to CDP (key, code, windowsVirtualKeyCode).
+VK_MAP: dict[int, tuple[str, str]] = {
+    0x08: ("Backspace", "Backspace"),
+    0x09: ("Tab", "Tab"),
+    0x0D: ("Enter", "Enter"),
+    0x1B: ("Escape", "Escape"),
+    0x20: (" ", "Space"),
+    0x21: ("PageUp", "PageUp"),
+    0x22: ("PageDown", "PageDown"),
+    0x23: ("End", "End"),
+    0x24: ("Home", "Home"),
+    0x25: ("ArrowLeft", "ArrowLeft"),
+    0x26: ("ArrowUp", "ArrowUp"),
+    0x27: ("ArrowRight", "ArrowRight"),
+    0x28: ("ArrowDown", "ArrowDown"),
+    0x2D: ("Insert", "Insert"),
+    0x2E: ("Delete", "Delete"),
+    0x70: ("F1", "F1"),
+    0x71: ("F2", "F2"),
+    0x72: ("F3", "F3"),
+    0x73: ("F4", "F4"),
+    0x74: ("F5", "F5"),
+}
+
+
+def find_browser(explicit: str | None) -> str:
+    if explicit:
+        if os.path.isfile(explicit):
+            return explicit
+        raise FileNotFoundError(f"Browser not found at {explicit}")
+    for name in ("google-chrome", "chromium", "chromium-browser", "chrome", "msedge"):
+        found = shutil.which(name)
+        if found:
+            return found
+    candidates: list[str] = []
+    for var in ("PROGRAMFILES", "PROGRAMFILES(X86)", "LOCALAPPDATA"):
+        base = os.environ.get(var)
+        if not base:
+            continue
+        candidates.append(os.path.join(base, "Google", "Chrome", "Application", "chrome.exe"))
+        candidates.append(os.path.join(base, "Microsoft", "Edge", "Application", "msedge.exe"))
+    for path in candidates:
+        if os.path.isfile(path):
+            return path
+    raise FileNotFoundError("Could not find Chrome or Edge. Pass --chrome <path>.")
+
+
+def local_ipv4_addresses() -> list[str]:
+    ips: list[str] = []
+    try:
+        for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET):
+            ip = info[4][0]
+            if not ip.startswith("127.") and not ip.startswith("169.254.") and ip not in ips:
+                ips.append(ip)
+    except OSError:
+        pass
+    if not ips:
+        try:
+            probe = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            probe.connect(("1.1.1.1", 53))
+            ip = probe.getsockname()[0]
+            probe.close()
+            if not ip.startswith("127."):
+                ips.append(ip)
+        except OSError:
+            pass
+    return ips
+
+
+def normalize_url(text: str) -> str:
+    url = text.strip()
+    if not url:
+        return "about:blank"
+    lower = url.lower()
+    if lower.startswith(("http://", "https://", "about:", "data:")):
+        return url
+    if " " not in url and ("." in url or lower.startswith("localhost")):
+        return "https://" + url
+    return "https://duckduckgo.com/?q=" + urllib.parse.quote_plus(url)
+
+
+def recv_exact(sock: socket.socket, n: int) -> bytes:
+    buf = bytearray()
+    while len(buf) < n:
+        chunk = sock.recv(n - len(buf))
+        if not chunk:
+            raise ConnectionError("socket closed")
+        buf.extend(chunk)
+    return bytes(buf)
+
+
+class SimpleWebSocket:
+    """Minimal RFC-6455 client for localhost CDP connections (text frames)."""
+
+    def __init__(self, url: str, timeout: float = 15.0) -> None:
+        parsed = urllib.parse.urlparse(url)
+        host = parsed.hostname or "127.0.0.1"
+        port = parsed.port or 80
+        path = parsed.path or "/"
+        if parsed.query:
+            path += "?" + parsed.query
+        self.sock = socket.create_connection((host, port), timeout=timeout)
+        self.sock.settimeout(timeout)
+        key = base64.b64encode(os.urandom(16)).decode("ascii")
+        req = (
+            f"GET {path} HTTP/1.1\r\n"
+            f"Host: {host}:{port}\r\n"
+            f"Upgrade: websocket\r\n"
+            f"Connection: Upgrade\r\n"
+            f"Sec-WebSocket-Key: {key}\r\n"
+            f"Sec-WebSocket-Version: 13\r\n\r\n"
+        )
+        self.sock.sendall(req.encode("ascii"))
+        header = bytearray()
+        while b"\r\n\r\n" not in header:
+            chunk = self.sock.recv(1024)
+            if not chunk:
+                raise ConnectionError("CDP WebSocket handshake closed")
+            header.extend(chunk)
+        head_bytes, rest = bytes(header).split(b"\r\n\r\n", 1)
+        head_text = head_bytes.decode("latin1")
+        if " 101 " not in head_text.splitlines()[0]:
+            raise RuntimeError(f"CDP WebSocket handshake failed: {head_text.splitlines()[0]}")
+        expected = base64.b64encode(
+            hashlib.sha1((key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").encode("ascii")).digest()
+        ).decode("ascii")
+        if expected.lower() not in head_text.lower():
+            raise RuntimeError("CDP WebSocket accept key mismatch")
+        self._buf = bytearray(rest)
+        self._lock = threading.Lock()
+
+    def _read_bytes(self, n: int) -> bytes:
+        while len(self._buf) < n:
+            chunk = self.sock.recv(65536)
+            if not chunk:
+                raise ConnectionError("CDP WebSocket closed")
+            self._buf.extend(chunk)
+        out = bytes(self._buf[:n])
+        del self._buf[:n]
+        return out
+
+    def send_text(self, text: str) -> None:
+        payload = text.encode("utf-8")
+        mask = os.urandom(4)
+        frame = bytearray([0x81])
+        length = len(payload)
+        if length < 126:
+            frame.append(0x80 | length)
+        elif length < 65536:
+            frame.append(0x80 | 126)
+            frame.extend(struct.pack("!H", length))
+        else:
+            frame.append(0x80 | 127)
+            frame.extend(struct.pack("!Q", length))
+        frame.extend(mask)
+        frame.extend(b ^ mask[i & 3] for i, b in enumerate(payload))
+        with self._lock:
+            self.sock.sendall(frame)
+
+    def _send_pong(self, payload: bytes) -> None:
+        mask = os.urandom(4)
+        frame = bytearray([0x8A, 0x80 | len(payload)])
+        frame.extend(mask)
+        frame.extend(b ^ mask[i & 3] for i, b in enumerate(payload))
+        with self._lock:
+            self.sock.sendall(frame)
+
+    def recv_text(self) -> str:
+        fragments: list[bytes] = []
+        while True:
+            b0, b1 = self._read_bytes(2)
+            fin = (b0 & 0x80) != 0
+            op = b0 & 0x0F
+            masked = (b1 & 0x80) != 0
+            length = b1 & 0x7F
+            if length == 126:
+                length = struct.unpack("!H", self._read_bytes(2))[0]
+            elif length == 127:
+                length = struct.unpack("!Q", self._read_bytes(8))[0]
+            mask = self._read_bytes(4) if masked else b""
+            data = self._read_bytes(length) if length else b""
+            if masked:
+                data = bytes(b ^ mask[i & 3] for i, b in enumerate(data))
+            if op == 8:
+                raise ConnectionError("CDP WebSocket closed by server")
+            if op == 9:
+                self._send_pong(data[:125])
+                continue
+            if op == 10:
+                continue
+            if op in (0, 1, 2):
+                fragments.append(data)
+                if fin:
+                    return b"".join(fragments).decode("utf-8", errors="replace")
+
+    def close(self) -> None:
+        try:
+            self.sock.close()
+        except OSError:
+            pass
+
+
+class CdpBrowser:
+    """Controls a single headless Chromium page via CDP over WebSocket."""
+
+    def __init__(self, browser_path: str, width: int, height: int, initial_url: str) -> None:
+        self.user_data = tempfile.mkdtemp(prefix="pil_local_browser_")
+        self.proc: subprocess.Popen[bytes] | None = None
+        self.ws: SimpleWebSocket | None = None
+        self._lock = threading.Lock()
+        self._next_id = 1
+        self._closed = False
+
+        # Pick an ephemeral localhost port for CDP.
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+            s.bind(("127.0.0.1", 0))
+            debug_port = s.getsockname()[1]
+
+        start_url = normalize_url(initial_url) if initial_url else "about:blank"
+        args = [
+            browser_path,
+            "--headless=new",
+            "--disable-gpu",
+            "--disable-dev-shm-usage",
+            "--no-first-run",
+            "--no-default-browser-check",
+            "--disable-background-networking",
+            "--disable-sync",
+            "--disable-extensions",
+            "--mute-audio",
+            f"--window-size={width},{height}",
+            f"--remote-debugging-port={debug_port}",
+            f"--user-data-dir={self.user_data}",
+            start_url,
+        ]
+        self.proc = subprocess.Popen(
+            args,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        try:
+            ws_url = self._wait_for_page_ws(debug_port)
+            self.ws = SimpleWebSocket(ws_url, timeout=15.0)
+            self.call("Page.enable")
+            self.call("Page.bringToFront")
+            self.set_viewport(width, height)
+        except Exception:
+            self.close()
+            raise
+
+    def _wait_for_page_ws(self, port: int) -> str:
+        deadline = time.monotonic() + 15.0
+        list_url = f"http://127.0.0.1:{port}/json/list"
+        while time.monotonic() < deadline:
+            try:
+                with urllib.request.urlopen(list_url, timeout=1.0) as resp:
+                    tabs = json.loads(resp.read().decode("utf-8"))
+                for tab in tabs:
+                    url = str(tab.get("url", ""))
+                    if (
+                        tab.get("type") == "page"
+                        and not url.startswith("chrome://")
+                        and tab.get("webSocketDebuggerUrl")
+                    ):
+                        return str(tab["webSocketDebuggerUrl"])
+            except Exception:
+                pass
+            time.sleep(0.15)
+        raise TimeoutError("Timed out waiting for headless browser CDP endpoint")
+
+    def call(self, method: str, params: dict[str, Any] | None = None) -> dict[str, Any]:
+        with self._lock:
+            if self._closed or self.ws is None:
+                raise ConnectionError("CDP session closed")
+            req_id = self._next_id
+            self._next_id += 1
+            msg = json.dumps({"id": req_id, "method": method, "params": params or {}})
+            self.ws.send_text(msg)
+            while True:
+                raw = self.ws.recv_text()
+                obj = json.loads(raw)
+                if obj.get("id") == req_id:
+                    if "error" in obj:
+                        raise RuntimeError(f"CDP {method}: {obj['error']}")
+                    return obj.get("result", {})
+
+    def set_viewport(self, width: int, height: int) -> None:
+        w = max(160, min(1600, int(width)))
+        h = max(120, min(1200, int(height)))
+        self.call(
+            "Emulation.setDeviceMetricsOverride",
+            {
+                "width": w,
+                "height": h,
+                "deviceScaleFactor": 1,
+                "mobile": False,
+                "screenWidth": w,
+                "screenHeight": h,
+            },
+        )
+
+    def navigate(self, url: str) -> None:
+        self.call("Page.navigate", {"url": normalize_url(url)})
+
+    def history_step(self, delta: int) -> None:
+        hist = self.call("Page.getNavigationHistory")
+        idx = int(hist.get("currentIndex", 0)) + delta
+        entries = hist.get("entries", [])
+        if 0 <= idx < len(entries):
+            self.call("Page.navigateToHistoryEntry", {"entryId": entries[idx]["id"]})
+
+    def reload(self) -> None:
+        self.call("Page.reload")
+
+    def stop(self) -> None:
+        self.call("Page.stopLoading")
+
+    def get_meta(self) -> tuple[str, str]:
+        res = self.call(
+            "Runtime.evaluate",
+            {"expression": "JSON.stringify([location.href || '', document.title || ''])", "returnByValue": True},
+        )
+        val = res.get("result", {}).get("value")
+        if isinstance(val, str):
+            try:
+                url, title = json.loads(val)
+                return str(url), str(title)
+            except ValueError:
+                pass
+        return "", ""
+
+    def mouse(self, kind: int, btn: int, x: int, y: int, delta: int) -> None:
+        button_map = {1: "left", 2: "right", 3: "middle"}
+        button = button_map.get(btn, "none")
+        if kind == 0:
+            self.call("Input.dispatchMouseEvent", {"type": "mouseMoved", "x": x, "y": y})
+        elif kind == 1:
+            self.call(
+                "Input.dispatchMouseEvent",
+                {"type": "mousePressed", "x": x, "y": y, "button": button, "clickCount": 1},
+            )
+        elif kind == 2:
+            self.call(
+                "Input.dispatchMouseEvent",
+                {"type": "mouseReleased", "x": x, "y": y, "button": button, "clickCount": 1},
+            )
+        elif kind == 3:
+            # Win32 wheel delta is positive for scroll up; CDP deltaY is negative for up.
+            dy = -int(delta) if delta != 0 else 120
+            self.call(
+                "Input.dispatchMouseEvent",
+                {"type": "mouseWheel", "x": x, "y": y, "deltaX": 0, "deltaY": dy},
+            )
+
+    def key(self, kind: int, vk: int, ch: int) -> None:
+        if kind == 3 and 0x20 <= ch <= 0x7E:
+            self.call("Input.dispatchKeyEvent", {"type": "char", "text": chr(ch)})
+            return
+        if kind not in (1, 2):
+            return
+        ev_type = "keyDown" if kind == 1 else "keyUp"
+        if vk in VK_MAP:
+            key_name, code_name = VK_MAP[vk]
+            params: dict[str, Any] = {
+                "type": ev_type,
+                "key": key_name,
+                "code": code_name,
+                "windowsVirtualKeyCode": vk,
+                "nativeVirtualKeyCode": vk,
+            }
+            if kind == 1 and vk == 0x0D:
+                params["text"] = "\r"
+            self.call("Input.dispatchKeyEvent", params)
+        elif 0x30 <= vk <= 0x5A:
+            c = chr(vk).lower()
+            code_name = f"Digit{c}" if c.isdigit() else f"Key{c.upper()}"
+            self.call(
+                "Input.dispatchKeyEvent",
+                {
+                    "type": ev_type,
+                    "key": c,
+                    "code": code_name,
+                    "windowsVirtualKeyCode": vk,
+                    "nativeVirtualKeyCode": vk,
+                },
+            )
+
+    def capture_bgr(self, width: int, height: int) -> bytes:
+        res = self.call("Page.captureScreenshot", {"format": "png", "fromSurface": True})
+        data = base64.b64decode(res["data"])
+        img = Image.open(io.BytesIO(data)).convert("RGB")
+        if img.size != (width, height):
+            img = img.crop((0, 0, width, height))
+        return img.tobytes("raw", "BGR")
+
+    def close(self) -> None:
+        with self._lock:
+            if self._closed:
+                return
+            self._closed = True
+            ws = self.ws
+            self.ws = None
+        if ws is not None:
+            ws.close()
+        if self.proc is not None:
+            try:
+                self.proc.terminate()
+                self.proc.wait(timeout=3.0)
+            except Exception:
+                try:
+                    self.proc.kill()
+                    self.proc.wait(timeout=2.0)
+                except Exception:
+                    pass
+            self.proc = None
+        shutil.rmtree(self.user_data, ignore_errors=True)
+
+
+def row_hashes(buf: bytes, width: int, height: int) -> list[int]:
+    stride = width * 3
+    # Exclude the rightmost 24 px so a moving scrollbar thumb does not
+    # invalidate exact row matching during vertical scrolling.
+    trim = min(24, width // 8) * 3
+    return [hash(buf[y * stride : (y + 1) * stride - trim]) for y in range(height)]
+
+
+def detect_vertical_scroll(
+    prev_rows: list[int],
+    curr_rows: list[int],
+    height: int,
+) -> int:
+    """Return vertical shift `dy` (negative moves existing pixels up) or 0."""
+    if height < 48 or len(prev_rows) != height or len(curr_rows) != height:
+        return 0
+    # Sample a few rows in the middle of the current viewport and look for a
+    # consistent vertical displacement with high match ratio.
+    index: dict[int, list[int]] = {}
+    for y in range(height):
+        h = prev_rows[y]
+        bucket = index.get(h)
+        if bucket is None:
+            index[h] = [y]
+        elif len(bucket) < 4:
+            bucket.append(y)
+
+    votes: dict[int, int] = {}
+    step = max(1, height // 24)
+    for y_cur in range(height // 6, (height * 5) // 6, step):
+        h = curr_rows[y_cur]
+        matches = index.get(h)
+        if not matches:
+            continue
+        for y_prev in matches:
+            dy = y_cur - y_prev
+            if dy != 0 and abs(dy) < (height * 3) // 4:
+                votes[dy] = votes.get(dy, 0) + 1
+    if not votes:
+        return 0
+    best_dy, best_count = max(votes.items(), key=lambda kv: kv[1])
+    if best_count < 4:
+        return 0
+    # Verify overlap ratio so random solid-color rows never trigger false scrolls.
+    if best_dy < 0:
+        overlap = height + best_dy
+        matches = sum(1 for y in range(overlap) if curr_rows[y] == prev_rows[y - best_dy])
+    else:
+        overlap = height - best_dy
+        matches = sum(1 for y in range(best_dy, height) if curr_rows[y] == prev_rows[y - best_dy])
+    if overlap <= 0 or matches * 10 < overlap * 7:
+        return 0
+    return best_dy
+
+
+def shift_buffer_vertical(buf: bytes, width: int, height: int, dy: int) -> bytes:
+    stride = width * 3
+    out = bytearray(len(buf))
+    if dy < 0:
+        shift = -dy
+        if shift < height:
+            out[: (height - shift) * stride] = buf[shift * stride :]
+    elif dy > 0:
+        if dy < height:
+            out[dy * stride :] = buf[: (height - dy) * stride]
+    return bytes(out)
+
+
+def extract_tile(buf: bytes, stride: int, x: int, y: int, tw: int, th: int) -> bytes:
+    row_bytes = tw * 3
+    if tw * 3 == stride:
+        start = y * stride
+        return buf[start : start + th * stride]
+    out = bytearray(th * row_bytes)
+    x_off = x * 3
+    for row in range(th):
+        src = (y + row) * stride + x_off
+        dst = row * row_bytes
+        out[dst : dst + row_bytes] = buf[src : src + row_bytes]
+    return bytes(out)
+
+
+def send_packet(sock: socket.socket, send_lock: threading.Lock, op: int, payload: bytes = b"") -> None:
+    hdr = struct.pack("<II", op, len(payload))
+    with send_lock:
+        sock.sendall(hdr + payload)
+
+
+def is_uniform_tile(tile: bytes) -> tuple[int, int, int] | None:
+    if len(tile) < 3:
+        return None
+    pixel = tile[:3]
+    if pixel * (len(tile) // 3) == tile:
+        return pixel[0], pixel[1], pixel[2]
+    return None
+
+
+def serve_client(conn: socket.socket, addr: tuple[str, int], browser_path: str, initial_url: str, max_fps: float) -> None:
+    print(f"[browser] client connected from {addr[0]}:{addr[1]}", flush=True)
+    conn.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+    send_lock = threading.Lock()
+    state_lock = threading.Lock()
+    stop_event = threading.Event()
+    active_until = [time.monotonic() + 4.0]
+    viewport = [800, 520]
+    hello_event = threading.Event()
+    browser_holder: list[CdpBrowser | None] = [None]
+    pending_resize: list[tuple[int, int] | None] = [None]
+
+    def bump_activity(seconds: float = 2.5) -> None:
+        with state_lock:
+            active_until[0] = max(active_until[0], time.monotonic() + seconds)
+
+    def reader() -> None:
+        try:
+            while not stop_event.is_set():
+                op, length = struct.unpack("<II", recv_exact(conn, 8))
+                if length > 64 * 1024:
+                    raise ValueError(f"packet too large: {length}")
+                payload = recv_exact(conn, length) if length else b""
+                if op == OP_HELLO and length >= 8:
+                    w, h, _bpp, _rsv = struct.unpack("<HHHH", payload[:8])
+                    with state_lock:
+                        viewport[0] = max(160, min(1600, w))
+                        viewport[1] = max(120, min(1200, h))
+                    hello_event.set()
+                    bump_activity(5.0)
+                    continue
+                browser = browser_holder[0]
+                if browser is None:
+                    continue
+                if op == OP_RESIZE and length >= 4:
+                    w, h = struct.unpack("<HH", payload[:4])
+                    w = max(160, min(1600, w))
+                    h = max(120, min(1200, h))
+                    with state_lock:
+                        pending_resize[0] = (w, h)
+                    bump_activity(2.5)
+                elif op == OP_NAV and length > 0:
+                    url = payload.decode("utf-8", errors="replace").strip("\x00 ")
+                    print(f"[browser] navigate -> {url}", flush=True)
+                    browser.navigate(url)
+                    bump_activity(5.0)
+                elif op == OP_ACTION and length >= 1:
+                    act = payload[0]
+                    if act == 1:
+                        browser.history_step(-1)
+                    elif act == 2:
+                        browser.history_step(1)
+                    elif act == 3:
+                        browser.reload()
+                    elif act == 4:
+                        browser.stop()
+                    elif act == 5:
+                        with state_lock:
+                            w, h = viewport
+                        step = min(240, max(120, h // 2))
+                        browser.mouse(3, 0, w // 2, h // 2, step)
+                    elif act == 6:
+                        with state_lock:
+                            w, h = viewport
+                        step = min(240, max(120, h // 2))
+                        browser.mouse(3, 0, w // 2, h // 2, -step)
+                    bump_activity(3.5)
+                elif op == OP_MOUSE and length >= 8:
+                    kind, btn, x, y, delta = struct.unpack("<BBhhh", payload[:8])
+                    browser.mouse(kind, btn, x, y, delta)
+                    if kind != 0:
+                        bump_activity(2.5)
+                elif op == OP_KEY and length >= 5:
+                    kind, vk, ch = struct.unpack("<BHH", payload[:5])
+                    browser.key(kind, vk, ch)
+                    bump_activity(2.5)
+        except Exception as exc:
+            if not stop_event.is_set():
+                print(f"[browser] reader ended: {exc}", flush=True)
+        finally:
+            stop_event.set()
+            hello_event.set()
+
+    reader_thread = threading.Thread(target=reader, daemon=True)
+    reader_thread.start()
+
+    browser: CdpBrowser | None = None
+    try:
+        if not hello_event.wait(timeout=10.0):
+            print("[browser] client did not send HELLO in time", flush=True)
+            return
+        if stop_event.is_set():
+            return  # A launcher readiness check closes without sending HELLO.
+        with state_lock:
+            w, h = viewport
+        print(f"[browser] launching headless browser {w}x{h} -> {initial_url}", flush=True)
+        send_packet(conn, send_lock, OP_META, b"\x03Starting host browser...")
+        browser = CdpBrowser(browser_path, w, h, initial_url)
+        browser_holder[0] = browser
+
+        prev_buf: bytes | None = None
+        prev_rows: list[int] = []
+        last_url = ""
+        last_title = ""
+        last_meta_poll = 0.0
+        min_frame_dt = 1.0 / max(1.0, max_fps)
+
+        while not stop_event.is_set():
+            t0 = time.monotonic()
+            with state_lock:
+                resize = pending_resize[0]
+                if resize is not None:
+                    pending_resize[0] = None
+                    w, h = resize
+                    viewport[0], viewport[1] = w, h
+            if resize is not None:
+                browser.set_viewport(w, h)
+                prev_buf = None
+                prev_rows = []
+
+            try:
+                curr_buf = browser.capture_bgr(w, h)
+            except Exception as exc:
+                if stop_event.is_set():
+                    break
+                print(f"[browser] capture warning: {exc}", flush=True)
+                time.sleep(0.2)
+                continue
+
+            if len(curr_buf) != w * h * 3:
+                time.sleep(0.1)
+                continue
+
+            curr_rows = row_hashes(curr_buf, w, h)
+            dirty = False
+            if prev_buf is not None and len(prev_buf) == len(curr_buf):
+                dy = detect_vertical_scroll(prev_rows, curr_rows, h)
+                if dy != 0:
+                    send_packet(conn, send_lock, OP_SCROLL, struct.pack("<hH", dy, 0))
+                    prev_buf = shift_buffer_vertical(prev_buf, w, h, dy)
+                    dirty = True
+
+            stride = w * 3
+            tiles_sent = 0
+            for ty in range(0, h, TILE_SIZE):
+                th = min(TILE_SIZE, h - ty)
+                for tx in range(0, w, TILE_SIZE):
+                    tw = min(TILE_SIZE, w - tx)
+                    curr_tile = extract_tile(curr_buf, stride, tx, ty, tw, th)
+                    if prev_buf is not None:
+                        prev_tile = extract_tile(prev_buf, stride, tx, ty, tw, th)
+                        if curr_tile == prev_tile:
+                            continue
+                    solid = is_uniform_tile(curr_tile)
+                    if solid is not None:
+                        b, g, r = solid
+                        send_packet(conn, send_lock, OP_FILL, struct.pack("<HHHHBBBB", tx, ty, tw, th, b, g, r, 0))
+                    else:
+                        hdr = struct.pack("<HHHH", tx, ty, tw, th)
+                        send_packet(conn, send_lock, OP_TILE, hdr + curr_tile)
+                    tiles_sent += 1
+                    dirty = True
+
+            if dirty:
+                send_packet(conn, send_lock, OP_COMMIT)
+                prev_buf = curr_buf
+                prev_rows = curr_rows
+                if tiles_sent > 0:
+                    bump_activity(0.8)
+
+            now = time.monotonic()
+            if now - last_meta_poll >= 0.6:
+                last_meta_poll = now
+                try:
+                    url, title = browser.get_meta()
+                    if url and url != last_url:
+                        last_url = url
+                        send_packet(conn, send_lock, OP_META, b"\x01" + url.encode("utf-8", errors="replace")[:512])
+                    if title and title != last_title:
+                        last_title = title
+                        send_packet(conn, send_lock, OP_META, b"\x02" + title.encode("utf-8", errors="replace")[:200])
+                except Exception:
+                    pass
+
+            with state_lock:
+                is_active = time.monotonic() < active_until[0]
+            target_dt = min_frame_dt if is_active else 0.5
+            elapsed = time.monotonic() - t0
+            sleep_s = target_dt - elapsed
+            if sleep_s > 0.01:
+                stop_event.wait(sleep_s)
+    except Exception as exc:
+        print(f"[browser] session error: {exc}", flush=True)
+    finally:
+        stop_event.set()
+        if browser is not None:
+            browser.close()
+        try:
+            conn.close()
+        except OSError:
+            pass
+        print(f"[browser] client disconnected from {addr[0]}:{addr[1]}", flush=True)
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="Host headless Chrome bridge for PIL local guest browser.")
+    parser.add_argument("--bind", default="0.0.0.0", help="Listen address (default: 0.0.0.0)")
+    parser.add_argument("--port", type=int, default=8765, help="Listen TCP port (default: 8765)")
+    parser.add_argument("--url", default="https://example.com", help="Initial URL to open")
+    parser.add_argument("--chrome", default=None, help="Explicit path to Chrome/Edge executable")
+    parser.add_argument("--fps", type=float, default=8.0, help="Maximum active capture rate (default: 8)")
+    args = parser.parse_args()
+
+    browser_path = find_browser(args.chrome)
+    server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    server.bind((args.bind, args.port))
+    server.listen(4)
+    print(f"[browser] using: {browser_path}", flush=True)
+    print(f"[browser] listening on {args.bind}:{args.port}", flush=True)
+    local_ips = local_ipv4_addresses()
+    allowed_peers = {"127.0.0.1", *local_ips}
+    for ip in local_ips:
+        print(f"[browser] guest launch command: PILBROW.EXE {ip}:{args.port}", flush=True)
+    try:
+        while True:
+            conn, addr = server.accept()
+            # PIL's NAT opens the connection on this host. Other LAN clients
+            # must not be able to drive a browser on the user's machine.
+            if addr[0] not in allowed_peers:
+                conn.close()
+                continue
+            t = threading.Thread(
+                target=serve_client,
+                args=(conn, addr, browser_path, args.url, args.fps),
+                daemon=True,
+            )
+            t.start()
+    except KeyboardInterrupt:
+        print("\n[browser] stopping.", flush=True)
+    finally:
+        server.close()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

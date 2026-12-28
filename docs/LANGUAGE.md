@@ -209,9 +209,9 @@ cargo run -- --emit-rust 8 setl > setl.rs
 rustc --edition=2021 --crate-type=lib setl.rs
 cargo run -- --emit-rust 32 and > and32.rs
 # Development checkout:
-python tools/verify_descriptions.py
-python tools/verify_flow.py
-python tools/verify_host_cpu.py
+python tests/integration/verify_descriptions.py
+python tests/integration/verify_flow.py
+python tests/integration/verify_host_cpu.py
 ```
 
 ## Example: exchanging two incoming bindings

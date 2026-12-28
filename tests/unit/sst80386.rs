@@ -1,5 +1,5 @@
 //! Development-only SingleStepTests/80386 adapter for the real-mode MOO files.
-//! The suite data stays outside the repository: tools/verify_sst80386.py fetches
+//! The suite data stays outside the repository: tests/integration/verify_sst80386.py fetches
 //! a pinned revision into target/external-tests and points SST80386_DIR at it.
 //! Each case runs one instruction through the PIL interpreter and, separately,
 //! through generated Rust; both are compared with the captured 386EX state.
@@ -462,7 +462,7 @@ fn sst80386_moo_reader_and_judge_on_a_synthetic_case(){
 }
 
 #[test]
-#[ignore="needs SingleStepTests/80386 data: run tools/verify_sst80386.py"]
+#[ignore="needs SingleStepTests/80386 data: run tests/integration/verify_sst80386.py"]
 fn sst80386_real_mode_suite(){
     let root=PathBuf::from(std::env::var("SST80386_DIR").expect("SST80386_DIR must name a SingleStepTests/80386 checkout"));
     let out=PathBuf::from(std::env::var("SST80386_OUT").unwrap_or_else(|_|"target/external-tests/sst80386/report".into()));

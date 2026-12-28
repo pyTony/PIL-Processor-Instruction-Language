@@ -1,7 +1,10 @@
-"""Run with python -m unittest discover -s tools -p test_bench_native_application.py."""
+"""Run with python -m unittest discover -s tests/ci -p test_bench_native_application.py."""
 import unittest
 from unittest.mock import patch
+from pathlib import Path
+import sys
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools"))
 from bench_native_application import finish, SLICE
 
 

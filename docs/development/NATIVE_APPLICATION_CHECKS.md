@@ -1,6 +1,6 @@
 # Native application checks
 
-`tools/verify_native_application.py --engine PATH --runtime PATH` builds original
+`tests/integration/verify_native_application.py --engine PATH --runtime PATH` builds original
 COM/MZ fixtures, deletes their temporary source executable files, then runs the
 native outputs against Dine. It verifies expected output and exit status, zero
 interpreted instructions for these fixtures, and command-tail behavior. The
@@ -20,7 +20,7 @@ python tools/bench_native_application.py --original path/to/TPC.EXE --native pat
 The local Pascal IDE acceptance test takes user-supplied binaries and libraries:
 
 ```powershell
-python tools/verify_turbo_pascal.py --tp-bin path/to/compiler/bin --native-executable path/to/Native_TURBO.exe
+python tests/integration/verify_turbo_pascal.py --tp-bin path/to/compiler/bin --native-executable path/to/Native_TURBO.exe
 ```
 
 It creates a fresh folder containing support libraries and an original Pascal

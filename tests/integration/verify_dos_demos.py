@@ -11,12 +11,14 @@ import math
 import os
 from pathlib import Path
 import tempfile
+import sys
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools"))
 from build_mz_demo import build as build_mz
 from build_recursive_fib import USAGE as FIB_USAGE, build as build_fib
 from dos_terminal import Session
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 FACTOR_USAGE = b'Usage: FACTOR [n]   prints 0! .. n! for n up to 99 (default 25)\r\n'
 
 

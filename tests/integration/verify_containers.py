@@ -3,7 +3,7 @@
 from pathlib import Path
 import sys
 import io,struct,subprocess,tempfile,zipfile,hashlib
-ROOT=Path(__file__).resolve().parents[1]
+ROOT=Path(__file__).resolve().parents[2]
 def fixture(name, path):
     subprocess.run([sys.executable, 'programs/unhex.py', 'programs/dos/fixtures/'+name+'.hex', path], cwd=ROOT, check=True)
 

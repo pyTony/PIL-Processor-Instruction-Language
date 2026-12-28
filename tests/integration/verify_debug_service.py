@@ -10,7 +10,7 @@ import subprocess
 import sys
 import tempfile
 import time
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument('--engine', type=Path)
 parser.add_argument('--frontend', type=Path, default=ROOT/'tools/pil_debugger.py')

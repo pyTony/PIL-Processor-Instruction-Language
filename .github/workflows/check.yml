@@ -72,7 +72,7 @@ jobs:
     - name: Build CLI without Dine exports, then with X11
       run: |
         sh tools/build_termux.sh
-        python3 tools/verify_dine_display.py --engine target/debug/pil
+        python3 tests/integration/verify_dine_display.py --engine target/debug/pil
         sh tools/build_termux.sh --feature x11
   frontend:
     name: web (${{ matrix.os }})
