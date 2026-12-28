@@ -12,6 +12,15 @@ spec.loader.exec_module(exporter)
 
 
 class RuntimeExportTests(unittest.TestCase):
+    def test_runtime_keeps_light_build_without_development_probe(self):
+        path = ".cargo/config.toml"
+        self.assertIn(path, exporter.PATTERNS)
+        config = exporter.strip_dev_sections((exporter.ROOT / path).read_bytes())
+        self.assertIn("[profile.light]", config)
+        self.assertIn("light = \"build --locked --jobs 1 --profile light --bins --no-default-features\"", config)
+        self.assertNotIn("probe", config)
+        self.assertNotIn("development", config)
+
     def test_external_and_inline_tests_and_development_commands_are_removed(self):
         source = ('pub fn entry() {}\n#[cfg(test)]\n'
                   '#[path="../tests/unit/not_delivered.rs"]\nmod tests;\n'

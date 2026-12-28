@@ -11,15 +11,15 @@ shared storage (/sdcard), run:
 
 ~~~sh
 pkg install rust python
-sh tools/build_termux.sh
-./target/debug/pil --help
+cargo light
+./target/light/pil --help
 ~~~
 
-This build helper uses one Cargo compiler job, disables incremental builds and
-debug symbols, reduces Rust code-generation parallelism, and builds **only**
-the pil executable. No shared Dine library or optional graphical host target
-is requested. It avoids the duplicate heavy build that a bare cargo run
-can trigger.
+The light profile uses one build job and four codegen units, with debug
+symbols and incremental compilation disabled. It builds both `pil` and
+`pil-files` without the Dine C exports or development harness. For a smaller
+build, use `cargo light --features compact-interpreter` or
+`cargo light --features common-forms`. Add `--features x11` for Termux:X11.
 
 For an optimized executable on a phone with sufficient free memory:
 
@@ -33,7 +33,7 @@ directly. This avoids confusing a failed rebuild with a program failure:
 
 ~~~sh
 set -o pipefail
-RUST_BACKTRACE=1 ./target/debug/pil --help 2>&1 | tee pil-termux.log
+RUST_BACKTRACE=1 ./target/light/pil --help 2>&1 | tee pil-termux.log
 echo "exit status: $?"
 ~~~
 
@@ -50,7 +50,7 @@ loopback-only HTTP server and your phone's normal Android browser for text,
 CGA, EGA and VGA modes, with optional touch mouse and an on-screen DOS keyboard.
 
 ~~~sh
-python tools/termux_web.py --engine target/debug/pil --mouse \
+python tools/termux_web.py --engine target/light/pil --mouse \
   --open images/FD14LITE.img::COMMAND.COM
 ~~~
 
@@ -66,7 +66,7 @@ Android device**; nothing is exposed on the Wi-Fi network.
 To mount a host folder (e.g. driveD) for DOS file access:
 
 ~~~sh
-python tools/termux_web.py --engine target/debug/pil \
+python tools/termux_web.py --engine target/light/pil \
   --mount driveD --fpu 80387 --mouse --open \
   images/FD14LITE.img::COMMAND.COM
 ~~~

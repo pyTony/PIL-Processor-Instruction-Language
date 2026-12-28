@@ -22,6 +22,21 @@ cargo build --release --locked
 ./target/release/pil --help
 ```
 
+### Lightweight CLI build
+
+From the repository root, run `cargo light` (also `cargo build-light`) to
+build `pil` and `pil-files` in `target/light/` with one build job, the full
+instruction table, and no Dine C exports or development harness.
+
+```sh
+cargo light
+./target/light/pil --help
+```
+
+For a smaller build, use `cargo light --features compact-interpreter` or
+`cargo light --features common-forms`. For a graphical window on Linux or
+Termux:X11, use `cargo light --features x11`.
+
 ## Current functionality
 
 | Area | What works |

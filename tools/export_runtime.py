@@ -12,7 +12,7 @@ DOCUMENTS={'README.md':'README.md','USAGE.md':'docs/USAGE.md',
            'PYTHON_EXTRAS.md':'docs/PYTHON_EXTRAS.md',
            'PYTHON_EXAMPLES.md':'docs/PYTHON_EXAMPLES.md',
            'EXAMPLES.md':'docs/EXAMPLES.md','CREDITS.md':'docs/CREDITS.md'}
-PATTERNS += ('tools/download_software.py', 'tools/makecpmshortcut.py',
+PATTERNS += ('.cargo/config.toml', 'tools/download_software.py', 'tools/makecpmshortcut.py',
              'docs/software/catalog.json')
 # No demonstration images, benchmark drivers, test modules or development tools.
 DEV_FILES = {"src/form_generator.rs", "src/native.rs", "src/mandelbrot.rs", "crates/pil-z80/src/tests.rs"}
@@ -27,7 +27,7 @@ def release_notes():
     return notes.split(b"\n# PIL ", 1)[0].rstrip() + b"\n"
 
 
-def runtime_frontend(data, name="pil_debugger.py"):
+def strip_dev_sections(data):
     lines = []
     skipping = False
     for line in data.decode().splitlines(keepends=True):
@@ -39,7 +39,11 @@ def runtime_frontend(data, name="pil_debugger.py"):
             lines.append(line)
     if skipping:
         raise ValueError("unterminated development section")
-    result = "".join(lines)
+    return "".join(lines)
+
+
+def runtime_frontend(data, name="pil_debugger.py"):
+    result = strip_dev_sections(data)
     compile(result, name, "exec")
     return result.encode()
 
@@ -92,6 +96,8 @@ def export(destination,source_ref,source_branch='dev'):
             if relative in DEV_FILES:continue
             if re.search(r'(^|/)(tests?|benches|fixtures)(/|\.rs$)|(_tests?|_bench)\.rs$', relative):
                 raise SystemExit(f"unexpected test input: {relative}")
+            if relative == '.cargo/config.toml':
+                data = strip_dev_sections(data).rstrip().encode() + b'\n'
             if path.name=='Cargo.toml':data=runtime_manifest(relative,data)
             if path.suffix=='.rs':data=data.replace(b'\r\n',b'\n').rstrip(b'\n')+b'\n'
             if relative in ('tools/pil_debugger.py', 'tools/dos_terminal.py'):
