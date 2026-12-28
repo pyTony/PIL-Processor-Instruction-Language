@@ -20,6 +20,8 @@ mod dine_ffi;
 // Win32 window presentation for --dos-session (DINE_VIDEO=window).
 #[cfg(windows)]
 mod dine_display;
+// Native-format scanout surface shared by window presenters (zero CPU conversion).
+mod dine_surface;
 // Window code is Windows-only inside; the layout helpers are tested everywhere.
 mod dine_window;
 // X11 window (Linux, Termux:X11) for --dos-console --window; key translation

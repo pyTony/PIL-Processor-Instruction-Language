@@ -240,7 +240,19 @@ mod windows {
     const SPI_GETWORKAREA:u32=0x0030;
     const ERROR_CLASS_ALREADY_EXISTS:u32=1410;
 
-    static FRAME:OnceLock<Mutex<Option<Frame>>>=OnceLock::new();
+    enum StoredFrame{
+        Rgb32(Frame),
+        Surface(crate::dine_surface::Surface),
+    }
+    impl StoredFrame{
+        fn dims(&self)->(i32,i32){
+            match self{
+                Self::Rgb32(f)=>(f.width,f.height),
+                Self::Surface(s)=>(s.width as i32,s.height as i32),
+            }
+        }
+    }
+    static FRAME:OnceLock<Mutex<Option<StoredFrame>>>=OnceLock::new();
     static MOUSE_EVENTS:OnceLock<Mutex<VecDeque<(u16,u16,u16)>>>=OnceLock::new();
     static MOUSE_MAX_X:AtomicU16=AtomicU16::new(639);
     static MOUSE_MAX_Y:AtomicU16=AtomicU16::new(199);
@@ -351,6 +363,8 @@ mod windows {
     }
     #[repr(C)]
     struct BitmapInfo{header:BitmapInfoHeader,colors:[u32;1]}
+    #[repr(C)]
+    struct BitmapInfo256{header:BitmapInfoHeader,colors:[[u8;4];256]}
     #[repr(C)]
     struct RawInputDevice{usage_page:u16,usage:u16,flags:u32,target:Handle}
     #[repr(C)]
@@ -502,8 +516,8 @@ mod windows {
     /// The picture's place in the client area, from the current frame.
     fn frame_view(client:&Rect)->Option<(i32,i32,i32,i32)>{
         let guard=FRAME.get()?.lock().ok()?;
-        let frame=guard.as_ref()?;
-        Some(view(client.right-client.left,client.bottom-client.top,frame.width,frame.height))
+        let (fw,fh)=guard.as_ref()?.dims();
+        Some(view(client.right-client.left,client.bottom-client.top,fw,fh))
     }
 
     /// Update the window title bar from `TITLE`, adding the mouse-release hint
@@ -644,28 +658,49 @@ mod windows {
                     GetClientRect(hwnd,&mut rect);
                     if let Some(state)=FRAME.get(){
                         if let Ok(guard)=state.lock(){
-                            if let Some(frame)=guard.as_ref(){
-                                let info=BitmapInfo{
-                                    header:BitmapInfoHeader{
-                                        size:std::mem::size_of::<BitmapInfoHeader>() as u32,
-                                        width:frame.width,height:-frame.height,
-                                        planes:1,bits:32,compression:0,image_size:0,
-                                        xppm:0,yppm:0,used:0,important:0,
-                                    },
-                                    colors:[0],
-                                };
+                            if let Some(stored)=guard.as_ref(){
+                                let (fw,fh)=stored.dims();
                                 let (cw,ch)=(rect.right-rect.left,rect.bottom-rect.top);
-                                let (x,y,w,h)=view(cw,ch,frame.width,frame.height);
+                                let (x,y,w,h)=view(cw,ch,fw,fh);
                                 // Black borders around a picture that does not fill the window.
                                 PatBlt(dc,0,0,cw,y,BLACKNESS);
                                 PatBlt(dc,0,y+h,cw,ch-y-h,BLACKNESS);
                                 PatBlt(dc,0,y,x,h,BLACKNESS);
                                 PatBlt(dc,x+w,y,cw-x-w,h,BLACKNESS);
-                                let drawn=StretchDIBits(dc,x,y,w,h,0,0,frame.width,frame.height,
-                                    frame.pixels.as_ptr().cast(),&info,DIB_RGB_COLORS,SRCCOPY);
+                                let header=|bits:u16,used:u32|BitmapInfoHeader{
+                                    size:std::mem::size_of::<BitmapInfoHeader>() as u32,
+                                    width:fw,height:-fh,
+                                    planes:1,bits,compression:0,image_size:0,
+                                    xppm:0,yppm:0,used,important:used,
+                                };
+                                let drawn=match stored{
+                                    StoredFrame::Rgb32(frame)=>{
+                                        let info=BitmapInfo{header:header(32,0),colors:[0]};
+                                        StretchDIBits(dc,x,y,w,h,0,0,fw,fh,
+                                            frame.pixels.as_ptr().cast(),&info,DIB_RGB_COLORS,SRCCOPY)
+                                    }
+                                    StoredFrame::Surface(surface)=>match &surface.format{
+                                        crate::dine_surface::PixelFormat::Bgrx8888=>{
+                                            let info=BitmapInfo{header:header(32,0),colors:[0]};
+                                            StretchDIBits(dc,x,y,w,h,0,0,fw,fh,
+                                                surface.pixels.as_ptr().cast(),&info,DIB_RGB_COLORS,SRCCOPY)
+                                        }
+                                        crate::dine_surface::PixelFormat::Indexed8{palette}=>{
+                                            let info=BitmapInfo256{header:header(8,256),colors:**palette};
+                                            StretchDIBits(dc,x,y,w,h,0,0,fw,fh,
+                                                surface.pixels.as_ptr().cast(),(&info as *const BitmapInfo256).cast(),DIB_RGB_COLORS,SRCCOPY)
+                                        }
+                                        crate::dine_surface::PixelFormat::Rgb565=>{
+                                            let rgb=surface.to_rgb32();
+                                            let info=BitmapInfo{header:header(32,0),colors:[0]};
+                                            StretchDIBits(dc,x,y,w,h,0,0,fw,fh,
+                                                rgb.as_ptr().cast(),&info,DIB_RGB_COLORS,SRCCOPY)
+                                        }
+                                    }
+                                };
                                 if !PAINT_REPORTED.swap(true,Ordering::AcqRel) {
                                     debug_log(&format!("WM_PAINT first GDI result={drawn}; client={}x{}; scanout={}x{}",
-                                        rect.right-rect.left,rect.bottom-rect.top,frame.width,frame.height));
+                                        rect.right-rect.left,rect.bottom-rect.top,fw,fh));
                                 }
                             }
                         }
@@ -855,7 +890,7 @@ mod windows {
     }
 
     fn frame_size()->Option<(i32,i32)>{
-        FRAME.get()?.lock().ok()?.as_ref().map(|f|(f.width,f.height))
+        FRAME.get()?.lock().ok()?.as_ref().map(StoredFrame::dims)
     }
 
     // Only the window worker opts into physical pixels. A process embedding
@@ -1099,13 +1134,9 @@ mod windows {
             let Some(queue)=MOUSE_EVENTS.get() else {return Vec::new();};
             queue.lock().map_or_else(|_|Vec::new(),|mut guard|guard.drain(..).collect())
         }
-        pub(crate) fn present(&mut self,frame:Frame){
-            if self.last_had_frame!=Some(true) {
-                debug_log(&format!("scanout ready: {}x{} RGB pixels",frame.width,frame.height));
-                self.last_had_frame=Some(true);
-            }
+        fn store_and_show(&mut self,stored:StoredFrame){
             let state=FRAME.get_or_init(||Mutex::new(None));
-            if let Ok(mut guard)=state.lock(){*guard=Some(frame);}
+            if let Ok(mut guard)=state.lock(){*guard=Some(stored);}
             if self.worker.is_none(){
                 debug_log("spawning Win32 video worker");
                 let(tx,rx)=mpsc::channel();
@@ -1118,6 +1149,20 @@ mod windows {
             if hwnd!=0{
                 unsafe{InvalidateRect(hwnd as Handle,ptr::null(),0);}
             }
+        }
+        pub(crate) fn present(&mut self,frame:Frame){
+            if self.last_had_frame!=Some(true) {
+                debug_log(&format!("scanout ready: {}x{} RGB pixels",frame.width,frame.height));
+                self.last_had_frame=Some(true);
+            }
+            self.store_and_show(StoredFrame::Rgb32(frame));
+        }
+        pub(crate) fn present_surface(&mut self,surface:crate::dine_surface::Surface){
+            if self.last_had_frame!=Some(true) {
+                debug_log(&format!("scanout ready: {}x{} native surface (fmt={})",surface.width,surface.height,surface.format.tag()));
+                self.last_had_frame=Some(true);
+            }
+            self.store_and_show(StoredFrame::Surface(surface));
         }
     }
 

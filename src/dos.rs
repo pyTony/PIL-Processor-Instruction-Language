@@ -867,6 +867,133 @@ pub(crate) fn desktop_vga_frame(p:&Loaded)->Option<(usize,usize,Vec<u32>)>{
     overlay_mouse_cursor(p,width,height,&mut pixels);
     Some((width,height,pixels))
 }
+/// Native-format VBE linear framebuffer surface with zero CPU pixel conversion.
+/// Returns `None` for planar/RGB888/RGB555 modes or when the DOS software mouse
+/// cursor needs CPU overlay via `desktop_vga_frame`.
+#[cfg(any(windows,unix,test))]
+#[cfg_attr(not(any(windows,all(unix,feature="x11"),test)),allow(dead_code))]
+pub(crate) fn desktop_vbe_surface(p:&Loaded)->Option<crate::dine_surface::Surface>{
+    use crate::dine_surface::{DirtyRegion,PixelFormat,Surface};
+    use pil_pc::vga::PixelFormat as VbeFormat;
+    let vbe=p.vga.vbe.active?;
+    if p.dos.mouse.view().visible{return None;}
+    let (bpp_bytes,format)=match vbe.format{
+        VbeFormat::Indexed8=>{
+            let mut palette=Box::new([[0u8;4];256]);
+            for (i,slot) in palette.iter_mut().enumerate(){
+                let [r,g,b]=p.vga.dac_rgb8(i);
+                *slot=[b,g,r,0];
+            }
+            (1usize,PixelFormat::Indexed8{palette})
+        }
+        VbeFormat::Rgb565=>(2usize,PixelFormat::Rgb565),
+        VbeFormat::Xrgb8888=>(4usize,PixelFormat::Bgrx8888),
+        VbeFormat::Planar4|VbeFormat::Rgb555|VbeFormat::Rgb888=>return None,
+    };
+    let svga=p.ram.svga()?;
+    let vram=svga.bytes();
+    let width=usize::from(vbe.width);
+    let height=usize::from(vbe.height);
+    let vbe_stride=usize::from(vbe.bytes_per_scanline);
+    let sx=usize::from(vbe.display_start_x);
+    let sy=usize::from(vbe.display_start_y);
+    if width==0||height==0{return None;}
+    let row_bytes=width.checked_mul(bpp_bytes)?;
+    let x_off=sx.checked_mul(bpp_bytes)?;
+    if vbe_stride<x_off.checked_add(row_bytes)?{return None;}
+    let start=sy.checked_mul(vbe_stride)?;
+    let span=height.checked_mul(vbe_stride)?;
+    if start.checked_add(span)?>vram.len(){return None;}
+    let stride=(row_bytes+3)&!3;
+    let pixels=if sx==0&&vbe_stride==stride{
+        vram[start..start+height*stride].to_vec()
+    }else{
+        let mut buf=vec![0u8;height.checked_mul(stride)?];
+        for y in 0..height{
+            let src_off=start+y*vbe_stride+x_off;
+            let dst_off=y*stride;
+            buf[dst_off..dst_off+row_bytes].copy_from_slice(&vram[src_off..src_off+row_bytes]);
+        }
+        buf
+    };
+    let dirty=match svga.take_dirty_rows(sy,vbe_stride,height){
+        None=>DirtyRegion::None,
+        Some((0,h)) if h==height=>DirtyRegion::Full,
+        Some((first,count))=>DirtyRegion::Rows{first,count},
+    };
+    Some(Surface{width,height,stride,format,pixels,dirty})
+}
+#[cfg(test)]
+mod desktop_vbe_surface_tests {
+    use super::*;
+    use crate::dine_surface::DirtyRegion;
+    use pil_pc::vga::{PixelFormat as VbeFormat,VbeMode};
+
+    fn setup_vbe(format:VbeFormat,bpp:u8,width:u16,height:u16,pitch:u16,sx:u16,sy:u16)->Loaded{
+        let mut p=load(&[0xf4],"vbe-surface.com").unwrap();
+        p.ram.set_svga(Some(pil_cpu::svga_vram::SvgaVram::new()));
+        p.vga.vbe.active=Some(VbeMode{
+            mode:0x101,width,height,bpp,bytes_per_scanline:pitch,
+            format,linear:true,no_clear:false,display_start_x:sx,display_start_y:sy,
+        });
+        p
+    }
+
+    #[test]
+    fn desktop_vbe_surface_matches_desktop_vga_frame_for_all_native_formats(){
+        // Indexed8 with odd width (4-byte stride padding) and non-zero origin.
+        let mut p=setup_vbe(VbeFormat::Indexed8,8,5,3,16,2,1);
+        for y in 0..4usize{
+            for x in 0..16usize{
+                p.ram.svga_mut().unwrap().write_at(y*16+x,((y*13+x*7)&255) as u8);
+            }
+        }
+        let expected=desktop_vga_frame(&p).unwrap().2;
+        let _=p.ram.svga().unwrap().take_dirty_range();
+        p.ram.svga_mut().unwrap().write_at(2*16+3,0x2a);
+        let surface=desktop_vbe_surface(&p).unwrap();
+        assert_eq!(surface.stride,8);
+        assert_eq!(surface.dirty,DirtyRegion::Rows{first:1,count:1});
+        assert_eq!(surface.to_rgb32(),desktop_vga_frame(&p).unwrap().2);
+        assert_ne!(surface.to_rgb32(),expected);
+
+        // Rgb565 with odd width (4-byte stride padding) and non-zero origin.
+        let mut p=setup_vbe(VbeFormat::Rgb565,16,3,2,16,1,2);
+        for y in 0..4usize{
+            for x in 0..8usize{
+                let v=((y as u16)<<11)|((x as u16)<<6)|((x+y) as u16);
+                p.ram.svga_mut().unwrap().write_slice_mut(y*16+x*2,2).unwrap().copy_from_slice(&v.to_le_bytes());
+            }
+        }
+        let surface=desktop_vbe_surface(&p).unwrap();
+        assert_eq!(surface.stride,8);
+        assert_eq!(surface.to_rgb32(),desktop_vga_frame(&p).unwrap().2);
+
+        // Xrgb8888 with fast direct memcpy path (sx=0, pitch==width*4).
+        let mut p=setup_vbe(VbeFormat::Xrgb8888,32,4,2,16,0,0);
+        for y in 0..2usize{
+            for x in 0..4usize{
+                let px=0xff00_0000u32|((x as u32)*0x33)<<16|((y as u32)*0x55)<<8|((x+y) as u32)*0x11;
+                p.ram.svga_mut().unwrap().write_slice_mut(y*16+x*4,4).unwrap().copy_from_slice(&px.to_le_bytes());
+            }
+        }
+        let surface=desktop_vbe_surface(&p).unwrap();
+        assert_eq!(surface.dirty,DirtyRegion::Full);
+        assert_eq!(surface.to_rgb32(),desktop_vga_frame(&p).unwrap().2);
+        let next=desktop_vbe_surface(&p).unwrap();
+        assert_eq!(next.dirty,DirtyRegion::None);
+
+        // Visible DOS software mouse cursor keeps desktop_vga_frame fallback.
+        let mut session=session::Session::new(p);
+        assert!(session.command(1,"mouse on").unwrap().0.contains("DOS mouse enabled"));
+        let p=session.machine_mut().unwrap();
+        p.ram.write_bytes(p.image.segments[1].base+0x100,&[0xb8,0x00,0x00,0xcd,0x33,0xb8,0x01,0x00,0xcd,0x33,0xeb,0xfe]).unwrap();
+        p.cpu.eip=0x100;
+        session.run(5).unwrap();
+        assert!(desktop_vbe_surface(session.machine().unwrap()).is_none());
+        assert!(desktop_vga_frame(session.machine().unwrap()).is_some());
+    }
+}
 #[cfg(any(windows,unix,test))]
 fn desktop_vbe_frame(p:&Loaded,vbe:pil_pc::vga::VbeMode)->Option<(usize,usize,Vec<u32>)>{
     use pil_pc::vga::PixelFormat;

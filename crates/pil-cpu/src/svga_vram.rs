@@ -14,6 +14,70 @@ pub struct SvgaVram {
     bank: u16,
     banked: bool,
     lfb: bool,
+    dirty: DirtyRange,
+}
+
+// Host-only dirty byte bounds `[start, end)`. Architectural equality ignores
+// dirty tracking so backend comparisons see only guest-visible VRAM state.
+struct DirtyRange(std::cell::Cell<(usize, usize)>);
+
+impl DirtyRange {
+    const CLEAN: (usize, usize) = (usize::MAX, 0);
+
+    fn full(len: usize) -> Self {
+        if len == 0 {
+            Self(std::cell::Cell::new(Self::CLEAN))
+        } else {
+            Self(std::cell::Cell::new((0, len)))
+        }
+    }
+
+    fn mark(&mut self, offset: usize, len: usize) {
+        if len == 0 {
+            return;
+        }
+        let end = offset.saturating_add(len);
+        if end <= offset {
+            return;
+        }
+        let slot = self.0.get_mut();
+        if slot.0 == usize::MAX {
+            *slot = (offset, end);
+        } else {
+            slot.0 = slot.0.min(offset);
+            slot.1 = slot.1.max(end);
+        }
+    }
+
+    fn get(&self) -> Option<(usize, usize)> {
+        let (start, end) = self.0.get();
+        (start != usize::MAX && end > start).then_some((start, end))
+    }
+
+    fn take(&self) -> Option<(usize, usize)> {
+        let (start, end) = self.0.replace(Self::CLEAN);
+        (start != usize::MAX && end > start).then_some((start, end))
+    }
+}
+
+impl Clone for DirtyRange {
+    fn clone(&self) -> Self {
+        Self(std::cell::Cell::new(self.0.get()))
+    }
+}
+
+impl PartialEq for DirtyRange {
+    fn eq(&self, _other: &Self) -> bool {
+        true
+    }
+}
+
+impl Eq for DirtyRange {}
+
+impl std::fmt::Debug for DirtyRange {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_tuple("DirtyRange").field(&self.get()).finish()
+    }
 }
 
 impl Default for SvgaVram {
@@ -29,15 +93,24 @@ impl SvgaVram {
             bank: 0,
             banked: true,
             lfb: true,
+            dirty: DirtyRange::full(VRAM_BYTES),
         }
     }
 
     pub(crate) fn from_parts(vram: Vec<u8>, bank: u16, banked: bool, lfb: bool) -> Self {
-        Self { vram, bank, banked, lfb }
+        let len = vram.len();
+        Self {
+            vram,
+            bank,
+            banked,
+            lfb,
+            dirty: DirtyRange::full(len),
+        }
     }
 
     pub fn clear(&mut self) {
         self.vram.fill(0);
+        self.dirty.mark(0, self.vram.len());
     }
 
     pub fn bytes(&self) -> &[u8] {
@@ -45,7 +118,71 @@ impl SvgaVram {
     }
 
     pub fn bytes_mut(&mut self) -> &mut [u8] {
+        self.dirty.mark(0, self.vram.len());
         &mut self.vram
+    }
+
+    pub fn mark_dirty(&mut self, offset: usize, len: usize) {
+        if len == 0 || offset >= self.vram.len() {
+            return;
+        }
+        let clamped = len.min(self.vram.len() - offset);
+        self.dirty.mark(offset, clamped);
+    }
+
+    pub fn write_slice_mut(&mut self, offset: usize, len: usize) -> Option<&mut [u8]> {
+        let end = offset.checked_add(len)?;
+        let slice = self.vram.get_mut(offset..end)?;
+        self.dirty.mark(offset, len);
+        Some(slice)
+    }
+
+    pub fn copy_within(&mut self, src: std::ops::Range<usize>, dst: usize) -> bool {
+        if src.start > src.end || src.end > self.vram.len() {
+            return false;
+        }
+        let len = src.end - src.start;
+        if dst.checked_add(len).is_none_or(|end| end > self.vram.len()) {
+            return false;
+        }
+        self.vram.copy_within(src, dst);
+        self.dirty.mark(dst, len);
+        true
+    }
+
+    pub fn dirty_range(&self) -> Option<(usize, usize)> {
+        self.dirty.get()
+    }
+
+    pub fn take_dirty_range(&self) -> Option<(usize, usize)> {
+        self.dirty.take()
+    }
+
+    pub fn dirty_rows_for_range(
+        range: (usize, usize),
+        sy: usize,
+        pitch: usize,
+        height: usize,
+    ) -> Option<(usize, usize)> {
+        if pitch == 0 || height == 0 || range.1 <= range.0 {
+            return None;
+        }
+        let vis_start = sy.checked_mul(pitch)?;
+        let vis_len = height.checked_mul(pitch)?;
+        let vis_end = vis_start.checked_add(vis_len)?;
+        let start = range.0.max(vis_start);
+        let end = range.1.min(vis_end);
+        if end <= start {
+            return None;
+        }
+        let first = (start - vis_start) / pitch;
+        let last = (end - 1 - vis_start) / pitch;
+        Some((first, last - first + 1))
+    }
+
+    pub fn take_dirty_rows(&self, sy: usize, pitch: usize, height: usize) -> Option<(usize, usize)> {
+        let range = self.dirty.take()?;
+        Self::dirty_rows_for_range(range, sy, pitch, height)
     }
 
     pub fn bank(&self) -> u16 {
@@ -103,6 +240,51 @@ impl SvgaVram {
     pub fn write_at(&mut self, offset: usize, value: u8) {
         if let Some(slot) = self.vram.get_mut(offset) {
             *slot = value;
+            self.dirty.mark(offset, 1);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dirty_range_tracks_writes_and_ignores_eq() {
+        let mut a = SvgaVram::new();
+        assert_eq!(a.dirty_range(), Some((0, VRAM_BYTES)));
+        assert_eq!(a.take_dirty_range(), Some((0, VRAM_BYTES)));
+        assert_eq!(a.dirty_range(), None);
+
+        a.write_at(120, 0x55);
+        a.write_at(100, 0xaa);
+        assert_eq!(a.dirty_range(), Some((100, 121)));
+        let mut b = a.clone();
+        assert_eq!(a.take_dirty_range(), Some((100, 121)));
+        assert_eq!(b.dirty_range(), Some((100, 121)));
+        // Equality ignores host dirty-range tracking.
+        assert_eq!(a, b);
+
+        a.write_slice_mut(4096, 16).unwrap().fill(0x77);
+        assert_eq!(a.take_dirty_range(), Some((4096, 4112)));
+        assert!(a.copy_within(4096..4112, 8192));
+        assert_eq!(a.take_dirty_range(), Some((8192, 8208)));
+        assert!(!a.copy_within(0..16, VRAM_BYTES));
+        assert_eq!(a.dirty_range(), None);
+
+        let _ = b.bytes_mut();
+        assert_eq!(b.take_dirty_range(), Some((0, VRAM_BYTES)));
+    }
+
+    #[test]
+    fn dirty_rows_maps_byte_spans_to_visible_rows() {
+        assert_eq!(SvgaVram::dirty_rows_for_range((100, 101), 0, 800, 480), Some((0, 1)));
+        assert_eq!(SvgaVram::dirty_rows_for_range((799, 800), 0, 800, 480), Some((0, 1)));
+        assert_eq!(SvgaVram::dirty_rows_for_range((799, 801), 0, 800, 480), Some((0, 2)));
+        assert_eq!(SvgaVram::dirty_rows_for_range((5 * 800, 7 * 800), 5, 800, 480), Some((0, 2)));
+        assert_eq!(SvgaVram::dirty_rows_for_range((4 * 800, 5 * 800), 5, 800, 480), None);
+        assert_eq!(SvgaVram::dirty_rows_for_range((500 * 800, 505 * 800), 5, 800, 480), None);
+        assert_eq!(SvgaVram::dirty_rows_for_range((0, 10), 0, 0, 480), None);
+        assert_eq!(SvgaVram::dirty_rows_for_range((0, 10), 0, 800, 0), None);
     }
 }
