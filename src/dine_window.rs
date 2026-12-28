@@ -180,6 +180,18 @@ fn capture_system_key(vk:u32,down:bool,alt:bool,ctrl:bool,active:bool,owned:u16)
     bit!=0&&(owned&bit!=0||down&&active&&(matches!(vk,0x5b|0x5c)||alt&&!ctrl))
 }
 
+#[cfg(any(windows,test))]
+fn merge_surface_dirty(
+    prev:(usize,usize,usize,u8,crate::dine_surface::DirtyRegion),
+    next:(usize,usize,usize,u8,crate::dine_surface::DirtyRegion),
+)->crate::dine_surface::DirtyRegion{
+    if prev.0==next.0&&prev.1==next.1&&prev.2==next.2&&prev.3==next.3{
+        prev.4.merge(next.4)
+    }else{
+        crate::dine_surface::DirtyRegion::Full
+    }
+}
+
 #[cfg(windows)]
 mod windows {
     use super::{Frame,Input,MenuGroups,current_view as view,AutoSize,AltGrFilter,system_key_bit,capture_system_key};
@@ -209,6 +221,7 @@ mod windows {
     const WM_MOVE:u32=0x03;
     const WM_SIZE:u32=0x05;
     const WM_PAINT:u32=0x0f;
+    const WM_ERASEBKGND:u32=0x14;
     const WM_SETCURSOR:u32=0x20;
     const WM_MOUSEACTIVATE:u32=0x21;
     const MA_ACTIVATEANDEAT:isize=2;
@@ -237,20 +250,47 @@ mod windows {
     const BLACKNESS:u32=0x00000042;
     const CS_VREDRAW:u32=0x0001;
     const CS_HREDRAW:u32=0x0002;
+    const CS_OWNDC:u32=0x0020;
+    const PFD_DOUBLEBUFFER:u32=0x0000_0001;
+    const PFD_DRAW_TO_WINDOW:u32=0x0000_0004;
+    const PFD_SUPPORT_OPENGL:u32=0x0000_0020;
+    const PFD_TYPE_RGBA:u8=0;
+    const PFD_MAIN_PLANE:u8=0;
     const SPI_GETWORKAREA:u32=0x0030;
     const ERROR_CLASS_ALREADY_EXISTS:u32=1410;
 
     enum StoredFrame{
-        Rgb32(Frame),
+        Rgb32{frame:Frame,dirty:bool},
         Surface(crate::dine_surface::Surface),
     }
     impl StoredFrame{
         fn dims(&self)->(i32,i32){
             match self{
-                Self::Rgb32(f)=>(f.width,f.height),
+                Self::Rgb32{frame,..}=>(frame.width,frame.height),
                 Self::Surface(s)=>(s.width as i32,s.height as i32),
             }
         }
+        fn clear_dirty(&mut self){
+            match self{
+                Self::Rgb32{dirty,..}=>*dirty=false,
+                Self::Surface(s)=>s.dirty=crate::dine_surface::DirtyRegion::None,
+            }
+        }
+    }
+    fn replace_frame(slot:&mut Option<StoredFrame>,mut incoming:StoredFrame){
+        match (slot.as_ref(),&mut incoming){
+            (Some(StoredFrame::Surface(prev)),StoredFrame::Surface(next))=>{
+                next.dirty=super::merge_surface_dirty(
+                    (prev.width,prev.height,prev.stride,prev.format.tag(),prev.dirty),
+                    (next.width,next.height,next.stride,next.format.tag(),next.dirty),
+                );
+            }
+            (Some(StoredFrame::Rgb32{..}),StoredFrame::Surface(next))=>{
+                next.dirty=crate::dine_surface::DirtyRegion::Full;
+            }
+            _=>{}
+        }
+        *slot=Some(incoming);
     }
     static FRAME:OnceLock<Mutex<Option<StoredFrame>>>=OnceLock::new();
     static MOUSE_EVENTS:OnceLock<Mutex<VecDeque<(u16,u16,u16)>>>=OnceLock::new();
@@ -278,6 +318,7 @@ mod windows {
     std::thread_local!{
         static ALTGR:std::cell::Cell<AltGrFilter>=std::cell::Cell::new(AltGrFilter::default());
         static MOUSE_GATE:std::cell::Cell<super::MouseButtonGate>=std::cell::Cell::new(super::MouseButtonGate::default());
+        static WGL:std::cell::RefCell<Option<WglState>>=const{std::cell::RefCell::new(None)};
     }
     /// Set for a window that takes keyboard and mouse input (the DOS console).
     static INPUT:OnceLock<Mutex<Option<mpsc::Sender<Input>>>>=OnceLock::new();
@@ -366,6 +407,15 @@ mod windows {
     #[repr(C)]
     struct BitmapInfo256{header:BitmapInfoHeader,colors:[[u8;4];256]}
     #[repr(C)]
+    struct PixelFormatDescriptor{
+        size:u16,version:u16,flags:u32,pixel_type:u8,
+        color_bits:u8,red_bits:u8,red_shift:u8,green_bits:u8,green_shift:u8,
+        blue_bits:u8,blue_shift:u8,alpha_bits:u8,alpha_shift:u8,
+        accum_bits:u8,accum_red_bits:u8,accum_green_bits:u8,accum_blue_bits:u8,accum_alpha_bits:u8,
+        depth_bits:u8,stencil_bits:u8,aux_buffers:u8,layer_type:u8,reserved:u8,
+        layer_mask:u32,visible_mask:u32,damage_mask:u32,
+    }
+    #[repr(C)]
     struct RawInputDevice{usage_page:u16,usage:u16,flags:u32,target:Handle}
     #[repr(C)]
     struct RawInputHeader{kind:u32,size:u32,device:Handle,wparam:usize}
@@ -377,6 +427,8 @@ mod windows {
     #[link(name="kernel32")]
     extern "system" {
         fn GetModuleHandleW(name:*const u16)->Handle;
+        fn LoadLibraryW(name:*const u16)->Handle;
+        fn FreeLibrary(module:Handle)->i32;
         fn GetProcAddress(module:Handle,name:*const u8)->*mut c_void;
         fn GetLastError()->u32;
         fn GlobalAlloc(flags:u32,bytes:usize)->Handle;
@@ -407,6 +459,8 @@ mod windows {
         fn PostMessageW(window:Handle,message:u32,wparam:usize,lparam:isize)->i32;
         fn BeginPaint(window:Handle,paint:*mut Paint)->Handle;
         fn EndPaint(window:Handle,paint:*const Paint)->i32;
+        fn GetDC(window:Handle)->Handle;
+        fn ReleaseDC(window:Handle,dc:Handle)->i32;
         fn GetClientRect(window:Handle,area:*mut Rect)->i32;
         fn IsZoomed(window:Handle)->i32;
         fn IsIconic(window:Handle)->i32;
@@ -511,6 +565,108 @@ mod windows {
             info:*const BitmapInfo,usage:u32,rop:u32)->i32;
         fn PatBlt(dc:Handle,x:i32,y:i32,w:i32,h:i32,rop:u32)->i32;
         fn GetStockObject(object:i32)->Handle;
+        fn ChoosePixelFormat(dc:Handle,pfd:*const PixelFormatDescriptor)->i32;
+        fn SetPixelFormat(dc:Handle,format:i32,pfd:*const PixelFormatDescriptor)->i32;
+        fn SwapBuffers(dc:Handle)->i32;
+    }
+
+    struct WglState{
+        dc:Handle,
+        glrc:Handle,
+        opengl32:Handle,
+        wgl_make_current:unsafe extern "system" fn(Handle,Handle)->i32,
+        wgl_delete_context:unsafe extern "system" fn(Handle)->i32,
+        presenter:crate::dine_gl::GlPresenter,
+    }
+    impl WglState{
+        unsafe fn create(hwnd:Handle)->Result<Self,String>{
+            let setting=std::env::var("DINE_VIDEO_BACKEND").ok();
+            if crate::dine_gl::parse_video_backend(setting.as_deref())==crate::dine_gl::VideoBackend::Gdi{
+                return Err("disabled by DINE_VIDEO_BACKEND=gdi".into());
+            }
+            let dc=GetDC(hwnd);
+            if dc.is_null(){return Err("GetDC returned null".into());}
+            let pfd=PixelFormatDescriptor{
+                size:std::mem::size_of::<PixelFormatDescriptor>() as u16,
+                version:1,
+                flags:PFD_DRAW_TO_WINDOW|PFD_SUPPORT_OPENGL|PFD_DOUBLEBUFFER,
+                pixel_type:PFD_TYPE_RGBA,
+                color_bits:32,
+                red_bits:0,red_shift:0,green_bits:0,green_shift:0,
+                blue_bits:0,blue_shift:0,alpha_bits:0,alpha_shift:0,
+                accum_bits:0,accum_red_bits:0,accum_green_bits:0,accum_blue_bits:0,accum_alpha_bits:0,
+                depth_bits:0,stencil_bits:0,aux_buffers:0,layer_type:PFD_MAIN_PLANE,reserved:0,
+                layer_mask:0,visible_mask:0,damage_mask:0,
+            };
+            let format=ChoosePixelFormat(dc,&pfd);
+            if format==0{ReleaseDC(hwnd,dc);return Err("ChoosePixelFormat failed".into());}
+            if SetPixelFormat(dc,format,&pfd)==0{ReleaseDC(hwnd,dc);return Err("SetPixelFormat failed".into());}
+            let dll:Vec<u16>="opengl32.dll\0".encode_utf16().collect();
+            let opengl32=LoadLibraryW(dll.as_ptr());
+            if opengl32.is_null(){ReleaseDC(hwnd,dc);return Err("LoadLibraryW(opengl32.dll) failed".into());}
+            let create_ptr=GetProcAddress(opengl32,b"wglCreateContext\0".as_ptr());
+            let delete_ptr=GetProcAddress(opengl32,b"wglDeleteContext\0".as_ptr());
+            let current_ptr=GetProcAddress(opengl32,b"wglMakeCurrent\0".as_ptr());
+            let proc_ptr=GetProcAddress(opengl32,b"wglGetProcAddress\0".as_ptr());
+            if create_ptr.is_null()||delete_ptr.is_null()||current_ptr.is_null()||proc_ptr.is_null(){
+                FreeLibrary(opengl32);
+                ReleaseDC(hwnd,dc);
+                return Err("missing required WGL exports".into());
+            }
+            let wgl_create_context:unsafe extern "system" fn(Handle)->Handle=std::mem::transmute(create_ptr);
+            let wgl_delete_context:unsafe extern "system" fn(Handle)->i32=std::mem::transmute(delete_ptr);
+            let wgl_make_current:unsafe extern "system" fn(Handle,Handle)->i32=std::mem::transmute(current_ptr);
+            let wgl_get_proc_address:unsafe extern "system" fn(*const u8)->*mut c_void=std::mem::transmute(proc_ptr);
+
+            let glrc=wgl_create_context(dc);
+            if glrc.is_null(){
+                FreeLibrary(opengl32);
+                ReleaseDC(hwnd,dc);
+                return Err("wglCreateContext failed".into());
+            }
+            if wgl_make_current(dc,glrc)==0{
+                wgl_delete_context(glrc);
+                FreeLibrary(opengl32);
+                ReleaseDC(hwnd,dc);
+                return Err("wglMakeCurrent failed".into());
+            }
+            let swap_ext=wgl_get_proc_address(b"wglSwapIntervalEXT\0".as_ptr());
+            if crate::dine_gl::wgl_proc_valid(swap_ext){
+                let swap_interval:unsafe extern "system" fn(i32)->i32=std::mem::transmute(swap_ext);
+                let _=swap_interval(0);
+            }
+            let presenter=match crate::dine_gl::GlPresenter::new(|name|{
+                let Ok(cname)=std::ffi::CString::new(name) else {return ptr::null();};
+                let p=wgl_get_proc_address(cname.as_ptr().cast::<u8>());
+                if crate::dine_gl::wgl_proc_valid(p){
+                    return p;
+                }
+                GetProcAddress(opengl32,cname.as_ptr().cast::<u8>())
+            }){
+                Ok(p)=>p,
+                Err(err)=>{
+                    wgl_make_current(ptr::null_mut(),ptr::null_mut());
+                    wgl_delete_context(glrc);
+                    FreeLibrary(opengl32);
+                    ReleaseDC(hwnd,dc);
+                    return Err(err);
+                }
+            };
+            Ok(Self{dc,glrc,opengl32,wgl_make_current,wgl_delete_context,presenter})
+        }
+        unsafe fn destroy(mut self,hwnd:Handle){
+            let _=(self.wgl_make_current)(self.dc,self.glrc);
+            self.presenter.destroy();
+            let _=(self.wgl_make_current)(ptr::null_mut(),ptr::null_mut());
+            let _=(self.wgl_delete_context)(self.glrc);
+            let _=FreeLibrary(self.opengl32);
+            if !hwnd.is_null(){let _=ReleaseDC(hwnd,self.dc);}
+        }
+    }
+    unsafe fn teardown_wgl(hwnd:Handle){
+        if let Some(state)=WGL.with(|cell|cell.borrow_mut().take()){
+            state.destroy(hwnd);
+        }
     }
 
     /// The picture's place in the client area, from the current frame.
@@ -650,57 +806,85 @@ mod windows {
                 SUPPRESS_RAW_INPUT.store(false,Ordering::Release);
                 send(Input::Menu{id:id as u16});0
             },
+            WM_ERASEBKGND=>{
+                if WGL.with(|cell|cell.borrow().is_some()){1}else{DefWindowProcW(hwnd,msg,w,l)}
+            },
             WM_PAINT=>{
                 let mut paint=Paint::default();
                 let dc=BeginPaint(hwnd,&mut paint);
                 if !dc.is_null(){
                     let mut rect=Rect::default();
                     GetClientRect(hwnd,&mut rect);
+                    let (cw,ch)=(rect.right-rect.left,rect.bottom-rect.top);
                     if let Some(state)=FRAME.get(){
-                        if let Ok(guard)=state.lock(){
-                            if let Some(stored)=guard.as_ref(){
+                        if let Ok(mut guard)=state.lock(){
+                            if let Some(stored)=guard.as_mut(){
                                 let (fw,fh)=stored.dims();
-                                let (cw,ch)=(rect.right-rect.left,rect.bottom-rect.top);
                                 let (x,y,w,h)=view(cw,ch,fw,fh);
-                                // Black borders around a picture that does not fill the window.
-                                PatBlt(dc,0,0,cw,y,BLACKNESS);
-                                PatBlt(dc,0,y+h,cw,ch-y-h,BLACKNESS);
-                                PatBlt(dc,0,y,x,h,BLACKNESS);
-                                PatBlt(dc,x+w,y,cw-x-w,h,BLACKNESS);
-                                let header=|bits:u16,used:u32|BitmapInfoHeader{
-                                    size:std::mem::size_of::<BitmapInfoHeader>() as u32,
-                                    width:fw,height:-fh,
-                                    planes:1,bits,compression:0,image_size:0,
-                                    xppm:0,yppm:0,used,important:used,
-                                };
-                                let drawn=match stored{
-                                    StoredFrame::Rgb32(frame)=>{
-                                        let info=BitmapInfo{header:header(32,0),colors:[0]};
-                                        StretchDIBits(dc,x,y,w,h,0,0,fw,fh,
-                                            frame.pixels.as_ptr().cast(),&info,DIB_RGB_COLORS,SRCCOPY)
+                                let gl_dc=WGL.with(|cell|{
+                                    let mut slot=cell.borrow_mut();
+                                    let wgl=slot.as_mut()?;
+                                    let free=super::free_scaling();
+                                    let ok=match stored{
+                                        StoredFrame::Rgb32{frame,dirty}=>wgl.presenter.present_rgb32(
+                                            frame.width,frame.height,&frame.pixels,*dirty,cw,ch,x,y,w,h,free
+                                        ),
+                                        StoredFrame::Surface(surface)=>wgl.presenter.present_surface(
+                                            surface,cw,ch,x,y,w,h,free
+                                        ),
+                                    };
+                                    if ok{
+                                        stored.clear_dirty();
+                                        Some(wgl.dc)
+                                    }else{
+                                        None
                                     }
-                                    StoredFrame::Surface(surface)=>match &surface.format{
-                                        crate::dine_surface::PixelFormat::Bgrx8888=>{
+                                });
+                                if let Some(swap_dc)=gl_dc{
+                                    SwapBuffers(swap_dc);
+                                    if !PAINT_REPORTED.swap(true,Ordering::AcqRel){
+                                        debug_log(&format!("WM_PAINT first OpenGL (WGL); client={cw}x{ch}; scanout={fw}x{fh}"));
+                                    }
+                                }else{
+                                    // Black borders around a picture that does not fill the window.
+                                    PatBlt(dc,0,0,cw,y,BLACKNESS);
+                                    PatBlt(dc,0,y+h,cw,ch-y-h,BLACKNESS);
+                                    PatBlt(dc,0,y,x,h,BLACKNESS);
+                                    PatBlt(dc,x+w,y,cw-x-w,h,BLACKNESS);
+                                    let header=|bits:u16,used:u32|BitmapInfoHeader{
+                                        size:std::mem::size_of::<BitmapInfoHeader>() as u32,
+                                        width:fw,height:-fh,
+                                        planes:1,bits,compression:0,image_size:0,
+                                        xppm:0,yppm:0,used,important:used,
+                                    };
+                                    let drawn=match stored{
+                                        StoredFrame::Rgb32{frame,..}=>{
                                             let info=BitmapInfo{header:header(32,0),colors:[0]};
                                             StretchDIBits(dc,x,y,w,h,0,0,fw,fh,
-                                                surface.pixels.as_ptr().cast(),&info,DIB_RGB_COLORS,SRCCOPY)
+                                                frame.pixels.as_ptr().cast(),&info,DIB_RGB_COLORS,SRCCOPY)
                                         }
-                                        crate::dine_surface::PixelFormat::Indexed8{palette}=>{
-                                            let info=BitmapInfo256{header:header(8,256),colors:**palette};
-                                            StretchDIBits(dc,x,y,w,h,0,0,fw,fh,
-                                                surface.pixels.as_ptr().cast(),(&info as *const BitmapInfo256).cast(),DIB_RGB_COLORS,SRCCOPY)
+                                        StoredFrame::Surface(surface)=>match &surface.format{
+                                            crate::dine_surface::PixelFormat::Bgrx8888=>{
+                                                let info=BitmapInfo{header:header(32,0),colors:[0]};
+                                                StretchDIBits(dc,x,y,w,h,0,0,fw,fh,
+                                                    surface.pixels.as_ptr().cast(),&info,DIB_RGB_COLORS,SRCCOPY)
+                                            }
+                                            crate::dine_surface::PixelFormat::Indexed8{palette}=>{
+                                                let info=BitmapInfo256{header:header(8,256),colors:**palette};
+                                                StretchDIBits(dc,x,y,w,h,0,0,fw,fh,
+                                                    surface.pixels.as_ptr().cast(),(&info as *const BitmapInfo256).cast(),DIB_RGB_COLORS,SRCCOPY)
+                                            }
+                                            crate::dine_surface::PixelFormat::Rgb565=>{
+                                                let rgb=surface.to_rgb32();
+                                                let info=BitmapInfo{header:header(32,0),colors:[0]};
+                                                StretchDIBits(dc,x,y,w,h,0,0,fw,fh,
+                                                    rgb.as_ptr().cast(),&info,DIB_RGB_COLORS,SRCCOPY)
+                                            }
                                         }
-                                        crate::dine_surface::PixelFormat::Rgb565=>{
-                                            let rgb=surface.to_rgb32();
-                                            let info=BitmapInfo{header:header(32,0),colors:[0]};
-                                            StretchDIBits(dc,x,y,w,h,0,0,fw,fh,
-                                                rgb.as_ptr().cast(),&info,DIB_RGB_COLORS,SRCCOPY)
-                                        }
+                                    };
+                                    if !PAINT_REPORTED.swap(true,Ordering::AcqRel) {
+                                        debug_log(&format!("WM_PAINT first GDI result={drawn}; client={cw}x{ch}; scanout={fw}x{fh}"));
                                     }
-                                };
-                                if !PAINT_REPORTED.swap(true,Ordering::AcqRel) {
-                                    debug_log(&format!("WM_PAINT first GDI result={drawn}; client={}x{}; scanout={}x{}",
-                                        rect.right-rect.left,rect.bottom-rect.top,fw,fh));
                                 }
                             }
                         }
@@ -882,6 +1066,7 @@ mod windows {
                 SUPPRESS_RAW_INPUT.store(false,Ordering::Release);
                 CLOSED.store(true,Ordering::Release);
                 WINDOW.store(0,Ordering::Release);
+                teardown_wgl(hwnd);
                 PostQuitMessage(0);
                 0
             },
@@ -927,6 +1112,7 @@ mod windows {
 
     fn run(ready:mpsc::Sender<isize>){
         debug_log("Win32 video worker entered");
+        PAINT_REPORTED.store(false,Ordering::Release);
         unsafe{
             physical_pixels();
             let class:Vec<u16>="DineVgaFrame\0".encode_utf16().collect();
@@ -936,7 +1122,7 @@ mod windows {
             let interactive=INPUT.get().is_some_and(|i|i.lock().is_ok_and(|i|i.is_some()));
             let instance=GetModuleHandleW(ptr::null());
             let descriptor=WndClass{
-                style:CS_HREDRAW|CS_VREDRAW,proc:Some(wndproc),class_extra:0,window_extra:0,
+                style:CS_HREDRAW|CS_VREDRAW|CS_OWNDC,proc:Some(wndproc),class_extra:0,window_extra:0,
                 instance,icon:ptr::null_mut(),cursor:LoadCursorW(ptr::null_mut(),32512),
                 background:GetStockObject(BLACK_BRUSH),
                 menu_name:ptr::null(),class_name:class.as_ptr(),
@@ -974,6 +1160,16 @@ mod windows {
                 return;
             }
             debug_log(&format!("CreateWindowExW succeeded HWND={hwnd:p}"));
+            match WglState::create(hwnd){
+                Ok(wgl)=>{
+                    let (ver,ren)=wgl.presenter.info();
+                    debug_log(&format!("OpenGL (WGL) presenter active: {ver} / {ren}"));
+                    WGL.with(|cell|*cell.borrow_mut()=Some(wgl));
+                }
+                Err(reason)=>{
+                    debug_log(&format!("OpenGL (WGL) unavailable ({reason}); using GDI fallback"));
+                }
+            }
             CONFINE_WANTED.store(false,Ordering::Release);
             POINTER_CAPTURED.store(false,Ordering::Release);
             RAW_RELATIVE.store(false,Ordering::Release);
@@ -1033,6 +1229,7 @@ mod windows {
                 DispatchMessageW(message);
             }
             if !hook.is_null(){UnhookWindowsHookEx(hook);}
+            teardown_wgl(ptr::null_mut());
             GUEST_SYSTEM_KEYS.store(false,Ordering::Release);
             CAPTURED_SYSTEM_KEYS.store(0,Ordering::Release);
             WINDOW.store(0,Ordering::Release);
@@ -1136,7 +1333,7 @@ mod windows {
         }
         fn store_and_show(&mut self,stored:StoredFrame){
             let state=FRAME.get_or_init(||Mutex::new(None));
-            if let Ok(mut guard)=state.lock(){*guard=Some(stored);}
+            if let Ok(mut guard)=state.lock(){replace_frame(&mut guard,stored);}
             if self.worker.is_none(){
                 debug_log("spawning Win32 video worker");
                 let(tx,rx)=mpsc::channel();
@@ -1155,7 +1352,7 @@ mod windows {
                 debug_log(&format!("scanout ready: {}x{} RGB pixels",frame.width,frame.height));
                 self.last_had_frame=Some(true);
             }
-            self.store_and_show(StoredFrame::Rgb32(frame));
+            self.store_and_show(StoredFrame::Rgb32{frame,dirty:true});
         }
         pub(crate) fn present_surface(&mut self,surface:crate::dine_surface::Surface){
             if self.last_had_frame!=Some(true) {
@@ -1300,5 +1497,26 @@ mod tests {
         // Centered smaller picture: all four borders, exact total area.
         let rects=border_rects(1440,800,100,80,640,400);
         assert_eq!(rects,vec![(0,0,1440,80),(0,480,1440,320),(0,80,100,400),(740,80,700,400)]);
+    }
+
+    #[test]
+    fn merge_surface_dirty_merges_matching_and_upgrades_mismatched(){
+        use crate::dine_surface::DirtyRegion::{Full,None,Rows};
+        assert_eq!(
+            super::merge_surface_dirty((640,480,2560,1,Rows{first:10,count:4}),(640,480,2560,1,Rows{first:20,count:2})),
+            Rows{first:10,count:12}
+        );
+        assert_eq!(
+            super::merge_surface_dirty((640,480,2560,1,Rows{first:10,count:4}),(640,480,2560,1,None)),
+            Rows{first:10,count:4}
+        );
+        assert_eq!(
+            super::merge_surface_dirty((640,480,2560,1,Rows{first:10,count:4}),(800,600,3200,1,Rows{first:0,count:1})),
+            Full
+        );
+        assert_eq!(
+            super::merge_surface_dirty((640,480,2560,1,None),(640,480,2560,2,Rows{first:5,count:1})),
+            Full
+        );
     }
 }
