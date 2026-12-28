@@ -418,6 +418,17 @@ fn serial_mouse_range(p:&Loaded)->(i32,i32){
         _=>(640,200),
     }
 }
+fn serial_mouse_steps(dx:i32,dy:i32,prev_btns:u16,btns:u16,raw_deltas:bool)->[Option<(i32,i32,u16)>;2]{
+    if raw_deltas{
+        return [(btns!=prev_btns).then_some((0,0,btns)),None];
+    }
+    if dx==0&&dy==0&&btns==prev_btns{return [None,None];}
+    if (dx!=0||dy!=0)&&(btns&!prev_btns)!=0{
+        [Some((dx,dy,prev_btns)),Some((0,0,btns))]
+    }else{
+        [Some((dx,dy,btns)),None]
+    }
+}
 fn relative_mouse_active(p:&Loaded)->bool{
     p.booted&&(p.com1.as_ref().is_some_and(crate::pc::serial::Serial::mouse_active)||p.speaker.ps2_mouse_active())
 }
@@ -981,12 +992,9 @@ fn drive(session:&mut Session,front:&mut Front,rx:&mpsc::Receiver<Event>,sound:&
                             let gy=(i64::from(y)*i64::from(mh)).div_euclid(i64::from(height)) as i32;
                             let btns=buttons&7;
                             let (dx,dy,prev_btns)=last_serial_mouse.map_or((0,0,0),|(lx,ly,lb)|(gx-lx,gy-ly,lb));
-                            if raw_deltas{
-                                if btns!=prev_btns{if perf_log.is_some(){display.input(now);}session.serial_mouse(0,0,btns)?;}
-                            }else if dx!=0||dy!=0||btns!=prev_btns{
-                                if perf_log.is_some(){display.input(now);}
-                                session.serial_mouse(dx,dy,btns)?;
-                            }
+                            let steps=serial_mouse_steps(dx,dy,prev_btns,btns,raw_deltas);
+                            if steps[0].is_some()&&perf_log.is_some(){display.input(now);}
+                            for (sx,sy,sb) in steps.into_iter().flatten(){session.serial_mouse(sx,sy,sb)?;}
                             last_serial_mouse=Some((gx,gy,btns));
                         }else{
                             let view=session.machine().map(|p|p.dos.mouse.view()).ok_or("session state lost")?;

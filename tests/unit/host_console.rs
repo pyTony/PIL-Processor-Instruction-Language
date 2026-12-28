@@ -1588,3 +1588,14 @@ fn viewer_front_skips_tty_and_window_even_when_window_requested(){
     #[cfg(windows)]
     assert!(front.window_tx.is_none());
 }
+
+#[test]
+fn serial_mouse_press_with_jump_moves_before_clicking(){
+    assert_eq!(serial_mouse_steps(120,-40,0,1,false),[Some((120,-40,0)),Some((0,0,1))]);
+    assert_eq!(serial_mouse_steps(10,5,1,1,false),[Some((10,5,1)),None]);
+    assert_eq!(serial_mouse_steps(10,5,1,0,false),[Some((10,5,0)),None]);
+    assert_eq!(serial_mouse_steps(10,5,0,0,false),[Some((10,5,0)),None]);
+    assert_eq!(serial_mouse_steps(0,0,0,1,false),[Some((0,0,1)),None]);
+    assert_eq!(serial_mouse_steps(0,0,0,0,false),[None,None]);
+    assert_eq!(serial_mouse_steps(50,20,0,1,true),[Some((0,0,1)),None]);
+}
