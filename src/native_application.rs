@@ -1032,7 +1032,8 @@ pub(crate) enum GuestOs {
     Win32Pe = 3,
 }
 
-// ELF and PE runners share this context even in CLI-only builds.
+// Shared native execution context for DOS, ELF and PE compiled blocks.
+#[cfg(any(feature = "dine-library", test))]
 #[repr(C)]
 pub struct DinePilCtx {
     pub regs: [u32; 8],
