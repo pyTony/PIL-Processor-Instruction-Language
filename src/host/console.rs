@@ -677,8 +677,13 @@ impl PerfTime{
         [self.run.saturating_sub(self.file),self.file,self.display,self.throttle,self.wait,other].map(pct)
     }
     fn summary(&self,elapsed:Duration)->String{
-        let [run,file,draw,cap,wait,other]=self.percentages(elapsed);
-        format!("run {run:.0}% file {file:.0}% draw {draw:.0}% cap {cap:.0}% wait {wait:.0}% other {other:.0}%")
+        use std::fmt::Write;
+        let mut detail=String::new();
+        // Keep the title compact. The CSV retains all six unfiltered shares.
+        for (name,pct) in ["run","file","draw","cap","wait","other"].into_iter().zip(self.percentages(elapsed)){
+            if pct>=5.0{write!(detail," {name} {pct:.0}%").unwrap();}
+        }
+        detail
     }
 }
 
@@ -729,8 +734,6 @@ impl PerfSample{
             block_length:average(block_steps,blocks),chain_length:average(blocks,runs)})
     }
 }
-fn perf_percent(value:Option<f64>)->String{value.map_or_else(||"n/a".into(),|v|format!("{v:.1}%"))}
-fn perf_average(value:Option<f64>)->String{value.map_or_else(||"n/a".into(),|v|format!("{v:.1}"))}
 
 /// Drain exactly the same UART transmit queue the console used to discard.
 fn drain_com1(session:&mut Session,log:&mut Option<serial_capture::Log>)->Option<String>{
@@ -775,6 +778,7 @@ fn drive(session:&mut Session,front:&mut Front,rx:&mpsc::Receiver<Event>,sound:&
     let mut paused=false;
     let mut perf:Option<(Instant,PerfSample)>=None;
     let mut perf_log=None::<perf_log::Log>;
+    let mut display=perf_log::Monitor::default();
     let mut timing=PerfTime::default();
     let mut history=StepHistory::default();
     let mut resample=false;
@@ -891,6 +895,7 @@ fn drive(session:&mut Session,front:&mut Front,rx:&mpsc::Receiver<Event>,sound:&
                                     eprintln!("{msg}");
                                     front.title(&format!("{}{} | PIL performance monitor: sampling - {msg}",window_title(booted),disk_activity(sample.disks,sample.disks)));
                                     note=Some(msg);
+                                    display=perf_log::Monitor::default();
                                     perf_log=Some(log);
                                 }
                                 Err(e)=>{
@@ -977,8 +982,9 @@ fn drive(session:&mut Session,front:&mut Front,rx:&mpsc::Receiver<Event>,sound:&
                             let btns=buttons&7;
                             let (dx,dy,prev_btns)=last_serial_mouse.map_or((0,0,0),|(lx,ly,lb)|(gx-lx,gy-ly,lb));
                             if raw_deltas{
-                                if btns!=prev_btns{session.serial_mouse(0,0,btns)?;}
+                                if btns!=prev_btns{if perf_log.is_some(){display.input(now);}session.serial_mouse(0,0,btns)?;}
                             }else if dx!=0||dy!=0||btns!=prev_btns{
+                                if perf_log.is_some(){display.input(now);}
                                 session.serial_mouse(dx,dy,btns)?;
                             }
                             last_serial_mouse=Some((gx,gy,btns));
@@ -986,6 +992,7 @@ fn drive(session:&mut Session,front:&mut Front,rx:&mpsc::Receiver<Event>,sound:&
                             let view=session.machine().map(|p|p.dos.mouse.view()).ok_or("session state lost")?;
                             let fx=(i64::from(x)*(i64::from(view.max_x)+1)).div_euclid(i64::from(width)) as i32;
                             let fy=(i64::from(y)*(i64::from(view.max_y)+1)).div_euclid(i64::from(height)) as i32;
+                            if perf_log.is_some(){display.input(now);}
                             if raw_deltas{session.mouse_position(fx,fy,buttons)?;}else{session.mouse_signed(fx,fy,buttons)?;}
                         }
                     }
@@ -995,6 +1002,7 @@ fn drive(session:&mut Session,front:&mut Front,rx:&mpsc::Receiver<Event>,sound:&
                         let serial_active=serial_mouse_active(session);
                         let active=serial_active||session.machine().is_some_and(|p|p.dos.mouse.view().active);
                         if active&&!front.selects(active,shift){
+                            if perf_log.is_some(){display.input(now);}
                             if serial_active{
                                 let btns=last_serial_mouse.map_or(0,|(_,_,b)|b);
                                 session.serial_mouse(dx,dy,btns)?;
@@ -1033,6 +1041,7 @@ fn drive(session:&mut Session,front:&mut Front,rx:&mpsc::Receiver<Event>,sound:&
             if perf.is_some(){
                 perf=PerfSample::read(session).map(|sample|(Instant::now(),sample));
                 timing=PerfTime::default();
+                display=perf_log::Monitor::default();
             }
             history=StepHistory::default();
             resample=false;
@@ -1050,6 +1059,7 @@ fn drive(session:&mut Session,front:&mut Front,rx:&mpsc::Receiver<Event>,sound:&
             if !paste_pacer.ready(key,now,guest_steps,guest_idle){break;}
             if matches!(key,PendingKey::Paste{..})&&!session.paste_ready()?{break;}
             if key.send(session)?{
+                if perf_log.is_some(){display.input(now);}
                 pending.pop_front();
                 paste_pacer.sent(key,now,guest_steps);
                 sent_key=true;
@@ -1096,11 +1106,12 @@ fn drive(session:&mut Session,front:&mut Front,rx:&mpsc::Receiver<Event>,sound:&
                 if let Some(sample)=PerfSample::read(session){
                     perf=Some((now,sample));
                     let interval=std::mem::take(&mut timing);
+                    let totals=std::mem::take(&mut display.totals);
                     if let Some(rate)=sample.rates(previous,elapsed){
                         let speed=history.steps_per_second(rate.step_delta,elapsed);
                         if let Some(p)=session.machine(){
                             if let Some(log)=perf_log.as_mut(){
-                                let row=perf_log::Interval{elapsed,rate:&rate,speed,percentages:interval.percentages(elapsed),
+                                let row=perf_log::Interval{elapsed,display:totals,rate:&rate,speed,percentages:interval.percentages(elapsed),
                                     disks:(sample.disks,previous.disks),pc:(p.selectors[1],p.cpu.eip)};
                                 if let Err(e)=log.record(now,&row){
                                     let msg=log.message(&format!("CSV write failed ({e}) for"));
@@ -1109,9 +1120,9 @@ fn drive(session:&mut Session,front:&mut Front,rx:&mpsc::Receiver<Event>,sound:&
                                     perf_log=None;
                                 }
                             }
-                            front.title(&format!("{}{} | {:.2} Msteps/s avg | {} | native {} | block/native {} | ins/block {} | blocks/run {} | decode {} | {:04X}:{:08X}",
-                                window_title(p.booted),disk_activity(sample.disks,previous.disks),speed/1_000_000.0,interval.summary(elapsed),perf_percent(rate.native),perf_percent(rate.block_share),
-                                perf_average(rate.block_length),perf_average(rate.chain_length),perf_percent(rate.cache),p.selectors[1],p.cpu.eip));
+                            front.title(&format!("{}{} | {:.2} Msteps/s avg |{} | {:04X}:{:08X}",
+                                window_title(p.booted),disk_activity(sample.disks,previous.disks),
+                                speed/1_000_000.0,interval.summary(elapsed),p.selectors[1],p.cpu.eip));
                         }
                     }else{history=StepHistory::default();}
                 }
@@ -1143,7 +1154,7 @@ fn drive(session:&mut Session,front:&mut Front,rx:&mpsc::Receiver<Event>,sound:&
         let waiting=status=="waiting_input";
         if (waiting&&!halted)||last_present.elapsed()>=FRAME{
             let start=perf.map(|_|Instant::now());
-            front.present(session,current_note)?;
+            front.present_monitored(session,current_note,perf_log.as_ref().map(|_|&mut display))?;
             last_present=Instant::now();
             if let Some(start)=start{timing.display+=last_present.duration_since(start);}
         }
@@ -1715,6 +1726,9 @@ impl Front{
         false
     }
     fn present(&mut self,session:&Session,note:Option<String>)->Result<(),String>{
+        self.present_monitored(session,note,None)
+    }
+    fn present_monitored(&mut self,session:&Session,note:Option<String>,_monitor:Option<&mut perf_log::Monitor>)->Result<(),String>{
         let p=session.machine().ok_or("session state lost")?;
         let graphics=graphics_mode(p);
         #[cfg(windows)]
@@ -1734,7 +1748,7 @@ impl Front{
                 w.window.guest_system_keys(p.booted);
                 w.window.hide_pointer(self.host_pointer.hides(guest_mouse_visible(p)));
                 w.window.confine_pointer(relative_mouse_active(p));
-                w.present(session,selection)?;
+                w.present(session,selection,_monitor)?;
             }
         }
         if let Some(t)=self.tty.as_mut(){
@@ -1824,23 +1838,36 @@ impl WindowFront{
         self.window.present(crate::dine_window::Frame{width:frame.0 as i32,height:frame.1 as i32,pixels:frame.2.clone()});
         self.last=Some(frame);
     }
-    fn present(&mut self,session:&Session,selection:Option<(select::Selection,u32,u32)>)->Result<(),String>{
+    fn submit(&mut self,frame:crate::dine_window::Frame,monitor:Option<&mut perf_log::Monitor>){
+        let Some(m)=monitor else{return self.window.present(frame);};
+        let bytes=std::mem::size_of_val(frame.pixels.as_slice());
+        let start=Instant::now();
+        self.window.present(frame);
+        m.submitted(bytes,start,Instant::now());
+    }
+    fn present(&mut self,session:&Session,selection:Option<(select::Selection,u32,u32)>,mut monitor:Option<&mut perf_log::Monitor>)->Result<(),String>{
         let p=session.machine().ok_or("session state lost")?;
         if graphics_mode(p){
             let stamp=crate::dos::desktop_graphics_stamp(p);
-            if self.last_graphics_stamp.as_ref()==Some(&stamp){return Ok(());}
+            if self.last_graphics_stamp.as_ref()==Some(&stamp){
+                if let Some(m)=monitor{m.totals.skipped+=1;}
+                return Ok(());
+            }
+            let start=monitor.as_ref().map(|_|Instant::now());
             let Some((width,height,pixels))=desktop_vga_frame(p) else{
                 self.last_graphics_stamp=None;
                 self.last=None;
                 self.window.no_frame();
                 return Ok(());
             };
+            if let (Some(m),Some(t))=(monitor.as_mut(),start){m.totals.convert+=t.elapsed();}
             self.last_graphics_stamp=Some(stamp);
             self.last=None;
-            self.window.present(crate::dine_window::Frame{width:width as i32,height:height as i32,pixels});
+            self.submit(crate::dine_window::Frame{width:width as i32,height:height as i32,pixels},monitor);
             return Ok(());
         }
         self.last_graphics_stamp=None;
+        let start=monitor.as_ref().map(|_|Instant::now());
         let frame={
             let cell_width=if p.vga.idle.seq[1]&1!=0{8}else{super::vga_text::CELL_WIDTH};
             let cell_height=(usize::from(p.vga.crtc()[9]&0x1f)+1).clamp(1,super::vga_text::CELL_HEIGHT);
@@ -1875,8 +1902,12 @@ impl WindowFront{
         };
         let Some(mut frame)=frame else{self.window.no_frame();return Ok(());};
         if let Some((s,columns,rows))=selection{select::highlight(&mut frame,columns,rows,s);}
-        if self.last.as_ref()==Some(&frame){return Ok(());}
-        self.window.present(crate::dine_window::Frame{width:frame.0 as i32,height:frame.1 as i32,pixels:frame.2.clone()});
+        if let (Some(m),Some(t))=(monitor.as_mut(),start){m.totals.convert+=t.elapsed();}
+        if self.last.as_ref()==Some(&frame){
+            if let Some(m)=monitor{m.totals.skipped+=1;}
+            return Ok(());
+        }
+        self.submit(crate::dine_window::Frame{width:frame.0 as i32,height:frame.1 as i32,pixels:frame.2.clone()},monitor);
         self.last=Some(frame);
         Ok(())
     }
@@ -2058,8 +2089,16 @@ mod text_cursor_font_regressions {
         let ms=Duration::from_millis;
         let mut timing=PerfTime{run:ms(1400),file:ms(200),display:ms(300),throttle:ms(100),wait:ms(100)};
         let interval=std::mem::take(&mut timing);
-        assert_eq!(interval.summary(ms(2000)),"run 60% file 10% draw 15% cap 5% wait 5% other 5%");
-        assert_eq!(timing.summary(ms(1000)),"run 0% file 0% draw 0% cap 0% wait 0% other 100%");
+        assert_eq!(interval.summary(ms(2000))," run 60% file 10% draw 15% cap 5% wait 5% other 5%");
+        assert_eq!(timing.summary(ms(1000))," other 100%");
+    }
+
+    #[test]
+    fn title_hides_small_shares_without_filtering_csv_values(){
+        let ms=Duration::from_millis;
+        let time=PerfTime{run:ms(930),file:ms(20),display:ms(50),..Default::default()};
+        assert_eq!(time.summary(ms(1000))," run 91% draw 5%");
+        assert_eq!(time.percentages(ms(1000))[1],2.0);
     }
 
     #[test]

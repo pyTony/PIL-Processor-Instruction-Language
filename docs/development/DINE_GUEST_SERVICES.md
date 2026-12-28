@@ -54,13 +54,19 @@ Windows DOS boxes can hide the PCI BIOS. The boot image is the reference
 test. The Rust suite also checks CF8h/CFCh, subword reads, write protection
 and reset. The guest probe only reads configuration through INT 1Ah.
 
+## 2. Measure display work (implemented)
+
+Use the [console monitor and CSV graph](../DOS_CONSOLE.md#save-and-graph-a-performance-run)
+for Windows or X11. Record idle desktop, scrolling and dragging at fixed
+guest resolution, CPU speed and host window size. Compare the same activity
+over equal intervals. Check frame submissions, unchanged skips, RGB bytes
+and conversion and submission costs. Input bursts are timed until the next
+submission. This measures neither physical presentation nor guest causality.
+The CSV reports interval means and maxima, so individual-event percentiles
+would require additional instrumentation.
+
 ## Proposed next changes, each independently testable
 
-2. **Measure a baseline.** Add opt-in counters for bytes presented,
-   framebuffer conversion time, frames presented and input-to-next-present
-   time. Compare identical idle, scrolling and window-drag runs at fixed
-   resolution and CPU settings. Report medians and p95. Input-to-present
-   is a proxy for latency and does not prove that the app reacted.
 3. **Prove one bounded request.** Specify an opt-in transport with a
    version, request ID, completion status and reset rules. Start with a
    synchronous query of active mode, pitch and surface generation. Use

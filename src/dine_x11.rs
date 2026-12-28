@@ -589,7 +589,7 @@ mod tests{
     #[test]
     fn tool_write_does_not_hang_when_child_spawns_background_holder(){
         let started=Instant::now();
-        assert!(tool("sh",&["-c","cat >/dev/null; sleep 5 &"],Some("hello")).is_some());
+        assert!(tool("sh",&["-c","cat >/dev/null; sleep 5 &"],Some(b"hello")).is_some());
         assert!(started.elapsed()<Duration::from_secs(2));
     }
 }
