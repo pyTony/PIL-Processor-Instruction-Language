@@ -47,6 +47,32 @@ Input uses key taps. Held keys, multitouch and pointer capture are pending.
 The viewer centers the image at integer scale where possible and shrinks it
 to fit smaller screens. At most one viewer can connect at a time.
 
+## Serve from a PC to an emulator or phone
+
+`DINE_TEXT=viewer` also runs on Windows and Linux. On Windows PowerShell:
+
+```powershell
+$env:DINE_TEXT = "viewer"
+.\target\debug\pil.exe --dos-console --mouse programs\dos\MANDCYC.COM
+```
+
+Note the port in the `Dine Display 1.0  <port>-<pin>` line, then forward it
+over `adb reverse` (loopback only). For MuMuPlayer 12, connect to its ADB port
+first (`127.0.0.1:16384` by default):
+
+```powershell
+adb connect 127.0.0.1:16384
+adb install programs\android\DineDisplay.apk
+adb reverse tcp:<port> tcp:<port>
+```
+
+Open **Dine Display** on the emulator or phone and connect using the printed
+port and PIN. Remove the forwarding when finished:
+
+```powershell
+adb reverse --remove tcp:<port>
+```
+
 ## Build and verify
 
 On Linux with JDK 17, zip, Android SDK platform 35 and Build Tools 35.0.0,
@@ -62,7 +88,7 @@ and keyboard-driven exit. It does not exercise the Android UI.
 
 ## Local wire protocol
 
-The Unix frontend listens on an ephemeral IPv4 loopback port only when
+The viewer frontend listens on an ephemeral IPv4 loopback port only when
 explicitly selected. A fresh PIN is generated for each session. Anyone with
 the code on the same device can view, type into and stop the session. Keep
 the code private. Traffic is unencrypted. Do not forward this port.
