@@ -88,9 +88,7 @@ impl Drop for Display {
 fn listen(tx: SyncSender<Request>, shutdown: Receiver<()>) -> io::Result<()> {
     let listener = TcpListener::bind(("127.0.0.1", 0))?;
     listener.set_nonblocking(true)?;
-    let mut random = [0; 8];
-    std::fs::File::open("/dev/urandom")?.read_exact(&mut random)?;
-    let pin = format!("{:012}", u64::from_ne_bytes(random) % 1_000_000_000_000);
+    let pin = format!("{:012}", random_u64()? % 1_000_000_000_000);
     eprintln!(
         "Dine Display 1.0  {}-{}",
         listener.local_addr()?.port(),
@@ -108,6 +106,42 @@ fn listen(tx: SyncSender<Request>, shutdown: Receiver<()>) -> io::Result<()> {
             }
         })?;
     Ok(())
+}
+
+fn random_u64() -> io::Result<u64> {
+    let mut random = [0u8; 8];
+    #[cfg(unix)]
+    {
+        std::fs::File::open("/dev/urandom")?.read_exact(&mut random)?;
+    }
+    #[cfg(windows)]
+    {
+        const BCRYPT_USE_SYSTEM_PREFERRED_RNG: u32 = 0x0000_0002;
+        #[link(name = "bcrypt")]
+        extern "system" {
+            fn BCryptGenRandom(
+                algorithm: *mut std::ffi::c_void,
+                buffer: *mut u8,
+                length: u32,
+                flags: u32,
+            ) -> i32;
+        }
+        let status = unsafe {
+            BCryptGenRandom(
+                std::ptr::null_mut(),
+                random.as_mut_ptr(),
+                random.len() as u32,
+                BCRYPT_USE_SYSTEM_PREFERRED_RNG,
+            )
+        };
+        if status < 0 {
+            return Err(io::Error::new(
+                io::ErrorKind::Other,
+                format!("BCryptGenRandom failed: 0x{:08x}", status as u32),
+            ));
+        }
+    }
+    Ok(u64::from_ne_bytes(random))
 }
 
 fn decode(data: [u8; 6]) -> Option<Event> {

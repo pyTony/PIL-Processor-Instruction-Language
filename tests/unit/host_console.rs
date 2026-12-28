@@ -855,7 +855,7 @@ fn booted_menu_has_no_dos_specific_entries(){
     let mut session=Session::new(loaded);
     session.folder_menu=super::super::session::FolderMenu::Available;
     let front=Front{
-        #[cfg(unix)]
+        #[cfg(any(unix,windows))]
         viewer:None,
         tty:None,
         #[cfg(any(windows,all(unix,feature="x11")))]
@@ -1574,4 +1574,17 @@ fn desktop_graphics_stamp_tracks_vram_palette_and_mouse_only(){
     p.cpu.eip=0x100;
     session.run(10).unwrap();
     assert_ne!(crate::dos::desktop_graphics_stamp(session.machine().unwrap()),s3);
+}
+
+#[cfg(any(unix,windows))]
+#[test]
+fn viewer_front_skips_tty_and_window_even_when_window_requested(){
+    let (tx,_rx)=mpsc::channel();
+    let front=Front::open_console(true,tx,true).unwrap();
+    assert!(front.viewer.is_some());
+    assert!(front.tty.is_none());
+    #[cfg(any(windows,all(unix,feature="x11")))]
+    assert!(front.window.is_none());
+    #[cfg(windows)]
+    assert!(front.window_tx.is_none());
 }

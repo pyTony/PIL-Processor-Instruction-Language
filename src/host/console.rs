@@ -1,7 +1,7 @@
 //! `pil --dos-console`: a DOS session in this process with its own keyboard
 //! and screen, for every program alike.
 //!
-//! On Unix, DINE_TEXT=viewer serves the local display without a terminal. `--tty` draws the text page in the host
+//! DINE_TEXT=viewer serves the local display without a terminal or window. `--tty` draws the text page in the host
 //! terminal with ANSI sequences and reads keys in raw mode; on Windows a
 //! graphics mode opens the console window too. `--window` is a window (Win32
 //! on Windows; on Linux and Termux:X11 an X11 window, `--features x11`) that
@@ -1249,13 +1249,13 @@ fn wait_halted_window(session:&mut Session,front:&mut Front,rx:&mpsc::Receiver<E
     Ok(())
 }
 
-#[cfg(unix)]
+#[cfg(any(unix,windows))]
 #[path="viewer.rs"]
 mod viewer;
 
 /// A terminal, native window or local viewer.
 pub(crate) struct Front{
-    #[cfg(unix)]
+    #[cfg(any(unix,windows))]
     viewer:Option<viewer::Display>,
     tty:Option<tty::Terminal>,
     #[cfg(any(windows,all(unix,feature="x11")))]
@@ -1630,24 +1630,25 @@ impl Front{
         Self::open_console(window,tx,false)
     }
     fn open_console(window:bool,tx:mpsc::Sender<Event>,viewer:bool)->Result<Self,String>{
+        let window=window&&!viewer;
         #[cfg(not(any(windows,all(unix,feature="x11"))))]
         if window{return Err("the DOS console window needs Windows, or Linux built with --features x11; use --tty".into());}
         #[cfg(all(unix,feature="x11"))]
         if window{crate::dine_x11::check()?;}
         let tty=if window||viewer{None}else{Some(tty::Terminal::open(tx.clone())?)};
         #[cfg(windows)]
-        let (window,window_tx)=if window{(Some(WindowFront::new(tx)),None)}else{(None,Some(tx))};
+        let (window,window_tx)=if window{(Some(WindowFront::new(tx)),None)}else if !viewer{(None,Some(tx))}else{(None,None)};
         #[cfg(all(unix,feature="x11"))]
         let window=if window{Some(WindowFront::new(tx))}else{None};
         #[cfg(not(any(windows,all(unix,feature="x11"))))]
         let _=tx;
-        #[cfg(unix)]
+        #[cfg(any(unix,windows))]
         let viewer=if viewer{Some(viewer::Display::open()?)}else{None};
-        Ok(Self{#[cfg(unix)]viewer,tty,#[cfg(any(windows,all(unix,feature="x11")))]window,#[cfg(windows)]window_tx,held:Vec::new(),previous:None,previous_cursor:None,graphics_note:false,graphics_cache:None,selecting:select::Selecting::default(),grid:(0,0),host_pointer:HostPointer::Show,cpu_khz:None})
+        Ok(Self{#[cfg(any(unix,windows))]viewer,tty,#[cfg(any(windows,all(unix,feature="x11")))]window,#[cfg(windows)]window_tx,held:Vec::new(),previous:None,previous_cursor:None,graphics_note:false,graphics_cache:None,selecting:select::Selecting::default(),grid:(0,0),host_pointer:HostPointer::Show,cpu_khz:None})
     }
     pub(crate) fn poll(&mut self,events:&mut Vec<Event>)->Result<(),String>{
         events.splice(0..0,self.held.drain(..));
-        #[cfg(unix)]
+        #[cfg(any(unix,windows))]
         if let Some(v)=self.viewer.as_mut(){v.poll(events);}
         if let Some(t)=self.tty.as_mut(){t.poll(events)?;}
         Ok(())
@@ -1742,7 +1743,7 @@ impl Front{
     }
     fn present_monitored(&mut self,session:&Session,note:Option<String>,_monitor:Option<&mut perf_log::Monitor>)->Result<(),String>{
         let p=session.machine().ok_or("session state lost")?;
-        #[cfg(unix)]
+        #[cfg(any(unix,windows))]
         if let Some(v)=self.viewer.as_mut(){return v.present(session);}
         let graphics=graphics_mode(p);
         #[cfg(windows)]
