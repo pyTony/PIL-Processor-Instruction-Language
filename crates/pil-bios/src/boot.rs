@@ -34,10 +34,23 @@ pub fn parse_ram_mb(text:&str)->Result<u32,String>{
 pub const BIOS:[u8;15]=[0x08,0x09,0x10,0x11,0x12,0x13,0x14,0x15,0x16,0x17,0x18,0x19,0x1a,0x1b,0x1c];
 
 /// Vectors a BIOS points at a bare IRET: the CPU exceptions 00h-07h, the
-/// master PIC's IRQs 2-7 (0Ah-0Fh), reserved vectors 68h-6Fh, and the
-/// slave PIC's IRQs 71h-77h (70h has the BIOS RTC IRQ8 handler). User/EMS
+/// master PIC's IRQs 2-7 (0Ah-0Fh), reserved vectors 68h-6Fh, and
+/// otherwise unused slave vectors. POST overrides 70h, 76h and 77h with
+/// RTC and IDE handlers that acknowledge the PIC. User/EMS
 /// vectors 60h-67h remain 0000:0000.
 pub fn dummy(n:u8)->bool{n<8||(0x0a..=0x0f).contains(&n)||(0x68..=0x77).contains(&n)}
+
+/// Real ROM handlers for the RTC and both IDE channels. Install even when a
+/// drive is absent, since media may be attached after POST.
+fn post_slave_vector(n:u8)->Option<u32>{
+    let offset=match n{
+        0x70=>vectors::RTC_IRQ_OFFSET,
+        0x76=>vectors::DISK_IRQ_OFFSET,
+        0x77=>vectors::IRQ_SLAVE_OFFSET,
+        _=>return None,
+    };
+    Some(0xf000_0000|u32::from(offset))
+}
 
 /// Give a machine that did not boot (Dine's DOS) a fixed disk: INT 13h, the
 /// AT controller, the parameter table and the BIOS data area see it as on a
@@ -75,10 +88,8 @@ pub fn setup_boot_with_cdrom<F>(p:&mut Machine<F>,floppy:Option<(u8,Disk)>,fixed
     pil_pc::vga_regs::leave_packed_mode(p);
     p.ram.write_bytes(0x500,&vec![0;0xa0000-0x500]).map_err(|e|format!("clearing conventional memory: {e:?}"))?;
     for n in 0..=255u8{
-        // Keep the installed RTC IRQ8 handler (70h) and slave EOI handler (77h)
-        // until the guest hooks them. A bare IRET would leave the cascade in service.
-        if n==0x70||(n==0x77&&p.disks.cdrom.is_some()){continue;}
-        let vector=if BIOS.contains(&n){vectors::entry(n)}else if dummy(n){vectors::entry(n)+2}else{
+        // A bare IRET at an IDE vector leaves IRQ2 and the slave IRQ in service.
+        let vector=if let Some(vector)=post_slave_vector(n){vector}else if BIOS.contains(&n){vectors::entry(n)}else if dummy(n){vectors::entry(n)+2}else{
             if matches!(n,0x1d|0x1f|0x43){continue;}
             0
         };
@@ -118,8 +129,7 @@ pub fn reset<F>(p:&mut Machine<F>)->Result<(),String>{
         let vector=match n{
             0x1f=>console::graphics_text::UPPER_FONT,
             0x43=>0xf000_0000|(console::graphics_text::FONT&0xffff),
-            0x70=>0xf000_0000|u32::from(vectors::RTC_IRQ_OFFSET),
-            0x77 if p.disks.cdrom.is_some()=>0xf000_0000|u32::from(vectors::IRQ_SLAVE_OFFSET),
+            _ if post_slave_vector(n).is_some()=>post_slave_vector(n).unwrap(),
             _ if BIOS.contains(&n)=>vectors::entry(n),
             _ if dummy(n)=>vectors::entry(n)+2,
             _=>0,

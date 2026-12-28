@@ -81,3 +81,22 @@ fn source_segment_fault_does_not_consume_a_port_cycle() {
     assert_eq!(p.cpu, original_cpu);
     assert_eq!(p.vga, original_vga);
 }
+
+#[test]
+fn unreal_mode_rep_movsd_copies_above_one_mib(){
+    // Address and operand overrides select the full ESI/EDI/ECX registers.
+    let mut p=load(&[0xf3,0x67,0x66,0xa5,0xcd,0x20],"copy.com").unwrap();
+    p.ram.set_a20_enabled(true);
+    let ds=SegmentRegister::Ds.index();
+    let es=SegmentRegister::Es.index();
+    p.image.segments[ds].limit=u32::MAX;
+    p.image.segments[es].limit=u32::MAX;
+    let src=p.image.segments[ds].base+0x20000;
+    let dst=p.image.segments[es].base+0x110000;
+    p.ram.write_bytes(src,&[1,2,3,4,5,6,7,8]).unwrap();
+    p.cpu.regs[6]=0x20000;p.cpu.regs[7]=0x110000;p.cpu.regs[1]=2;
+    let r=run(p,20).unwrap();
+    assert_eq!(r.stop,Stop::Exit(0));
+    assert_eq!(&r.loaded.ram.bytes()[dst as usize..dst as usize+8],&[1,2,3,4,5,6,7,8]);
+    assert_eq!((r.loaded.cpu.regs[6],r.loaded.cpu.regs[7],r.loaded.cpu.regs[1]),(0x20008,0x110008,0));
+}
