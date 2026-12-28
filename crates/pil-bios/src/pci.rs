@@ -190,10 +190,10 @@ mod tests {
         for (reg, expected) in [
             (0x04, 0x0010_0003),
             (0x34, 0x40),
-            (0x40, 0x0010_0009),
+            (0x40, 0x0030_0009),
             (0x44, u32::from_le_bytes(*b"DINE")),
-            (0x48, 0x0001_0000),
-            (0x4c, 0),
+            (0x48, 0x0001_0001),
+            (0x4c, 1),
         ] {
             p.cpu.regs[7] = reg;
             bios(&mut p, 0xb10a);
@@ -209,11 +209,53 @@ mod tests {
         out(&mut p, 0xcfc, 0);
         assert_eq!(input(&mut p, 0xcfe, 2) as u16, 0x10);
         out(&mut p, 0xcf8, 0x8000_1040);
-        assert_eq!(input(&mut p, 0xcfe, 1) as u8, 16);
+        assert_eq!(input(&mut p, 0xcfe, 1) as u8, 48);
         assert_eq!(pci::read(&p, 0, 0x34, 1), 0);
         assert_eq!(pci::read(&p, 0x11, 0x44, 4), u32::MAX);
         crate::boot::reset(&mut p).unwrap();
         assert_eq!(pci::read(&p, 0x10, 4, 4), 0x0010_0003);
+    }
+
+    #[test]
+    fn dine_query_latches_one_vbe_layout_until_replaced() {
+        let mut p = pc();
+        let reply = |p: &Machine<crate::Bios>, reg| pci::read(p, 0x10, reg, 4);
+        assert_eq!(reply(&p, 0x54), 0);
+        out(&mut p, 0xcf8, 0x8000_1050);
+        out(&mut p, 0xcfc, 0x1234_0101);
+        assert_eq!(reply(&p, 0x54), 0x1234_0002);
+        assert_eq!(reply(&p, 0x5c), 0);
+
+        p.cpu.regs[0] = 0x4f02;
+        p.cpu.regs[3] = 0x4101;
+        crate::dispatch(&mut p, 0x10).unwrap();
+        assert_eq!(p.cpu.regs[0] as u16, 0x004f);
+        assert_eq!(reply(&p, 0x54), 0x1234_0002);
+        p.cpu.regs[0] = 0xb10d;
+        p.cpu.regs[3] = 0x10;
+        p.cpu.regs[7] = 0x50;
+        p.cpu.regs[1] = 0xabcd_0101;
+        crate::dispatch(&mut p, 0x1a).unwrap();
+        assert_eq!(p.cpu.eflags & 1, 0);
+        assert_eq!(reply(&p, 0x54), 0xabcd_0001);
+        assert_eq!(reply(&p, 0x58), 0x0108_0101);
+        assert_eq!(reply(&p, 0x5c), (480 << 16) | 640);
+        assert_eq!(reply(&p, 0x60), 640);
+        assert_eq!(reply(&p, 0x64), 0);
+        assert_eq!(reply(&p, 0x68), p.vga.mode_sets as u32);
+        p.vga.vbe.active.as_mut().unwrap().bytes_per_scanline = 800;
+        pci::write(&mut p, 0x10, 0x50, 2, 0);
+        pci::write(&mut p, 0x10, 0x60, 4, 0);
+        assert_eq!(reply(&p, 0x60), 640);
+        pci::write(&mut p, 0x10, 0x50, 4, 0x1235_0101);
+        assert_eq!(reply(&p, 0x60), 800);
+        for bad in [0x0101, 0x2222_0102, 0x3333_0201] {
+            pci::write(&mut p, 0x10, 0x50, 4, bad);
+            assert_eq!(reply(&p, 0x54), (bad & 0xffff_0000) | 3);
+            assert!((0x58..=0x6c).step_by(4).all(|reg| reply(&p, reg) == 0));
+        }
+        crate::boot::reset(&mut p).unwrap();
+        assert_eq!(reply(&p, 0x54), 0);
     }
 
     #[test]
