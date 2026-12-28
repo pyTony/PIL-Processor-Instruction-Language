@@ -21,7 +21,15 @@ is in `tools/ci_changes.py`:
 | CPU/shared Rust, ISA, Cargo, other unit tests or fixtures | Full Rust tests and selftests on Linux/Windows; pure instruction oracles once on Linux; frontend, integration, library and CPU/backend modules |
 | Export/package tools and their contract tests | Frontend tests and delivery on Linux/Windows |
 | Benchmark/compare scripts | Core checks, pure oracles and performance on Linux/Windows |
+| Other host scripts and test files | All modules except form regeneration |
 | Other files, CI/routing changes, unavailable diff | All modules |
+
+Linux compares both checked-in precompiled form tables with freshly generated
+Rust when `crates/pil-cpu/`, `crates/pil-ir/`, `isa/`, `src/form_generator.rs`,
+`src/dos.rs` or the root Cargo manifest or lockfile changes. The generator
+uses the loader in `src/dos.rs` to construct its initial machine image.
+Version bumps, nightly runs and manual full checks also verify both tables.
+Backend execution tests keep their own selection on Linux and Windows.
 
 Dedicated `src/dos.rs`, `src/dos_*`, `tests/unit/dos*` and `programs/dos/`
 changes do not select instruction oracles, the full CPU/backend suite or DOSBox
@@ -33,10 +41,9 @@ CPU/shared-state changes retain the full suite.
 
 `tools/runtime_startup.py`, `tools/build_dine.py` and the reviewed native-launcher
 wrappers explicitly select frontend, library and delivery checks. Their startup
-unit test is already run by the always-running selection job. Unclassified new
-files and changes to CI/routing itself still select all modules. Consequently,
-the PR that changes these rules receives a full validation once; later startup
-or rendering PRs benefit from the narrower routes. Package smoke tests may still
+unit test is already run by the always-running selection job. Workflow and
+routing changes still select all modules. Later startup and rendering PRs
+benefit from the narrower routes. Package smoke tests may still
 run small selftests to verify that the delivered executable works.
 
 Selections accumulate across all changed files. PRs compare merge base to head,

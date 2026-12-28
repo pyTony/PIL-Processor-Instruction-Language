@@ -15,7 +15,7 @@ DOCUMENTS={'README.md':'README.md','USAGE.md':'docs/USAGE.md',
 PATTERNS += ('tools/download_software.py', 'tools/makecpmshortcut.py',
              'docs/software/catalog.json')
 # No demonstration images, benchmark drivers, test modules or development tools.
-DEV_FILES = {"src/native.rs", "src/mandelbrot.rs", "crates/pil-z80/src/tests.rs"}
+DEV_FILES = {"src/form_generator.rs", "src/native.rs", "src/mandelbrot.rs", "crates/pil-z80/src/tests.rs"}
 DEV_ATTR = re.compile(rb'(?m)^\s*#\[(?:test\]|cfg\((?:test\)|all\(test,|.*"(?:development|test-support)"))')
 
 

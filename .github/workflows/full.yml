@@ -4,6 +4,10 @@ name: Full CI
   - cron: 23 1 * * *
   workflow_dispatch:
     inputs:
+      forms:
+        description: Verify both precompiled form tables on Linux
+        type: boolean
+        default: true
       files:
         type: boolean
         default: false
@@ -48,6 +52,9 @@ name: Full CI
         description: Run library checks
   workflow_call:
     inputs:
+      forms:
+        type: boolean
+        default: true
       files:
         type: boolean
         default: false
@@ -235,11 +242,11 @@ jobs:
       name: 'backends: python tools/check_build_warnings.py build --release --locked --lib --features dine-library'
     - id: check_29
       run: cargo run --release --locked -- --emit-precompiled-forms crates/pil-cpu/src/precompiled/forms.rs --check
-      if: (github.event_name == 'schedule' || inputs.backends)
+      if: runner.os == 'Linux' && (github.event_name == 'schedule' || inputs.forms)
       name: 'backends: cargo run --release --locked -- --emit-precompiled-forms crates/pil-cpu/src/precompiled/forms.rs --check'
     - id: check_30
       run: cargo run --release --locked -- --emit-precompiled-forms crates/pil-cpu/src/precompiled/common_forms.rs --common --check
-      if: (github.event_name == 'schedule' || inputs.backends)
+      if: runner.os == 'Linux' && (github.event_name == 'schedule' || inputs.forms)
       name: 'backends: cargo run --release --locked -- --emit-precompiled-forms crates/pil-cpu/src/precompiled/common_forms.rs --common --check'
     - id: check_31
       run: python tools/verify_dine_library.py
@@ -367,7 +374,7 @@ jobs:
         path: ci-report.json
         retention-days: 14
     if: github.event_name == 'schedule' || inputs.core || inputs.integration || inputs.backends || inputs.delivery || inputs.performance
-      || inputs.frontend || inputs.dos || inputs.library || inputs.files
+      || inputs.frontend || inputs.dos || inputs.library || inputs.files || inputs.forms
   oracles:
     if: github.event_name == 'schedule' || inputs.core
     runs-on: ubuntu-latest
