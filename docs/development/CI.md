@@ -13,6 +13,7 @@ is in `tools/ci_changes.py`:
 | Changed inputs | Required checks |
 | --- | --- |
 | Markdown and checksum manifest only | Selection and documentation checks |
+| Dine probe source, build script, COM and floppy image | Rebuild in a temporary Linux directory and compare both binaries byte for byte in the selection job |
 | Web page/server and its HTTP tests | Web tests on Linux and Windows; no Rust build |
 | Other reviewed frontend files and GUI tests | Engine-backed GUI tests on Linux and Windows, sharing the Rust build job |
 | Shared runtime startup/build drivers | Frontend, shared-library ABI and delivery checks; no instruction oracles, CPU/backend comparisons or performance benchmarks |
@@ -23,6 +24,11 @@ is in `tools/ci_changes.py`:
 | Benchmark/compare scripts | Core checks, pure oracles and performance on Linux/Windows |
 | Other host scripts and test files | All modules except form regeneration |
 | Other files, CI/routing changes, unavailable diff | All modules |
+
+Only the four exact probe paths in `DINE_PROBE` use this shortcut. The original
+change from ignoring `/images/` to ignoring `/images/*` except `probe.img`
+is recognized only alongside that image. Other ignore changes still run all
+modules. Mixed changes retain all checks for the other files.
 
 Linux compares both checked-in precompiled form tables with freshly generated
 Rust when `crates/pil-cpu/`, `crates/pil-ir/`, `isa/`, `src/form_generator.rs`,

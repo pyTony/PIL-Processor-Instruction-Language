@@ -6,6 +6,11 @@ from pathlib import Path
 import subprocess
 
 MODULES = ("forms", "files", "core", "dos", "frontend", "web", "integration", "library", "backends", "delivery", "performance")
+# Rebuilt and byte-compared by tests/ci/test_dine_probe.py in the selection job.
+DINE_PROBE = {
+    "programs/dine/probe.s", "programs/dine/build.sh",
+    "programs/dine/DINE.COM", "images/probe.img",
+}
 # Only these reviewed frontend inputs bypass Rust/emulator verification.
 FRONTEND = {
     "tools/termux_web.py", "tools/termux_web.html", "tools/dos_terminal.py",
@@ -52,7 +57,7 @@ def classify(paths):
             continue  # Documentation is still checked in the always-running job.
         if affects_forms(path):
             selected.add("forms")
-        if path == "tests/ci/test_runtime_startup.py":
+        if path in DINE_PROBE or path == "tests/ci/test_runtime_startup.py":
             continue  # Already executed by Check's always-running selection job.
         if path in {"tools/termux_web.html", "tools/termux_web.py", "tests/gui/test_termux_web.py"}:
             selected.add("web")
@@ -101,7 +106,10 @@ def changed_paths(event, env):
 
 def select(event, env):
     paths = changed_paths(event, env)
-    if "Cargo.toml" not in paths:
+    # Only inspect .gitignore for a probe change. Other ignore edits still
+    # trigger all modules, including when mixed with a fixture change.
+    probe_ignore = ".gitignore" in paths and "images/probe.img" in paths
+    if "Cargo.toml" not in paths and not probe_ignore:
         return classify(paths), False
 
     import tomllib
@@ -116,6 +124,15 @@ def select(event, env):
         else:
             base, head = f"origin/{env['BASE_REF']}", "HEAD"
         base = git("merge-base", base, head)
+
+    if probe_ignore:
+        before = git("show", f"{base}:.gitignore")
+        after = git("show", f"{head}:.gitignore")
+        rule = "\n/images/\n"
+        if rule in before and after == before.replace(rule, "\n/images/*\n!/images/probe.img\n", 1):
+            paths = [path for path in paths if path != ".gitignore"]
+    if "Cargo.toml" not in paths:
+        return classify(paths), False
 
     def version(ref):
         return tomllib.loads(git("show", f"{ref}:Cargo.toml"))["package"]["version"]
