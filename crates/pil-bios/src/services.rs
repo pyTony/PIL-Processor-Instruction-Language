@@ -337,7 +337,8 @@ pub fn vm86_rtc_entry<F>(p:&mut Machine<F>)->Result<bool,String>{
     Ok(true)
 }
 
-/// Optional INT 15h keyboard intercept (4Fh), device busy/complete (90h/91h),
+/// Optional INT 15h keyboard intercept (4Fh), extended memory queries
+/// (AH=88h, AX=E801h, AX=E820h), device busy/complete (90h/91h),
 /// system configuration (C0h), PS/2 pointing-device BIOS (C2h) and OEM (F9h)
 /// services when chained from a virtual-8086 monitor.
 /// A V86 caller must receive the same result as in real mode, not execute the
@@ -347,7 +348,7 @@ pub fn vm86_rtc_entry<F>(p:&mut Machine<F>)->Result<bool,String>{
 pub fn vm86_system_probe_entry<F>(p:&mut Machine<F>)->Result<bool,String>{
     // Limit the HP and PS/2 POS probes to their exact subfunctions.
     let ax=p.cpu.regs[0] as u16;
-    if !matches!(ax,0x4dd4|0xc400) && !matches!(ax>>8,0x4f|0x90|0x91|0xc0|0xc2|0xf9){return Ok(false);}
+    if !matches!(ax,0x4dd4|0xc400) && !matches!(ax>>8,0x4f|0x88|0x90|0x91|0xc0|0xc2|0xe8|0xf9){return Ok(false);}
     let Some(frame)=vectors::vm86_callback_frame(p,0x15)? else{return Ok(false);};
     match dispatch(p,0x15)?{
         Some(None)=>{},

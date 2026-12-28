@@ -2069,6 +2069,66 @@ fn vm86_ps2_bios_probe_matches_real_mode_unsupported_status(){
 }
 
 #[test]
+fn vm86_int15_memory_queries_return_e820_e801_and_88_through_iret(){
+    let mut p=vm86_disk_frame();
+    p.selectors[0]=0x0900;
+    p.image.segments[0].base=0x9000;
+    p.cpu.regs[7]=0x0100;
+    let ram_len=p.ram.bytes().len() as u64;
+    let mut ebx=0u32;
+    let mut entries=Vec::new();
+    for expected_next in [1u32,2,0]{
+        p.cpu.eip=0xf03f;
+        p.cpu.regs[0]=0xe820;
+        p.cpu.regs[1]=20;
+        p.cpu.regs[2]=0x534d_4150;
+        p.cpu.regs[3]=ebx;
+        p.cpu.eflags|=1;
+        p.ram.store(0x9004,MemWidth::Word,0x3243).unwrap();
+        assert!(crate::bios::services::vm86_system_probe_entry(&mut p).unwrap());
+        assert_eq!(p.cpu.regs[0],0x534d_4150);
+        assert_eq!(p.cpu.regs[1],20);
+        assert_eq!(p.cpu.regs[3],expected_next);
+        assert_eq!(p.ram.load(0x9004,MemWidth::Word).unwrap()&1,0);
+        let mut raw=[0u8;20];
+        for (i,b) in raw.iter_mut().enumerate(){
+            *b=p.ram.load(0x9100+i as u32,MemWidth::Byte).unwrap() as u8;
+        }
+        let base=u64::from_le_bytes(raw[0..8].try_into().unwrap());
+        let len=u64::from_le_bytes(raw[8..16].try_into().unwrap());
+        let kind=u32::from_le_bytes(raw[16..20].try_into().unwrap());
+        entries.push((base,len,kind));
+        ebx=p.cpu.regs[3];
+    }
+    assert_eq!(
+        entries,
+        vec![
+            (0,ram_len.min(0x000a_0000),1),
+            (0x000a_0000,0x0006_0000,2),
+            (0x0010_0000,ram_len-0x0010_0000,1),
+        ]
+    );
+
+    let ext_kb=(ram_len.saturating_sub(0x0010_0000)/1024).min(0x3c00) as u32;
+    p.cpu.eip=0xf03f;
+    p.cpu.regs[0]=0xe801;
+    p.cpu.eflags|=1;
+    p.ram.store(0x9004,MemWidth::Word,0x3243).unwrap();
+    assert!(crate::bios::services::vm86_system_probe_entry(&mut p).unwrap());
+    assert_eq!(p.cpu.regs[0]&0xffff,ext_kb);
+    assert_eq!(p.cpu.regs[1]&0xffff,ext_kb);
+    assert_eq!(p.ram.load(0x9004,MemWidth::Word).unwrap()&1,0);
+
+    p.cpu.eip=0xf03f;
+    p.cpu.regs[0]=0x8800;
+    p.cpu.eflags|=1;
+    p.ram.store(0x9004,MemWidth::Word,0x3243).unwrap();
+    assert!(crate::bios::services::vm86_system_probe_entry(&mut p).unwrap());
+    assert_eq!(p.cpu.regs[0]&0xffff,((ram_len-0x0010_0000)/1024).min(0xffff) as u32);
+    assert_eq!(p.ram.load(0x9004,MemWidth::Word).unwrap()&1,0);
+}
+
+#[test]
 fn vm86_ps2_bios_probe_does_not_claim_replaced_rom_or_other_system_calls(){
     let mut p=vm86_disk_frame();
     p.cpu.eip=0xf03f;p.cpu.regs[0]=0x8700;
