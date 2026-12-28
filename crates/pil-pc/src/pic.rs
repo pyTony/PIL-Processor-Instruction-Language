@@ -174,6 +174,9 @@ impl Pair{
             self.master.mask&=!0x04;
         }
     }
+    // In normal fully nested mode the master IR2 ISR bit blocks another
+    // slave interrupt, even if its slave priority is higher. The guest must
+    // EOI the cascade (special fully nested mode is not modelled).
     pub fn slave_ready(&self,irq:u8)->bool{
         if irq>=8||!self.ready()||self.slave.init!=Init::Ready{return false;}
         let bit=1u8<<irq;let higher=bit-1;
@@ -234,6 +237,29 @@ mod tests{
         assert!(!p.slave_ready(6));
         p.write(0x20,0x11).unwrap();
         assert!(!p.master.special_mask);
+    }
+    #[test]fn ide_and_nic_cascade_priority_requires_both_eois(){
+        let mut p=Pair::default();
+        p.raise_slave(6);assert!(p.slave_ready(6));
+        p.acknowledge_slave(6);
+        for line in [3,6,7]{p.raise_slave(line);}
+        assert_eq!(p.diagnostic()[0].3,4);
+        assert_eq!(p.diagnostic()[1].3,0x40);
+        assert_eq!(p.diagnostic()[1].2,0xc8);
+        assert!([3,6,7].into_iter().all(|line|!p.slave_ready(line)));
+        p.write(0xa0,0x20).unwrap();
+        assert!(!p.slave_ready(3),"master cascade still in service");
+        p.write(0x20,0x20).unwrap();
+        for line in [3,6,7]{
+            assert!(p.slave_ready(line));
+            for lower in line+1..8{assert!(!p.slave_ready(lower));}
+            p.acknowledge_slave(line);
+            p.write(0xa0,0x20).unwrap();
+            p.write(0x20,0x20).unwrap();
+        }
+        assert_eq!(p.diagnostic()[1].2,0);
+        assert_eq!(p.diagnostic()[1].3,0);
+        assert_eq!(p.diagnostic()[0].3,0);
     }
     #[test]fn soundblaster_irq_mask_priority_and_eoi(){
         let mut p=Pair::default();
