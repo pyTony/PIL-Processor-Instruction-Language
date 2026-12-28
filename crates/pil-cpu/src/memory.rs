@@ -1043,7 +1043,7 @@ impl Ram {
                 }else if let Some(off)=self.svga_lfb_span(bus,bytes){
                     if self.video_watch.is_none(){
                         self.bump_video();
-                        let v=&mut self.svga.as_deref_mut().unwrap().bytes_mut()[off..off+bytes];
+                        let v=self.svga.as_deref_mut().unwrap().write_slice_mut(off,bytes).unwrap();
                         match width{
                             MemWidth::Byte=>v[0]=value as u8,
                             MemWidth::Word=>v.copy_from_slice(&(value as u16).to_le_bytes()),
@@ -1114,7 +1114,7 @@ impl Ram {
         };
         if let Some(off)=self.svga_lfb_span(bus,n_bytes){
             self.bump_video();
-            fill(&mut self.svga.as_deref_mut().unwrap().bytes_mut()[off..off+n_bytes]);
+            fill(self.svga.as_deref_mut().unwrap().write_slice_mut(off,n_bytes).unwrap());
             if self.has_marks.get(){self.settle();}
             return count;
         }
@@ -1171,8 +1171,8 @@ impl Ram {
                 let Some(se)=si.checked_add(n_bytes) else{return 0;};
                 if se>self.data.len(){return 0;}
                 self.bump_video();
-                let vram=self.svga.as_deref_mut().unwrap().bytes_mut();
-                vram[doff..doff+n_bytes].copy_from_slice(&self.data[si..se]);
+                let vram=self.svga.as_deref_mut().unwrap().write_slice_mut(doff,n_bytes).unwrap();
+                vram.copy_from_slice(&self.data[si..se]);
                 count
             },
             (Some(soff),None)=>{
@@ -1194,7 +1194,7 @@ impl Ram {
             (Some(soff),Some(doff))=>{
                 if soff<doff+n_bytes&&doff<soff+n_bytes{return 0;}
                 self.bump_video();
-                self.svga.as_deref_mut().unwrap().bytes_mut().copy_within(soff..soff+n_bytes,doff);
+                self.svga.as_deref_mut().unwrap().copy_within(soff..soff+n_bytes,doff);
                 count
             },
             (None,None)=>{
@@ -1704,14 +1704,21 @@ mod planar_bulk_tests {
         ram.store(0xb8000,MemWidth::Word,0x0741).unwrap();
         let g1=ram.video_generation();
         assert!(g1>g0);
-        // SVGA LFB write and bulk_stos bump video_gen.
+        // SVGA LFB write and bulk_stos bump video_gen and record tight dirty ranges.
         let lfb=super::super::svga_vram::LFB_BASE;
+        let _=ram.svga().unwrap().take_dirty_range();
         ram.store(lfb+4,MemWidth::Dword,0x00ff_00ff).unwrap();
         let g2=ram.video_generation();
         assert!(g2>g1);
-        assert_eq!(ram.bulk_stos(lfb,4,0,8),8);
+        assert_eq!(ram.svga().unwrap().take_dirty_range(),Some((4,8)));
+        assert_eq!(ram.bulk_stos(lfb+16,4,0,8),8);
         let g3=ram.video_generation();
         assert!(g3>g2);
+        assert_eq!(ram.svga().unwrap().take_dirty_range(),Some((16,48)));
+        assert_eq!(ram.bulk_movs(lfb+64,0x2000,4,4),4);
+        assert_eq!(ram.svga().unwrap().take_dirty_range(),Some((64,80)));
+        assert_eq!(ram.bulk_movs(lfb+128,lfb+64,4,4),4);
+        assert_eq!(ram.svga().unwrap().take_dirty_range(),Some((128,144)));
         // Planar write bumps video_gen.
         ram.set_svga(None);
         ram.set_planar(Some(super::super::vga_planar::Planar::new()));

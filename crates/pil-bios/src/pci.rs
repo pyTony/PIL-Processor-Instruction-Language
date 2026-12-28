@@ -282,9 +282,11 @@ mod tests {
             assert_eq!(pci::read(p, 0x10, 0x54, 4), 0xabcd_0000 | status);
         };
         let generation = p.ram.video_generation();
+        let _ = p.ram.svga().unwrap().take_dirty_range();
         stage(&mut p);
         submit(&mut p, 4);
         assert_ne!(generation, p.ram.video_generation());
+        assert_eq!(p.ram.svga().unwrap().take_dirty_rows(5, 800, 480), Some((478, 2)));
         for y in 478..480 {
             for x in 637..640 {
                 expected[(y + 5) * 800 + x + 3] = 0x42;

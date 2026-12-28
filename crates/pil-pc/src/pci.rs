@@ -65,10 +65,10 @@ fn fill_indexed<F>(p: &mut Machine<F>, tag: u32, args: [Option<u32>; 3]) -> u32 
     {
         return 3;
     }
-    let bytes = p.ram.svga_mut().unwrap().bytes_mut();
+    let svga = p.ram.svga_mut().unwrap();
     for row in top + y..top + y + h {
         let start = row * pitch + left + x;
-        bytes[start..start + w].fill(color as u8);
+        svga.write_slice_mut(start, w).unwrap().fill(color as u8);
     }
     4
 }

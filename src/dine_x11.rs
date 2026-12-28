@@ -482,6 +482,10 @@ impl Window{
         if let Ok(mut slot)=s.frame.lock(){*slot=Some(frame);}
         s.draw();
     }
+    pub(crate) fn present_surface(&mut self,surface:crate::dine_surface::Surface){
+        let pixels=surface.to_rgb32();
+        self.present(Frame{width:surface.width as i32,height:surface.height as i32,pixels});
+    }
 }
 
 impl Drop for Window{

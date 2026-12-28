@@ -1873,6 +1873,7 @@ struct WindowFront{
     started:Instant,
     last:Option<(usize,usize,Vec<u32>)>,
     last_graphics_stamp:Option<(u64,u64,u8,Option<(u16,u16,u16,u16,u64)>)>,
+    last_surface_key:Option<(usize,usize,usize,u8)>,
 }
 #[cfg(any(windows,all(unix,feature="x11")))]
 impl WindowFront{
@@ -1886,13 +1887,14 @@ impl WindowFront{
             }
         }).ok();
         let font=super::vga_text::font().unwrap_or_else(|_|vec![0;256*super::vga_text::CELL_HEIGHT]);
-        Self{window:crate::dine_window::Window::interactive("PIL console",input),font,started:Instant::now(),last:None,last_graphics_stamp:None}
+        Self{window:crate::dine_window::Window::interactive("PIL console",input),font,started:Instant::now(),last:None,last_graphics_stamp:None,last_surface_key:None}
     }
     fn closed(&self)->bool{self.window.closed()}
     fn present_text(&mut self,cells:&[u8],cursor:Option<(u32,u32)>){
         let on=self.started.elapsed().as_millis()/267%2==0;
         let frame=text_pixels(cells,80,&self.font,cursor.filter(|_|on).map(|(r,c)|(r,c,13,14)));
         if self.last.as_ref()==Some(&frame){return;}
+        self.last_surface_key=None;
         self.window.present(crate::dine_window::Frame{width:frame.0 as i32,height:frame.1 as i32,pixels:frame.2.clone()});
         self.last=Some(frame);
     }
@@ -1901,6 +1903,13 @@ impl WindowFront{
         let bytes=std::mem::size_of_val(frame.pixels.as_slice());
         let start=Instant::now();
         self.window.present(frame);
+        m.submitted(bytes,start,Instant::now());
+    }
+    fn submit_surface(&mut self,surface:crate::dine_surface::Surface,monitor:Option<&mut perf_log::Monitor>){
+        let Some(m)=monitor else{return self.window.present_surface(surface);};
+        let bytes=surface.byte_len();
+        let start=Instant::now();
+        self.window.present_surface(surface);
         m.submitted(bytes,start,Instant::now());
     }
     fn present(&mut self,session:&Session,selection:Option<(select::Selection,u32,u32)>,mut monitor:Option<&mut perf_log::Monitor>)->Result<(),String>{
@@ -1912,6 +1921,19 @@ impl WindowFront{
                 return Ok(());
             }
             let start=monitor.as_ref().map(|_|Instant::now());
+            if let Some(mut surface)=crate::dos::desktop_vbe_surface(p){
+                if let (Some(m),Some(t))=(monitor.as_mut(),start){m.totals.convert+=t.elapsed();}
+                let key=(surface.width,surface.height,surface.stride,surface.format.tag());
+                if self.last_surface_key!=Some(key){
+                    surface.dirty=crate::dine_surface::DirtyRegion::Full;
+                    self.last_surface_key=Some(key);
+                }
+                self.last_graphics_stamp=Some(stamp);
+                self.last=None;
+                self.submit_surface(surface,monitor);
+                return Ok(());
+            }
+            self.last_surface_key=None;
             let Some((width,height,pixels))=desktop_vga_frame(p) else{
                 self.last_graphics_stamp=None;
                 self.last=None;
@@ -1925,6 +1947,7 @@ impl WindowFront{
             return Ok(());
         }
         self.last_graphics_stamp=None;
+        self.last_surface_key=None;
         let start=monitor.as_ref().map(|_|Instant::now());
         let mut frame=scan_text(session,&self.font,self.started)?;
         if let Some((s,columns,rows))=selection{select::highlight(&mut frame,columns,rows,s);}
