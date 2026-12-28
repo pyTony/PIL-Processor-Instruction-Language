@@ -22,7 +22,7 @@ scaling and network/audio polling separately before moving work off the
 execution thread. Compare the same guest interval and check input latency,
 audio continuity and frame contents.
 
-- [ ] Move framebuffer conversion and scaling to the window thread.
+- [ ] Move framebuffer conversion and scaling to the window thread / GPU. See the [GPU display plan](docs/development/GPU_DISPLAY_PLAN.md).
 - [ ] Move NAT and audio polling to helper threads.
 - [ ] Longer term, compile hot PIL blocks in the background while precompiled forms continue to run. See the [block compiler plan](docs/development/BLOCK_COMPILER.md).
 
@@ -31,6 +31,8 @@ audio continuity and frame contents.
 The workspace is at `0.51.0-alpha.1`. The [archived roadmap](docs/history/plans/ROADMAP_0_40.md)
 keeps the original release goals, issue list and longer-term proposals.
 
+- [GPU display plan](docs/development/GPU_DISPLAY_PLAN.md) covers OS-agnostic
+  OpenGL 2D scanout, Win95 `DINE.DRV`, YUV video playback and 3D acceleration.
 - [PC validation](docs/development/PC_VALIDATION.md) covers booted Linux and
   Windows guests, PCI resource discovery, graphics, persistence and restart.
 - [Cross-OS native targets](docs/development/CROSS_OS_NATIVE_TARGETS_PLAN.md)

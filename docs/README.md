@@ -20,7 +20,7 @@ runtime delivery and contains a smaller set of user documentation.
 - [Machine architecture](development/DINE_ARCHITECTURE.md), [block compiler](development/BLOCK_COMPILER.md)
   and [prepared native applications](NATIVE_APPLICATIONS.md)
 - [Booting a PC](BOOT.md), [PC devices](development/PC_DEVICES.md), [Dine guest services](development/DINE_GUEST_SERVICES.md),
-  [PCI audio](PCI_AUDIO.md) and [RTL8139 diagnostics](RTL8139_TRACE.md)
+  [GPU display plan](development/GPU_DISPLAY_PLAN.md), [PCI audio](PCI_AUDIO.md) and [RTL8139 diagnostics](RTL8139_TRACE.md)
 - [Archived plans and their replacements](history/plans/README.md)
 
 For DOS startup, drive mounts and command-line overrides, see
@@ -119,6 +119,8 @@ delivery feature matrix are historical snapshots.
 | [Dine architecture](development/DINE_ARCHITECTURE.md) | `pil-cpu`, `pil-pc`, `pil-bios`, and DOS boundaries |
 | [PC validation](development/PC_VALIDATION.md) | Linux and Windows boot, device and display checks |
 | [Graphics compatibility](development/GRAPHICS_COMPATIBILITY.md) | DOS and Windows driver tests |
+| [Dine guest services](development/DINE_GUEST_SERVICES.md) | PCI discovery, display queries and indexed solid fills (ABI 1.0–1.2) |
+| [GPU display plan](development/GPU_DISPLAY_PLAN.md) | OS-agnostic OpenGL 2D, Win95 `DINE.DRV`, video playback and 3D roadmap |
 | [RTC integration](development/RTC_INTEGRATION.md) | Alarm matching, interrupt delivery and polling |
 | [Block compiler](development/BLOCK_COMPILER.md) | Precompiled forms, run-time blocks, compact/common builds, and native app boundaries |
 | [PC devices](development/PC_DEVICES.md) | VGA/VBE 2.0 SVGA, PIT channel 0, and Sound Blaster 2.0 device profiles |

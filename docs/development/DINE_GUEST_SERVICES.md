@@ -132,3 +132,7 @@ current mode alone and reports whether a VBE mode is active.
    Keep HWNDs, callback dispatch and message ownership within one runtime.
    Only move a group of APIs together once shared state and fallback
    semantics have tests. GPU backing can follow measured demand.
+
+For the staged OS-agnostic OpenGL presenter, custom Windows 95 `DINE.DRV`,
+YUV video playback and 3D acceleration roadmap, see the
+[GPU display plan](GPU_DISPLAY_PLAN.md).
