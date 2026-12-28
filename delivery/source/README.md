@@ -52,6 +52,9 @@ Termux:X11, use `cargo light --features x11`.
 ## Quick start
 
 ```powershell
+# Built-in guest profile launcher (no Python)
+.\target\release\pil.exe --launcher
+
 # Interactive DOS setup screen and launcher
 Copy-Item pildos.conf.example pildos.conf
 .\target\release\pil.exe --pildos
