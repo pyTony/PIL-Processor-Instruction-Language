@@ -1,10 +1,17 @@
-# Keep the boot probe available on small hosts without building the native library.
-[profile.probe]
+[profile.light]
 inherits = "dev"
 debug = 0
 incremental = false
 codegen-units = 4
 
 [alias]
+light = "build --locked --jobs 1 --profile light --bins --no-default-features"
+build-light = "light"
+
+# dev-only begin
 build-probe = "build --locked --jobs 1 --profile probe --bin pil --no-default-features --features compact-interpreter,development"
 probe = "run --locked --jobs 1 --profile probe --bin pil --no-default-features --features compact-interpreter,development -- --boot-probe images/probe.img --steps 5000"
+
+[profile.probe]
+inherits = "light"
+# dev-only end

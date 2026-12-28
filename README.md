@@ -37,6 +37,21 @@ cargo test --locked
 
 On Linux, macOS, or Termux, use `./target/release/pil`.
 
+### Lightweight CLI build
+
+From the repository root, run `cargo light` (also `cargo build-light`) to
+build `pil` and `pil-files` in `target/light/` with one build job, the full
+instruction table, and no Dine C exports or development harness.
+
+```sh
+cargo light
+./target/light/pil --help
+```
+
+For a smaller build, use `cargo light --features compact-interpreter` or
+`cargo light --features common-forms`. For a graphical window on Linux or
+Termux:X11, use `cargo light --features x11`.
+
 ### Lightweight Dine probe
 
 From the repository root on `dev`, run `cargo probe` to build PIL and boot
@@ -52,7 +67,7 @@ alone keeps Cargo's default features.
 
 ### Termux
 
-Run `sh tools/build_termux.sh` for the terminal build. For a graphical
+Use `cargo light` for the terminal build. For a graphical
 window, start Termux:X11 and set `DISPLAY` to its display number
 (the example assumes `:1`).
 
