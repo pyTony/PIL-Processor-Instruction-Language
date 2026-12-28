@@ -107,7 +107,7 @@ def profile(path):
             for line in path.read_text(encoding="utf-8-sig").splitlines():
                 key, sep, value = line.partition("=")
                 if sep and key.strip().lower() in ("boot_hd", "d", "cdrom", "load_state"):
-                    values[key.strip().lower()] = path.parent / value.strip()
+                    values[key.strip().lower()] = (path.parent / value.strip()).resolve()
         except (OSError, UnicodeError):
             pass
     return values

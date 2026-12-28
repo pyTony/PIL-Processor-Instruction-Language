@@ -103,7 +103,7 @@ class LauncherTests(unittest.TestCase):
         args = s.command(self.engine, reopened, paths)
         for flag, expected in [("--hd-folder", folder), ("--cdrom", self.images / "test.iso"),
                                ("--boot-hd", self.images / "base.img"), ("--load-state", state)]:
-            self.assertEqual(Path(args[args.index(flag) + 1]), expected)
+            self.assertEqual(Path(args[args.index(flag) + 1]), expected.resolve())
         self.assertIn("--net", args)
         self.assertIn("--cow", args)
         self.assertFalse(set(args) & {"--config", "--force-load-state", "--ram", "--cpu"})
