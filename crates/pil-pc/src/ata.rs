@@ -162,14 +162,21 @@ fn control(a:&mut Ata,value:u8){
 
 fn interrupt<F>(p:&mut Machine<F>){if p.ata.control&2==0{p.speaker.pic.raise_slave(6);}}
 
+/// Total addressable LBA28 sectors for a fixed disk. Disks larger than the
+/// 16383*16*63 CHS ceiling expose their full LBA28 sector count (up to 128 GiB).
+fn total_sectors(d:&crate::disks::Disk)->u32{
+    let chs=d.cylinders*d.heads*d.sectors;
+    if d.cylinders==16383&&d.total()>chs{d.total().min(0x0fff_ffff)}else{chs}
+}
 /// The selected drive: 0 master, 1 slave.
 fn unit<F>(p:&Machine<F>)->u8{p.ata.head>>4&1}
 /// Heads and sectors per track for CHS addresses, and the image's sectors,
 /// of the selected drive.
 fn layout<F>(p:&Machine<F>)->(u32,u32,u32){
-    let (c,h,s)=p.disks.fixed_unit(unit(p)).map_or((0,1,1),|d|d.geometry());
+    let Some(d)=p.disks.fixed_unit(unit(p)) else{return (1,1,0);};
+    let (_,h,s)=d.geometry();
     let (heads,sectors)=p.ata.geometry[usize::from(unit(p))].unwrap_or((h,s));
-    (heads,sectors,c*h*s)
+    (heads,sectors,total_sectors(d))
 }
 /// The sector the task file addresses, if the disk has it.
 fn target<F>(p:&Machine<F>)->Option<u32>{
@@ -279,7 +286,10 @@ fn data_out<F>(p:&mut Machine<F>,value:u16)->Result<(),String>{
 /// geometry, serial, firmware and model strings (byte pairs swapped), LBA
 /// supported, no READ/WRITE MULTIPLE, current geometry and capacity.
 fn identify<F>(p:&mut Machine<F>){
-    let (c,h,s)=p.disks.fixed_unit(unit(p)).map_or((0,1,1),|d|d.geometry());let total=c*h*s;
+    let (c,h,s,total)=p.disks.fixed_unit(unit(p)).map_or((0,1,1,0),|d|{
+        let (c,h,s)=d.geometry();
+        (c,h,s,total_sectors(d))
+    });
     let (ch,cs)=p.ata.geometry[usize::from(unit(p))].unwrap_or((h,s));
     let mut w=[0u16;256];
     w[0]=0x0040;w[1]=c as u16;w[3]=h as u16;w[4]=(512*s) as u16;w[5]=512;w[6]=s as u16;
@@ -289,10 +299,85 @@ fn identify<F>(p:&mut Machine<F>){
     };
     text(&mut w,10,10,"PIL0001");text(&mut w,23,4,"1.0");text(&mut w,27,20,"PIL AT FIXED DISK");
     w[20]=3;w[21]=1;w[49]=0x0200;w[51]=0x0200;w[53]=1;
-    let current_cyl=(total/(ch*cs).max(1)).min(65535);
+    let current_cyl=if c==16383&&total>c*h*s{(total/(ch*cs).max(1)).min(16383)}else{(total/(ch*cs).max(1)).min(65535)};
     w[54]=current_cyl as u16;w[55]=ch as u16;w[56]=cs as u16;
     let cap=current_cyl*ch*cs;w[57]=cap as u16;w[58]=(cap>>16) as u16;
     w[60]=total as u16;w[61]=(total>>16) as u16;
     for (i,v) in w.iter().enumerate(){p.ata.buffer[2*i..2*i+2].copy_from_slice(&v.to_le_bytes());}
+}
+
+#[cfg(test)]
+mod tests{
+    use super::*;
+    use crate::disks::Disk;
+
+    #[test]
+    fn lba28_identify_and_rw_above_chs_ceiling(){
+        let path=std::env::temp_dir().join(format!(
+            "pil-ata-lba28-{}-{:?}.vmdk",std::process::id(),std::thread::current().id()));
+        struct Cleanup(std::path::PathBuf);
+        impl Drop for Cleanup{fn drop(&mut self){let _=std::fs::remove_file(&self.0);}}
+        let _cleanup=Cleanup(path.clone());
+        let capacity=16_777_216u64; // 8.00 GiB
+        let grain_size=128u64;
+        let high_lba=16_600_000u32;
+        let mut high_grain=vec![0u8;(grain_size*512) as usize];
+        let in_high=((u64::from(high_lba)%grain_size)*512) as usize;
+        high_grain[in_high..in_high+4].copy_from_slice(&[0x34,0x12,0x78,0x56]);
+        crate::storage::write_synthetic_vmdk(
+            &path,capacity,grain_size,512,0,None,&[(u64::from(high_lba)/grain_size,&high_grain)]);
+        let mut disks=disks::Disks::default();
+        disks.attach(0x80,Disk::open_fixed(&path,true).unwrap()).unwrap();
+        let (image,ram)=Image::load(&[0xf4]).unwrap();
+        let mut p=Machine{
+            dos:(),cpu:Cpu::default(),ram,image,
+            selectors:[0;6],timer_ticks:0,timer_tick_adjust:0,
+            speaker:ports::Speaker::default(),sb:soundblaster::SoundBlaster::default(),
+            clock_offset:None,cmos_index:0,cmos_shutdown:0,rtc:rtc::Rtc::default(),
+            com1:None,cache:crate::cache::DecodeCache::default(),rom_mode:false,
+            fpu:crate::fpu::Fpu::default(),vga:vga::Vga::default(),blocks:Default::default(),
+            history:history::History::default(),services_trace:history::ServiceTrace::default(),
+            transitions:history::TransitionRing::default(),disks,booted:true,
+            fdc:fdc::Fdc::default(),ata:Ata::default(),halted:false,nic:None,
+        };
+        let out=|p:&mut Machine<()>,port,val|Ata::io(p,port,false,false,u16::from(val)).unwrap().unwrap();
+        let word_in=|p:&mut Machine<()>|Ata::io(p,0x1f0,true,true,0).unwrap().unwrap();
+        let word_out=|p:&mut Machine<()>,v|Ata::io(p,0x1f0,false,true,v).unwrap().unwrap();
+
+        // IDENTIFY reports 16383 CHS cylinders and full 16,777,216 LBA28 sectors.
+        out(&mut p,0x1f6,0xa0);
+        out(&mut p,0x1f7,0xec);
+        let words:Vec<u16>=(0..256).map(|_|word_in(&mut p)).collect();
+        assert_eq!(words[1],16383);
+        let lba_total=u32::from(words[60])|u32::from(words[61])<<16;
+        assert_eq!(lba_total,16_777_216);
+
+        // LBA28 read at high_lba (>7.87 GiB).
+        out(&mut p,0x1f2,1);
+        out(&mut p,0x1f3,high_lba as u8);
+        out(&mut p,0x1f4,(high_lba>>8) as u8);
+        out(&mut p,0x1f5,(high_lba>>16) as u8);
+        out(&mut p,0x1f6,0xe0|((high_lba>>24)&0x0f) as u8);
+        out(&mut p,0x1f7,0x20);
+        let r0=word_in(&mut p);
+        let r1=word_in(&mut p);
+        assert_eq!((r0,r1),(0x1234,0x5678));
+        for _ in 2..256{let _=word_in(&mut p);}
+
+        // LBA28 write + readback at high_lba+1 (COW overlay).
+        let target=high_lba+1;
+        out(&mut p,0x1f2,1);
+        out(&mut p,0x1f3,target as u8);
+        out(&mut p,0x1f4,(target>>8) as u8);
+        out(&mut p,0x1f5,(target>>16) as u8);
+        out(&mut p,0x1f6,0xe0|((target>>24)&0x0f) as u8);
+        out(&mut p,0x1f7,0x30);
+        for i in 0..256u16{word_out(&mut p,0xa500|i);}
+        out(&mut p,0x1f2,1);
+        out(&mut p,0x1f7,0x20);
+        assert_eq!(word_in(&mut p),0xa500);
+        assert_eq!(word_in(&mut p),0xa501);
+        for _ in 2..256{let _=word_in(&mut p);}
+    }
 }
 

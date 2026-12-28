@@ -152,11 +152,13 @@ impl Disk{
     pub fn open_fixed(path:&std::path::Path,cow:bool)->Result<Self,String>{
         let backing=FileStorage::fixed(path,cow).map_err(|e|format!("cannot open or lock {}: {e}",path.display()))?;
         let len=backing.len();
-        let cylinders=len/(16*63*512);
-        if cylinders==0||cylinders>16383{
-            return Err(format!("{len} bytes is not a fixed-disk image of 1-16383 cylinders (16 heads, 63 sectors)"));
+        let total_sectors=len/512;
+        let whole_cylinders=len/(16*63*512);
+        if whole_cylinders==0||total_sectors>crate::storage::MAX_LBA28_SECTORS{
+            return Err(format!("{len} bytes is not a fixed-disk image (minimum 1 cylinder, maximum 128 GiB LBA28)"));
         }
-        Ok(Self{data:Vec::new(),cylinders:cylinders as u32,heads:16,sectors:63,
+        let cylinders=whole_cylinders.min(16383) as u32;
+        Ok(Self{data:Vec::new(),cylinders,heads:16,sectors:63,
             sector_size:512,el_torito:None,file:Some(path.to_path_buf()),
             backing:Some(std::sync::Arc::new(std::sync::Mutex::new(backing))),
             file_len:Some(len),bytes_read:0,bytes_written:0})
@@ -394,6 +396,35 @@ mod file_backed_tests {
         disk.write(0,&[0x44;512]).unwrap();
         assert_eq!(copy.read(0,1).unwrap(),vec![0;512]);
         assert_eq!(disk.read(0,1).unwrap(),vec![0x44;512]);
+    }
+    #[test]
+    fn eight_gib_sparse_vmdk_opens_above_chs_cap_with_cow() {
+        let path=std::env::temp_dir().join(format!(
+            "pil-vmdk-8g-{}-{:?}.vmdk",std::process::id(),std::thread::current().id()));
+        struct Cleanup(std::path::PathBuf);
+        impl Drop for Cleanup {fn drop(&mut self){let _=std::fs::remove_file(&self.0);}}
+        let _cleanup=Cleanup(path.clone());
+        let capacity=16_777_216u64; // 8.00 GiB
+        let grain_size=128u64;
+        let high_lba=16_600_000u64;
+        let mut mbr=[0u8;512];mbr[510..].copy_from_slice(&[0x55,0xaa]);
+        let mut high_grain=vec![0u8;(grain_size*512) as usize];
+        let in_high=((high_lba%grain_size)*512) as usize;
+        high_grain[in_high..in_high+4].copy_from_slice(b"HIGH");
+        crate::storage::write_synthetic_vmdk(
+            &path,capacity,grain_size,512,0,None,&[(0,&mbr),(high_lba/grain_size,&high_grain)]);
+        let host_before=std::fs::read(&path).unwrap();
+
+        let mut disk=Disk::open_fixed(&path,true).unwrap();
+        assert_eq!(disk.geometry(),(16383,16,63));
+        assert_eq!(disk.total(),16_777_216);
+        assert_eq!(disk.bios_geometry(),(1024,255,63));
+        assert_eq!(&disk.read(0,1).unwrap()[510..],[0x55,0xaa]);
+        assert_eq!(&disk.read(high_lba as u32,1).unwrap()[..4],b"HIGH");
+        disk.write(high_lba as u32,&[0x77;512]).unwrap();
+        assert_eq!(disk.read(high_lba as u32,1).unwrap(),vec![0x77;512]);
+        drop(disk);
+        assert_eq!(std::fs::read(&path).unwrap(),host_before);
     }
 }
 
