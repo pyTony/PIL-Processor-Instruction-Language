@@ -51,6 +51,7 @@ pub(crate) enum Event{
     Paste,
     HostMenu,
     HostCommand(u16),
+    CloseRequested,
     Quit,
 }
 
@@ -520,6 +521,7 @@ pub(crate) fn run_on(session:&mut Session,options:&Options,front:&mut Front,rx:&
         }
     }else{None};
     let result=drive(session,front,rx,&mut sound,&mut sb_sound,&mut com1_log);
+    front.defer_close(false);
     // Also save bytes pending after an early error or frontend close.
     if com1_log.is_some(){let _=drain_com1(session,&mut com1_log);}
     #[cfg(windows)]
@@ -799,6 +801,7 @@ fn drive(session:&mut Session,front:&mut Front,rx:&mpsc::Receiver<Event>,sound:&
     let mut disk_text=disk_activity(prev_disks,prev_disks);
     let mut last_title=String::new();
     let mut active_note:Option<(Instant,String)>=None;
+    front.defer_close(session.prompt_save_on_close);
     loop{
         // Input first: keys wait while the BIOS ring is full.
         let now=Instant::now();
@@ -807,6 +810,47 @@ fn drive(session:&mut Session,front:&mut Front,rx:&mpsc::Receiver<Event>,sound:&
         for event in events{
             match event{
                 Event::Quit=>{trace_snapshot_at_end(session);return Ok("DOS console closed by the user".into());},
+                Event::CloseRequested=>{
+                    if !session.prompt_save_on_close{
+                        front.close_now();
+                        trace_snapshot_at_end(session);
+                        return Ok("DOS console window closed".into());
+                    }
+                    #[cfg(windows)]
+                    {
+                        let target=session.state_path.clone().unwrap_or_else(||std::path::PathBuf::from("PILstate.pilstate"));
+                        match media_dialog::confirm_close_snapshot(&target,target.exists()){
+                            media_dialog::CloseChoice::Cancel=>{note=Some("Close cancelled".into());},
+                            media_dialog::CloseChoice::DiscardAndClose=>{
+                                front.close_now();
+                                trace_snapshot_at_end(session);
+                                return Ok("DOS console window closed".into());
+                            },
+                            media_dialog::CloseChoice::SaveAndClose=>{
+                                let folder_path=session.boot_folder_path.clone();
+                                let cd_path=session.cdrom_path.clone();
+                                match super::savestate::save_session(session,&target,folder_path.as_deref(),cd_path.as_deref()){
+                                    Ok(msg)=>{
+                                        session.state_path=Some(target);
+                                        front.close_now();
+                                        trace_snapshot_at_end(session);
+                                        return Ok(msg);
+                                    },
+                                    Err(e)=>{
+                                        media_dialog::show_error("Save snapshot failed",&e);
+                                        note=Some(e);
+                                    },
+                                }
+                            },
+                        }
+                    }
+                    #[cfg(not(windows))]
+                    {
+                        front.close_now();
+                        trace_snapshot_at_end(session);
+                        return Ok("DOS console window closed".into());
+                    }
+                },
                 Event::Break=>{if !paused{if let Err(refused)=session.ctrl_break()?{note=Some(refused);}}}, 
                 Event::Key(Key::F(11),Mods{ctrl:true,shift:true,alt:false})|Event::HostCommand(17)=>{
                     host_menu_open=false;
@@ -1190,6 +1234,7 @@ fn drive(session:&mut Session,front:&mut Front,rx:&mpsc::Receiver<Event>,sound:&
             "exit"=>{front.present(session,None)?;trace_snapshot_at_end(session);return Ok(format!("DOS program ended: {detail}"));},
             _=>{
                 if hold_window_on_halt(front.has_window(),session.machine().is_some_and(|p|p.booted),status,&detail){
+                    front.defer_close(false);
                     wait_halted_window(session,front,rx,com1_log,capture.is_some())?;
                 }else{
                     front.present(session,None)?;
@@ -1227,6 +1272,7 @@ fn wait_halted_window(session:&mut Session,front:&mut Front,rx:&mpsc::Receiver<E
         for event in events{
             match event{
                 Event::Quit=>return Ok(()),
+                Event::CloseRequested=>{front.close_now();return Ok(());},
                 Event::Copy|Event::HostCommand(1)=>{
                     match front.copy(session){
                         Ok(msg)=>note=msg,
@@ -1746,6 +1792,15 @@ impl Front{
         if let Some(w)=self.window.as_ref(){return w.closed();}
         false
     }
+    pub(crate) fn defer_close(&self,defer:bool){
+        #[cfg(any(windows,all(unix,feature="x11")))]
+        if let Some(w)=self.window.as_ref(){w.window.defer_close(defer);}
+        let _=defer;
+    }
+    pub(crate) fn close_now(&self){
+        #[cfg(any(windows,all(unix,feature="x11")))]
+        if let Some(w)=self.window.as_ref(){w.window.close_now();}
+    }
     fn present(&mut self,session:&Session,note:Option<String>)->Result<(),String>{
         self.present_monitored(session,note,None)
     }
@@ -1992,6 +2047,7 @@ fn window_event(input:crate::dine_window::Input)->Option<Event>{
         Input::Mouse{x,y,width,height,buttons,shift,raw_deltas}=>Some(Event::Mouse{x,y,width,height,buttons,shift,raw_deltas}),
         Input::MouseDelta{dx,dy,shift}=>Some(Event::MouseDelta{dx,dy,shift}),
         Input::Menu{id}=>Some(Event::HostCommand(id)),
+        Input::CloseRequested=>Some(Event::CloseRequested),
         Input::NumLock(on)=>Some(Event::HostNumLock(on)),
         Input::CapsLock(on)=>Some(Event::HostCapsLock(on)),
         Input::Physical{..}|Input::Text{..}|Input::DeadKey|Input::FocusLost=>None,

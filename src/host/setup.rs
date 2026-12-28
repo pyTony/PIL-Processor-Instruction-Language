@@ -598,7 +598,7 @@ fn manage(mut setup:Setup,window:bool,stop_log:&str,front:&mut Front,rx:&mpsc::R
                 Event::Key(key,m)|Event::KeyRepeat(key,m)=>setup.key(key,m),
                 Event::NativeKey{down:true,key:Some((key,m)),..}=>setup.key(key,m),
                 Event::NativeKey{..}=>Action::Stay,
-                Event::Quit=>Action::Quit,
+                Event::Quit|Event::CloseRequested=>Action::Quit,
                 Event::Break|Event::HostNumLock(_)|Event::HostCapsLock(_)|Event::Mouse{..}|Event::MouseDelta{..}|Event::Copy|Event::Paste|Event::HostMenu|Event::HostCommand(_)=>Action::Stay,
             };
             match action{

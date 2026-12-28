@@ -68,6 +68,9 @@ pub(crate) fn timed(session:&mut Session,budget:usize)->Result<(std::time::Durat
 pub(crate) fn run(session:&mut Session,options:&host_console::Options,plain:bool)->Result<i32,String>{
     run_mode(session,options,plain,options.window)
 }
+fn write_stdout_line(text:&str){
+    let _=writeln!(io::stdout(),"{text}");
+}
 fn run_mode(session:&mut Session,options:&host_console::Options,plain:bool,explicit_window:bool)->Result<i32,String>{
     let mode=std::env::var("DINE_TEXT").unwrap_or_else(|_|"auto".into());
     let viewer=cfg!(any(unix,windows))&&mode=="viewer";
@@ -82,7 +85,7 @@ fn run_mode(session:&mut Session,options:&host_console::Options,plain:bool,expli
         stream(session,&mut io::stdin().lock(),&mut io::stdout().lock())
     }else{
         // The window or alternate screen has closed: say how the program ended.
-        println!("{}",host_console::run(session,options,viewer)?);
+        write_stdout_line(&host_console::run(session,options,viewer)?);
         match session.status().0{"exit"=>Ok(exit_code(session).unwrap_or(0)),"running"|"waiting_input"=>Ok(0),_=>Err(format!("DOS stopped: {}",session.status().1))}
     }
 }
@@ -198,6 +201,7 @@ fn with_runner_mode(args:&[String],text_alias:bool,log_path:&str,
                 cdrom.or(defaults.cdrom.as_deref()).map(std::path::Path::new),
                 cow,net||defaults.net,force_load_state)?;
             session.boot_folder_path=directory;
+            session.prompt_save_on_close=true;
             resumed=true;
             let result=run(&mut session,&mut options,plain,explicit_window);
             session.log_stop(&mut dos::stoplog::Logger::new(log_path,&state_path.to_string_lossy()));
@@ -205,7 +209,7 @@ fn with_runner_mode(args:&[String],text_alias:bool,log_path:&str,
         })();
         if let Some((fd,_))=folder_disk{
             if cow || !resumed {let _=std::fs::remove_file(&fd.image);}
-            else {println!("--hd-folder {}",fd.finish()?);}
+            else {write_stdout_line(&format!("--hd-folder {}",fd.finish()?));}
         }
         return result;
     }
@@ -238,6 +242,7 @@ fn with_runner_mode(args:&[String],text_alias:bool,log_path:&str,
                 if net{let nic=crate::pc::rtl8139::Rtl8139::new(true);nic.sync_mmio(&mut machine.ram);machine.nic=Some(nic);}
                 let mut session=dos::session::Session::new(machine);
                 session.state_path=Some(dos::savestate::default_state_path(&image));
+                session.prompt_save_on_close=cow;
                 session.boot_folder_path=directory.clone();
                 session.cdrom_path=cdrom.map(std::path::PathBuf::from).or_else(||
                     (drive!=0x80 && session.machine().is_some_and(|m|m.disks.cdrom.is_some())).then(||std::path::PathBuf::from(&image)));
@@ -260,7 +265,7 @@ fn with_runner_mode(args:&[String],text_alias:bool,log_path:&str,
                     std::fs::remove_file(&folder.image).map_err(|e|format!("{}: {e}",folder.image.display()))?;
                     return result;
                 }
-                match folder.finish(){Ok(report)=>println!("--hd-folder {report}"),Err(e)=>{eprintln!("--hd-folder {e}");if result.is_ok(){return Err(e);}}}
+                match folder.finish(){Ok(report)=>write_stdout_line(&format!("--hd-folder {report}")),Err(e)=>{eprintln!("--hd-folder {e}");if result.is_ok(){return Err(e);}}}
             }
             let Some(next)=restart else{return result};
             result?;
