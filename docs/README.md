@@ -4,7 +4,7 @@
 
 - **Run PIL** — [Quick start](../README.md#quick-start), [guest environments](GUEST_ENVIRONMENTS.md), [Markdown viewer](../programs/mdview/README.md)
 - **Write and debug programs** — [Language](LANGUAGE.md), [debugger](DEBUGGER.md), [examples](#executable-examples-and-implementation)
-- **Develop PIL** — [Plans and verification](#development-plans-and-verification), [PC devices](development/PC_DEVICES.md), [CI](development/CI.md)
+- **Develop PIL** — [Plans and verification](#development-plans-and-verification), [PC devices](development/PC_DEVICES.md), [Dine guest services](development/DINE_GUEST_SERVICES.md), [CI](development/CI.md)
 - **Look up past work** — [Milestones](history/MILESTONES.md), [previous roadmap](history/plans/ROADMAP_0_40.md), [archives](#history-sources-and-handoff)
 
 Start here to find the language specification, executable examples, user guides
@@ -19,7 +19,7 @@ runtime delivery and contains a smaller set of user documentation.
   and [cross-OS native targets](development/CROSS_OS_NATIVE_TARGETS_PLAN.md)
 - [Machine architecture](development/DINE_ARCHITECTURE.md), [block compiler](development/BLOCK_COMPILER.md)
   and [prepared native applications](NATIVE_APPLICATIONS.md)
-- [Booting a PC](BOOT.md), [PC devices](development/PC_DEVICES.md),
+- [Booting a PC](BOOT.md), [PC devices](development/PC_DEVICES.md), [Dine guest services](development/DINE_GUEST_SERVICES.md),
   [PCI audio](PCI_AUDIO.md) and [RTL8139 diagnostics](RTL8139_TRACE.md)
 - [Archived plans and their replacements](history/plans/README.md)
 
