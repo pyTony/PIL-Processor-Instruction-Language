@@ -37,6 +37,15 @@ cargo test --locked
 
 On Linux, macOS, or Termux, use `./target/release/pil`.
 
+### PIL Launcher
+
+- **Graphical launcher (Python/Tk):** Run `tools\PILlauncher.cmd` on Windows, or
+  `python tools/pil_launcher.py` from the repository root, to discover and
+  launch DOS, CP/M, OS images, and saved `.pilstate` machines.
+- **Built-in Rust profile browser (no Python):** Run
+  `.\target\release\pil.exe --launcher` (or `./target/release/pil --launcher`)
+  to browse, edit, and start guest `.conf` profiles.
+
 ### Lightweight CLI build
 
 From the repository root, run `cargo light` (also `cargo build-light`) to
