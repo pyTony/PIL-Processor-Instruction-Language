@@ -37,6 +37,19 @@ cargo test --locked
 
 On Linux, macOS, or Termux, use `./target/release/pil`.
 
+### Lightweight Dine probe
+
+From the repository root on `dev`, run `cargo probe` to build PIL and boot
+`images/probe.img` in the terminal. This works without X11. Look for the
+`DINE` banner. The probe waits after printing, so `stop: budget` at the
+5,000-step limit is expected.
+
+Use `cargo build-probe` to build only. The binary goes in `target/probe/`.
+Both shortcuts use one build job and select the compact interpreter and
+development harness. The `probe` profile disables debug info and incremental
+compilation and uses four codegen units. Running `cargo build --profile probe`
+alone keeps Cargo's default features.
+
 ### Termux
 
 Run `sh tools/build_termux.sh` for the terminal build. For a graphical
