@@ -3,11 +3,39 @@
 use crate::Machine;
 use pil_cpu::svga_vram::{LFB_BASE, VRAM_BYTES};
 const VGA_ID: u32 = 0x5049_fffe;
-// Read-only vendor capability on the synthetic VGA function. No new
+// Vendor capability on the synthetic VGA function. No new
 // device, BAR, interrupt, host access or mutable save-state fields.
 const DINE_CAP: u32 = 0x40;
-const DINE_ABI: u32 = 1 << 16; // major.minor
-const DINE_FEATURES: u32 = 0; // discovery only
+const DINE_ABI: u32 = (1 << 16) | 1; // major.minor
+const DINE_FEATURES: u32 = 1; // bit 0: synchronous display query
+
+// The guest explicitly requests a snapshot with a single aligned dword.
+// This transient reply is invalid after reset or restore. Never serialize
+// it as an authorization to access VRAM.
+#[derive(Clone, Debug, Default)]
+struct DisplayReply([u32; 7]);
+
+impl DisplayReply {
+    fn query(request: u32, vga: &crate::vga::Vga) -> Self {
+        let tag = request & 0xffff_0000;
+        if tag == 0 || request as u16 != 0x0101 {
+            return Self([tag | 3, 0, 0, 0, 0, 0, 0]);
+        }
+        let epoch = vga.mode_sets;
+        let mut words = [tag | 2, u32::from(vga.display.mode), 0, 0, 0,
+                         epoch as u32, (epoch >> 32) as u32];
+        if let Some(m) = vga.vbe.active {
+            let pair = |lo: u16, hi: u16| u32::from(lo) | (u32::from(hi) << 16);
+            words[0] = tag | 1;
+            words[1] = pair(m.mode, u16::from(m.bpp)) | (u32::from(m.linear) << 24);
+            words[2] = pair(m.width, m.height);
+            words[3] = u32::from(m.bytes_per_scanline);
+            words[4] = pair(m.display_start_x, m.display_start_y);
+        }
+        Self(words)
+    }
+}
+
 const IDE_ID: u32 = 0x7010_8086;
 const BAR_MASK: u32 = !(VRAM_BYTES as u32 - 1);
 const IDE: u16 = 1 << 3;
@@ -26,6 +54,7 @@ pub struct Bus {
     ide_sidetim: u8,
     base: u32,
     probing: bool,
+    reply: DisplayReply,
 }
 impl Default for Bus {
     fn default() -> Self {
@@ -39,6 +68,7 @@ impl Default for Bus {
             ide_sidetim: 0,
             base: LFB_BASE,
             probing: false,
+            reply: DisplayReply::default(),
         }
     }
 }
@@ -68,6 +98,7 @@ impl Bus {
             ide_sidetim: r.read_u8()?,
             base: r.read_u32()?,
             probing: r.read_bool()?,
+            reply: DisplayReply::default(),
         })
     }
     fn ide(&self, reg: u8, has_fixed: bool, has_cdrom: bool) -> u32 {
@@ -96,10 +127,11 @@ impl Bus {
             0x10 => (if self.probing { BAR_MASK } else { self.base }) | 8,
             0x34 => DINE_CAP,
             0x3c => 0xff, // no interrupt pin
-            0x40 => 0x0010_0009, // vendor-specific, end of chain, 16 bytes
+            0x40 => 0x0030_0009, // vendor-specific, end of chain, 48 bytes
             0x44 => u32::from_le_bytes(*b"DINE"),
             0x48 => DINE_ABI,
             0x4c => DINE_FEATURES,
+            0x54..=0x6c => self.reply.0[usize::from((reg - 0x54) / 4)],
             _ => 0,
         }
     }
@@ -189,6 +221,10 @@ pub fn write<F>(p: &mut Machine<F>, bdf: u16, offset: u8, width: u8, value: u32)
             p.nic = Some(nic);
         }
     } else if bdf == VGA {
+        if offset == 0x50 && width == 4 {
+            p.speaker.pci.reply = DisplayReply::query(value, &p.vga);
+            return;
+        }
         let bus = &mut p.speaker.pci;
         let shift = (offset & 3) * 8;
         let bits = mask(width) << shift;
