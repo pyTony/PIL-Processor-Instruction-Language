@@ -6,8 +6,8 @@ const VGA_ID: u32 = 0x5049_fffe;
 // Vendor capability on the synthetic VGA function. No new
 // device, BAR, interrupt, host access or mutable save-state fields.
 const DINE_CAP: u32 = 0x40;
-const DINE_ABI: u32 = (1 << 16) | 1; // major.minor
-const DINE_FEATURES: u32 = 1; // bit 0: synchronous display query
+const DINE_ABI: u32 = (1 << 16) | 2; // major.minor
+const DINE_FEATURES: u32 = 3; // display query and indexed fill
 
 // The guest explicitly requests a snapshot with a single aligned dword.
 // This transient reply is invalid after reset or restore. Never serialize
@@ -36,6 +36,43 @@ impl DisplayReply {
     }
 }
 
+// A fill consumes one query and three fresh arguments. Validate everything
+// before taking mutable VRAM, which also invalidates the displayed frame.
+fn fill_indexed<F>(p: &mut Machine<F>, tag: u32, args: [Option<u32>; 3]) -> u32 {
+    let [Some(origin), Some(size), Some(color)] = args else { return 3 };
+    let snapshot = DisplayReply::query(tag | 0x0101, &p.vga);
+    if tag == 0 || color > 255 || snapshot.0[0] != (tag | 1)
+        || p.speaker.pci.reply.0 != snapshot.0 || p.speaker.pci.command & 2 == 0
+    {
+        return 3;
+    }
+    let Some(m) = p.vga.vbe.active else { return 3 };
+    if m.format != crate::vga::PixelFormat::Indexed8 || m.bpp != 8 {
+        return 3;
+    }
+    let unpack = |v: u32| ((v & 65535) as usize, (v >> 16) as usize);
+    let (x, y) = unpack(origin);
+    let (w, h) = unpack(size);
+    let pitch = usize::from(m.bytes_per_scanline);
+    let left = usize::from(m.display_start_x);
+    let top = usize::from(m.display_start_y);
+    let width = usize::from(m.width);
+    let height = usize::from(m.height);
+    let Some(vram) = p.ram.svga() else { return 3 };
+    // Bounding whole rows by division keeps offsets safe on 32-bit hosts too.
+    if w == 0 || h == 0 || x + w > width || y + h > height
+        || pitch == 0 || pitch < left + width || top + height > vram.bytes().len() / pitch
+    {
+        return 3;
+    }
+    let bytes = p.ram.svga_mut().unwrap().bytes_mut();
+    for row in top + y..top + y + h {
+        let start = row * pitch + left + x;
+        bytes[start..start + w].fill(color as u8);
+    }
+    4
+}
+
 const IDE_ID: u32 = 0x7010_8086;
 const BAR_MASK: u32 = !(VRAM_BYTES as u32 - 1);
 const IDE: u16 = 1 << 3;
@@ -55,6 +92,7 @@ pub struct Bus {
     base: u32,
     probing: bool,
     reply: DisplayReply,
+    fill: [Option<u32>; 3],
 }
 impl Default for Bus {
     fn default() -> Self {
@@ -69,6 +107,7 @@ impl Default for Bus {
             base: LFB_BASE,
             probing: false,
             reply: DisplayReply::default(),
+            fill: [None; 3],
         }
     }
 }
@@ -99,6 +138,7 @@ impl Bus {
             base: r.read_u32()?,
             probing: r.read_bool()?,
             reply: DisplayReply::default(),
+            fill: [None; 3],
         })
     }
     fn ide(&self, reg: u8, has_fixed: bool, has_cdrom: bool) -> u32 {
@@ -127,7 +167,7 @@ impl Bus {
             0x10 => (if self.probing { BAR_MASK } else { self.base }) | 8,
             0x34 => DINE_CAP,
             0x3c => 0xff, // no interrupt pin
-            0x40 => 0x0030_0009, // vendor-specific, end of chain, 48 bytes
+            0x40 => 0x003c_0009, // vendor-specific, end of chain, 60 bytes
             0x44 => u32::from_le_bytes(*b"DINE"),
             0x48 => DINE_ABI,
             0x4c => DINE_FEATURES,
@@ -221,8 +261,19 @@ pub fn write<F>(p: &mut Machine<F>, bdf: u16, offset: u8, width: u8, value: u32)
             p.nic = Some(nic);
         }
     } else if bdf == VGA {
+        if width == 4 && matches!(offset, 0x70 | 0x74 | 0x78) {
+            p.speaker.pci.fill[usize::from((offset - 0x70) / 4)] = Some(value);
+            return;
+        }
         if offset == 0x50 && width == 4 {
-            p.speaker.pci.reply = DisplayReply::query(value, &p.vga);
+            let args = std::mem::take(&mut p.speaker.pci.fill);
+            p.speaker.pci.reply = if value as u16 == 0x0102 {
+                let tag = value & 0xffff_0000;
+                let status = fill_indexed(p, tag, args);
+                DisplayReply([tag | status, 0, 0, 0, 0, 0, 0])
+            } else {
+                DisplayReply::query(value, &p.vga)
+            };
             return;
         }
         let bus = &mut p.speaker.pci;

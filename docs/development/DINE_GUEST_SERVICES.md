@@ -17,11 +17,11 @@ implementation uses offset 40h. The discovery header is read-only. Fields are li
 |---|---:|---|
 | 00h | 1 | Vendor capability ID 09h |
 | 01h | 1 | Next pointer, currently zero |
-| 02h | 1 | Length including header, 48 for ABI 1.1 |
+| 02h | 1 | Length including header, 60 for ABI 1.2 |
 | 03h | 1 | Reserved, zero |
 | 04h | 4 | ASCII DINE |
-| 08h | 4 | Major in high word, minor in low word, 00010001h |
-| 0Ch | 4 | Features, bit 0 enables the display query |
+| 08h | 4 | Major in high word, minor in low word, 00010002h |
+| 0Ch | 4 | Features, bit 0 enables display queries, bit 1 enables indexed fills |
 
 A guest must ignore unknown feature bits. An absent, truncated or
 incompatible interface leaves guest drivers in control. No guest pointers,
@@ -42,13 +42,13 @@ would require additional instrumentation.
 
 ## 3. Display query protocol (implemented)
 
-After confirming ABI 1.1, feature bit 0 and length at least 48, write one
+After confirming ABI major 1, minor at least 1, feature bit 0 and length at least 48, write one
 aligned dword to the request register. A write opts into one synchronous
 query. No display state or guest memory is modified by the request.
 
 | Relative offset | Dword contents |
 |---|---|
-| 10h | Request, nonzero 16-bit ID in bits 31..16, protocol 01h in bits 15..8, opcode 01h in bits 7..0. Reads return zero. |
+| 10h | Request, nonzero 16-bit ID in bits 31..16, protocol 01h in bits 15..8, query opcode 01h in bits 7..0. Reads return zero. |
 | 14h | Echoed ID in high word. Low word 0 means no reply, 1 active VBE, 2 no VBE, 3 invalid ID, protocol or opcode. |
 | 18h | Mode in low word, bits per pixel in bits 23..16 and linear flag in bit 24. Without VBE only the VGA mode is supplied. |
 | 1Ch | Width in low word and height in high word, in pixels |
@@ -61,9 +61,34 @@ using a result. Partial writes and writes to reply fields are ignored.
 An invalid request replaces the previous reply and clears the payload.
 Reset and state restore invalidate the reply. Repeat the query after
 either event or a display change. The counter tracks mode sets only.
-Changes to pitch or display start can occur independently, so a future
-drawing service must validate the entire current layout before writing.
-No drawing commands or accelerated driver are enabled by this interface.
+Changes to pitch or display start can occur independently.
+
+## 4. Submit a solid rectangle (implemented)
+
+For ABI major 1, minor at least 2, require both feature bits and at least
+60 bytes. Keep the mailbox serialized across the entire sequence. Query
+the layout and require status 1 and an 8-bit indexed VBE mode. With PCI
+memory decoding enabled, write three aligned dwords relative to the
+capability. These argument registers read as zero.
+
+| Offset | Low word | High word |
+|---|---|---|
+| 30h | X relative to visible origin | Y relative to visible origin |
+| 34h | Width in pixels | Height in pixels |
+| 38h | Palette index 0–255 | Zero |
+
+Submit `(query_id << 16) | 0x0102` at 10h. Read 14h and match the query ID.
+Status 4 means the host filled the rectangle in canonical SVGA memory and
+marked the display changed. Status 3 means no pixels changed and the guest
+can draw in software. Never retry blindly after an ambiguous reply.
+The host checks the current layout and mode counter against the query,
+requires a nonempty rectangle entirely inside the visible area and checks
+the pitch and backing store before writing. There is no clipping or DMA.
+
+Every request consumes the staged arguments. Query again before each fill.
+Reset and state restore discard pending arguments and replies. Saved VRAM
+retains completed pixels. The host uses CPU row fills. Existing OS drivers
+continue their usual drawing until a guest explicitly uses this protocol.
 
 ### Verify with a disposable boot image
 
@@ -75,26 +100,18 @@ cargo build --release --locked
 .\target\release\pil.exe --boot-probe .\images\probe.img --steps 5000
 ```
 
-On Linux use `target/release/pil --boot-probe images/probe.img --steps 5000`.
-The regular Termux script disables the development harness, including
-`--boot-probe`. For a compact terminal-only probe build from the dev
-checkout, enable the harness explicitly and limit Cargo to one job.
-
-```sh
-CARGO_INCREMENTAL=0 CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_DEV_CODEGEN_UNITS=4 \
-  cargo build -j 1 --locked --bin pil --no-default-features --features compact-interpreter,development
-./target/debug/pil --boot-probe images/probe.img --steps 5000
-```
+On Termux, Linux or Windows, run `cargo probe` from the dev checkout
+root for a compact build and test in one command.
 
 To regenerate both binaries with GNU x86 binutils, run
 `sh programs/dine/build.sh`. Only intermediate objects go to `target/dine`.
 Run `cargo test --locked -p pil-bios --lib` for PCI regression coverage.
 
-The floppy sets VBE mode 4101h, checks the response and returns to text.
-Expect `DINE 1.1 - VBE 101h 640x480x8 pitch 640 OK`. Discovery-only builds
-print `DINE 1.0 - discovery only`. Builds without Dine discovery
-print `DINE absent - use guest drivers`. A budget stop is normal because
-the boot sector idles after printing. No hard disk is required.
+The boot probe selects VBE 101h, checks the query, fills a 2×2 square
+and reads both rows and adjacent guard pixels through bank zero. It returns
+to text mode and prints `DINE 1.2 - VBE fill OK` on success. A budget stop
+is normal because the boot sector idles after printing. Older ABIs report
+`Unsupported`. No hard disk is required.
 
 The same source builds `programs/dine/DINE.COM` for DOS booted on a 386+
 with PCI BIOS. Run it at a real-mode prompt. Standalone DOS sessions or
@@ -105,12 +122,6 @@ current mode alone and reports whether a VBE mode is active.
 
 ## Proposed next changes, each independently testable
 
-4. **Accelerate one operation.** Implement solid rectangle fill on the
-   active packed-pixel framebuffer in shared Rust code. Check mode, pitch,
-   bounds and arithmetic overflow. Update canonical VRAM and existing
-   dirty tracking. Compare every byte, including padding and guard regions,
-   against software draws. Test save/restore, mode switches and disabled
-   service. Retry in guest software only on an explicit no-effect response.
 5. **Connect one guest.** Exercise the operation from a DOS VBE test first.
    On a disposable Win95 image add a driver adapter for eligible fills.
    Keep the original path for unsupported operations. Compare the same

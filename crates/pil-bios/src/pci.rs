@@ -190,10 +190,10 @@ mod tests {
         for (reg, expected) in [
             (0x04, 0x0010_0003),
             (0x34, 0x40),
-            (0x40, 0x0030_0009),
+            (0x40, 0x003c_0009),
             (0x44, u32::from_le_bytes(*b"DINE")),
-            (0x48, 0x0001_0001),
-            (0x4c, 1),
+            (0x48, 0x0001_0002),
+            (0x4c, 3),
         ] {
             p.cpu.regs[7] = reg;
             bios(&mut p, 0xb10a);
@@ -209,7 +209,7 @@ mod tests {
         out(&mut p, 0xcfc, 0);
         assert_eq!(input(&mut p, 0xcfe, 2) as u16, 0x10);
         out(&mut p, 0xcf8, 0x8000_1040);
-        assert_eq!(input(&mut p, 0xcfe, 1) as u8, 48);
+        assert_eq!(input(&mut p, 0xcfe, 1) as u8, 60);
         assert_eq!(pci::read(&p, 0, 0x34, 1), 0);
         assert_eq!(pci::read(&p, 0x11, 0x44, 4), u32::MAX);
         crate::boot::reset(&mut p).unwrap();
@@ -256,6 +256,82 @@ mod tests {
         }
         crate::boot::reset(&mut p).unwrap();
         assert_eq!(reply(&p, 0x54), 0);
+    }
+
+    #[test]
+    fn dine_fill_checks_layout_and_preserves_vram_across_restore() {
+        let mut p = pc();
+        p.cpu.regs[0] = 0x4f02;
+        p.cpu.regs[3] = 0x4101;
+        crate::dispatch(&mut p, 0x10).unwrap();
+        let m = p.vga.vbe.active.as_mut().unwrap();
+        m.bytes_per_scanline = 800;
+        m.display_start_x = 3;
+        m.display_start_y = 5;
+        let mut expected = vec![0x77; VRAM_BYTES];
+        p.ram.svga_mut().unwrap().bytes_mut().copy_from_slice(&expected);
+        let stage = |p: &mut Machine<crate::Bios>| {
+            pci::write(p, 0x10, 0x50, 4, 0xabcd_0101);
+            pci::write(p, 0x10, 0x70, 4, (478 << 16) | 637);
+            pci::write(p, 0x10, 0x74, 4, (2 << 16) | 3);
+            pci::write(p, 0x10, 0x78, 4, 0x42);
+        };
+        let submit = |p: &mut Machine<crate::Bios>, status: u32| {
+            out(p, 0xcf8, 0x8000_1050);
+            out(p, 0xcfc, 0xabcd_0102);
+            assert_eq!(pci::read(p, 0x10, 0x54, 4), 0xabcd_0000 | status);
+        };
+        let generation = p.ram.video_generation();
+        stage(&mut p);
+        submit(&mut p, 4);
+        assert_ne!(generation, p.ram.video_generation());
+        for y in 478..480 {
+            for x in 637..640 {
+                expected[(y + 5) * 800 + x + 3] = 0x42;
+            }
+        }
+        assert_eq!(p.ram.svga().unwrap().bytes(), expected);
+        let generation = p.ram.video_generation();
+        submit(&mut p, 3);
+        stage(&mut p);
+        pci::write(&mut p, 0x10, 0x50, 4, 0x1234_0102);
+        assert_eq!(pci::read(&p, 0x10, 0x54, 4), 0x1234_0003);
+        stage(&mut p);
+        pci::write(&mut p, 0x10, 0x78, 4, 256);
+        submit(&mut p, 3);
+        stage(&mut p);
+        pci::write(&mut p, 0x10, 0x50, 4, 0xabcd_0101);
+        pci::write(&mut p, 0x10, 0x70, 4, 0);
+        pci::write(&mut p, 0x10, 0x74, 4, 0x10001);
+        pci::write(&mut p, 0x10, 0x78, 1, 0);
+        submit(&mut p, 3);
+        for size in [0, 0x20004, 0x30003, u32::MAX] {
+            stage(&mut p);
+            pci::write(&mut p, 0x10, 0x74, 4, size);
+            submit(&mut p, 3);
+        }
+        stage(&mut p);
+        p.vga.vbe.active.as_mut().unwrap().display_start_x += 1;
+        submit(&mut p, 3);
+        stage(&mut p);
+        p.vga.mode_sets += 1;
+        submit(&mut p, 3);
+        stage(&mut p);
+        pci::write(&mut p, 0x10, 4, 2, 1);
+        submit(&mut p, 3);
+        pci::write(&mut p, 0x10, 4, 2, 3);
+        assert_eq!(generation, p.ram.video_generation());
+        assert_eq!(p.ram.svga().unwrap().bytes(), expected);
+
+        stage(&mut p);
+        p.disks = Default::default();
+        let mut state = Vec::new();
+        pil_pc::savestate::save_machine(&mut p, &[], &mut state).unwrap();
+        p.ram.svga_mut().unwrap().clear();
+        pil_pc::savestate::load_machine(&mut p, &mut state.as_slice(), false).unwrap();
+        assert_eq!(pci::read(&p, 0x10, 0x54, 4), 0);
+        submit(&mut p, 3);
+        assert_eq!(p.ram.svga().unwrap().bytes(), expected);
     }
 
     #[test]
