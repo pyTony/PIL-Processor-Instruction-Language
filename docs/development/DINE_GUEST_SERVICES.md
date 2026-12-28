@@ -29,7 +29,18 @@ DMA, new ports, IRQs, file access or clipboard access are involved.
 The VGA location is a discovery anchor for the prototype. If another
 graphics adapter replaces it, design independent discovery before switching.
 
-## Display query protocol (phase 3 implemented)
+## 2. Measure display work (implemented)
+
+Use the [console monitor and CSV graph](../DOS_CONSOLE.md#save-and-graph-a-performance-run)
+for Windows or X11. Record idle desktop, scrolling and dragging at fixed
+guest resolution, CPU speed and host window size. Compare the same activity
+over equal intervals. Check frame submissions, unchanged skips, RGB bytes
+and conversion and submission costs. Input bursts are timed until the next
+submission. This measures neither physical presentation nor guest causality.
+The CSV reports interval means and maxima, so individual-event percentiles
+would require additional instrumentation.
+
+## 3. Display query protocol (implemented)
 
 After confirming ABI 1.1, feature bit 0 and length at least 48, write one
 aligned dword to the request register. A write opts into one synchronous
@@ -65,6 +76,16 @@ cargo build --release --locked
 ```
 
 On Linux use `target/release/pil --boot-probe images/probe.img --steps 5000`.
+The regular Termux script disables the development harness, including
+`--boot-probe`. For a compact terminal-only probe build from the dev
+checkout, enable the harness explicitly and limit Cargo to one job.
+
+```sh
+CARGO_INCREMENTAL=0 CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_DEV_CODEGEN_UNITS=4 \
+  cargo build -j 1 --locked --bin pil --no-default-features --features compact-interpreter,development
+./target/debug/pil --boot-probe images/probe.img --steps 5000
+```
+
 To regenerate both binaries with GNU x86 binutils, run
 `sh programs/dine/build.sh`. Only intermediate objects go to `target/dine`.
 Run `cargo test --locked -p pil-bios --lib` for PCI regression coverage.
@@ -84,11 +105,6 @@ current mode alone and reports whether a VBE mode is active.
 
 ## Proposed next changes, each independently testable
 
-2. **Measure a baseline.** Add opt-in counters for bytes presented,
-   framebuffer conversion time, frames presented and input-to-next-present
-   time. Compare identical idle, scrolling and window-drag runs at fixed
-   resolution and CPU settings. Report medians and p95. Input-to-present
-   is a proxy for latency and does not prove that the app reacted.
 4. **Accelerate one operation.** Implement solid rectangle fill on the
    active packed-pixel framebuffer in shared Rust code. Check mode, pitch,
    bounds and arithmetic overflow. Update canonical VRAM and existing

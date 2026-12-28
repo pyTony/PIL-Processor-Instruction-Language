@@ -371,6 +371,10 @@ five completed intervals (about five seconds). It updates once per interval,
 using total steps divided by total wall time. It starts with the first
 available sample and resets after a pause, host menu, speed change or
 monitor restart. Disk indicators and percentages show the latest interval.
+The title shows only timing shares of at least 5%. This fixed threshold
+hides small values and does not diagnose a fault. For example, a title may
+show `run 91% draw 5%` while the CSV also records 2% file and 2% other.
+Native, block and decode statistics remain available in the CSV.
 At **CPU speed > Max (unlimited)**, `cap` should stay at zero. Compare
 several slow and fast samples during the same operation.
 
@@ -384,8 +388,8 @@ several slow and fast samples during the same operation.
 | `other` | Remaining time, including event processing, audio and text capture |
 
 These rounded percentages measure elapsed time, including host scheduling
-delays. A memory-backed CD can show `CD R` with `file 0%`. The separate
-`decode` figure is the decode cache hit rate. It does not measure time.
+delays. A memory-backed CD can show `CD R` with `file 0%`. The CSV
+`decode_pct` figure is the decode cache hit rate. It does not measure time.
 Opening the host menu or pausing discards the partial interval.
 
 #### Save and graph a performance run
@@ -407,10 +411,30 @@ if ($LASTEXITCODE -eq 0) { Start-Process $graph }
 ```
 
 You can also pass a specific CSV path. Rerunning the script replaces
-the SVG beside the CSV. The three plots show current and smoothed speed,
+the SVG beside the CSV. The first three plots show current and smoothed speed,
 elapsed time shares and disk throughput. Gaps mark unsampled time.
-The CSV also records the title's CPU statistics and CS:IP. Disk columns
+The CSV also records CPU statistics and CS:IP. Disk columns
 count bytes per interval. Empty cells indicate unavailable values.
+
+New logs add window counters for Windows and X11. The graph adds panels
+when frame and input samples are available. Terminal-only sessions have
+zero window counts. Previous CSV files still work.
+
+| CSV fields | Meaning per interval |
+| --- | --- |
+| `window_frames`, `window_fps` | Frames submitted to the window worker and submissions per second |
+| `skipped_frames` | Unchanged graphics stamps or identical rendered text frames |
+| `frame_bytes` | Total submitted RGB buffer bytes, four bytes per pixel |
+| `convert_ms`, `submit_ms` | Total milliseconds preparing frames and calling the window backend |
+| `input_samples`, `input_mean_ms`, `input_max_ms` | Count, mean and maximum delay from the earliest forwarded key or mouse event in a burst to the next frame submission |
+
+An unchanged text screen still takes conversion time. These timings are
+parts of `draw_pct`, not additional time. The window worker may combine
+frames before painting. The input delay includes guest idle time, can span
+sample intervals and does not establish that the frame responded to input.
+It excludes asynchronous paint and monitor refresh. Blank delays mean no
+completed input sample. Pauses and resampling discard pending input.
+
 
 For Windows 95 or another **VGA mode 12h (640×480×16)** guest,
 **Diagnostics > Save raw VGA framebuffer BMP (no host cursor)** also writes

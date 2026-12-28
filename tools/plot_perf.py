@@ -23,10 +23,17 @@ def plot(path):
     times = [float(r["elapsed_s"]) for r in rows]
     spans = [float(r["interval_s"]) for r in rows]
     end = times[-1]
-    svg = ['<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1100 835" font-family="sans-serif" font-size="13" fill="#24334d">',
+    panels = PANELS.copy()
+    if "window_fps" in rows[0] and any(float(r["window_fps"] or 0) for r in rows):
+        panels.append(("Window frames/s", [("Submitted", "window_fps")]))
+        panels.append(("Window time · ms/interval", [("Conversion", "convert_ms"), ("Submission", "submit_ms")]))
+        if any(r["input_mean_ms"] for r in rows):
+            panels.append(("Input to frame · ms", [("Mean", "input_mean_ms"), ("Maximum", "input_max_ms")]))
+    height = 835 + (len(panels) - len(PANELS)) * 248
+    svg = [f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1100 {height}" font-family="sans-serif" font-size="13" fill="#24334d">',
            '<rect width="100%" height="100%" fill="white"/>',
            f'<text x="30" y="32" font-size="19" font-weight="bold">PIL performance · {escape(path.name)}</text>']
-    for panel, (title, fields) in enumerate(PANELS):
+    for panel, (title, fields) in enumerate(panels):
         top = 96 + panel * 248
         series = []
         for i, (name, key) in enumerate(fields):
@@ -61,7 +68,7 @@ def plot(path):
                 points.append(f"L{92+968*t/end:.2f} {y:.2f}")
                 last = t
             svg.append(f'<path d="{" ".join(points)}" fill="none" stroke="{color}" stroke-width="1.8" stroke-linejoin="round"/>')
-    svg.append('<text x="575" y="822" text-anchor="middle">Seconds since logging started</text></svg>')
+    svg.append(f'<text x="575" y="{height-13}" text-anchor="middle">Seconds since logging started</text></svg>')
     output = path.with_suffix(".svg")
     if output == path:
         raise ValueError("Expected a CSV input file")

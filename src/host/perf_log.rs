@@ -3,7 +3,46 @@ use super::{DiskSample, PerfRates};
 use std::io::{self, Write};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-const HEADER: &str = "elapsed_s,interval_s,msteps_s,avg_msteps_s,run_pct,file_pct,draw_pct,cap_pct,wait_pct,other_pct,hd0_read,hd0_write,hd1_read,hd1_write,cd_read,cd_write,native_pct,block_pct,ins_block,blocks_run,decode_pct,cs_ip\n";
+const HEADER: &str = "elapsed_s,interval_s,msteps_s,avg_msteps_s,run_pct,file_pct,draw_pct,cap_pct,wait_pct,other_pct,hd0_read,hd0_write,hd1_read,hd1_write,cd_read,cd_write,native_pct,block_pct,ins_block,blocks_run,decode_pct,cs_ip,window_frames,window_fps,skipped_frames,frame_bytes,convert_ms,submit_ms,input_samples,input_mean_ms,input_max_ms\n";
+
+#[derive(Default)]
+pub(super) struct Display {
+    pub frames: u64,
+    pub skipped: u64,
+    pub bytes: u64,
+    pub convert: Duration,
+    pub submit: Duration,
+    samples: u64,
+    delay: Duration,
+    longest: Duration,
+}
+
+#[derive(Default)]
+pub(super) struct Monitor {
+    pub totals: Display,
+    pending: Option<Instant>,
+}
+
+impl Monitor {
+    // Keep the oldest input in a burst, even across a CSV boundary.
+    pub fn input(&mut self, now: Instant) {
+        self.pending.get_or_insert(now);
+    }
+
+    #[cfg(any(windows, all(unix, feature = "x11"), test))]
+    pub fn submitted(&mut self, bytes: usize, start: Instant, end: Instant) {
+        let d = &mut self.totals;
+        d.frames += 1;
+        d.bytes += bytes as u64;
+        d.submit += end.duration_since(start);
+        if let Some(input) = self.pending.take() {
+            let delay = end.saturating_duration_since(input);
+            d.samples += 1;
+            d.delay += delay;
+            d.longest = d.longest.max(delay);
+        }
+    }
+}
 
 pub(super) struct Log {
     file: std::fs::File,
@@ -37,6 +76,7 @@ pub(super) struct Interval<'a> {
     pub speed: f64,
     pub percentages: [f64; 6],
     pub disks: (DiskSample, DiskSample),
+    pub display: Display,
     pub pc: (u16, u32),
 }
 
@@ -61,7 +101,16 @@ impl Interval<'_> {
             row.push(',');
             if let Some(v) = value { write!(row, "{v:.3}").unwrap(); }
         }
-        writeln!(row, ",{:04X}:{:08X}", self.pc.0,self.pc.1).unwrap();
+        write!(row, ",{:04X}:{:08X}", self.pc.0,self.pc.1).unwrap();
+        let d = &self.display;
+        let ms = |v: Duration| v.as_secs_f64() * 1000.0;
+        write!(row, ",{},{:.3},{},{},{:.3},{:.3},{}", d.frames, d.frames as f64 / dt,
+               d.skipped, d.bytes, ms(d.convert), ms(d.submit), d.samples).unwrap();
+        if d.samples == 0 {
+            row.push_str(",,\n");
+        } else {
+            writeln!(row, ",{:.3},{:.3}", ms(d.delay) / d.samples as f64, ms(d.longest)).unwrap();
+        }
         row
     }
 }
@@ -75,10 +124,29 @@ mod tests {
         let sample=Interval{elapsed:Duration::from_secs(2),rate:&rate,speed:2e6,
             percentages:[80.,10.,5.,0.,0.,5.],
             disks:([Some((512,1024)),None,Some((2048,0))],[Some((0,512)),None,Some((0,0))]),
-            pc:(1,42)};
+            display:Display::default(),pc:(1,42)};
         let row=sample.row(Duration::from_secs(4));
         assert_eq!(row.split(',').count(),HEADER.split(',').count());
         assert!(row.starts_with("4.000000,2.000000,1.500000,2.000000,"));
-        assert!(row.ends_with(",512,512,,,2048,0,100.000,,,,,0001:0000002A\n"));
+        assert!(row.ends_with(",512,512,,,2048,0,100.000,,,,,0001:0000002A,0,0.000,0,0,0.000,0.000,0,,\n"));
+    }
+
+    #[test]
+    fn input_waits_for_submission_across_skips_and_intervals() {
+        let mut monitor = Monitor::default();
+        let t = Instant::now();
+        let ms = Duration::from_millis;
+        monitor.input(t);
+        monitor.input(t + ms(3));
+        monitor.totals.skipped += 1;
+        let first = std::mem::take(&mut monitor.totals);
+        assert_eq!((first.skipped, first.samples), (1, 0));
+        monitor.submitted(400, t + ms(10), t + ms(12));
+        monitor.submitted(400, t + ms(15), t + ms(16));
+        monitor.input(t + ms(20));
+        monitor.submitted(400, t + ms(21), t + ms(24));
+        let d = monitor.totals;
+        assert_eq!((d.frames, d.bytes, d.samples), (3, 1200, 2));
+        assert_eq!((d.submit, d.delay, d.longest), (ms(6), ms(16), ms(12)));
     }
 }
