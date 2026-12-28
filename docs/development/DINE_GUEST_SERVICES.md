@@ -11,48 +11,23 @@ Use the existing synthetic VGA function (vendor FFFE, device 5049).
 Check PCI status bit 4, follow the capability list from config offset 34h
 and find vendor capability 09h with signature DINE. Bound traversal to 48
 aligned entries within 40h..FCh and check the payload fits. The first
-implementation uses offset 40h. All fields are little-endian and read-only.
+implementation uses offset 40h. The discovery header is read-only. Fields are little-endian.
 
 | Relative offset | Bytes | Meaning |
 |---|---:|---|
 | 00h | 1 | Vendor capability ID 09h |
 | 01h | 1 | Next pointer, currently zero |
-| 02h | 1 | Length including header, 16 |
+| 02h | 1 | Length including header, 48 for ABI 1.1 |
 | 03h | 1 | Reserved, zero |
 | 04h | 4 | ASCII DINE |
-| 08h | 4 | Major in high word, minor in low word, 00010000h |
-| 0Ch | 4 | Available features, currently zero |
+| 08h | 4 | Major in high word, minor in low word, 00010001h |
+| 0Ch | 4 | Features, bit 0 enables the display query |
 
 A guest must ignore unknown feature bits. An absent, truncated or
 incompatible interface leaves guest drivers in control. No guest pointers,
 DMA, new ports, IRQs, file access or clipboard access are involved.
 The VGA location is a discovery anchor for the prototype. If another
 graphics adapter replaces it, design independent discovery before switching.
-
-### Verify with a disposable boot image
-
-The dev checkout includes both probe binaries. From the project root
-in PowerShell, test without attaching an installed disk.
-
-```powershell
-cargo build --release --locked
-.\target\release\pil.exe --boot-probe .\images\probe.img --steps 5000
-```
-
-On Linux use `target/release/pil --boot-probe images/probe.img --steps 5000`.
-To regenerate both binaries with GNU x86 binutils, run
-`sh programs/dine/build.sh`. Only intermediate objects go to `target/dine`.
-Run `cargo test --locked -p pil-bios --lib` for PCI regression coverage.
-
-Expect `DINE 1.0 - discovery only, no services enabled`. Older PIL builds
-print `DINE absent - use guest drivers`. A budget stop is normal because
-the boot sector idles after printing. No hard disk is required.
-
-The same source builds `programs/dine/DINE.COM` for DOS booted on a 386+
-with PCI BIOS. Run it at a real-mode prompt. Standalone DOS sessions or
-Windows DOS boxes can hide the PCI BIOS. The boot image is the reference
-test. The Rust suite also checks CF8h/CFCh, subword reads, write protection
-and reset. The guest probe only reads configuration through INT 1Ah.
 
 ## 2. Measure display work (implemented)
 
@@ -65,13 +40,71 @@ submission. This measures neither physical presentation nor guest causality.
 The CSV reports interval means and maxima, so individual-event percentiles
 would require additional instrumentation.
 
+## 3. Display query protocol (implemented)
+
+After confirming ABI 1.1, feature bit 0 and length at least 48, write one
+aligned dword to the request register. A write opts into one synchronous
+query. No display state or guest memory is modified by the request.
+
+| Relative offset | Dword contents |
+|---|---|
+| 10h | Request, nonzero 16-bit ID in bits 31..16, protocol 01h in bits 15..8, opcode 01h in bits 7..0. Reads return zero. |
+| 14h | Echoed ID in high word. Low word 0 means no reply, 1 active VBE, 2 no VBE, 3 invalid ID, protocol or opcode. |
+| 18h | Mode in low word, bits per pixel in bits 23..16 and linear flag in bit 24. Without VBE only the VGA mode is supplied. |
+| 1Ch | Width in low word and height in high word, in pixels |
+| 20h | Bytes per scanline |
+| 24h | Visible origin X in low word and Y in high word |
+| 28h, 2Ch | Low and high halves of the VGA mode-set counter |
+
+Serialize access to this single mailbox. Match the ID and status before
+using a result. Partial writes and writes to reply fields are ignored.
+An invalid request replaces the previous reply and clears the payload.
+Reset and state restore invalidate the reply. Repeat the query after
+either event or a display change. The counter tracks mode sets only.
+Changes to pitch or display start can occur independently, so a future
+drawing service must validate the entire current layout before writing.
+No drawing commands or accelerated driver are enabled by this interface.
+
+### Verify with a disposable boot image
+
+The dev checkout includes both probe binaries. From the project root
+in PowerShell, test without attaching an installed disk.
+
+```powershell
+cargo build --release --locked
+.\target\release\pil.exe --boot-probe .\images\probe.img --steps 5000
+```
+
+On Linux use `target/release/pil --boot-probe images/probe.img --steps 5000`.
+The regular Termux script disables the development harness, including
+`--boot-probe`. For a compact terminal-only probe build from the dev
+checkout, enable the harness explicitly and limit Cargo to one job.
+
+```sh
+CARGO_INCREMENTAL=0 CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_DEV_CODEGEN_UNITS=4 \
+  cargo build -j 1 --locked --bin pil --no-default-features --features compact-interpreter,development
+./target/debug/pil --boot-probe images/probe.img --steps 5000
+```
+
+To regenerate both binaries with GNU x86 binutils, run
+`sh programs/dine/build.sh`. Only intermediate objects go to `target/dine`.
+Run `cargo test --locked -p pil-bios --lib` for PCI regression coverage.
+
+The floppy sets VBE mode 4101h, checks the response and returns to text.
+Expect `DINE 1.1 - VBE 101h 640x480x8 pitch 640 OK`. Discovery-only builds
+print `DINE 1.0 - discovery only`. Builds without Dine discovery
+print `DINE absent - use guest drivers`. A budget stop is normal because
+the boot sector idles after printing. No hard disk is required.
+
+The same source builds `programs/dine/DINE.COM` for DOS booted on a 386+
+with PCI BIOS. Run it at a real-mode prompt. Standalone DOS sessions or
+Windows DOS boxes can hide the PCI BIOS. The boot image is the reference
+test. The Rust suite also checks CF8h/CFCh, subword reads, write protection
+and reset. The guest probe uses PCI BIOS INT 1Ah. DINE.COM leaves the
+current mode alone and reports whether a VBE mode is active.
+
 ## Proposed next changes, each independently testable
 
-3. **Prove one bounded request.** Specify an opt-in transport with a
-   version, request ID, completion status and reset rules. Start with a
-   synchronous query of active mode, pitch and surface generation. Use
-   fixed-width fields, no host pointers. Reject malformed or stale requests
-   before any side effects. Keep feature bits clear until both ends work.
 4. **Accelerate one operation.** Implement solid rectangle fill on the
    active packed-pixel framebuffer in shared Rust code. Check mode, pitch,
    bounds and arithmetic overflow. Update canonical VRAM and existing

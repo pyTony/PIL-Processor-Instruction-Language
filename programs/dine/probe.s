@@ -47,6 +47,7 @@ vendor:
     cmp di, 0xf0
     ja advance
     shr ecx, 16
+    movzx si, cl
     cmp cl, 16
     mov cx, dx
     jb advance
@@ -57,14 +58,74 @@ vendor:
     jne advance
     add di, 4
     call config
-    mov si, offset unsupported
     cmp ecx, 0x10000
-    jne print
+    je legacy
+    cmp ecx, 0x10001
+    jne unknown
+    cmp si, 48
+    jb unknown
+    cmp di, 0xd8
+    ja unknown
     add di, 4
     call config
-    mov si, offset changed
-    test ecx, ecx
-    jnz print
+    test cl, 1
+    jz unknown
+    add di, 4
+.ifdef floppy
+    # Exercise packed VBE on a disposable boot only.
+    push bx
+    push di
+    mov ax, 0x4f02
+    mov bx, 0x4101
+    int 0x10
+    pop di
+    pop bx
+    cmp ax, 0x004f
+    jne failed
+.endif
+    mov ecx, 0x12340101
+    mov ax, 0xb10d
+    int 0x1a
+    jc failed
+    add di, 4
+    call config
+.ifndef floppy
+    mov si, offset standard
+    cmp ecx, 0x12340002
+    je print
+.endif
+    cmp ecx, 0x12340001
+    jne failed
+.ifdef floppy
+    add di, 4
+    call config
+    cmp ecx, 0x01080101
+    jne failed
+    add di, 4
+    call config
+    cmp ecx, 0x01e00280
+    jne failed
+    add di, 4
+    call config
+    cmp ecx, 640
+    jne failed
+.endif
+    mov si, offset success
+    jmp report
+failed:
+    mov si, offset failure
+report:
+.ifdef floppy
+    push si
+    mov ax, 3
+    int 0x10
+    pop si
+.endif
+    jmp print
+unknown:
+    mov si, offset unsupported
+    jmp print
+legacy:
     mov si, offset found
     jmp print
 config:
@@ -74,6 +135,7 @@ config:
     pop ax
 absent:
     mov si, offset missing
+    jmp report
 print:
     cld
     lodsb
@@ -95,11 +157,15 @@ idle:
     mov ax, 0x4c00
     int 0x21
 .endif
-found: .asciz "DINE 1.0 - discovery only, no services enabled\r\n"
+found: .asciz "DINE 1.0 - discovery only\r\n"
 missing: .asciz "DINE absent - use guest drivers\r\n"
-unsupported: .asciz "DINE unknown ABI - use guest drivers\r\n"
-changed: .asciz "DINE 1.0 - unrecognized features, use guest drivers\r\n"
+unsupported: .asciz "DINE unsupported query\r\n"
+failure: .asciz "DINE query failed\r\n"
 .ifdef floppy
+success: .asciz "DINE 1.1 - VBE 101h 640x480x8 pitch 640 OK\r\n"
     .org 510
     .word 0xaa55
+.else
+standard: .asciz "DINE 1.1 - no active VBE mode\r\n"
+success: .asciz "DINE 1.1 - active VBE mode\r\n"
 .endif
