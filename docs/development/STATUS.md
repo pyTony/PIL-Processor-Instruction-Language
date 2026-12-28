@@ -20,6 +20,29 @@ See [recent merges](../../RECENT.md) for the latest changes, including NAT ping 
 
 The entries below retain their original dates and test results.
 
+# Windows 95 OSR2 Python 2.0 Lispy benchmark — 28 December 2026
+
+Manual local baseline run inside a Windows 95 OSR2 windowed MS-DOS Prompt on a
+Windows release build of `pil` (`0.51.0-alpha.1`, `dev` prior to Stage 1A/1B
+GPU display merges; `win95.conf` with `cpu=686`, `--window`, `--net`). Third-party
+guest disk image and Python 2.0 stay outside Git.
+
+- Guest command: `D:\>python20\python lis20.py` (`'import site' failed; use -v for traceback`)
+- Guest interpreter: `Python 2.0 (#8, Oct 16 2000, 17:27:58) [MSC 32 bit (Intel)]`
+- Benchmark: Lispy Fibonacci benchmark (recursive Scheme interpreter in Python 2.0)
+
+| Call | Result | Time |
+| --- | ---: | ---: |
+| `fib(5)` | `5` | `0.110 s` |
+| `fib(10)` | `55` | `1.150 s` |
+| `fib(12)` | `144` | `2.960 s` |
+| `fib(15)` | `610` | `12.250 s` |
+| `fib(18)` | `2584` | `51.800 s` |
+| `fib(20)` | `6765` | `139.890 s` |
+
+Manual observation only (not an automated CI benchmark), recorded as a baseline
+for comparing future CPU and display changes.
+
 # PIL_SERVICE_TRACE snapshot reports its result — 10 December 2026
 
 Tony saw no snapshot after closing the window of a ReactOS boot and could not
