@@ -855,6 +855,8 @@ fn booted_menu_has_no_dos_specific_entries(){
     let mut session=Session::new(loaded);
     session.folder_menu=super::super::session::FolderMenu::Available;
     let front=Front{
+        #[cfg(unix)]
+        viewer:None,
         tty:None,
         #[cfg(any(windows,all(unix,feature="x11")))]
         window:None,

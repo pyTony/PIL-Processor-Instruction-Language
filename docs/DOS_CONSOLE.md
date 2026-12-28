@@ -104,6 +104,7 @@ DOS output controls other than CR/LF/TAB are escaped, so guest escapes cannot
 operate the host terminal. Transcript mode does not display direct VRAM or BIOS
 drawings, graphics, or mouse input. Interactive mode still reads the shared screen.
 `DINE_TEXT=terminal` requires terminal stdin/stdout; `auto` is the default.
+On Unix, [DINE_TEXT=viewer](DINE_DISPLAY.md) connects a local Android viewer.
 
 The Dine shared-library entry point uses this same I/O adapter, in terminal or
 transcript mode. It no longer discards typed lines and sends only Enter. Host
