@@ -30,3 +30,14 @@ class PlotTest(unittest.TestCase):
             lines = [p for p in chart.iter("{http://www.w3.org/2000/svg}path") if p.get("fill") == "none"]
             self.assertTrue(lines)
             self.assertTrue(all(p.get("d").count("M") == 2 for p in lines))
+
+            self.assertNotIn("Window frames/s", labels)
+            extra = "window_fps,convert_ms,submit_ms,input_mean_ms,input_max_ms"
+            log.write_text(header.rstrip() + "," + extra + "\n" +
+                           row.rstrip() + ",20,4,1,7,9\n")
+            subprocess.run(cmd, cwd=folder, check=True, capture_output=True)
+            chart = ET.parse(log.with_suffix(".svg"))
+            labels = " ".join(chart.getroot().itertext())
+            self.assertIn("Window frames/s", labels)
+            self.assertIn("Conversion", labels)
+            self.assertIn("Input to frame", labels)
