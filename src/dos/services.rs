@@ -49,7 +49,7 @@ fn dispatch_inner(p:&mut Loaded,vector:u8,out:&mut impl Output)->Result<Option<u
     }
     match(vector,ah){
         (0x00,_)=>divide_error(p),
-        (0x20,_)=>if p.selectors[SegmentRegister::Cs.index()]==p.dos.psp{Ok(Some(0))}else{Err("INT20 requires CS=PSP in this shim".into())},
+        (0x20,_)|(0x21,0x00)=>if p.selectors[SegmentRegister::Cs.index()]==p.dos.psp{Ok(Some(0))}else{Err("INT20/INT21 AH00 requires CS=PSP in this shim".into())},
         (0x21,0x02)=>{console::dos_break_check(p)?;put_char(p,out,p.cpu.regs[2]as u8)?;Ok(None)},
         (0x21,ah @ (0x01|0x07|0x08))=>{read_char(p,out,ah)?;Ok(None)},
         (0x21,0x06)=>{direct_console(p,out)?;Ok(None)},
@@ -859,4 +859,15 @@ pub(crate) fn character_output(byte:u8,out:&impl Output)->Result<(Vec<u8>,u8),St
     let count=if byte==9{8-out.column()%8}else{1};
     if count>out.remaining(){return Err("DOS output limit reached before character output".into());}
     Ok((vec![if byte==9{b' '}else{byte};count],if byte==9{b' '}else{byte}))
+}
+
+#[cfg(test)]
+mod termination_tests {
+    use super::*;
+    #[test]
+    fn dos_ah00_returns_zero_and_ignores_al() {
+        let p=super::super::load(&[0xb8,0x7f,0x00,0xcd,0x21],"terminate.com").unwrap();
+        let r=super::super::run(p,20).unwrap();
+        assert_eq!(r.stop,super::super::Stop::Exit(0));
+    }
 }
