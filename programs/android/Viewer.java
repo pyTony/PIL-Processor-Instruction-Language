@@ -46,12 +46,11 @@ public final class Viewer extends Activity {
         code.setHint("Session code");
         code.setSingleLine();
         code.setSaveEnabled(false);
-        code.setInputType(InputType.TYPE_CLASS_NUMBER);
-        code.setKeyListener(android.text.method.DigitsKeyListener.getInstance("0123456789-"));
+        code.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
         code.setRawInputType(InputType.TYPE_CLASS_NUMBER);
         code.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
         code.setTextSize(15);
-        code.setFilters(new InputFilter[]{new InputFilter.LengthFilter(18)});
+        code.setFilters(new InputFilter[]{new InputFilter.LengthFilter(64)});
         root.addView(code, new LinearLayout.LayoutParams(-1,-2));
         LinearLayout bar = new LinearLayout(this);
         bar.setGravity(Gravity.CENTER_VERTICAL);
@@ -131,9 +130,10 @@ public final class Viewer extends Activity {
     }
 
     private void startViewer() {
-        String entered = code.getText().toString().trim();
+        String entered = code.getText().toString().trim().replaceFirst("^Dine Display 1\\.0\\s+", "");
         String digits = entered.matches("[0-9]{1,5}-[0-9]{12}") ? entered.replace("-", "") : entered;
         if (!digits.matches("[0-9]{13,17}")) {status.setText("Enter the port and 12 digits.");return;}
+        code.setText(entered);
         int port = Integer.parseInt(digits.substring(0,digits.length()-12));
         if (port<1 || port>65535) {status.setText("Invalid port");return;}
         String pin = digits.substring(digits.length()-12);
@@ -141,6 +141,7 @@ public final class Viewer extends Activity {
         current = socket;
         connect.setText("Disconnect");
         code.setEnabled(false);
+        code.setVisibility(View.GONE);
         status.setText("Connecting…");
         screen.requestFocus();
         new Thread(() -> {
@@ -202,6 +203,7 @@ public final class Viewer extends Activity {
         synchronized(queue) {queue.clear();}
         connect.setText("Connect");
         code.setEnabled(true);
+        code.setVisibility(View.VISIBLE);
         status.setText("Disconnected");
         screen.bitmap=null;
         screen.invalidate();
