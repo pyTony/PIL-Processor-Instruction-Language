@@ -1,7 +1,7 @@
 //! `pil --dos-console`: a DOS session in this process with its own keyboard
 //! and screen, for every program alike.
 //!
-//! Two front ends share one loop. `--tty` draws the text page in the host
+//! On Unix, DINE_TEXT=viewer serves the local display without a terminal. `--tty` draws the text page in the host
 //! terminal with ANSI sequences and reads keys in raw mode; on Windows a
 //! graphics mode opens the console window too. `--window` is a window (Win32
 //! on Windows; on Linux and Termux:X11 an X11 window, `--features x11`) that
@@ -447,9 +447,9 @@ pub(crate) struct Options{pub(crate) window:bool,pub(crate) mouse:bool,pub(crate
 /// Returns the closing text for the host terminal: when the program ended
 /// or stopped, the last lines it left on the screen (the window or the
 /// terminal's alternate screen is gone by then), then the closing line.
-pub(crate) fn run(session:&mut Session,options:&Options)->Result<String,String>{
+pub(crate) fn run(session:&mut Session,options:&Options,viewer:bool)->Result<String,String>{
     let (tx,rx)=mpsc::channel();
-    let mut front=Front::open(options.window,tx)?;
+    let mut front=Front::open_console(options.window,tx,viewer)?;
     let result=run_on(session,options,&mut front,&rx);
     drop(front);
     let line=result?;
@@ -1249,9 +1249,14 @@ fn wait_halted_window(session:&mut Session,front:&mut Front,rx:&mpsc::Receiver<E
     Ok(())
 }
 
-/// The host side: a terminal, a window, or both (Windows terminal with
-/// graphics in a window).
+#[cfg(unix)]
+#[path="viewer.rs"]
+mod viewer;
+
+/// A terminal, native window or local viewer.
 pub(crate) struct Front{
+    #[cfg(unix)]
+    viewer:Option<viewer::Display>,
     tty:Option<tty::Terminal>,
     #[cfg(any(windows,all(unix,feature="x11")))]
     window:Option<WindowFront>,
@@ -1622,21 +1627,28 @@ impl Front{
         {let _=(session,id);None}
     }
     pub(crate) fn open(window:bool,tx:mpsc::Sender<Event>)->Result<Self,String>{
+        Self::open_console(window,tx,false)
+    }
+    fn open_console(window:bool,tx:mpsc::Sender<Event>,viewer:bool)->Result<Self,String>{
         #[cfg(not(any(windows,all(unix,feature="x11"))))]
         if window{return Err("the DOS console window needs Windows, or Linux built with --features x11; use --tty".into());}
         #[cfg(all(unix,feature="x11"))]
         if window{crate::dine_x11::check()?;}
-        let tty=if window{None}else{Some(tty::Terminal::open(tx.clone())?)};
+        let tty=if window||viewer{None}else{Some(tty::Terminal::open(tx.clone())?)};
         #[cfg(windows)]
         let (window,window_tx)=if window{(Some(WindowFront::new(tx)),None)}else{(None,Some(tx))};
         #[cfg(all(unix,feature="x11"))]
         let window=if window{Some(WindowFront::new(tx))}else{None};
         #[cfg(not(any(windows,all(unix,feature="x11"))))]
         let _=tx;
-        Ok(Self{tty,#[cfg(any(windows,all(unix,feature="x11")))]window,#[cfg(windows)]window_tx,held:Vec::new(),previous:None,previous_cursor:None,graphics_note:false,graphics_cache:None,selecting:select::Selecting::default(),grid:(0,0),host_pointer:HostPointer::Show,cpu_khz:None})
+        #[cfg(unix)]
+        let viewer=if viewer{Some(viewer::Display::open()?)}else{None};
+        Ok(Self{#[cfg(unix)]viewer,tty,#[cfg(any(windows,all(unix,feature="x11")))]window,#[cfg(windows)]window_tx,held:Vec::new(),previous:None,previous_cursor:None,graphics_note:false,graphics_cache:None,selecting:select::Selecting::default(),grid:(0,0),host_pointer:HostPointer::Show,cpu_khz:None})
     }
     pub(crate) fn poll(&mut self,events:&mut Vec<Event>)->Result<(),String>{
         events.splice(0..0,self.held.drain(..));
+        #[cfg(unix)]
+        if let Some(v)=self.viewer.as_mut(){v.poll(events);}
         if let Some(t)=self.tty.as_mut(){t.poll(events)?;}
         Ok(())
     }
@@ -1730,6 +1742,8 @@ impl Front{
     }
     fn present_monitored(&mut self,session:&Session,note:Option<String>,_monitor:Option<&mut perf_log::Monitor>)->Result<(),String>{
         let p=session.machine().ok_or("session state lost")?;
+        #[cfg(unix)]
+        if let Some(v)=self.viewer.as_mut(){return v.present(session);}
         let graphics=graphics_mode(p);
         #[cfg(windows)]
         {
@@ -1789,6 +1803,41 @@ impl Front{
         }
         Ok(())
     }
+}
+
+#[cfg(any(windows,unix))]
+fn scan_text(session:&Session,font:&[u8],started:Instant)->Result<(usize,usize,Vec<u32>),String>{
+    let p=session.machine().ok_or("session state lost")?;
+    let cell_width=if p.vga.idle.seq[1]&1!=0{8}else{super::vga_text::CELL_WIDTH};
+    let cell_height=(usize::from(p.vga.crtc()[9]&0x1f)+1).clamp(1,super::vga_text::CELL_HEIGHT);
+    let bright_bg=p.vga.attr[16]&8==0;
+    let pan_x=usize::from(p.vga.attr[0x13]&7);
+    let pan_y=usize::from(p.vga.crtc()[8]&0x1f).min(cell_height.saturating_sub(1));
+    let (cells,fetch_cols,columns,rows,(row,column))=session.screen_with_margin(pan_x>0,pan_y>0)?;
+    let font=visible_text_font(p,font);
+    // The hardware cursor blinks at about 3.75 Hz (16 frames of 60).
+    let on=started.elapsed().as_millis()/267%2==0;
+    let cursor=cursor_shape(p).filter(|_|on).map(|(a,b)|(row,column,a,b));
+    let rgb=p.vga.planar_rgb();
+    let palette:[u32;16]=std::array::from_fn(|i|{
+        let [r,g,b]=rgb[i];
+        (u32::from(r)<<16)|(u32::from(g)<<8)|u32::from(b)
+    });
+    let top=super::vga_text::text_pixels_vga_panned(&cells,fetch_cols,columns,rows,&font,cursor,cell_width,cell_height,bright_bg,&palette,pan_x,pan_y);
+    // Line Compare counts physical CRTC scanlines. Do not truncate
+    // odd split positions when the logical glyph rows are doubled.
+    let c=p.vga.crtc();
+    let lc=u32::from(c[0x18])|((u32::from(c[7])&0x10)<<4)|((u32::from(c[9])&0x40)<<3);
+    let double_scan=c[9]&0x80!=0;
+    let split_y=(lc+1) as usize;
+    let physical_height=top.1*if double_scan{2}else{1};
+    let bottom=if split_y<physical_height{
+        let bot_pan_x=if p.vga.attr[16]&0x20!=0{0}else{pan_x};
+        let (bcells,bfetch,bcols,brows,(brow,bcol))=session.screen_at_origin(0,bot_pan_x>0,false)?;
+        let bcursor=cursor_shape(p).filter(|_|on).map(|(a,b)|(brow,bcol,a,b));
+        Some(super::vga_text::text_pixels_vga_panned(&bcells,bfetch,bcols,brows,&font,bcursor,cell_width,cell_height,bright_bg,&palette,bot_pan_x,0))
+    }else{None};
+    Ok(super::vga_text::compose_text_scanout(top,bottom,double_scan,split_y))
 }
 
 // Programs can upload an alternate CP437 glyph set to VGA plane 2. Preserve
@@ -1868,39 +1917,7 @@ impl WindowFront{
         }
         self.last_graphics_stamp=None;
         let start=monitor.as_ref().map(|_|Instant::now());
-        let frame={
-            let cell_width=if p.vga.idle.seq[1]&1!=0{8}else{super::vga_text::CELL_WIDTH};
-            let cell_height=(usize::from(p.vga.crtc()[9]&0x1f)+1).clamp(1,super::vga_text::CELL_HEIGHT);
-            let bright_bg=p.vga.attr[16]&8==0;
-            let pan_x=usize::from(p.vga.attr[0x13]&7);
-            let pan_y=usize::from(p.vga.crtc()[8]&0x1f).min(cell_height.saturating_sub(1));
-            let (cells,fetch_cols,columns,rows,(row,column))=session.screen_with_margin(pan_x>0,pan_y>0)?;
-            let font=visible_text_font(p,&self.font);
-            // The hardware cursor blinks at about 3.75 Hz (16 frames of 60).
-            let on=self.started.elapsed().as_millis()/267%2==0;
-            let cursor=cursor_shape(p).filter(|_|on).map(|(a,b)|(row,column,a,b));
-            let rgb=p.vga.planar_rgb();
-            let palette:[u32;16]=std::array::from_fn(|i|{
-                let [r,g,b]=rgb[i];
-                (u32::from(r)<<16)|(u32::from(g)<<8)|u32::from(b)
-            });
-            let top=super::vga_text::text_pixels_vga_panned(&cells,fetch_cols,columns,rows,&font,cursor,cell_width,cell_height,bright_bg,&palette,pan_x,pan_y);
-            // Line Compare counts physical CRTC scanlines. Do not truncate
-            // odd split positions when the logical glyph rows are doubled.
-            let c=p.vga.crtc();
-            let lc=u32::from(c[0x18])|((u32::from(c[7])&0x10)<<4)|((u32::from(c[9])&0x40)<<3);
-            let double_scan=c[9]&0x80!=0;
-            let split_y=(lc+1) as usize;
-            let physical_height=top.1*if double_scan{2}else{1};
-            let bottom=if split_y<physical_height{
-                let bot_pan_x=if p.vga.attr[16]&0x20!=0{0}else{pan_x};
-                let (bcells,bfetch,bcols,brows,(brow,bcol))=session.screen_at_origin(0,bot_pan_x>0,false)?;
-                let bcursor=cursor_shape(p).filter(|_|on).map(|(a,b)|(brow,bcol,a,b));
-                Some(super::vga_text::text_pixels_vga_panned(&bcells,bfetch,bcols,brows,&font,bcursor,cell_width,cell_height,bright_bg,&palette,bot_pan_x,0))
-            }else{None};
-            Some(super::vga_text::compose_text_scanout(top,bottom,double_scan,split_y))
-        };
-        let Some(mut frame)=frame else{self.window.no_frame();return Ok(());};
+        let mut frame=scan_text(session,&self.font,self.started)?;
         if let Some((s,columns,rows))=selection{select::highlight(&mut frame,columns,rows,s);}
         if let (Some(m),Some(t))=(monitor.as_mut(),start){m.totals.convert+=t.elapsed();}
         if self.last.as_ref()==Some(&frame){

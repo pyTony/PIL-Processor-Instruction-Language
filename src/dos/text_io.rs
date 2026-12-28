@@ -67,15 +67,19 @@ pub(crate) fn timed(session:&mut Session,budget:usize)->Result<(std::time::Durat
 }
 pub(crate) fn run(session:&mut Session,options:&host_console::Options,plain:bool)->Result<i32,String>{
     let mode=std::env::var("DINE_TEXT").unwrap_or_else(|_|"auto".into());
-    if !matches!(mode.as_str(),"auto"|"terminal"|"headless"){return Err("DINE_TEXT must be auto, terminal or headless".into());}
+    let viewer=cfg!(unix)&&mode=="viewer";
+    if viewer&&(plain||options.window){
+        return Err("DINE_TEXT=viewer requires the console without --window or --plain".into());
+    }
+    if !viewer&&!matches!(mode.as_str(),"auto"|"terminal"|"headless"){return Err("DINE_TEXT must be auto, terminal, headless or viewer (Unix)".into());}
     let tty=io::stdin().is_terminal()&&io::stdout().is_terminal();
     if !plain&&mode=="terminal"&&!tty{return Err("DINE_TEXT=terminal requires terminal stdin and stdout".into());}
-    if plain||mode=="headless"||!options.window&&!tty{
+    if plain||mode=="headless"||!viewer&&!options.window&&!tty{
         host_console::configure(session,options)?;
         stream(session,&mut io::stdin().lock(),&mut io::stdout().lock())
     }else{
         // The window or alternate screen has closed: say how the program ended.
-        println!("{}",host_console::run(session,options)?);
+        println!("{}",host_console::run(session,options,viewer)?);
         match session.status().0{"exit"=>Ok(exit_code(session).unwrap_or(0)),"running"|"waiting_input"=>Ok(0),_=>Err(format!("DOS stopped: {}",session.status().1))}
     }
 }

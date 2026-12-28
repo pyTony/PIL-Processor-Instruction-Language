@@ -67,6 +67,8 @@ alone keeps Cargo's default features.
 
 ### Termux
 
+[Use the native Android viewer without X11](docs/DINE_DISPLAY.md).
+
 Use `cargo light` for the terminal build. For a graphical
 window, start Termux:X11 and set `DISPLAY` to its display number
 (the example assumes `:1`).
