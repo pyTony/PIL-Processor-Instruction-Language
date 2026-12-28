@@ -13,6 +13,7 @@ DINE_PROBE = {
 }
 # Only these reviewed frontend inputs bypass Rust/emulator verification.
 FRONTEND = {
+    "tools/pil_launcher.py", "tools/pil_snapshots.py", "tools/PILlauncher.cmd",
     "tools/termux_web.py", "tools/termux_web.html", "tools/dos_terminal.py",
     "tools/pil_debugger.py", "tools/makeshortcut.py",
     "tools/makecpmshortcut.py", "tools/make_os_shortcuts.py",
