@@ -80,6 +80,13 @@ pub(crate) fn run(session:&mut Session,options:&host_console::Options,plain:bool
     }
 }
 pub(crate) fn cli(args:&[String],text_alias:bool,log_path:&str)->Result<i32,String>{
+    with_runner(args,text_alias,log_path,|session,options,plain|run(session,options,plain))
+}
+
+/// Setup and the command line use the same profile resolution and machine lifecycle.
+pub(crate) fn with_runner(args:&[String],text_alias:bool,log_path:&str,
+    mut run:impl FnMut(&mut Session,&mut host_console::Options,bool)->Result<i32,String>
+)->Result<i32,String>{
     let(mut config,mut mount,mut tail,mut fpu,mut cpu,mut ram_mb,mut program)=(None,None,None,None,None,None,None);
     let mut options=host_console::Options{window:cfg!(windows)&&!text_alias,mouse:false,ansi:false,country:None,utc_offset:None,host_pointer:Default::default(),speaker_volume:host_console::speaker::DEFAULT_VOLUME,rtc_year:None,guest_keymap:None,cpu_khz:None};
     let mut plain=false;
@@ -88,6 +95,8 @@ pub(crate) fn cli(args:&[String],text_alias:bool,log_path:&str)->Result<i32,Stri
     let mut cdrom=None;
     let mut hard_disk:Option<String>=None;
     let mut cow=false;
+    let mut load_state:Option<std::path::PathBuf>=None;
+    let mut force_load_state=false;
     let mut folder:Option<String>=None;
     let mut floppies:Vec<std::path::PathBuf>=Vec::new();
     let mut host_pointer=None;
@@ -118,6 +127,11 @@ pub(crate) fn cli(args:&[String],text_alias:bool,log_path:&str)->Result<i32,Stri
             "--cdrom"=>{dos::cdrom_arg(&mut cdrom,args.get(at+1))?;at+=1;},
             "--hd-image"=>{hard_disk=Some(args.get(at+1).ok_or("--hd-image takes a fixed-disk image")?.clone());at+=1;},
             "--cow"=>cow=true,
+            "--load-state"=>{
+                let value=args.get(at+1).ok_or("--load-state takes a .pilstate file")?;
+                if load_state.replace(std::path::PathBuf::from(value)).is_some(){return Err("duplicate --load-state".into());}at+=1;
+            },
+            "--force-load-state"=>force_load_state=true,
             "--hd-folder"=>{folder=Some(args.get(at+1).ok_or("--hd-folder takes a host folder")?.clone());at+=1;},
             "--rtc-year"=>{
                 let value=args.get(at+1).ok_or("--rtc-year takes a year")?;
@@ -141,6 +155,48 @@ pub(crate) fn cli(args:&[String],text_alias:bool,log_path:&str)->Result<i32,Stri
     }
     let defaults=crate::dos_config::console_settings(config)?;
     cow|=defaults.cow;
+    options.guest_keymap=options.guest_keymap.or(defaults.guest_keymap);
+    options.ansi|=defaults.ansi;options.mouse|=defaults.mouse;
+    options.utc_offset=options.utc_offset.or(defaults.utc_offset);
+    options.host_pointer=host_pointer.or(defaults.host_pointer).unwrap_or_default();
+    options.speaker_volume=speaker_volume.or(defaults.speaker_volume).unwrap_or(host_console::speaker::DEFAULT_VOLUME);
+    options.cpu_khz=cpu_khz.unwrap_or(defaults.cpu_khz);
+    if load_state.is_none()&&boot.is_none()&&program.is_none(){
+        load_state=defaults.load_state.clone().map(std::path::PathBuf::from);
+    }
+    if let Some(state_path)=load_state{
+        dos::savestate::validate_load_state_flags(cpu.is_some(),fpu.is_some(),ram_mb.is_some())?;
+        if program.is_some() || mount.is_some() || tail.is_some() || !floppies.is_empty() || options.rtc_year.is_some() {
+            return Err("--load-state cannot be combined with a program, --mount, --args, --floppy or --rtc-year".into());
+        }
+        let hd0=match boot.as_ref(){
+            Some((image,0x80))=>Some(image.as_str()),
+            Some(_)=>return Err("--load-state restores the boot drive; use --boot-hd to specify a fixed disk".into()),
+            None=>defaults.boot_hd.as_deref(),
+        };
+        let directory=folder.map(std::path::PathBuf::from).or(defaults.drive_d);
+        if directory.is_some() && hard_disk.is_some(){return Err("select either --hd-image or --hd-folder for HD1".into());}
+        let folder_disk=directory.as_deref().map(dos::FolderDisk::create).transpose()?;
+        let mut resumed=false;
+        let result=(||{
+            let mut session=dos::savestate::resume(
+                &state_path,hd0.map(std::path::Path::new),hard_disk.as_deref().map(std::path::Path::new),
+                folder_disk.as_ref().map(|f| f.0.image.as_path()),
+                cdrom.or(defaults.cdrom.as_deref()).map(std::path::Path::new),
+                cow,net||defaults.net,force_load_state)?;
+            session.boot_folder_path=directory;
+            resumed=true;
+            let result=run(&mut session,&mut options,plain);
+            session.log_stop(&mut dos::stoplog::Logger::new(log_path,&state_path.to_string_lossy()));
+            result
+        })();
+        if let Some((fd,_))=folder_disk{
+            if cow || !resumed {let _=std::fs::remove_file(&fd.image);}
+            else {println!("--hd-folder {}",fd.finish()?);}
+        }
+        return result;
+    }
+    if force_load_state{return Err("--force-load-state requires --load-state".into());}
     net|=defaults.net;
     if boot.is_none()&&program.is_none(){
         boot=defaults.boot_hd.clone().map(|path|(path,0x80));
@@ -149,12 +205,6 @@ pub(crate) fn cli(args:&[String],text_alias:bool,log_path:&str)->Result<i32,Stri
         cdrom=cdrom.or(defaults.cdrom.as_deref());
     }
     if cdrom.is_some()&&boot.is_none(){return Err("--cdrom needs --boot-hd or --boot with a diskette".into());}
-    options.guest_keymap=options.guest_keymap.or(defaults.guest_keymap);
-    options.ansi|=defaults.ansi;options.mouse|=defaults.mouse;
-    options.utc_offset=options.utc_offset.or(defaults.utc_offset);
-    options.host_pointer=host_pointer.or(defaults.host_pointer).unwrap_or_default();
-    options.speaker_volume=speaker_volume.or(defaults.speaker_volume).unwrap_or(host_console::speaker::DEFAULT_VOLUME);
-    options.cpu_khz=cpu_khz.unwrap_or(defaults.cpu_khz);
     if let Some((image,drive))=boot{
         use dos::session::FolderMenu;
         if cow{eprintln!("Copy-on-write: fixed disk and folder changes are discarded on exit.");}
@@ -172,8 +222,12 @@ pub(crate) fn cli(args:&[String],text_alias:bool,log_path:&str)->Result<i32,Stri
                 if let Some(mode)=fpu{
                     match mode{"none"=>machine.select_fpu(false)?,"80387"=>machine.select_fpu(true)?,_=>return Err("FPU must be none or 80387".into())}
                 }
-                if net{machine.nic=Some(crate::pc::rtl8139::Rtl8139::new(true));}
+                if net{let nic=crate::pc::rtl8139::Rtl8139::new(true);nic.sync_mmio(&mut machine.ram);machine.nic=Some(nic);}
                 let mut session=dos::session::Session::new(machine);
+                session.state_path=Some(dos::savestate::default_state_path(&image));
+                session.boot_folder_path=directory.clone();
+                session.cdrom_path=cdrom.map(std::path::PathBuf::from).or_else(||
+                    (drive!=0x80 && session.machine().is_some_and(|m|m.disks.cdrom.is_some())).then(||std::path::PathBuf::from(&image)));
                 if !cow&&((drive==0x80)^hard_disk.is_some()){
                     session.folder_menu=if folder.is_some(){FolderMenu::Mounted}else{FolderMenu::Available};
                 }
@@ -182,7 +236,7 @@ pub(crate) fn cli(args:&[String],text_alias:bool,log_path:&str)->Result<i32,Stri
                     let disks=std::iter::once(std::path::PathBuf::from(&image)).chain(floppies.iter().cloned()).collect();
                     session.boot_diskettes(disks)?;
                 }
-                let result=run(&mut session,&options,plain);
+                let result=run(&mut session,&mut options,plain);
                 session.log_stop(&mut dos::stoplog::Logger::new(log_path,&image));
                 if let FolderMenu::Restart(next)=session.folder_menu{restart=Some(next);}
                 result
@@ -210,8 +264,8 @@ pub(crate) fn cli(args:&[String],text_alias:bool,log_path:&str)->Result<i32,Stri
     // A fixed disk for the program's own INT 13h and ATA probes; DOS keeps
     // its mounted drives.
     if let Some(disk)=&hard_disk{session.attach_fixed_disk(crate::pc::disks::Disk::fixed_file(std::path::Path::new(disk))?)?;}
-    if net{if let Some(m)=session.machine_mut(){m.nic=Some(crate::pc::rtl8139::Rtl8139::new(true));}}
-    let result=run(&mut session,&options,plain);
+    if net{if let Some(m)=session.machine_mut(){let nic=crate::pc::rtl8139::Rtl8139::new(true);nic.sync_mmio(&mut m.ram);m.nic=Some(nic);}}
+    let result=run(&mut session,&mut options,plain);
     session.log_stop(&mut dos::stoplog::Logger::new(log_path,path));
     result
 }

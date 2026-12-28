@@ -32,7 +32,21 @@ use std::rc::Rc;
 use super::sites::MAX_BLOCK_INSTRUCTIONS;
 
 /// Blocks kept before incremental slot recycling.
-pub const CAPACITY:usize=32_768;
+pub const CAPACITY:usize=131_072;
+
+/// Compact flat representation of a precompiled PIL instruction inside a block.
+/// Eliminates per-step `Rc<Decoded>`, `OnceCell`, and `Operation::Pil` indirection.
+#[derive(Clone,Copy)]
+struct NativeStep {
+    form:crate::precompiled::FormFn,
+    dst:(usize,u8),
+    src:(usize,u8),
+    flow:crate::FlowContext,
+    address:Option<crate::address::AddressContext>,
+    const_start:u16,
+    const_len:u8,
+    writes_mem:bool,
+}
 
 enum Step {
     Pil(Rc<Decoded>,bool),
@@ -57,6 +71,10 @@ struct Block {
     bytes:Vec<u8>,
     stamp:Option<crate::memory::CodeStamp>,
     steps:Vec<Step>,
+    /// Populated when every step in `steps` is a precompiled PIL form whose
+    /// constants fit in `u8` / `u16` offsets.
+    native_steps:Box<[NativeStep]>,
+    consts:Box<[u64]>,
     /// runs[n]: entries that retired exactly n instructions.
     runs:Vec<u64>,
     /// The last instruction leaves segments, control state and the flags
@@ -313,7 +331,31 @@ impl Blocks {
             [.., Step::Pil(a, _), Step::Pil(b, _)] => super::compare_branch::CompareBranch::suffix(&[a.clone(), b.clone()]),
             _ => None,
         };
-        Some(Block{jump_end,compare_branch,register_only,eip,code_context:image.code_context(),window:window(image),fpu_present,linear,bytes,stamp,runs:vec![0;steps.len()+1],steps,chains,links:[None;2]})
+        let (native_steps, consts) = {
+            let mut flat = Vec::with_capacity(steps.len());
+            let mut pool = Vec::new();
+            let mut ok = true;
+            for step in &steps {
+                let Step::Pil(decoded, writes_mem) = step else { ok = false; break; };
+                let Operation::Pil { dst, src, flow, address, .. } = &decoded.operation else { ok = false; break; };
+                let Some(native) = decoded.native() else { ok = false; break; };
+                let (Ok(const_start), Ok(const_len)) = (u16::try_from(pool.len()), u8::try_from(native.consts.len())) else { ok = false; break; };
+                if pool.len() + native.consts.len() > u16::MAX as usize { ok = false; break; }
+                pool.extend_from_slice(&native.consts);
+                flat.push(NativeStep {
+                    form: native.form,
+                    dst: (dst.register, dst.low),
+                    src: (src.register, src.low),
+                    flow: *flow,
+                    address: *address,
+                    const_start,
+                    const_len,
+                    writes_mem: *writes_mem,
+                });
+            }
+            if ok { (flat.into_boxed_slice(), pool.into_boxed_slice()) } else { (Box::default(), Box::default()) }
+        };
+        Some(Block{jump_end,compare_branch,register_only,eip,code_context:image.code_context(),window:window(image),fpu_present,linear,bytes,stamp,runs:vec![0;steps.len()+1],steps,native_steps,consts,chains,links:[None;2]})
     }
 
     /// Run blocks from `cpu.eip`, at most `budget` instructions in all.
@@ -359,21 +401,53 @@ impl Blocks {
         let linear=machine.segments[1].base.checked_add(eip)?;
         let linked=from.and_then(|f|self.slots[f].1.links.iter().flatten().find(|l|l.0==eip).copied())
             .filter(|&(_,slot,version)|self.slots.get(slot).is_some_and(|s|s.0==version&&s.1.fpu_present==fpu_present));
-        let slot=match linked{
-            Some((_,slot,_))=>Some(slot),
-            None=>self.map.get(&linear).and_then(|v|v.iter().copied().filter(|&i|i!=NONE).find(|&i|{let b=&self.slots[i].1;b.eip==eip&&b.fpu_present==fpu_present&&b.code_context==machine.code_context()&&b.window==window(image)})),
-        };
-        if let Some(i)=slot{
+        let mut stale=None;
+        let mut matched_link=false;
+        if let Some((_,i,_))=linked{
             let b=&mut self.slots[i].1;
-            let same=b.stamp.as_mut().is_some_and(|s|ram.code_unchanged_sync(s,b.linear,b.bytes.len()))||
-                // A write reached the block's lines: compare its bytes, and
-                // trust them again from here if they are the same.
-                ram.contiguous_slice(b.linear,b.bytes.len()).is_some_and(|s|s==b.bytes)&&{b.stamp=ram.watch_code(b.linear,b.bytes.len());true};
-            if same{
-                if linked.is_none(){self.link(from,eip,i);}
+            if b.stamp.as_mut().is_some_and(|s|ram.code_unchanged_sync(s,b.linear,b.bytes.len())){
                 return Some(i);
             }
-        }else{
+            let other_phys=b.stamp.is_some_and(|s|s.other_physical(ram.bus_address(b.linear,false).ok()));
+            if !other_phys{
+                if ram.contiguous_slice(b.linear,b.bytes.len()).is_some_and(|s|s==b.bytes){
+                    b.stamp=ram.watch_code(b.linear,b.bytes.len());
+                    return Some(i);
+                }
+                stale=Some(i);
+                matched_link=true;
+            }
+        }
+        if stale.is_none(){
+            let cur_bus=ram.bus_address(linear,false).ok();
+            let ctx=machine.code_context();
+            let win=window(image);
+            let candidates=self.map.get(&linear).copied();
+            if let Some(variants)=candidates{
+                for i in variants{
+                    if i==NONE{continue;}
+                    let b=&mut self.slots[i].1;
+                    if b.eip!=eip||b.fpu_present!=fpu_present||b.code_context!=ctx||b.window!=win{continue;}
+                    if b.stamp.as_mut().is_some_and(|s|ram.code_unchanged_sync(s,b.linear,b.bytes.len())){
+                        self.link(from,eip,i);
+                        return Some(i);
+                    }
+                    if b.stamp.is_some_and(|s|s.other_physical(cur_bus)){
+                        // Different CR3 physical frame at the same linear address:
+                        // keep this variant intact for when the guest switches back.
+                        continue;
+                    }
+                    if ram.contiguous_slice(b.linear,b.bytes.len()).is_some_and(|s|s==b.bytes){
+                        b.stamp=ram.watch_code(b.linear,b.bytes.len());
+                        self.link(from,eip,i);
+                        return Some(i);
+                    }
+                    stale=Some(i);
+                    break;
+                }
+            }
+        }
+        if stale.is_none()&&!matched_link{
             let nb_idx=((linear^(linear>>8)) as usize)&(NON_BLOCK_SLOTS-1);
             if let Some(nb)=self.non_block[nb_idx].as_mut(){
                 if nb.linear==linear&&nb.default_32==machine.segments[1].default_32()&&nb.fpu_present==fpu_present&&nb.real_v86==(image.real_mode||machine.v86())&&nb.window==window(image)&&ram.code_unchanged_sync(&mut nb.stamp,linear,nb.len){
@@ -385,7 +459,7 @@ impl Blocks {
         // so links to the old one stop matching. The block whose code
         // changed is replaced; otherwise a free variant is used, and with
         // none free the least recently planned one gives way.
-        let mut from=from;let stale=slot;
+        let mut from=from;
         let Some(planned)=Self::plan(cache,image,ram,eip,self.rom,fpu_present,self.mode.unwrap_or_else(crate::precompiled::mode)==crate::precompiled::Mode::Required) else {
             let len=if image.paging{(0x1000-(linear as usize&0xfff)).min(15)}else{15};
             let watched=ram.watch_code(linear,len).map(|s|(len,s)).or_else(||ram.watch_code(linear,1).map(|s|(1,s)));
@@ -467,6 +541,34 @@ impl Blocks {
                 // and INC/DEC must keep that block's CF.
                 flags.flush_cf_only(&mut cpu.eflags, &mut cpu.undefined_flags);
             }
+            if !block.native_steps.is_empty() {
+                let consts = &block.consts;
+                for step in &block.native_steps[..prefix] {
+                    let c_start = usize::from(step.const_start);
+                    let c_end = c_start + usize::from(step.const_len);
+                    let result = (step.form)(
+                        &mut cpu.regs,
+                        &mut cpu.eflags,
+                        &mut cpu.undefined_flags,
+                        &mut cpu.eip,
+                        step.dst,
+                        step.src,
+                        step.flow,
+                        ram,
+                        step.address,
+                        machine,
+                        &consts[c_start..c_end],
+                    );
+                    if let Err(e) = result { failure = Some(e); break; }
+                    native_total += 1;
+                    n += 1;
+                    pil_n += 1;
+                    if step.writes_mem && n < available && !b_stamp.is_some_and(|s| ram.stamp_intact(s)) {
+                        early_exit = true;
+                        break;
+                    }
+                }
+            } else {
             for step in &block.steps[..prefix]{
                 match step {
                     Step::Pil(decoded,writes_mem)=>{
@@ -505,6 +607,7 @@ impl Blocks {
                         }
                     }
                 }
+            }
             }
             if failure.is_none() && !error_signalled && !fpu_stop && !early_exit {
                 if let Some(pair) = pair {

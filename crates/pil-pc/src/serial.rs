@@ -38,6 +38,32 @@ pub struct Serial{
     pub column:usize,
 }
 impl Serial{
+    pub(crate) fn save_state<W:std::io::Write>(&self,w:&mut pil_cpu::savestate::Writer<W>)->Result<(),String>{
+        w.write_bytes(&self.tx)?;
+        w.write_u32(self.rx.len() as u32)?;
+        for &b in &self.rx{w.write_u8(b)?;}
+        w.write_u8(self.lcr)?;w.write_u8(self.mcr)?;w.write_u8(self.ier)?;
+        w.write_u8(self.scratch)?;w.write_u16(self.divisor)?;
+        w.write_bool(self.thre_int)?;w.write_u8(self.msr_state)?;w.write_u8(self.msr_delta)?;
+        w.write_bool(self.irq_line)?;w.write_bool(self.mouse)?;
+        w.write_u8(self.info)?;w.write_u64(self.column as u64)
+    }
+    pub(crate) fn load_state<R:std::io::Read>(r:&mut pil_cpu::savestate::Reader<R>)->Result<Self,String>{
+        let tx=r.read_bytes(1024*1024)?;
+        let n_rx=r.read_u32()? as usize;
+        if n_rx>1024*1024{return Err("serial rx queue too large in save-state".into());}
+        let mut rx=VecDeque::with_capacity(n_rx);
+        for _ in 0..n_rx{rx.push_back(r.read_u8()?);}
+        Ok(Self{
+            tx,rx,
+            lcr:r.read_u8()?,mcr:r.read_u8()?,ier:r.read_u8()?,
+            scratch:r.read_u8()?,divisor:r.read_u16()?,
+            thre_int:r.read_bool()?,msr_state:r.read_u8()?,msr_delta:r.read_u8()?,
+            irq_line:r.read_bool()?,mouse:r.read_bool()?,
+            info:r.read_u8()?,
+            column:usize::try_from(r.read_u64()?).map_err(|_|"serial column overflow")?,
+        })
+    }
     pub fn lsr(&self)->u8{LSR_EMPTY|u8::from(!self.rx.is_empty())}
     fn msr_lines(&self)->u8{
         if self.mcr&0x10!=0{
@@ -71,10 +97,12 @@ impl Serial{
     pub fn diagnostic(&self)->(u8,u8,u8,u8,usize,bool,bool){
         (self.mcr,self.ier,self.iir_peek(),self.lsr(),self.rx.len(),self.irq_active(),self.irq_line)
     }
-    /// Drive master PIC IRQ4 on a rising edge of the UART's interrupt output.
+    /// Drive master PIC IRQ4 on a rising edge of the UART's interrupt output,
+    /// and clear an unacknowledged PIC request when the output drops.
     pub fn update_irq(&mut self,pic:&mut crate::ports::pic::Pair){
         let active=self.irq_active();
         if active&&!self.irq_line{pic.raise(4);}
+        else if !active&&self.irq_line{pic.lower_master(4);}
         self.irq_line=active;
     }
     /// Receive one byte from the emulated 16450 holding register.
@@ -85,11 +113,11 @@ impl Serial{
     /// byte per IRQ4 can see only the first byte of a three-byte mouse
     /// packet, because the 8259 PIC is edge-triggered.
     fn read_rbr(&mut self)->u8{
-        let byte=self.rx.pop_front().unwrap_or(0);
-        if !self.rx.is_empty()&&self.ier&1!=0{
+        let popped=self.rx.pop_front();
+        if popped.is_some()&&self.irq_active(){
             self.irq_line=false;
         }
-        byte
+        popped.unwrap_or(0)
     }
     /// Attach a Microsoft 2-button serial mouse to COM1.
     pub fn attach_mouse(&mut self){self.mouse=true;}
@@ -181,6 +209,7 @@ pub fn io<F>(p:&mut Machine<F>,port_number:u16,input:bool,value:u8)->Result<Opti
             if s.mouse&&(s.mcr&0x10)==0&&(old&0x03)!=0x03&&(s.mcr&0x03)==0x03{
                 s.rx.clear();
                 s.rx.push_back(b'M');
+                s.irq_line=false;
             }
             0
         },

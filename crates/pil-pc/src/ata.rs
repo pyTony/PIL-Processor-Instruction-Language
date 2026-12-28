@@ -48,6 +48,52 @@ pub struct CommandActivity{
     pub failures:u64,pub last_command:Option<u8>,pub last_failure:Option<(u8,u8)>,
 }
 impl Ata{
+    pub(crate) fn save_state<W:std::io::Write>(&self,w:&mut pil_cpu::savestate::Writer<W>)->Result<(),String>{
+        for a in &self.activity{
+            w.write_u64(a.commands)?;w.write_u64(a.identifies)?;w.write_u64(a.reads)?;w.write_u64(a.writes)?;
+            w.write_u64(a.failures)?;w.write_opt_u8(a.last_command)?;
+            match a.last_failure{None=>w.write_bool(false)?,Some((x,y))=>{w.write_bool(true)?;w.write_u8(x)?;w.write_u8(y)?;}}
+        }
+        match &self.secondary{None=>w.write_bool(false)?,Some(cd)=>{w.write_bool(true)?;cd.save_state(w)?;}}
+        w.write_u8(self.error)?;w.write_u8(self.count)?;w.write_u8(self.sector)?;
+        w.write_u16(self.cylinder)?;w.write_u8(self.head)?;w.write_u8(self.status)?;w.write_u8(self.control)?;
+        w.write_raw(self.buffer.as_ref())?;
+        w.write_u64(self.at as u64)?;
+        match self.transfer{
+            Transfer::None=>w.write_u8(0)?,
+            Transfer::Read{left}=>{w.write_u8(1)?;w.write_u32(left)?;},
+            Transfer::Write{left}=>{w.write_u8(2)?;w.write_u32(left)?;},
+            Transfer::Identify=>w.write_u8(3)?,
+        }
+        for g in &self.geometry{
+            match g{None=>w.write_bool(false)?,Some((h,s))=>{w.write_bool(true)?;w.write_u32(*h)?;w.write_u32(*s)?;}}
+        }
+        Ok(())
+    }
+    pub(crate) fn load_state<R:std::io::Read>(r:&mut pil_cpu::savestate::Reader<R>)->Result<Self,String>{
+        let mut activity=[CommandActivity::default();2];
+        for a in &mut activity{
+            a.commands=r.read_u64()?;a.identifies=r.read_u64()?;a.reads=r.read_u64()?;a.writes=r.read_u64()?;
+            a.failures=r.read_u64()?;a.last_command=r.read_opt_u8()?;
+            a.last_failure=if r.read_bool()?{Some((r.read_u8()?,r.read_u8()?))}else{None};
+        }
+        let secondary=if r.read_bool()?{Some(Box::new(atapi::Cdrom::load_state(r)?))}else{None};
+        let error=r.read_u8()?;let count=r.read_u8()?;let sector=r.read_u8()?;
+        let cylinder=r.read_u16()?;let head=r.read_u8()?;let status=r.read_u8()?;let control=r.read_u8()?;
+        let mut buffer=Box::new([0u8;512]);r.read_raw(buffer.as_mut())?;
+        let at=usize::try_from(r.read_u64()?).map_err(|_|"ATA buffer index overflow")?;
+        if at>512 || at%2!=0 || (at==512 && status&DRQ!=0){return Err("ATA buffer index out of range in save-state".into());}
+        let transfer=match r.read_u8()?{
+            0=>Transfer::None,1=>Transfer::Read{left:r.read_u32()?},
+            2=>Transfer::Write{left:r.read_u32()?},3=>Transfer::Identify,
+            v=>return Err(format!("invalid ATA transfer tag {v}")),
+        };
+        let mut geometry=[None;2];
+        for g in &mut geometry{
+            *g=if r.read_bool()?{Some((r.read_u32()?,r.read_u32()?))}else{None};
+        }
+        Ok(Self{activity,secondary,error,count,sector,cylinder,head,status,control,buffer,at,transfer,geometry})
+    }
     /// Can firmware program a BIOS CHS address without interrupting a
     /// transfer or using a different drive geometry?
     pub fn accepts_chs(&self,unit:usize,heads:u32,sectors:u32)->bool{

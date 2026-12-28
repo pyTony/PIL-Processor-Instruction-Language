@@ -1,5 +1,6 @@
 [package]
 name = "pil"
+default-run = "pil"
 version = "0.51.0-alpha.1"
 edition = "2021"
 

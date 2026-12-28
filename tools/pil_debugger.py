@@ -618,6 +618,7 @@ def make_app(root, engine, raw_path=None, snapshot_path=None, *, dos_mode=False)
     class App:
         def __init__(self):
             self.root, self.engine = root, engine
+            self.file_tool = Path(engine).with_name('pil-files' + Path(engine).suffix)
             self.client = None
             self.busy, self.running, self.closing = True, False, False
             self.state, self.previous, self.prev_memory, self.guest = {}, {}, '', bytearray()
@@ -986,13 +987,13 @@ def make_app(root, engine, raw_path=None, snapshot_path=None, *, dos_mode=False)
 
                 def work():
                     tmp = tempfile.NamedTemporaryFile(suffix='.bin', prefix='pil_ent_', delete=False)
-                    tmp.close()
                     try:
-                        subprocess.run(
-                            [str(self.engine), '--dos-read', str(img_path), sel, tmp.name],
-                            capture_output=True, text=True, check=True, timeout=10,
-                            creationflags=NO_WINDOW_FLAGS,
-                        )
+                        with tmp:
+                            subprocess.run(
+                                [str(self.file_tool), '--dos-read', str(img_path), sel],
+                                stdout=tmp, stderr=subprocess.PIPE, check=True, timeout=10,
+                                creationflags=NO_WINDOW_FLAGS,
+                            )
                         size = Path(tmp.name).stat().st_size
                         if not 1 <= size <= MAX_MONITOR_BYTES:
                             raise ValueError(f'File contains {size} bytes (monitor max is {MAX_MONITOR_BYTES:,} bytes). Use Debug in DOS Mode instead.')
@@ -1028,7 +1029,7 @@ def make_app(root, engine, raw_path=None, snapshot_path=None, *, dos_mode=False)
 
                 def work():
                     subprocess.run(
-                        [str(self.engine), '--dos-read', str(img_path), sel, dest],
+                        [str(self.file_tool), '--dos-read', str(img_path), sel, dest],
                         capture_output=True, text=True, check=True, timeout=10,
                         creationflags=NO_WINDOW_FLAGS,
                     )
@@ -1065,13 +1066,13 @@ def make_app(root, engine, raw_path=None, snapshot_path=None, *, dos_mode=False)
 
             def list_work():
                 proc = subprocess.run(
-                    [str(self.engine), '--dos-list', '--all', str(img_path)],
+                    [str(self.file_tool), '--dos-list', '--all', str(img_path)],
                     capture_output=True, text=True, timeout=10,
                     creationflags=NO_WINDOW_FLAGS,
                 )
                 if proc.returncode != 0:
                     proc = subprocess.run(
-                        [str(self.engine), '--dos-list', str(img_path)],
+                        [str(self.file_tool), '--dos-list', str(img_path)],
                         capture_output=True, text=True, timeout=10,
                         creationflags=NO_WINDOW_FLAGS,
                     )

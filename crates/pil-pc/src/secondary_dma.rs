@@ -52,4 +52,15 @@ impl SecondaryDma {
         }
         0
     }
+    pub(crate) fn save_state<W: std::io::Write>(&self, w: &mut pil_cpu::savestate::Writer<W>) -> Result<(), String> {
+        for &r in &self.registers { w.write_u16(r)?; }
+        w.write_bool(self.high)?;
+        w.write_u8(self.requests)?;
+        w.write_u8(self.enabled)
+    }
+    pub(crate) fn load_state<R: std::io::Read>(r: &mut pil_cpu::savestate::Reader<R>) -> Result<Self, String> {
+        let mut registers = [0u16; 8];
+        for slot in &mut registers { *slot = r.read_u16()?; }
+        Ok(Self { registers, high: r.read_bool()?, requests: r.read_u8()?, enabled: r.read_u8()? })
+    }
 }

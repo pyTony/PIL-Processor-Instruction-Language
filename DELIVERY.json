@@ -1,7 +1,7 @@
 {
   "version": "0.51.0-alpha.1",
-  "source_commit": "439dec6f9f40025f5a3d1c0c85307f9e1174eb5c",
-  "source_branch": "dev",
+  "source_commit": "52dd5ce2c8c644211a6d801d2b3f82564a2da07d",
+  "source_branch": "codex/profile-startup",
   "layout": "runtime-source",
   "build": "sh tools/build.sh",
   "debug": "sh tools/debug.sh"

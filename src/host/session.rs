@@ -36,7 +36,12 @@ pub(crate) enum FolderMenu{
 }
 pub struct Session{pub(crate) folder_menu:FolderMenu,loaded:Option<Loaded>,stop:Stop,steps:usize,started:bool,exceptions:Vec<ExceptionSite>,recent_exceptions:std::collections::VecDeque<ExceptionSite>,ud_seen:std::collections::HashSet<(u8,u16,u32)>,pf_seen:std::collections::HashSet<(u16,u32)>,ud_pending:Vec<ExceptionSite>,exception_count:usize,idle_hint:bool,native_video:bool,backend:Option<Box<dyn InstructionBackend>>,disk_sets:BTreeMap<u8,disk_set::DiskSet>,
     /// The guest's keyboard layout for pasted text in a booted machine.
-    pub(crate) keymap:super::guest_keymap::Keymap}
+    pub(crate) keymap:super::guest_keymap::Keymap,
+    /// Save-state path and attached host-folder/CD metadata for booted machines.
+    pub(crate) state_path:Option<std::path::PathBuf>,
+    pub(crate) boot_folder_path:Option<std::path::PathBuf>,
+    pub(crate) cdrom_path:Option<std::path::PathBuf>,
+    pub(crate) restored_state:bool}
 impl Session{
     #[cfg(any(windows,all(unix,feature="x11"),test))]
     pub(crate) fn change_boot_folder(&mut self,dir:Option<std::path::PathBuf>)->Result<(),String>{
@@ -77,7 +82,7 @@ impl Session{
         }else{p.dos.drive.unmount(letter)?;}
         self.disk_sets.remove(&letter);Ok(format!("{}: unmounted",char::from(letter)))
     }
-    pub fn new(loaded:Loaded)->Self{Self{folder_menu:Default::default(),loaded:Some(loaded),stop:Stop::Budget,steps:0,started:false,exceptions:Vec::new(),recent_exceptions:std::collections::VecDeque::new(),ud_seen:std::collections::HashSet::new(),pf_seen:std::collections::HashSet::new(),ud_pending:Vec::new(),exception_count:0,idle_hint:false,native_video:false,backend:None,disk_sets:BTreeMap::new(),keymap:Default::default()}}
+    pub fn new(loaded:Loaded)->Self{Self{folder_menu:Default::default(),loaded:Some(loaded),stop:Stop::Budget,steps:0,started:false,exceptions:Vec::new(),recent_exceptions:std::collections::VecDeque::new(),ud_seen:std::collections::HashSet::new(),pf_seen:std::collections::HashSet::new(),ud_pending:Vec::new(),exception_count:0,idle_hint:false,native_video:false,backend:None,disk_sets:BTreeMap::new(),keymap:Default::default(),state_path:None,boot_folder_path:None,cdrom_path:None,restored_state:false}}
     pub(crate) fn set_backend(&mut self,backend:Box<dyn InstructionBackend>){self.backend=Some(backend);}
     /// Install disk one only after the manifest and media have been checked.
     pub(crate) fn disk_set(&mut self,letter:u8,manifest:&Path)->Result<String,String>{
@@ -135,6 +140,12 @@ impl Session{
     #[allow(dead_code)]
     pub(crate) fn with_backend(loaded:Loaded,backend:Box<dyn InstructionBackend>)->Self{
         let mut session=Self::new(loaded);session.backend=Some(backend);session
+    }
+    pub(crate) fn after_state_load(&mut self){
+        self.stop=Stop::Budget;
+        self.idle_hint=false;
+        self.backend=None;
+        self.restored_state=true;
     }
     fn live(&self)->bool{matches!(self.stop,Stop::Budget|Stop::WaitingForInput)}
     /// Runs up to `budget` steps; output already reaches the screen through Dine.
@@ -313,12 +324,16 @@ impl Session{
         p.dos.mouse.set_vbe_bounds(p.vga.vbe.active.map(|v|(v.width.saturating_sub(1),v.height.saturating_sub(1))));
         p.dos.mouse.raw_motion(dx,dy,mode);Ok(())
     }
-    /// Relative host pointer motion and buttons (`buttons`: bit 0 left, bit 1
-    /// right) for a Microsoft serial mouse on COM1.
+    /// Route relative host pointer motion and buttons (`buttons`: bit 0 left,
+    /// bit 1 right) to the active PS/2 mouse when enabled, or to the COM1
+    /// Microsoft serial mouse otherwise.
     pub(crate) fn serial_mouse(&mut self,dx:i32,dy:i32,buttons:u16)->Result<(),String>{
         let p=self.loaded.as_mut().ok_or("session state lost")?;
-        if let Some(com1)=p.com1.as_mut(){com1.mouse_motion(dx,dy,buttons,&mut p.speaker.pic);}
-        p.speaker.ps2_mouse_motion(dx,dy,buttons);
+        if p.speaker.ps2_mouse_active(){
+            p.speaker.ps2_mouse_motion(dx,dy,buttons);
+        }else if let Some(com1)=p.com1.as_mut(){
+            com1.mouse_motion(dx,dy,buttons,&mut p.speaker.pic);
+        }
         Ok(())
     }
     /// Ctrl+Break. The inner error is a refusal the frontend may show.

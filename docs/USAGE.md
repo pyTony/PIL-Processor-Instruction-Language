@@ -2,6 +2,34 @@
 
 Use `pil --help` for the complete flag summary. Replace `pil` with `.\target\release\pil.exe` on Windows or `./target/release/pil` on Linux/macOS/Termux. Everything on this page runs without Python; see [Python extras](PYTHON_EXTRAS.md) for optional Python helper tools.
 
+## Native profile launcher
+
+Run `pil --launcher` to browse guest profiles in the folder containing
+the selected PILdos configuration. Pass a directory to browse another
+folder. Use `--tty` for a terminal or `--window` for a graphical build.
+
+Choose a profile with the arrow keys and press Enter to start, or double-click
+its name in the window. The preview shows the launch target, CPU speed,
+keyboard, networking and disk write policy. A writable guest can change its
+disk image. Enable **Discard writes** for a disposable boot session.
+
+| Key | Action |
+| --- | --- |
+| N | Name a new profile and choose a DOS program, boot disk or saved machine |
+| F2 | Edit the selected profile |
+| F6 | Edit shared preferences in `pil.conf` or the file selected by `PIL_CONFIG` |
+| F5 | Refresh the list of .conf files |
+| Esc | Return or quit |
+
+In the editor, press F2 to save or F10 to save and close. A value marked
+**(shared)** is inherited. Delete a profile override to inherit it again.
+Use `pil --pildos --shared [CONFIG]` to edit the shared settings directly.
+Existing shortcuts and direct command-line launches still work.
+
+The runtime mounts configured drives without installing development programs
+or adding their directory to the guest PATH. Older profiles can retain the
+own_programs key. It has no effect in runtime builds.
+
 ## 1. DOS sessions & configuration
 
 Copy `pildos.conf.example` to `pildos.conf` and edit drive paths to point at your own local disk images or folders.
@@ -20,7 +48,7 @@ Useful DOS options: `--config FILE`, `--mount DIR`, `--args TEXT`, `--ansi`, `--
 |---|---|
 | `pil --dos-console --boot IMAGE` | Boot a floppy or El Torito ISO image. |
 | `pil --dos-console --boot-hd DISK [--cdrom ISO]` | Boot a fixed-disk image with optional read-only CD. |
-| `pil --new-hd-image FILE MEGABYTES` | Create an empty fixed-disk image (1–504 MB). |
+| `pil-files --new-hd-image FILE MEGABYTES` | Create an empty fixed-disk image (1–504 MB). |
 
 Add `--hd-folder DIR` to expose a host folder as a FAT16 fixed disk, `--cow` to keep writes in RAM until exit, `--net` for RTL8139 networking, or `--rtc-year YEAR` for older OSes.
 
@@ -49,9 +77,9 @@ cargo build --release --locked --lib --features dine-library
 
 | Command | Purpose |
 |---|---|
-| `pil --dos-list IMAGE\|ZIP` | List entries in a FAT16 image or ZIP archive. |
-| `pil --dos-extract IMAGE\|ZIP NEW_DIR` | Extract entries safely into a new directory. |
-| `pil --dos-unpack-drive IMAGE NEW_DIR` | Copy a FAT image into a new writable folder. |
+| `pil-files --dos-list IMAGE\|ZIP` | List entries in a FAT16 image or ZIP archive. |
+| `pil-files --dos-extract IMAGE\|ZIP NEW_DIR` | Extract entries safely into a new directory. |
+| `pil-files --dos-unpack-drive IMAGE NEW_DIR` | Copy a FAT image into a new writable folder. |
 | `cargo run --release -p pil-z80 --example pil_cpm -- --dir ./cpm_disk` | Start the Z80/Z180 CP/M 2.2 runner. |
 | `pil --repl [--load PATH]` | Interactive text debugger (`step`, `run`, `break`, `regs`, `mem`, `serial tx`, `quit`). |
 | `pil --debug-service [--load PATH\|--dos PATH]` | Line-delimited JSON debugger service. |

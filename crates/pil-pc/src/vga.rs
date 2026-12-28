@@ -96,6 +96,68 @@ impl Default for Display{fn default()->Self{Self{mode:3,columns:80,rows:25}}}
 const TEXT_CRTC_80:[u8;25]=[0x5f,0x4f,0x50,0x82,0x55,0x81,0xbf,0x1f,0,0x4f,0x0d,0x0e,0,0,0,0,0x9c,0x8e,0x8f,0x28,0x1f,0x96,0xb9,0xa3,0xff];
 fn default_text_dac()->[[u8;3];256]{let mut d=default_palette();for i in 0..64{d[i]=ega_dac(i);}d}
 impl Default for Vga {fn default()->Self{Self{attr:{let mut a=EGA_ATTR;a[16]=0x0c;a},attr_index:0x20,attr_data:false,cga_color:0x30,cga_mode:0x29,dac:default_text_dac(),dac_mask:255,dac_index:0,dac_component:0,dac_read_mode:false,index:0,misc_output:0x67,feature_control:0,regs:TEXT_CRTC_80,start_override:false,cursor_override:false,display_start:0,start_written_frame:None,idle:Controllers::standard(3),font:None,graphics_vram:None,display:Display::default(),mode_sets:0,free:false,vbe:VbeState::default()}}}
+impl Vga {
+    pub(crate) fn save_state<W:std::io::Write>(&self,w:&mut pil_cpu::savestate::Writer<W>)->Result<(),String>{
+        w.write_raw(&self.attr)?;
+        w.write_u8(self.attr_index)?;w.write_bool(self.attr_data)?;
+        w.write_u8(self.cga_color)?;w.write_u8(self.cga_mode)?;
+        for rgb in &self.dac{w.write_raw(rgb)?;}
+        w.write_u8(self.dac_mask)?;w.write_u8(self.dac_index)?;
+        w.write_u8(self.dac_component)?;w.write_bool(self.dac_read_mode)?;
+        w.write_u8(self.index)?;w.write_u8(self.misc_output)?;w.write_u8(self.feature_control)?;
+        w.write_raw(&self.regs)?;
+        w.write_bool(self.start_override)?;w.write_bool(self.cursor_override)?;
+        w.write_u16(self.display_start)?;w.write_opt_u64(self.start_written_frame)?;
+        w.write_raw(&self.idle.seq)?;w.write_raw(&self.idle.gc)?;
+        w.write_u8(self.idle.seq_index)?;w.write_u8(self.idle.gc_index)?;
+        w.write_opt_u8(self.idle.text_map)?;
+        match &self.font{None=>w.write_bool(false)?,Some(p)=>{w.write_bool(true)?;pil_cpu::savestate::save_planar(p,w)?;}}
+        match &self.graphics_vram{None=>w.write_bool(false)?,Some(p)=>{w.write_bool(true)?;pil_cpu::savestate::save_planar(p,w)?;}}
+        w.write_u8(self.display.mode)?;w.write_u32(self.display.columns)?;w.write_u32(self.display.rows)?;
+        w.write_u64(self.mode_sets)?;w.write_bool(self.free)?;
+        match self.vbe.active{
+            None=>w.write_bool(false)?,
+            Some(m)=>{
+                w.write_bool(true)?;
+                w.write_u16(m.mode)?;w.write_u16(m.width)?;w.write_u16(m.height)?;w.write_u8(m.bpp)?;
+                w.write_u8(match m.format{PixelFormat::Planar4=>0,PixelFormat::Indexed8=>1,PixelFormat::Rgb555=>2,PixelFormat::Rgb565=>3,PixelFormat::Rgb888=>4,PixelFormat::Xrgb8888=>5})?;
+                w.write_u16(m.bytes_per_scanline)?;w.write_u16(m.display_start_x)?;w.write_u16(m.display_start_y)?;
+                w.write_bool(m.linear)?;w.write_bool(m.no_clear)?;
+            }
+        }
+        w.write_u16(self.vbe.current_mode)?;w.write_u8(self.vbe.dac_bits)?;w.write_u16(self.vbe.bank)
+    }
+    pub(crate) fn load_state<R:std::io::Read>(r:&mut pil_cpu::savestate::Reader<R>)->Result<Self,String>{
+        let mut attr=[0u8;21];r.read_raw(&mut attr)?;
+        let attr_index=r.read_u8()?;let attr_data=r.read_bool()?;
+        let cga_color=r.read_u8()?;let cga_mode=r.read_u8()?;
+        let mut dac=[[0u8;3];256];for rgb in &mut dac{r.read_raw(rgb)?;}
+        let dac_mask=r.read_u8()?;let dac_index=r.read_u8()?;
+        let dac_component=r.read_u8()?;let dac_read_mode=r.read_bool()?;
+        let index=r.read_u8()?;let misc_output=r.read_u8()?;let feature_control=r.read_u8()?;
+        let mut regs=[0u8;25];r.read_raw(&mut regs)?;
+        let start_override=r.read_bool()?;let cursor_override=r.read_bool()?;
+        let display_start=r.read_u16()?;let start_written_frame=r.read_opt_u64()?;
+        let mut seq=[0u8;5];r.read_raw(&mut seq)?;
+        let mut gc=[0u8;9];r.read_raw(&mut gc)?;
+        let seq_index=r.read_u8()?;let gc_index=r.read_u8()?;
+        let text_map=r.read_opt_u8()?;
+        let idle=Controllers{seq,gc,seq_index,gc_index,text_map};
+        let font=if r.read_bool()?{Some(pil_cpu::savestate::load_planar(r)?)}else{None};
+        let graphics_vram=if r.read_bool()?{Some(pil_cpu::savestate::load_planar(r)?)}else{None};
+        let display=Display{mode:r.read_u8()?,columns:r.read_u32()?,rows:r.read_u32()?};
+        let mode_sets=r.read_u64()?;let free=r.read_bool()?;
+        let active=if r.read_bool()?{
+            let mode=r.read_u16()?;let width=r.read_u16()?;let height=r.read_u16()?;let bpp=r.read_u8()?;
+            let format=match r.read_u8()?{0=>PixelFormat::Planar4,1=>PixelFormat::Indexed8,2=>PixelFormat::Rgb555,3=>PixelFormat::Rgb565,4=>PixelFormat::Rgb888,5=>PixelFormat::Xrgb8888,v=>return Err(format!("invalid VBE pixel format {v}"))};
+            let bytes_per_scanline=r.read_u16()?;let display_start_x=r.read_u16()?;let display_start_y=r.read_u16()?;
+            let linear=r.read_bool()?;let no_clear=r.read_bool()?;
+            Some(VbeMode{mode,width,height,bpp,format,bytes_per_scanline,display_start_x,display_start_y,linear,no_clear})
+        }else{None};
+        let vbe=VbeState{active,current_mode:r.read_u16()?,dac_bits:r.read_u8()?,bank:r.read_u16()?};
+        Ok(Self{attr,attr_index,attr_data,cga_color,cga_mode,dac,dac_mask,dac_index,dac_component,dac_read_mode,index,misc_output,feature_control,regs,start_override,cursor_override,display_start,start_written_frame,idle,font,graphics_vram,display,mode_sets,free,vbe})
+    }
+}
 /// Sequencer and graphics controller registers outside the planar modes,
 /// where the planes are not mapped. The BIOS mode set loads the mode's
 /// standard values. Programs may write the registers that only steer planar
@@ -300,6 +362,44 @@ impl Vga {
             return self.start();
         };
         if in_vblank||frame!=written{self.start()}else{self.display_start}
+    }
+    /// Hash of all register/palette state that affects graphics scanout.
+    pub fn render_hash(&self,visible_start:u16)->u64{
+        let mut h:u64=0xcbf2_9ce4_8422_2325;
+        let mix=|h:&mut u64,b:u8|{*h=(*h^u64::from(b)).wrapping_mul(0x100_0000_01b3);};
+        let mix_bytes=|h:&mut u64,bs:&[u8]|{for &b in bs{mix(h,b);}};
+        mix(&mut h,self.display.mode);
+        let hash_dac=match self.vbe.active{
+            None=>{mix(&mut h,0);true},
+            Some(v)=>{
+                mix(&mut h,1);
+                mix_bytes(&mut h,&v.mode.to_le_bytes());
+                mix_bytes(&mut h,&v.width.to_le_bytes());
+                mix_bytes(&mut h,&v.height.to_le_bytes());
+                mix(&mut h,v.bpp);
+                mix(&mut h,v.format as u8);
+                mix_bytes(&mut h,&v.bytes_per_scanline.to_le_bytes());
+                mix_bytes(&mut h,&v.display_start_x.to_le_bytes());
+                mix_bytes(&mut h,&v.display_start_y.to_le_bytes());
+                mix(&mut h,u8::from(v.linear));
+                matches!(v.format,PixelFormat::Planar4|PixelFormat::Indexed8)
+            },
+        };
+        mix(&mut h,self.vbe.dac_bits);
+        mix(&mut h,self.dac_mask);
+        mix(&mut h,self.cga_mode);
+        mix(&mut h,self.cga_color);
+        mix(&mut h,self.misc_output);
+        mix_bytes(&mut h,&self.mode_sets.to_le_bytes());
+        mix_bytes(&mut h,&visible_start.to_le_bytes());
+        mix_bytes(&mut h,&self.attr);
+        mix_bytes(&mut h,&self.regs);
+        mix_bytes(&mut h,&self.idle.seq);
+        mix_bytes(&mut h,&self.idle.gc);
+        if hash_dac{
+            for entry in &self.dac{mix_bytes(&mut h,entry);}
+        }
+        h
     }
     pub fn cursor(&self)->u16{u16::from_be_bytes([self.regs[14],self.regs[15]])}
     /// CRTC cursor start (0Ah, bit 5 off) and end (0Bh) registers.

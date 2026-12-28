@@ -370,8 +370,16 @@ pub(crate) fn last_lines(text:&[u8],columns:u32,count:usize)->String{
 /// Apply the same console settings to interactive and redirected sessions.
 pub(crate) fn configure(session:&mut Session,options:&Options)->Result<(),String>{
     let offset=options.utc_offset.unwrap_or_else(local_utc_offset);
-    for command in [Some(format!("clock {offset}")),options.country.map(|c|format!("country {c}")),
-        options.rtc_year.map(|y|format!("rtc-year {y}")),options.guest_keymap.map(|k|format!("guest-keymap {}",k.name())),options.ansi.then(||"ansi on".to_string()),options.mouse.then(||"mouse on".to_string())].into_iter().flatten(){
+    let commands:Vec<String>=if session.restored_state{
+        let need_clock=session.machine().is_some_and(|p|p.clock_offset.is_none());
+        [need_clock.then(||format!("clock {offset}")),options.guest_keymap.map(|k|format!("guest-keymap {}",k.name()))]
+            .into_iter().flatten().collect()
+    }else{
+        [Some(format!("clock {offset}")),options.country.map(|c|format!("country {c}")),
+            options.rtc_year.map(|y|format!("rtc-year {y}")),options.guest_keymap.map(|k|format!("guest-keymap {}",k.name())),options.ansi.then(||"ansi on".to_string()),options.mouse.then(||"mouse on".to_string())]
+            .into_iter().flatten().collect()
+    };
+    for command in commands{
         let (reply,_)=session.command(0,&command)?;
         if reply.contains("\"ok\":false"){return Err(format!("{command}: {reply}"));}
     }
@@ -739,13 +747,16 @@ fn drive(session:&mut Session,front:&mut Front,rx:&mpsc::Receiver<Event>,sound:&
                     else if id==4{note=Some(session.disable_live_trace().map(|_|"Dispatch history disabled".to_string()).unwrap_or_else(|e|e));}
                     else if id==5{
                         paused=!paused;
-                        note=Some(if paused{"DOS debugger paused (Ctrl+Shift+F12 resumes)".into()}
-                            else{"DOS debugger resumed".into()});
+                        note=Some(if paused{"Guest paused (Ctrl+Shift+F12 resumes)".into()}
+                            else{"Guest resumed".into()});
                     }
-                    else if id==6{note=Some(session.enable_live_trace(256).map(|_|"256-entry DOS dispatch history enabled".to_string()).unwrap_or_else(|e|e));}
+                    else if id==6{note=Some(session.enable_live_trace(256).map(|_|"256-entry dispatch history enabled".to_string()).unwrap_or_else(|e|e));}
                     else if id==7{note=Some(session.start_text_write_watch().map(|_|"Text memory write watch enabled (B0000-BFFFF)".to_string()).unwrap_or_else(|e|e));}
                     else if id==8{note=Some(session.stop_text_write_watch().map(|_|"Text memory write watch disabled".to_string()).unwrap_or_else(|e|e));}
-                    else if id==9{note=Some(session.enable_service_trace().map(|_|"INT 10h/16h/21h service trace enabled".to_string()).unwrap_or_else(|e|e));}
+                    else if id==9{
+                        let msg=if session.machine().is_some_and(|p|p.booted){"INT 10h/16h service trace enabled"}else{"INT 10h/16h/21h service trace enabled"};
+                        note=Some(session.enable_service_trace().map(|_|msg.to_string()).unwrap_or_else(|e|e));
+                    }
                     else if id==10{note=Some(session.disable_service_trace().map(|_|"Service trace disabled".to_string()).unwrap_or_else(|e|e));}
                     else if id==15{note=Some(session.start_planar_trace().map(|_|"Planar write trace enabled (slow; columns 6,22,38,49,65 rows 370-429)".to_string()).unwrap_or_else(|e|e));}
                     else if id==16{note=Some(session.stop_planar_trace().map(|_|"Planar write trace disabled".to_string()).unwrap_or_else(|e|e));}
@@ -791,6 +802,46 @@ fn drive(session:&mut Session,front:&mut Front,rx:&mpsc::Receiver<Event>,sound:&
                     }
                     else if let Some(keys)=guest_shortcut(session,id){pending.extend(keys);}
                     else if let Some((mode,msg))=host_pointer_command(id){front.host_pointer=mode;note=Some(msg.into());}
+                    else if let Some((keymap,msg))=guest_keymap_command(id){session.keymap=keymap;note=Some(msg.into());}
+                    else if matches!(id,36|37|38|39){
+                        let chosen=match id{
+                            38=>{
+                                #[cfg(windows)]{match media_dialog::save_state(){Ok(p)=>p,Err(e)=>{note=Some(e);None}}}
+                                #[cfg(not(windows))]{None}
+                            },
+                            39=>{
+                                #[cfg(windows)]{match media_dialog::load_state(){Ok(p)=>p,Err(e)=>{note=Some(e);None}}}
+                                #[cfg(not(windows))]{None}
+                            },
+                            _=>Some(session.state_path.clone().unwrap_or_else(||std::path::PathBuf::from("PILstate.pilstate"))),
+                        };
+                        if let Some(target)=chosen{
+                            if matches!(id,36|38){
+                                let folder_path=session.boot_folder_path.clone();
+                                let cd_path=session.cdrom_path.clone();
+                                match super::savestate::save_session(session,&target,folder_path.as_deref(),cd_path.as_deref()){
+                                    Ok(msg)=>{session.state_path=Some(target);note=Some(msg);},
+                                    Err(e)=>note=Some(e),
+                                }
+                            }else{
+                                let res=session.machine_mut().ok_or_else(||"session state lost".to_string())
+                                    .and_then(|m|super::savestate::load_into_machine(m,&target,false));
+                                match res{
+                                    Ok(msg)=>{
+                                        session.state_path=Some(target);
+                                        session.after_state_load();
+                                        pending.clear();
+                                        front.previous=None;
+                                        front.graphics_cache=None;
+                                        prev_disks=sample_disks(session);
+                                        resample=true;
+                                        note=Some(msg);
+                                    },
+                                    Err(e)=>note=Some(e),
+                                }
+                            }
+                        }
+                    }
                     else if let Some((khz,msg))=cpu_speed_command(id){front.cpu_khz=khz;cpu_pacer.set_khz(khz,now);resample=true;note=Some(msg);}
                     else if id>=100{
                         note=front.media_command(session,id);
@@ -889,6 +940,7 @@ fn drive(session:&mut Session,front:&mut Front,rx:&mpsc::Receiver<Event>,sound:&
         let hold_caps=capslock_sync.sync(session,now)?;
         let guest_idle=session.status().0=="waiting_input";
         let guest_steps=session.steps();
+        let mut sent_key=false;
         while let Some(&key)=pending.front(){
             if hold_keypad&&NumLockSync::is_keypad(&key){break;}
             if hold_caps&&CapsLockSync::is_affected(&key){break;}
@@ -898,6 +950,7 @@ fn drive(session:&mut Session,front:&mut Front,rx:&mpsc::Receiver<Event>,sound:&
             if key.send(session)?{
                 pending.pop_front();
                 paste_pacer.sent(key,now,guest_steps);
+                sent_key=true;
             }else{break;}
         }
         // Run for about one frame (throttled when a target MHz is selected).
@@ -1006,18 +1059,81 @@ fn drive(session:&mut Session,front:&mut Front,rx:&mpsc::Receiver<Event>,sound:&
             "waiting_input"=>{
                 cpu_pacer.reset(Instant::now());
                 // Nothing to do until a key/mouse event arrives or the host timer advances.
-                if pending.is_empty()||hold_keypad||hold_caps{
-                    let wait_ms=if halted{2}else{10};
+                if pending.is_empty()||!sent_key{
+                    let wait_ms=if halted||!pending.is_empty(){2}else{10};
                     let start=perf.map(|_|Instant::now());
                     if let Ok(event)=rx.recv_timeout(Duration::from_millis(wait_ms)){front.unpoll(event);}
                     if let Some(start)=start{timing.wait+=start.elapsed();}
                 }
             },
             "exit"=>{front.present(session,None)?;trace_snapshot_at_end(session);return Ok(format!("DOS program ended: {detail}"));},
-            _=>{front.present(session,None)?;trace_snapshot_at_end(session);return Ok(format!("DOS session stopped after {} steps: {detail}",session.steps()));},
+            _=>{
+                if hold_window_on_halt(front.has_window(),session.machine().is_some_and(|p|p.booted),status,&detail){
+                    wait_halted_window(session,front,rx,com1_log,capture.is_some())?;
+                }else{
+                    front.present(session,None)?;
+                    trace_snapshot_at_end(session);
+                }
+                return Ok(format!("DOS session stopped after {} steps: {detail}",session.steps()));
+            },
         }
         if front.closed(){trace_snapshot_at_end(session);return Ok("DOS console window closed".into());}
     }
+}
+
+fn hold_window_on_halt(has_window:bool,booted:bool,status:&str,detail:&str)->bool{
+    has_window && booted && status=="stopped" && detail.contains("HLT with IF=0")
+}
+
+/// Keep a graphical window open after a booted system halts with interrupts
+/// disabled so the final screen remains visible and capturable until closed.
+fn wait_halted_window(session:&mut Session,front:&mut Front,rx:&mpsc::Receiver<Event>,com1_log:&mut Option<serial_capture::Log>,capture_on:bool)->Result<(),String>{
+    const BASE_TITLE:&str="PIL PC console | HALTED (IF=0) - close window to exit";
+    if com1_log.is_some(){let _=drain_com1(session,com1_log);}
+    front.host_pointer=HostPointer::Show;
+    front.present(session,None)?;
+    trace_snapshot_at_end(session);
+    front.title(BASE_TITLE);
+    let mut right_down=false;
+    while !front.closed(){
+        let mut events:Vec<Event>=rx.try_iter().collect();
+        front.poll(&mut events)?;
+        if events.is_empty(){
+            if let Ok(event)=rx.recv_timeout(Duration::from_millis(10)){front.unpoll(event);}
+            continue;
+        }
+        let mut note=None::<String>;
+        for event in events{
+            match event{
+                Event::Quit=>return Ok(()),
+                Event::Copy|Event::HostCommand(1)=>{
+                    match front.copy(session){
+                        Ok(msg)=>note=msg,
+                        Err(e)=>note=Some(e),
+                    }
+                },
+                Event::HostCommand(3)=>{
+                    note=Some(save_live_snapshot(session,0).unwrap_or_else(|e|e));
+                },
+                Event::HostCommand(14)=>{
+                    note=Some(save_guest_frame(session).unwrap_or_else(|e|e));
+                },
+                Event::HostMenu=>{
+                    let _=front.media_menu(session,capture_on);
+                },
+                Event::Mouse{buttons,..}=>{
+                    let pressed=buttons&2!=0&&!right_down;
+                    right_down=buttons&2!=0;
+                    if pressed{let _=front.media_menu(session,capture_on);}
+                },
+                _=>{},
+            }
+        }
+        if let Some(msg)=note{
+            front.title(&format!("{BASE_TITLE} - {msg}"));
+        }
+    }
+    Ok(())
 }
 
 /// The host side: a terminal, a window, or both (Windows terminal with
@@ -1044,6 +1160,14 @@ pub(crate) struct Front{
     host_pointer:HostPointer,
     /// Optional CPU speed throttle in kHz (`None` = max host speed).
     cpu_khz:Option<u32>,
+}
+impl Front{
+    fn has_window(&self)->bool{
+        #[cfg(any(windows,all(unix,feature="x11")))]
+        {self.window.is_some()}
+        #[cfg(not(any(windows,all(unix,feature="x11"))))]
+        {false}
+    }
 }
 /// Append one consistent guest-state sample; never stop or step the guest here.
 /// The host input event loop invokes this between its bounded run slices.
@@ -1129,7 +1253,7 @@ fn clipboard_mount_path(text:&str)->Result<&str,String>{
 pub(crate) fn host_pointer_menu_items(current:HostPointer)->Vec<(u16,String)>{
     let label=|mode:HostPointer,text:&str|if current==mode{format!("* {text}")}else{text.into()};
     vec![
-        (11,label(HostPointer::Auto,"Auto (hide while DOS cursor shows)")),
+        (11,label(HostPointer::Auto,"Auto (hide while guest cursor shows)")),
         (12,label(HostPointer::Show,"Always show host pointer")),
         (13,label(HostPointer::Hide,"Always hide host pointer")),
     ]
@@ -1139,6 +1263,26 @@ pub(crate) fn host_pointer_command(id:u16)->Option<(HostPointer,&'static str)>{
         11=>Some((HostPointer::Auto,"Host pointer: auto")),
         12=>Some((HostPointer::Show,"Host pointer: always shown")),
         13=>Some((HostPointer::Hide,"Host pointer: always hidden")),
+        _=>None,
+    }
+}
+
+#[cfg(any(windows,all(unix,feature="x11"),test))]
+pub(crate) fn guest_keymap_menu_items(current:super::guest_keymap::Keymap)->Vec<(u16,String)>{
+    use super::guest_keymap::Keymap;
+    let label=|map:Keymap,text:&str|if current==map{format!("* {text}")}else{text.into()};
+    vec![
+        (33,label(Keymap::Us,"Paste keymap: US")),
+        (34,label(Keymap::Uk,"Paste keymap: UK")),
+        (35,label(Keymap::Fi,"Paste keymap: Finnish")),
+    ]
+}
+pub(crate) fn guest_keymap_command(id:u16)->Option<(super::guest_keymap::Keymap,&'static str)>{
+    use super::guest_keymap::Keymap;
+    match id{
+        33=>Some((Keymap::Us,"Paste keymap: US")),
+        34=>Some((Keymap::Uk,"Paste keymap: UK")),
+        35=>Some((Keymap::Fi,"Paste keymap: Finnish")),
         _=>None,
     }
 }
@@ -1209,71 +1353,90 @@ impl Front{
         if let Some(window)=self.window.as_ref(){window.window.title(title);}
         let _=title;
     }
+    #[cfg(any(windows,all(unix,feature="x11"),test))]
+    fn media_menu_groups(&self,session:&Session,capturing:bool)->Vec<(String,Vec<(u16,String)>)>{
+        let booted=session.machine().is_some_and(|p|p.booted);
+        let mut groups=vec![("Clipboard".into(),vec![(1,"Copy".into()),(2,"Paste".into())])];
+        if booted{
+            groups[0].1.push((18,"Cancel paste".into()));
+            groups[0].1.extend(guest_keymap_menu_items(session.keymap));
+            let state_items=vec![
+                (36,"Quick save state".into()), (37,"Quick load state".into()),
+                #[cfg(windows)] (38,"Save state as...".into()),
+                #[cfg(windows)] (39,"Load state from...".into()),
+            ];
+            groups.push(("State".into(),state_items));
+            let items=GUEST_SHORTCUTS.iter().map(|&(id,label,_,_)|(id,label.into())).collect();
+            groups.push(("Send to guest".into(),items));
+        }
+        #[cfg(windows)]
+        {
+            let drives:&[char]=if booted{&['A','B']}else{&['A','B','D','E']};
+            for (index,drive) in drives.iter().enumerate(){
+                let base=100+index as u16*10;
+                let mut items=vec![(base+1,"Mount image...".into())];
+                if !booted{items.push((base+2,"Mount folder...".into()));}
+                if index<2{items.extend([(base+9,"New blank floppy...".into()),(base+3,"Open disk set...".into()),(base+4,"Next disk".into()),(base+5,"Previous disk".into()),(base+6,"Current disk".into())]);}
+                items.push((base+8,"Mount clipboard path".into()));
+                items.push((base+7,"Unmount".into()));
+                let title=if booted{format!("Floppy {drive}")}else{format!("Drive {drive}:")};
+                groups.push((title,items));
+            }
+        }
+        #[cfg(all(unix,feature="x11"))]
+        for (index,drive) in ['A','B'].iter().enumerate(){
+            let base=100+index as u16*10;
+            let items=vec![
+                (base+9,"New blank floppy (clipboard: KiB path)".into()),
+                (base+4,"Next disk".into()),
+                (base+5,"Previous disk".into()),
+                (base+6,"Current disk".into()),
+                (base+8,"Mount clipboard path".into()),
+                (base+7,"Unmount".into()),
+            ];
+            let title=if booted{format!("Floppy {drive}")}else{format!("Drive {drive}:")};
+            groups.push((title,items));
+        }
+        use super::session::FolderMenu;
+        if matches!(session.folder_menu,FolderMenu::Available|FolderMenu::Mounted){
+            let mut items=Vec::new();
+            #[cfg(windows)]
+            items.push((122,"Mount folder and restart guest...".into()));
+            items.push((128,"Mount clipboard folder and restart guest".into()));
+            if matches!(session.folder_menu,FolderMenu::Mounted){
+                items.push((127,"Unmount folder and restart guest".into()));
+            }
+            groups.push(("Second hard disk (HD1)".into(),items));
+        }
+        groups.push(("Mouse pointer".into(),host_pointer_menu_items(self.host_pointer)));
+        groups.push(("CPU speed".into(),cpu_speed_menu_items(self.cpu_khz)));
+        let free=crate::dine_window::free_scaling();
+        groups.push(("Display scaling".into(),vec![
+            (31,if free{"* Free scaling (keep aspect ratio)"}else{"Free scaling (keep aspect ratio)"}.into()),
+            (32,if !free{"* Integer scaling"}else{"Integer scaling"}.into()),
+        ]));
+        groups.push(("Diagnostics".into(),vec![
+            (17,format!("{} text capture (Ctrl+Shift+F11)",if capturing{"Stop"}else{"Start"})),
+            (3,"Save live guest snapshot".into()),
+            (14,"Save raw VGA framebuffer BMP (no host cursor)".into()),
+            (4,"Disable instruction history".into()),
+            (5,"Pause / resume guest execution (Ctrl+Shift+F12)".into()),
+            (6,"Enable 256-entry dispatch history".into()),
+            (7,"Watch all text video-memory writes (off by default)".into()),
+            (8,"Disable text video-memory watch".into()),
+            (9,if booted{"Trace BIOS video/keyboard calls"}else{"Trace BIOS video/keyboard and DOS calls"}.into()),
+            (10,if booted{"Disable BIOS service trace"}else{"Disable BIOS/DOS service trace"}.into()),
+            (15,"Trace writes to planar video columns 6,22,38,49,65 (slow)".into()),
+            (16,"Disable planar write trace".into()),
+            (30,"Toggle live performance monitor (title + CSV)".into()),
+        ]));
+        groups
+    }
     fn media_menu(&self,session:&Session,capturing:bool)->bool{
         let _=(session,capturing);
         #[cfg(any(windows,all(unix,feature="x11")))]
         if let Some(w)=self.window.as_ref(){
-            let mut groups=vec![("Clipboard".into(),vec![(1,"Copy".into()),(2,"Paste".into())])];
-            if session.machine().is_some_and(|p|p.booted){
-                groups[0].1.push((18,"Cancel paste".into()));
-                let items=GUEST_SHORTCUTS.iter().map(|&(id,label,_,_)|(id,label.into())).collect();
-                groups.push(("Send to guest".into(),items));
-            }
-            #[cfg(windows)]
-            for (index,drive) in ['A','B','D','E'].iter().enumerate(){
-                let base=100+index as u16*10;
-                if *drive=='D' && session.machine().is_some_and(|p|p.booted){continue;}
-                let mut items=vec![(base+1,"Mount image...".into()),(base+2,"Mount folder...".into())];
-                if index<2{items.extend([(base+9,"New blank floppy...".into()),(base+3,"Open disk set...".into()),(base+4,"Next disk".into()),(base+5,"Previous disk".into()),(base+6,"Current disk".into())]);}
-                items.push((base+8,"Mount clipboard path".into()));
-                items.push((base+7,"Unmount".into()));groups.push((format!("Drive {drive}:"),items));
-            }
-            #[cfg(all(unix,feature="x11"))]
-            for (index,drive) in ['A','B'].iter().enumerate(){
-                let base=100+index as u16*10;
-                let items=vec![
-                    (base+9,"New blank floppy (clipboard: KiB path)".into()),
-                    (base+4,"Next disk".into()),
-                    (base+5,"Previous disk".into()),
-                    (base+6,"Current disk".into()),
-                    (base+8,"Mount clipboard path".into()),
-                    (base+7,"Unmount".into()),
-                ];
-                groups.push((format!("Drive {drive}:"),items));
-            }
-            use super::session::FolderMenu;
-            if matches!(session.folder_menu,FolderMenu::Available|FolderMenu::Mounted){
-                let mut items=Vec::new();
-                #[cfg(windows)]
-                items.push((122,"Mount folder and restart guest...".into()));
-                items.push((128,"Mount clipboard folder and restart guest".into()));
-                if matches!(session.folder_menu,FolderMenu::Mounted){
-                    items.push((127,"Unmount folder and restart guest".into()));
-                }
-                groups.push(("Second hard disk (D:)".into(),items));
-            }
-            groups.push(("Mouse pointer".into(),host_pointer_menu_items(self.host_pointer)));
-            groups.push(("CPU speed".into(),cpu_speed_menu_items(self.cpu_khz)));
-            let free=crate::dine_window::free_scaling();
-            groups.push(("Display scaling".into(),vec![
-                (31,if free{"* Free scaling (keep aspect ratio)"}else{"Free scaling (keep aspect ratio)"}.into()),
-                (32,if !free{"* Integer scaling"}else{"Integer scaling"}.into()),
-            ]));
-            groups.push(("Diagnostics".into(),vec![
-                (17,format!("{} text capture (Ctrl+Shift+F11)",if capturing{"Stop"}else{"Start"})),
-                (3,"Save live guest snapshot".into()),
-                (14,"Save raw VGA framebuffer BMP (no host cursor)".into()),
-                (4,"Disable instruction history".into()),
-                (5,"Pause / resume guest execution (Ctrl+Shift+F12)".into()),
-                (6,"Enable 256-entry dispatch history".into()),
-                (7,"Watch all text video-memory writes (off by default)".into()),
-                (8,"Disable text video-memory watch".into()),
-                (9,"Trace BIOS video/keyboard and DOS calls".into()),
-                (10,"Disable BIOS/DOS service trace".into()),
-                (15,"Trace writes to planar video columns 6,22,38,49,65 (slow)".into()),
-                (16,"Disable planar write trace".into()),
-                (30,"Toggle live performance monitor (title + CSV)".into()),
-            ]));
+            let groups=self.media_menu_groups(session,capturing);
             w.window.popup(groups);return true;
         }
         false
@@ -1535,6 +1698,7 @@ struct WindowFront{
     font:Vec<u8>,
     started:Instant,
     last:Option<(usize,usize,Vec<u32>)>,
+    last_graphics_stamp:Option<(u64,u64,u8,Option<(u16,u16,u16,u16,u64)>)>,
 }
 #[cfg(any(windows,all(unix,feature="x11")))]
 impl WindowFront{
@@ -1548,7 +1712,7 @@ impl WindowFront{
             }
         }).ok();
         let font=super::vga_text::font().unwrap_or_else(|_|vec![0;256*super::vga_text::CELL_HEIGHT]);
-        Self{window:crate::dine_window::Window::interactive("PIL console",input),font,started:Instant::now(),last:None}
+        Self{window:crate::dine_window::Window::interactive("PIL console",input),font,started:Instant::now(),last:None,last_graphics_stamp:None}
     }
     fn closed(&self)->bool{self.window.closed()}
     fn present_text(&mut self,cells:&[u8],cursor:Option<(u32,u32)>){
@@ -1560,7 +1724,22 @@ impl WindowFront{
     }
     fn present(&mut self,session:&Session,selection:Option<(select::Selection,u32,u32)>)->Result<(),String>{
         let p=session.machine().ok_or("session state lost")?;
-        let frame=if graphics_mode(p){desktop_vga_frame(p)}else{
+        if graphics_mode(p){
+            let stamp=crate::dos::desktop_graphics_stamp(p);
+            if self.last_graphics_stamp.as_ref()==Some(&stamp){return Ok(());}
+            let Some((width,height,pixels))=desktop_vga_frame(p) else{
+                self.last_graphics_stamp=None;
+                self.last=None;
+                self.window.no_frame();
+                return Ok(());
+            };
+            self.last_graphics_stamp=Some(stamp);
+            self.last=None;
+            self.window.present(crate::dine_window::Frame{width:width as i32,height:height as i32,pixels});
+            return Ok(());
+        }
+        self.last_graphics_stamp=None;
+        let frame={
             let cell_width=if p.vga.idle.seq[1]&1!=0{8}else{super::vga_text::CELL_WIDTH};
             let cell_height=(usize::from(p.vga.crtc()[9]&0x1f)+1).clamp(1,super::vga_text::CELL_HEIGHT);
             let bright_bg=p.vga.attr[16]&8==0;

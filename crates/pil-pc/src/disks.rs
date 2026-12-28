@@ -161,7 +161,7 @@ impl Disk{
             backing:Some(std::sync::Arc::new(std::sync::Mutex::new(backing))),
             file_len:Some(len),bytes_read:0,bytes_written:0})
     }
-    fn byte_len(&self)->u64{self.file_len.unwrap_or(self.data.len() as u64)}
+    pub fn byte_len(&self)->u64{self.file_len.unwrap_or(self.data.len() as u64)}
     /// Read one or more complete sectors with bounded, checked offsets. The
     /// returned bytes are owned: no device retains a borrowed file buffer.
     pub fn read(&self,lba:u32,count:u32)->Result<Vec<u8>,String>{
@@ -228,6 +228,28 @@ impl Disk{
             .then(||(cylinder*heads+head)*sectors+sector-1)
     }
     pub fn total(&self)->u32{(self.byte_len()/u64::from(self.sector_size)) as u32}
+    pub fn flush(&mut self)->Result<(),String>{
+        if let Some(backing)=&self.backing{
+            backing.lock().map_err(|_|"disk lock poisoned".to_string())?.flush().map_err(|e|format!("disk flush: {e}"))?;
+        }
+        Ok(())
+    }
+    pub fn base_fingerprint(&self)->Result<u64,String>{
+        if let Some(backing)=&self.backing{
+            backing.lock().map_err(|_|"disk lock poisoned".to_string())?.base_fingerprint().map_err(|e|format!("disk fingerprint: {e}"))
+        }else{
+            Ok(crate::storage::memory_fingerprint(&self.data))
+        }
+    }
+    pub fn is_file_backed(&self)->bool{self.backing.is_some()}
+    pub fn overlay_entries(&self)->Option<Vec<(u64,[u8;512])>>{
+        let backing=self.backing.as_ref()?;
+        backing.lock().ok()?.overlay_entries()
+    }
+    pub(crate) fn lock_storage(&self)->Result<std::sync::MutexGuard<'_, FileStorage>,String>{
+        self.backing.as_ref().ok_or("expected a file-backed disk")?
+            .try_lock().map_err(|_|"disk is busy or unavailable".to_string())
+    }
 }
 
 /// The BIOS drives: floppies 00h and 01h, fixed disks 80h and 81h (the
