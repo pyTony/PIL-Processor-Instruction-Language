@@ -16,3 +16,4 @@ tools/PILdos.vbs | "/K D:\AUTOEXEC.BAT" | Legacy --python launcher fallback defa
 tools/PILimages.cmd | images/FD14LITE.img::COMMAND.COM | Default FreeDOS shell image passed to --dos-media; no guest switch
 tools/PILmedia.vbs | images/FD14LITE.img::COMMAND.COM | Default FreeDOS shell image passed to --dos-catalog; no guest switch
 tools/makecpmshortcut.py | "pil_cpm.exe" | Name of the CP/M front-end executable the shortcut launches; a build artifact name, no guest switch
+tools/ci_changes.py | "programs/dine/DINE.COM" | CI routing input for the guest fixture reproducibility test only, independent of host engine builds

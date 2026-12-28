@@ -12,6 +12,26 @@ SPEC.loader.exec_module(ci)
 
 
 class ChangesTests(unittest.TestCase):
+    def test_probe_routing(self):
+        for path in ci.DINE_PROBE:
+            self.assertEqual(ci.classify([path]), set())
+        for path in ["images/other.img", ".gitignore", "programs/dine/other.s",
+                     "crates/pil-pc/src/pci.rs", "crates/pil-cpu/src/guest.rs"]:
+            expected = ci.classify([path])
+            self.assertTrue(expected)
+            self.assertEqual(ci.classify([*ci.DINE_PROBE, path]), expected)
+
+    def test_probe_image_ignore_exception(self):
+        paths = ["images/probe.img", ".gitignore", "programs/dine/build.sh",
+                 "programs/dine/DINE.COM", "docs/development/DINE_GUEST_SERVICES.md"]
+        before = "/target/\n/images/\n/dist/"
+        after = "/target/\n/images/*\n!/images/probe.img\n/dist/"
+        env = {"PR_BASE": "base", "PR_HEAD": "head"}
+        with patch.object(ci, "changed_paths", return_value=paths):
+            for rules, expected in [(after, set()), (after + "\n*.rs", set(ci.MODULES))]:
+                with patch.object(ci.subprocess, "check_output", side_effect=["ancestor", before, rules]):
+                    self.assertEqual(ci.select("pull_request", env), (expected, False))
+
     def test_docs(self):
         self.assertEqual(ci.classify(["README.md", "docs/SHA256SUMS"]), set())
 
