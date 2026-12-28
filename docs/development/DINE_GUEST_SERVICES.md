@@ -31,20 +31,24 @@ graphics adapter replaces it, design independent discovery before switching.
 
 ### Verify with a disposable boot image
 
-From the dev checkout with GNU x86 binutils, Rust and a POSIX shell:
+The dev checkout includes both probe binaries. From the project root
+in PowerShell, test without attaching an installed disk.
 
-```sh
-cargo test --locked -p pil-bios --lib
-cargo build --locked --bin pil
-sh programs/dine/build.sh
-target/debug/pil --boot-probe target/dine/probe.img --steps 5000
+```powershell
+cargo build --release --locked
+.\target\release\pil.exe --boot-probe .\images\probe.img --steps 5000
 ```
+
+On Linux use `target/release/pil --boot-probe images/probe.img --steps 5000`.
+To regenerate both binaries with GNU x86 binutils, run
+`sh programs/dine/build.sh`. Only intermediate objects go to `target/dine`.
+Run `cargo test --locked -p pil-bios --lib` for PCI regression coverage.
 
 Expect `DINE 1.0 - discovery only, no services enabled`. Older PIL builds
 print `DINE absent - use guest drivers`. A budget stop is normal because
 the boot sector idles after printing. No hard disk is required.
 
-The same source builds `target/dine/DINE.COM` for DOS booted on a 386+
+The same source builds `programs/dine/DINE.COM` for DOS booted on a 386+
 with PCI BIOS. Run it at a real-mode prompt. Standalone DOS sessions or
 Windows DOS boxes can hide the PCI BIOS. The boot image is the reference
 test. The Rust suite also checks CF8h/CFCh, subword reads, write protection
