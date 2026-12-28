@@ -1,4 +1,4 @@
-"""Exercise a running Unix console with a disposable DOS guest and DDS1."""
+"""Exercise a running console with a disposable DOS guest and DDS1."""
 import argparse
 import os
 from pathlib import Path
@@ -74,5 +74,5 @@ def check(engine):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--engine", type=Path, default=Path("target/light/pil"))
+    parser.add_argument("--engine", type=Path, default=Path("target/light/pil.exe" if os.name == "nt" else "target/light/pil"))
     check(parser.parse_args().engine.resolve())
