@@ -835,7 +835,7 @@ pub(crate) fn mouse_state(p:&Loaded)->(u16,u16,bool){
     let view=p.dos.mouse.view();
     (view.max_x,view.max_y,view.visible)
 }
-#[cfg(any(windows,feature="x11",test))]
+#[cfg(any(windows,unix,test))]
 pub(crate) fn desktop_graphics_stamp(p:&Loaded)->(u64,u64,u8,Option<(u16,u16,u16,u16,u64)>){
     let frame_vblank=p.speaker.pit_peek().map(|now|crate::pc::ports::retrace_frame(now,p.vga.crtc()));
     let visible_start=p.vga.visible_start(frame_vblank);
