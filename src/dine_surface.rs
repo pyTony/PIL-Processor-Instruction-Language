@@ -35,6 +35,33 @@ pub(crate) enum DirtyRegion {
     Full,
 }
 
+impl DirtyRegion {
+    #[cfg_attr(not(any(windows, all(unix, feature = "x11"), test)), allow(dead_code))]
+    pub(crate) fn merge(self, next: Self) -> Self {
+        match (self, next) {
+            (Self::Full, _) | (_, Self::Full) => Self::Full,
+            (Self::None, other) | (other, Self::None) => other,
+            (
+                Self::Rows { first: a, count: ac },
+                Self::Rows { first: b, count: bc },
+            ) => {
+                if ac == 0 {
+                    return next;
+                }
+                if bc == 0 {
+                    return self;
+                }
+                let start = a.min(b);
+                let end = a.saturating_add(ac).max(b.saturating_add(bc));
+                Self::Rows {
+                    first: start,
+                    count: end.saturating_sub(start),
+                }
+            }
+        }
+    }
+}
+
 #[cfg_attr(not(any(windows, all(unix, feature = "x11"), test)), allow(dead_code))]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Surface {
@@ -157,5 +184,33 @@ mod tests {
             surface.to_rgb32(),
             vec![0x000000, 0x112233, 0x778899, 0x778899, 0x112233, 0x000000]
         );
+    }
+
+    #[test]
+    fn dirty_region_merge_combines_spans_and_respects_full_and_none() {
+        use DirtyRegion::{Full, None, Rows};
+        assert_eq!(None.merge(None), None);
+        assert_eq!(None.merge(Rows { first: 4, count: 2 }), Rows { first: 4, count: 2 });
+        assert_eq!(Rows { first: 4, count: 2 }.merge(None), Rows { first: 4, count: 2 });
+        assert_eq!(
+            Rows { first: 10, count: 0 }.merge(Rows { first: 3, count: 5 }),
+            Rows { first: 3, count: 5 }
+        );
+        assert_eq!(
+            Rows { first: 3, count: 5 }.merge(Rows { first: 10, count: 0 }),
+            Rows { first: 3, count: 5 }
+        );
+        assert_eq!(
+            Rows { first: 2, count: 3 }.merge(Rows { first: 10, count: 4 }),
+            Rows { first: 2, count: 12 }
+        );
+        assert_eq!(
+            Rows { first: 8, count: 4 }.merge(Rows { first: 4, count: 6 }),
+            Rows { first: 4, count: 8 }
+        );
+        assert_eq!(Rows { first: 2, count: 3 }.merge(Full), Full);
+        assert_eq!(Full.merge(Rows { first: 2, count: 3 }), Full);
+        assert_eq!(Full.merge(None), Full);
+        assert_eq!(None.merge(Full), Full);
     }
 }
