@@ -3,6 +3,11 @@
 use crate::Machine;
 use pil_cpu::svga_vram::{LFB_BASE, VRAM_BYTES};
 const VGA_ID: u32 = 0x5049_fffe;
+// Read-only vendor capability on the synthetic VGA function. No new
+// device, BAR, interrupt, host access or mutable save-state fields.
+const DINE_CAP: u32 = 0x40;
+const DINE_ABI: u32 = 1 << 16; // major.minor
+const DINE_FEATURES: u32 = 0; // discovery only
 const IDE_ID: u32 = 0x7010_8086;
 const BAR_MASK: u32 = !(VRAM_BYTES as u32 - 1);
 const IDE: u16 = 1 << 3;
@@ -86,10 +91,15 @@ impl Bus {
     fn video(&self, reg: u8) -> u32 {
         match reg {
             0 | 0x2c => VGA_ID,
-            4 => self.command.into(),
+            4 => u32::from(self.command) | (1 << 20), // Status.Capabilities List
             8 => 0x0300_0001,
             0x10 => (if self.probing { BAR_MASK } else { self.base }) | 8,
+            0x34 => DINE_CAP,
             0x3c => 0xff, // no interrupt pin
+            0x40 => 0x0010_0009, // vendor-specific, end of chain, 16 bytes
+            0x44 => u32::from_le_bytes(*b"DINE"),
+            0x48 => DINE_ABI,
+            0x4c => DINE_FEATURES,
             _ => 0,
         }
     }

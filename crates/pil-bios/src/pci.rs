@@ -175,6 +175,48 @@ mod tests {
     }
 
     #[test]
+    fn dine_discovery_matches_pci_bios_and_ports() {
+        let mut p = pc();
+        let bios = |p: &mut Machine<crate::Bios>, ax| {
+            p.cpu.regs[0] = ax;
+            assert_eq!(crate::dispatch(p, 0x1a).unwrap(), Some(None));
+            assert_eq!(p.cpu.eflags & 1, 0);
+        };
+        p.cpu.regs[1] = 0x5049;
+        p.cpu.regs[2] = 0xfffe;
+        p.cpu.regs[6] = 0;
+        bios(&mut p, 0xb102);
+        assert_eq!(p.cpu.regs[3] as u16, 0x10);
+        for (reg, expected) in [
+            (0x04, 0x0010_0003),
+            (0x34, 0x40),
+            (0x40, 0x0010_0009),
+            (0x44, u32::from_le_bytes(*b"DINE")),
+            (0x48, 0x0001_0000),
+            (0x4c, 0),
+        ] {
+            p.cpu.regs[7] = reg;
+            bios(&mut p, 0xb10a);
+            assert_eq!(p.cpu.regs[1], expected);
+            out(&mut p, 0xcf8, 0x8000_1000 | reg);
+            if reg != 4 {
+                out(&mut p, 0xcfc, !expected);
+            }
+            assert_eq!(input(&mut p, 0xcfc, 4), expected);
+        }
+        // PCI status is read-only even when disabling both command bits.
+        out(&mut p, 0xcf8, 0x8000_1004);
+        out(&mut p, 0xcfc, 0);
+        assert_eq!(input(&mut p, 0xcfe, 2) as u16, 0x10);
+        out(&mut p, 0xcf8, 0x8000_1040);
+        assert_eq!(input(&mut p, 0xcfe, 1) as u8, 16);
+        assert_eq!(pci::read(&p, 0, 0x34, 1), 0);
+        assert_eq!(pci::read(&p, 0x11, 0x44, 4), u32::MAX);
+        crate::boot::reset(&mut p).unwrap();
+        assert_eq!(pci::read(&p, 0x10, 4, 4), 0x0010_0003);
+    }
+
+    #[test]
     fn pci_bios_and_bar_share_aperture() {
         let mut p = pc();
         let int1a = |p: &mut Machine<crate::Bios>, ax: u32| {
