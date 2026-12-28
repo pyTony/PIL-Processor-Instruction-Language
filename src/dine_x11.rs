@@ -419,6 +419,8 @@ impl Window{
         Self{title:Mutex::new(title.into()),input:Arc::new(Mutex::new(Some(input))),shared:None,worker:None,failed:false}
     }
     pub(crate) fn no_frame(&mut self){}
+    pub(crate) fn defer_close(&self,_defer:bool){}
+    pub(crate) fn close_now(&self){}
     pub(crate) fn closed(&self)->bool{self.shared.as_ref().is_some_and(|s|s.closed.load(Ordering::Acquire))}
     /// Hide the host pointer over the window, or show it again.
     pub(crate) fn hide_pointer(&self,hidden:bool){

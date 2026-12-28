@@ -32,6 +32,7 @@ pub(crate) enum Input{
     Mouse{x:i32,y:i32,width:i32,height:i32,buttons:u16,shift:bool,raw_deltas:bool},
     MouseDelta{dx:i32,dy:i32,shift:bool},
     Menu{id:u16},
+    CloseRequested,
 }
 
 #[cfg(windows)]
@@ -311,6 +312,7 @@ mod windows {
     static CAPTURED_SYSTEM_KEYS:AtomicU16=AtomicU16::new(0);
     static WINDOW:AtomicIsize=AtomicIsize::new(0);
     static CLOSED:AtomicBool=AtomicBool::new(false);
+    static DEFER_CLOSE:AtomicBool=AtomicBool::new(false);
     static PAINT_REPORTED:AtomicBool=AtomicBool::new(false);
     // Raw hardware guests interpret their own keyboard layout. Only the
     // translated host UI/DOS path filters Windows' AltGr modifier pair.
@@ -1055,7 +1057,13 @@ mod windows {
                     DefWindowProcW(hwnd,msg,w,l)
                 }
             },
-            WM_CLOSE=>{apply_clip(hwnd,false);send(Input::FocusLost);DestroyWindow(hwnd);0},
+            WM_CLOSE=>{
+                apply_clip(hwnd,false);
+                send(Input::FocusLost);
+                if DEFER_CLOSE.load(Ordering::Acquire)&&send(Input::CloseRequested){return 0;}
+                DestroyWindow(hwnd);
+                0
+            },
             WM_DESTROY=>{
                 HOST_MENU_ACTIVE.store(false,Ordering::Release);
                 MOUSE_GATE.with(|slot|slot.set(super::MouseButtonGate::default()));
@@ -1254,13 +1262,23 @@ mod windows {
         /// A window that takes keyboard and mouse input and sends it to
         /// `input`. One per process, as the frame is.
         pub(crate) fn interactive(title:&str,input:mpsc::Sender<Input>)->Self{
+            DEFER_CLOSE.store(false,Ordering::Release);
             if let Ok(mut slot)=INPUT.get_or_init(||Mutex::new(None)).lock(){*slot=Some(input);}
             if let Ok(mut slot)=TITLE.get_or_init(||Mutex::new(String::new())).lock(){*slot=title.into();}
             let mut window=Self::new();
             window.interactive=true;
             window
         }
+        pub(crate) fn defer_close(&self,defer:bool){
+            DEFER_CLOSE.store(defer,Ordering::Release);
+        }
+        pub(crate) fn close_now(&self){
+            DEFER_CLOSE.store(false,Ordering::Release);
+            let hwnd=WINDOW.load(Ordering::Acquire);
+            if hwnd!=0{unsafe{PostMessageW(hwnd as Handle,WM_CLOSE,0,0);}}
+        }
         fn dismiss(&mut self){
+            DEFER_CLOSE.store(false,Ordering::Release);
             if let Some(worker)=self.worker.take(){
                 let hwnd=self.ready.take().and_then(|rx|rx.recv().ok()).unwrap_or(0);
                 if hwnd!=0 && WINDOW.load(Ordering::Acquire)==hwnd {

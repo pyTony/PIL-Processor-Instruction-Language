@@ -1599,3 +1599,20 @@ fn serial_mouse_press_with_jump_moves_before_clicking(){
     assert_eq!(serial_mouse_steps(0,0,0,0,false),[None,None]);
     assert_eq!(serial_mouse_steps(50,20,0,1,true),[Some((0,0,1)),None]);
 }
+
+#[test]
+fn window_close_requested_maps_to_event(){
+    assert_eq!(window_event(crate::dine_window::Input::CloseRequested),Some(Event::CloseRequested));
+}
+
+#[cfg(windows)]
+#[test]
+fn close_prompt_text_distinguishes_existing_and_new_snapshots(){
+    let path=std::path::Path::new("images/session.pilstate");
+    let update=media_dialog::close_prompt_text(path,true);
+    assert!(update.contains("Update snapshot 'session.pilstate' before closing?"));
+    assert!(update.contains("Yes: Update snapshot and close"));
+    let create=media_dialog::close_prompt_text(path,false);
+    assert!(create.contains("Save a snapshot to 'session.pilstate' before closing?"));
+    assert!(create.contains("Yes: Save snapshot and close"));
+}
