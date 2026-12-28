@@ -20,13 +20,28 @@ public final class Viewer extends Activity {
     private Screen screen;
     private volatile Socket current;
     private boolean resume;
+    private boolean integerScale;
+
+    private int dp(int n) {
+        return Math.round(n * getResources().getDisplayMetrics().density);
+    }
+
+    private Button compactButton(String label) {
+        Button button = new Button(this);
+        button.setText(label);
+        button.setAllCaps(false);
+        button.setMinWidth(0);
+        button.setMinimumWidth(0);
+        button.setTextSize(13);
+        button.setPadding(dp(10), dp(4), dp(10), dp(4));
+        return button;
+    }
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setFitsSystemWindows(true);
-        LinearLayout bar = new LinearLayout(this);
         code = new EditText(this);
         code.setHint("Session code");
         code.setSingleLine();
@@ -37,16 +52,16 @@ public final class Viewer extends Activity {
         code.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
         code.setTextSize(15);
         code.setFilters(new InputFilter[]{new InputFilter.LengthFilter(18)});
-        bar.addView(code, new LinearLayout.LayoutParams(0,-2,1));
-        connect = new Button(this);
-        connect.setText("Connect");
+        root.addView(code, new LinearLayout.LayoutParams(-1,-2));
+        LinearLayout bar = new LinearLayout(this);
+        bar.setGravity(Gravity.CENTER_VERTICAL);
+        connect = compactButton("Connect");
         connect.setOnClickListener(v -> {
             if (current == null) startViewer();
             else disconnect();
         });
         bar.addView(connect);
-        Button stop = new Button(this);
-        stop.setText("Stop");
+        Button stop = compactButton("Stop");
         stop.setOnClickListener(v -> {
             if (current!=null) new android.app.AlertDialog.Builder(this)
                 .setMessage("Stop PIL? Shut down the guest first to avoid losing disk changes.")
@@ -54,10 +69,21 @@ public final class Viewer extends Activity {
                 .setPositiveButton("Stop PIL",(dialog,which) -> enqueue(3,0,0,0)).show();
         });
         bar.addView(stop);
-        root.addView(bar);
+        Button scale = compactButton("Fit");
+        scale.setOnClickListener(v -> {
+            integerScale = !integerScale;
+            scale.setText(integerScale ? "Int" : "Fit");
+            screen.invalidate();
+        });
+        bar.addView(scale);
         status = new TextView(this);
         status.setText("Enter the digits shown by PIL on this phone.");
-        root.addView(status);
+        status.setTextSize(12);
+        status.setSingleLine(true);
+        status.setEllipsize(TextUtils.TruncateAt.END);
+        status.setPadding(dp(6),0,dp(4),0);
+        bar.addView(status, new LinearLayout.LayoutParams(0,-2,1));
+        root.addView(bar);
         screen = new Screen();
         root.addView(screen,new LinearLayout.LayoutParams(-1,0,1));
         LinearLayout controls = new LinearLayout(this);
@@ -66,6 +92,11 @@ public final class Viewer extends Activity {
         for (int i=0;i<keys.length;i++) {
             Button button = new Button(this);
             button.setPadding(0,0,0,0);
+            button.setMinWidth(0);
+            button.setMinimumWidth(0);
+            button.setSingleLine(true);
+            button.setAllCaps(false);
+            button.setTextSize(12);
             button.setText(names[i]);
             final int k=keys[i];
             button.setOnClickListener(v -> enqueue(1,0,k,0));
@@ -74,6 +105,7 @@ public final class Viewer extends Activity {
         root.addView(controls);
         keyboard = new EditText(this);
         keyboard.setHint("Tap to type into guest");
+        keyboard.setTextSize(14);
         keyboard.setSingleLine();
         keyboard.setSaveEnabled(false);
         keyboard.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
@@ -175,6 +207,12 @@ public final class Viewer extends Activity {
         screen.invalidate();
     }
 
+    @Override public void onConfigurationChanged(android.content.res.Configuration newConfig) {
+        super.onConfigurationChanged(newConfig);
+        screen.requestLayout();
+        screen.invalidate();
+    }
+
     @Override protected void onStop() {
         resume=current!=null;
         disconnect();
@@ -229,6 +267,7 @@ public final class Viewer extends Activity {
     private final class Screen extends View {
         Bitmap bitmap;
         final Rect dst=new Rect();
+        final Paint paint=new Paint();
         Screen() {super(Viewer.this);setFocusableInTouchMode(true);}
         void update(int w,int h,int[] pixels) {
             if (bitmap==null || bitmap.getWidth()!=w || bitmap.getHeight()!=h)
@@ -236,16 +275,22 @@ public final class Viewer extends Activity {
             bitmap.setPixels(pixels,0,w,0,0,w,h);
             invalidate();
         }
+        @Override protected void onSizeChanged(int w,int h,int oldw,int oldh) {
+            super.onSizeChanged(w,h,oldw,oldh);
+            invalidate();
+        }
         @Override protected void onDraw(Canvas c) {
             c.drawColor(Color.BLACK);
-            if (bitmap==null) return;
+            if (bitmap==null || getWidth()<=0 || getHeight()<=0) return;
             int w=bitmap.getWidth(),h=bitmap.getHeight();
             float scale=Math.min((float)getWidth()/w,(float)getHeight()/h);
-            if (scale>=1) scale=(int)scale;
-            int dw=Math.round(w*scale),dh=Math.round(h*scale);
+            if (integerScale && scale>=1) scale=(int)scale;
+            int dw=Math.max(1,Math.round(w*scale)),dh=Math.max(1,Math.round(h*scale));
             int x=(getWidth()-dw)/2,y=(getHeight()-dh)/2;
             dst.set(x,y,x+dw,y+dh);
-            c.drawBitmap(bitmap,null,dst,null);
+            boolean exact=scale>=1 && Math.abs(scale-Math.round(scale))<1e-3f;
+            paint.setFilterBitmap(!exact);
+            c.drawBitmap(bitmap,null,dst,paint);
         }
         @Override public boolean onTouchEvent(MotionEvent e) {
             if (bitmap==null || dst.isEmpty()) return false;

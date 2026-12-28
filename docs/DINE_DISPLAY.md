@@ -44,8 +44,9 @@ Touch sends the primary mouse button and position within the scaled image.
 The keyboard field sends printable ASCII. Use the buttons for navigation,
 Backspace, Tab, Enter and Escape. Physical keyboards also support F1–F12.
 Input uses key taps. Held keys, multitouch and pointer capture are pending.
-The viewer centers the image at integer scale where possible and shrinks it
-to fit smaller screens. At most one viewer can connect at a time.
+The viewer scales the image to fit the screen while preserving its aspect
+ratio, with a **Fit** / **Int** toggle for integer pixel scaling. At most one
+viewer can connect at a time.
 
 ## Serve from a PC to an emulator or phone
 
