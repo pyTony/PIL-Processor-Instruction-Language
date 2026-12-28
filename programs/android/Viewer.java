@@ -32,9 +32,11 @@ public final class Viewer extends Activity {
         code.setSingleLine();
         code.setSaveEnabled(false);
         code.setInputType(InputType.TYPE_CLASS_NUMBER);
+        code.setKeyListener(android.text.method.DigitsKeyListener.getInstance("0123456789-"));
+        code.setRawInputType(InputType.TYPE_CLASS_NUMBER);
         code.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
         code.setTextSize(15);
-        code.setFilters(new InputFilter[]{new InputFilter.LengthFilter(17)});
+        code.setFilters(new InputFilter[]{new InputFilter.LengthFilter(18)});
         bar.addView(code, new LinearLayout.LayoutParams(0,-2,1));
         connect = new Button(this);
         connect.setText("Connect");
@@ -76,7 +78,10 @@ public final class Viewer extends Activity {
         keyboard.setSaveEnabled(false);
         keyboard.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
                 | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
-        keyboard.setOnEditorActionListener((v,id,e) -> { enqueue(1,0,13,0); return true; });
+        keyboard.setOnEditorActionListener((v,id,e) -> {
+            if (e==null || e.getAction()==KeyEvent.ACTION_DOWN) enqueue(1,0,13,0);
+            return true;
+        });
         keyboard.addTextChangedListener(new TextWatcher() {
             public void beforeTextChanged(CharSequence s,int start,int count,int after) {}
             public void onTextChanged(CharSequence s,int start,int before,int count) {}
@@ -94,7 +99,8 @@ public final class Viewer extends Activity {
     }
 
     private void startViewer() {
-        String digits = code.getText().toString();
+        String entered = code.getText().toString().trim();
+        String digits = entered.matches("[0-9]{1,5}-[0-9]{12}") ? entered.replace("-", "") : entered;
         if (!digits.matches("[0-9]{13,17}")) {status.setText("Enter the port and 12 digits.");return;}
         int port = Integer.parseInt(digits.substring(0,digits.length()-12));
         if (port<1 || port>65535) {status.setText("Invalid port");return;}
@@ -202,6 +208,12 @@ public final class Viewer extends Activity {
             case KeyEvent.KEYCODE_DPAD_DOWN: x=257; break;
             case KeyEvent.KEYCODE_DPAD_LEFT: x=258; break;
             case KeyEvent.KEYCODE_DPAD_RIGHT: x=259; break;
+            case KeyEvent.KEYCODE_MOVE_HOME: x=260; break;
+            case KeyEvent.KEYCODE_MOVE_END: x=261; break;
+            case KeyEvent.KEYCODE_PAGE_UP: x=262; break;
+            case KeyEvent.KEYCODE_PAGE_DOWN: x=263; break;
+            case KeyEvent.KEYCODE_INSERT: x=264; break;
+            case KeyEvent.KEYCODE_FORWARD_DEL: x=265; break;
             default:
                 if (k>=KeyEvent.KEYCODE_F1 && k<=KeyEvent.KEYCODE_F12) x=273+k-KeyEvent.KEYCODE_F1;
                 else {

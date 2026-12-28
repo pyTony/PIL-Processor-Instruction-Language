@@ -48,6 +48,11 @@ def check(engine):
                 with socket.create_connection(address, 5) as sock:
                     sock.sendall(hello)
                     assert receive(sock, 4) == b"DDS1"
+                    sock.sendall(b"\x21")
+                    assert not sock.recv(1)
+                with socket.create_connection(address, 5) as sock:
+                    sock.sendall(hello)
+                    assert receive(sock, 4) == b"DDS1"
                     w, h, pixels = pull(sock)
                     assert w >= 640 and h >= 200 and pixels[0] == 255, (w,h)
                     w,h,pixels = pull(sock, [(1, 0, 13, 0)])

@@ -6,14 +6,25 @@ use std::net::{TcpListener, TcpStream};
 use std::sync::mpsc::{self, Receiver, SyncSender};
 use std::time::{Duration, Instant};
 
+const MAX_DIM: usize = 4096;
+const MAX_PIXELS: usize = 4_194_304;
+
 type Frame = (usize, usize, Vec<u32>);
+type GraphicsStamp = (u64, u64, u8, Option<(u16, u16, u16, u16, u64)>);
+enum FrameReply {
+    Empty,
+    Unchanged,
+    Frame(Frame),
+}
 struct Request {
     input: Vec<Event>,
-    reply: SyncSender<Option<Frame>>,
+    fresh: bool,
+    reply: SyncSender<FrameReply>,
 }
 pub(super) struct Display {
     requests: Receiver<Request>,
-    pending: Option<SyncSender<Option<Frame>>>,
+    pending: Option<(SyncSender<FrameReply>, bool)>,
+    last_graphics_stamp: Option<GraphicsStamp>,
     font: Vec<u8>,
     start: Instant,
     stop: mpsc::Sender<()>,
@@ -27,6 +38,7 @@ impl Display {
         Ok(Self {
             requests,
             pending: None,
+            last_graphics_stamp: None,
             font,
             start: Instant::now(),
             stop,
@@ -36,21 +48,34 @@ impl Display {
         if self.pending.is_none() {
             if let Ok(request) = self.requests.try_recv() {
                 events.extend(request.input);
-                self.pending = Some(request.reply);
+                self.pending = Some((request.reply, request.fresh));
             }
         }
     }
     pub(super) fn present(&mut self, session: &Session) -> Result<(), String> {
-        let Some(reply) = self.pending.take() else {
+        let Some((reply, fresh)) = self.pending.take() else {
             return Ok(());
         };
         let machine = session.machine().ok_or("session state lost")?;
-        let frame = if graphics_mode(machine) {
-            crate::dos::desktop_vga_frame(machine)
+        let response = if graphics_mode(machine) {
+            let stamp = crate::dos::desktop_graphics_stamp(machine);
+            if !fresh && self.last_graphics_stamp.as_ref() == Some(&stamp) {
+                FrameReply::Unchanged
+            } else if let Some(frame) = crate::dos::desktop_vga_frame(machine) {
+                self.last_graphics_stamp = Some(stamp);
+                FrameReply::Frame(frame)
+            } else {
+                self.last_graphics_stamp = None;
+                FrameReply::Empty
+            }
         } else {
-            scan_text(session, &self.font, self.start).ok()
+            self.last_graphics_stamp = None;
+            match scan_text(session, &self.font, self.start).ok() {
+                Some(frame) => FrameReply::Frame(frame),
+                None => FrameReply::Empty,
+            }
         };
-        let _ = reply.try_send(frame);
+        let _ = reply.try_send(response);
         Ok(())
     }
 }
@@ -181,7 +206,7 @@ fn serve(socket: &mut TcpStream, pin: &str, tx: &SyncSender<Request>) -> io::Res
         return Ok(());
     }
     socket.write_all(b"DDS1")?;
-    let mut previous = None;
+    let mut previous: Option<Frame> = None;
     let mut bytes = Vec::new();
     let mut held = None;
     let result = (|| loop {
@@ -214,28 +239,37 @@ fn serve(socket: &mut TcpStream, pin: &str, tx: &SyncSender<Request>) -> io::Res
                 });
             }
         }
-        if tx.send(Request { input, reply }).is_err() {
+        if tx
+            .send(Request {
+                input,
+                fresh: previous.is_none(),
+                reply,
+            })
+            .is_err()
+        {
             return Ok(());
         }
         held = release;
-        let Ok(frame) = rx.recv() else { return Ok(()) };
-        if let Some((w, h, pixels)) = frame.as_ref() {
-            if *w > 0
-                && *h > 0
-                && *w <= 4096
-                && *h <= 4096
+        let Ok(reply) = rx.recv() else { return Ok(()) };
+        if let FrameReply::Frame(frame) = reply {
+            let (w, h, ref pixels) = frame;
+            if w > 0
+                && h > 0
+                && w <= MAX_DIM
+                && h <= MAX_DIM
+                && pixels.len() <= MAX_PIXELS
                 && w * h == pixels.len()
-                && previous != frame
+                && previous.as_ref() != Some(&frame)
             {
                 bytes.clear();
                 bytes.reserve(4 + pixels.len() * 4);
-                bytes.extend((*w as u16).to_be_bytes());
-                bytes.extend((*h as u16).to_be_bytes());
+                bytes.extend((w as u16).to_be_bytes());
+                bytes.extend((h as u16).to_be_bytes());
                 for pixel in pixels {
                     bytes.extend((pixel | 0xff00_0000).to_be_bytes());
                 }
                 socket.write_all(&bytes)?;
-                previous = frame;
+                previous = Some(frame);
                 continue;
             }
         }
@@ -245,8 +279,228 @@ fn serve(socket: &mut TcpStream, pin: &str, tx: &SyncSender<Request>) -> io::Res
         let (reply, _) = mpsc::sync_channel(1);
         let _ = tx.send(Request {
             input: vec![event],
+            fresh: false,
             reply,
         });
     }
     result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn key_packet(flags: u8, code: u16, extra: u16) -> [u8; 6] {
+        let [a, b] = code.to_be_bytes();
+        let [c, d] = extra.to_be_bytes();
+        [1, flags, a, b, c, d]
+    }
+
+    fn connect_pair() -> (TcpStream, TcpStream) {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let addr = listener.local_addr().unwrap();
+        let client = TcpStream::connect(addr).unwrap();
+        client.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+        client.set_write_timeout(Some(Duration::from_secs(2))).unwrap();
+        let (server, _) = listener.accept().unwrap();
+        (client, server)
+    }
+
+    #[test]
+    fn decode_accepts_documented_keys_pointer_and_stop() {
+        assert_eq!(decode([3, 0, 0, 0, 0, 0]), Some(Event::Quit));
+        for (code, expected) in [
+            (8, Key::Backspace),
+            (9, Key::Tab),
+            (13, Key::Enter),
+            (27, Key::Escape),
+            (32, Key::Char(' ')),
+            (65, Key::Char('A')),
+            (126, Key::Char('~')),
+            (256, Key::Up),
+            (257, Key::Down),
+            (258, Key::Left),
+            (259, Key::Right),
+            (260, Key::Home),
+            (261, Key::End),
+            (262, Key::PageUp),
+            (263, Key::PageDown),
+            (264, Key::Insert),
+            (265, Key::Delete),
+        ] {
+            for flags in 0..=7 {
+                assert_eq!(
+                    decode(key_packet(flags, code, 0)),
+                    Some(Event::Key(
+                        expected,
+                        Mods {
+                            shift: flags & 1 != 0,
+                            ctrl: flags & 2 != 0,
+                            alt: flags & 4 != 0,
+                        }
+                    ))
+                );
+            }
+        }
+        for n in 1u8..=12 {
+            assert_eq!(
+                decode(key_packet(0, 272 + u16::from(n), 0)),
+                Some(Event::Key(Key::F(n), Mods::default()))
+            );
+        }
+        for flags in 0..=1 {
+            assert_eq!(
+                decode([2, flags, 0x12, 0x34, 0xff, 0xff]),
+                Some(Event::Mouse {
+                    x: 0x1234,
+                    y: 0xffff,
+                    width: 65536,
+                    height: 65536,
+                    buttons: flags.into(),
+                    shift: false,
+                    raw_deltas: false,
+                })
+            );
+        }
+    }
+
+    #[test]
+    fn decode_rejects_malformed_events() {
+        assert_eq!(decode([0, 0, 0, 0, 0, 0]), None);
+        assert_eq!(decode([4, 0, 0, 0, 0, 0]), None);
+        assert_eq!(decode([3, 1, 0, 0, 0, 0]), None);
+        assert_eq!(decode([3, 0, 0, 1, 0, 0]), None);
+        assert_eq!(decode([2, 2, 0, 0, 0, 0]), None);
+        assert_eq!(decode(key_packet(8, 65, 0)), None);
+        assert_eq!(decode(key_packet(0, 65, 1)), None);
+        assert_eq!(decode(key_packet(1, 273, 0)), None);
+        assert_eq!(decode(key_packet(2, 284, 0)), None);
+        for code in [0, 7, 10, 26, 31, 127, 255, 266, 272, 285] {
+            assert_eq!(decode(key_packet(0, code, 0)), None);
+        }
+    }
+
+    #[test]
+    fn serve_rejects_bad_hello_count_and_event() {
+        let pin = "012345678901";
+        for payload in [
+            b"DDS2012345678901".as_slice(),
+            b"DDS1012345678902".as_slice(),
+        ] {
+            let (mut client, mut server) = connect_pair();
+            let (tx, _rx) = mpsc::sync_channel(1);
+            let handle = std::thread::spawn(move || serve(&mut server, pin, &tx));
+            client.write_all(payload).unwrap();
+            let mut reply = [0; 1];
+            assert_eq!(client.read(&mut reply).unwrap(), 0);
+            let _ = handle.join().unwrap();
+        }
+        for bad_body in [
+            [33u8].as_slice(),
+            [1, 1, 8, 0, 65, 0, 0].as_slice(),
+        ] {
+            let (mut client, mut server) = connect_pair();
+            let (tx, _rx) = mpsc::sync_channel(1);
+            let handle = std::thread::spawn(move || serve(&mut server, pin, &tx));
+            client.write_all(b"DDS1012345678901").unwrap();
+            let mut ack = [0; 4];
+            client.read_exact(&mut ack).unwrap();
+            assert_eq!(&ack, b"DDS1");
+            client.write_all(bad_body).unwrap();
+            let mut reply = [0; 1];
+            assert_eq!(client.read(&mut reply).unwrap(), 0);
+            let _ = handle.join().unwrap();
+        }
+    }
+
+    #[test]
+    fn serve_handles_fresh_encoding_caps_and_disconnect_release() {
+        let pin = "000012345678";
+        let (mut client, mut server) = connect_pair();
+        let (tx, rx) = mpsc::sync_channel(2);
+        let handle = std::thread::spawn(move || serve(&mut server, pin, &tx));
+
+        client.write_all(b"DDS1000012345678").unwrap();
+        let mut ack = [0; 4];
+        client.read_exact(&mut ack).unwrap();
+        assert_eq!(&ack, b"DDS1");
+
+        // First pull requests a fresh frame and encodes opaque big-endian ARGB.
+        client.write_all(&[0]).unwrap();
+        let req1 = rx.recv().unwrap();
+        assert!(req1.fresh);
+        req1.reply
+            .send(FrameReply::Frame((2, 1, vec![0x0011_2233, 0x00aa_bbcc])))
+            .unwrap();
+        let mut frame1 = [0; 12];
+        client.read_exact(&mut frame1).unwrap();
+        assert_eq!(
+            frame1,
+            [0, 2, 0, 1, 0xff, 0x11, 0x22, 0x33, 0xff, 0xaa, 0xbb, 0xcc]
+        );
+
+        // Subsequent pull sets fresh=false and returns [0; 4] for unchanged.
+        client.write_all(&[0]).unwrap();
+        let req2 = rx.recv().unwrap();
+        assert!(!req2.fresh);
+        req2.reply.send(FrameReply::Unchanged).unwrap();
+        let mut unchanged = [0; 4];
+        client.read_exact(&mut unchanged).unwrap();
+        assert_eq!(unchanged, [0; 4]);
+
+        // Duplicate frame content also returns [0; 4].
+        client.write_all(&[0]).unwrap();
+        let req3 = rx.recv().unwrap();
+        assert!(!req3.fresh);
+        req3.reply
+            .send(FrameReply::Frame((2, 1, vec![0x0011_2233, 0x00aa_bbcc])))
+            .unwrap();
+        client.read_exact(&mut unchanged).unwrap();
+        assert_eq!(unchanged, [0; 4]);
+
+        // Oversized frame exceeding MAX_PIXELS (e.g. 2049 x 2048) returns [0; 4].
+        client.write_all(&[0]).unwrap();
+        let req4 = rx.recv().unwrap();
+        req4.reply
+            .send(FrameReply::Frame((2049, 2048, vec![0; 2049 * 2048])))
+            .unwrap();
+        client.read_exact(&mut unchanged).unwrap();
+        assert_eq!(unchanged, [0; 4]);
+
+        // Press primary button, then drop socket; server must synthesize release.
+        client.write_all(&[1, 2, 1, 0x01, 0x00, 0x02, 0x00]).unwrap();
+        let req5 = rx.recv().unwrap();
+        assert_eq!(
+            req5.input,
+            vec![Event::Mouse {
+                x: 0x0100,
+                y: 0x0200,
+                width: 65536,
+                height: 65536,
+                buttons: 1,
+                shift: false,
+                raw_deltas: false,
+            }]
+        );
+        req5.reply.send(FrameReply::Empty).unwrap();
+        client.read_exact(&mut unchanged).unwrap();
+        assert_eq!(unchanged, [0; 4]);
+        drop(client);
+
+        let release = rx.recv().unwrap();
+        assert_eq!(
+            release.input,
+            vec![Event::Mouse {
+                x: 0x0100,
+                y: 0x0200,
+                width: 65536,
+                height: 65536,
+                buttons: 0,
+                shift: false,
+                raw_deltas: false,
+            }]
+        );
+        assert!(!release.fresh);
+        let _ = handle.join().unwrap();
+    }
 }
