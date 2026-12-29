@@ -808,6 +808,14 @@ impl Ram {
         bus>=0xfef0_0000 && self.pc_high_pci_reads && bus as usize>=self.data.len()
             && u64::from(bus)+bytes as u64<=0xffe0_0000
     }
+    /// Unpopulated physical DRAM above installed RAM and below the 3 GiB PCI
+    /// MMIO window behaves as open bus on a booted PC (reads return 0xFF, writes
+    /// are silently dropped). Standalone CPU/DOS tests and DMA remain strict.
+    fn open_dram_bus(&self,bus:u32,bytes:usize)->bool{
+        self.pc_high_pci_reads
+            && (bus as usize)>=self.data.len()
+            && u64::from(bus)+bytes as u64<=0xc000_0000
+    }
     pub fn set_a20_enabled(&mut self,enabled:bool){self.a20_enabled=enabled;}
     pub fn physical_address(&self,address:u32)->u32{if self.a20_enabled{address}else{address&!0x10_0000}}
     /// A contiguous bus span, or None when it crosses an A20 boundary.
@@ -870,13 +878,13 @@ impl Ram {
                         if end<=self.data.len()&&(!write||index>=self.readonly_end){return Ok(());}
                     }
                 }
-                if self.svga_lfb_span(at,bytes).is_none()&&self.dine_mmio_span(at,bytes).is_none()&&self.mmio_span(at,bytes).is_none()&&(write||!self.high_pci_read(at,bytes)){self.range(at,bytes,write).map_err(|_|fault)?;}
+                if self.svga_lfb_span(at,bytes).is_none()&&self.dine_mmio_span(at,bytes).is_none()&&self.mmio_span(at,bytes).is_none()&&!self.open_dram_bus(at,bytes)&&(write||!self.high_pci_read(at,bytes)){self.range(at,bytes,write).map_err(|_|fault)?;}
                 return Ok(());
             }
             // Byte by byte: a page fault names the first byte that faults.
             for i in 0..bytes as u32{
                 let at=self.locate(address+i,write)?;
-                if self.svga_lfb(at).is_none()&&self.dine_mmio_span(at,1).is_none()&&self.mmio_span(at,1).is_none()&&(write||!self.high_pci_read(at,1)){self.range(at,1,write).map_err(|_|fault)?;}
+                if self.svga_lfb(at).is_none()&&self.dine_mmio_span(at,1).is_none()&&self.mmio_span(at,1).is_none()&&!self.open_dram_bus(at,1)&&(write||!self.high_pci_read(at,1)){self.range(at,1,write).map_err(|_|fault)?;}
             }
             return Ok(());
         }
@@ -886,12 +894,12 @@ impl Ram {
             let guest=address+done as u32;
             let chunk=if self.a20_enabled{bytes-done}else{(bytes-done).min(0x100000-(guest as usize&0xfffff))};
             let phys=self.physical_address(guest);
-            if self.svga_lfb_span(phys,chunk).is_none()&&self.dine_mmio_span(phys,chunk).is_none()&&self.mmio_span(phys,chunk).is_none()&&(write||!self.high_pci_read(phys,chunk)){self.range(phys,chunk,write).map_err(|_|fault)?;}
+            if self.svga_lfb_span(phys,chunk).is_none()&&self.dine_mmio_span(phys,chunk).is_none()&&self.mmio_span(phys,chunk).is_none()&&!self.open_dram_bus(phys,chunk)&&(write||!self.high_pci_read(phys,chunk)){self.range(phys,chunk,write).map_err(|_|fault)?;}
             done+=chunk;
         }
         if bytes==0{
             let phys=self.physical_address(address);
-            if self.svga_lfb(phys).is_none()&&self.dine_mmio_span(phys,0).is_none()&&self.mmio_span(phys,0).is_none(){self.range(phys,0,write).map_err(|_|fault)?;}
+            if self.svga_lfb(phys).is_none()&&self.dine_mmio_span(phys,0).is_none()&&self.mmio_span(phys,0).is_none()&&!self.open_dram_bus(phys,0){self.range(phys,0,write).map_err(|_|fault)?;}
         }
         Ok(())
     }
@@ -900,7 +908,7 @@ impl Ram {
         if let Some(off)=self.dine_mmio_span(bus,1){return self.dine_2d.as_deref().unwrap().read(off,1) as u8;}
         if let Some((dev,off))=self.mmio_span(bus,1){return dev.lock().unwrap().mmio_read(off,1) as u8;}
         let index=bus as usize;
-        if self.high_pci_read(bus,1){return 0xff;}
+        if self.high_pci_read(bus,1)||self.open_dram_bus(bus,1){return 0xff;}
         if let Some(at)=self.window(index){return self.planar.as_deref().unwrap().read(at);}
         if let Some(off)=self.svga_window(index){return self.svga.as_deref().unwrap().read_at(off);}
         if paged{self.byte(index)}else{self.data[index]}
@@ -913,7 +921,7 @@ impl Ram {
             self.svga.as_deref_mut().unwrap().write_at(off,byte);
             return;
         }
-        if self.dine_mmio_span(bus,1).is_some(){return;}
+        if self.dine_mmio_span(bus,1).is_some()||self.open_dram_bus(bus,1){return;}
         if let Some((dev,off))=self.mmio_span(bus,1){
             dev.lock().unwrap().mmio_write(off,1,u32::from(byte),&self.data);
             return;
@@ -1505,6 +1513,42 @@ mod micro_tlb_tests {
         assert!(ram.load(at,MemWidth::Byte).unwrap_err().page.is_some());
         assert_eq!(ram.load(0x1fff,MemWidth::Word).unwrap_err().address,0x2000);
         assert!(ram.store(0x1210,MemWidth::Byte,0).is_err());
+    }
+
+    #[test]
+    fn pc_open_dram_bus_returns_ones_and_drops_writes_above_installed_ram(){
+        let mut ram=Ram::new(0x10000);
+        assert!(ram.load(0x10000,MemWidth::Dword).is_err());
+        assert!(ram.store(0x10000,MemWidth::Dword,0x1234_5678).is_err());
+
+        ram.enable_pc_high_pci_reads();
+        ram.store(0x0000,MemWidth::Dword,0x1122_3344).unwrap();
+        ram.store(0xfffc,MemWidth::Dword,0x5566_7788).unwrap();
+        assert_eq!(ram.load(0x10000,MemWidth::Byte).unwrap(),0xff);
+        assert_eq!(ram.load(0x10000,MemWidth::Word).unwrap(),0xffff);
+        assert_eq!(ram.load(0x10000,MemWidth::Dword).unwrap(),u32::MAX);
+        ram.store(0x10000,MemWidth::Dword,0xdead_beef).unwrap();
+        assert_eq!(ram.load(0x10000,MemWidth::Dword).unwrap(),u32::MAX);
+        assert_eq!(ram.load(0x0000,MemWidth::Dword).unwrap(),0x1122_3344);
+        assert_eq!(ram.load(0xfffc,MemWidth::Dword).unwrap(),0x5566_7788);
+
+        // Paged top-of-RAM probe (mirrors OS probing the page immediately above installed RAM).
+        ram.store(0x1000,MemWidth::Dword,0x2007).unwrap();
+        ram.store(0x2000+0x20*4,MemWidth::Dword,0xf007).unwrap();
+        ram.store(0x2000+0x21*4,MemWidth::Dword,0x10007).unwrap();
+        ram.store(0xf000,MemWidth::Dword,0x00c9_0f9e).unwrap();
+        ram.set_paging(Some(Paging{directory:0x1000,user:false,wp:false}));
+        assert_eq!(ram.load(0x20000,MemWidth::Dword).unwrap(),0x00c9_0f9e);
+        assert_eq!(ram.load(0x21000,MemWidth::Dword).unwrap(),u32::MAX);
+        ram.store(0x21000,MemWidth::Dword,0xabcd_ef01).unwrap();
+        assert_eq!(ram.load(0x21000,MemWidth::Dword).unwrap(),u32::MAX);
+        assert_eq!(ram.load(0x20000,MemWidth::Dword).unwrap(),0x00c9_0f9e);
+
+        // Boundary at 3 GiB PCI MMIO window and strict physical DMA reads.
+        ram.set_paging(None);
+        assert_eq!(ram.load(0xbfff_fffc,MemWidth::Dword).unwrap(),u32::MAX);
+        assert!(ram.load(0xc000_0000,MemWidth::Byte).is_err());
+        assert!(ram.load_physical_byte(0x10000).is_err());
     }
 
     #[test]
