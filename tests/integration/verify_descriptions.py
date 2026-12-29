@@ -1,7 +1,7 @@
 """Independent PIL-description arithmetic check; does not compile/test Rust."""
 from pathlib import Path
 
-BASE = Path(__file__).resolve().parents[1] / "isa" / "i386"
+BASE = Path(__file__).resolve().parents[2] / "isa" / "i386"
 OPS = ("add", "sub", "cmp", "adc", "sbb", "and", "or", "xor", "test")
 CONDITIONS = ("o","no","b","ae","e","ne","be","a","s","ns","p","np","l","ge","le","g")
 FLAGS = {"CF": 0, "PF": 2, "AF": 4, "ZF": 6, "SF": 7, "DF": 10, "OF": 11}

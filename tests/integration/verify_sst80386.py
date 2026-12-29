@@ -5,12 +5,12 @@ The suite (software MIT, data public domain) is fetched at a pinned revision
 into target/external-tests/SingleStepTests-80386; it is never committed and
 never run by ordinary `cargo test`. Usage:
 
-    python tools/verify_sst80386.py [--files 00,01,F6.4] [--no-generated] [--download]
+    python tests/integration/verify_sst80386.py [--files 00,01,F6.4] [--no-generated] [--download]
 
 By default the suite is fetched with git. --download fetches the needed files
 one at a time from raw.githubusercontent.com instead, resuming interrupted
 transfers and checking every file against its git blob hash at the pinned
-revision (listed in tools/sst80386_manifest.txt); use it when a network drops long git transfers. A directory filled
+revision (listed in tests/integration/sst80386_manifest.txt); use it when a network drops long git transfers. A directory filled
 this way remembers it, so later runs keep using per-file downloads.
 """
 from pathlib import Path
@@ -19,7 +19,7 @@ REPO='https://github.com/SingleStepTests/80386'
 REVISION='459d49fbe6280e9ed46fee887b58dacd9cb880ab'
 RAW=f'https://raw.githubusercontent.com/SingleStepTests/80386/{REVISION}/'
 SET='v1_ex_real_mode'
-root=Path(__file__).resolve().parents[1]
+root=Path(__file__).resolve().parents[2]
 data=root/'target'/'external-tests'/'SingleStepTests-80386'
 out=root/'target'/'external-tests'/'sst80386'/'report'
 marker=data/'.pil-downloaded-revision'

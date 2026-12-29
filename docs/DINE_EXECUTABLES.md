@@ -347,7 +347,7 @@ DOS services; the new native filesystem ABI is not implemented.
 cargo build --release --locked --lib --features dine-library
 cargo test --locked
 python -m unittest discover -s tests/gui -p test_build_dine.py
-python tools/verify_dine_executable.py
+python tests/integration/verify_dine_executable.py
 python tools/build_dine.py programs/dos/MANDVGA.COM --force
 .\programs\compiled\Dine_MANDVGA.exe
 python tools/build_dine.py programs/dos/MANDANSI.COM --force
@@ -357,7 +357,7 @@ python tools/build_dine.py programs/dos/MANDANSI.COM --force
 Verify that the COM inputs can be renamed or removed **after** compilation,
 the EXE still runs when the DLL is alongside it, and a missing DLL fails
 clearly. Compare the Mandelbrot guest state and VGA planes to
-`tools/verify_mandel_vga.py` and the linked-Dine reference before claiming
+`tests/integration/verify_mandel_vga.py` and the linked-Dine reference before claiming
 image fidelity. The Windows workflow has been checked with a real release
 runtime and native launcher, including factorial output, running after the
 original DOS file is removed, long-name file access, a missing runtime, and

@@ -53,8 +53,8 @@ Before the first commit:
 ```sh
 cd ~/pil_proof
 cargo test
-python3 tools/verify_descriptions.py
-python3 tools/verify_flow.py
+python3 tests/integration/verify_descriptions.py
+python3 tests/integration/verify_flow.py
 git init -b main
 git add .gitignore .gitattributes Cargo.toml Cargo.lock README.md src isa tests tools docs
 git status --short

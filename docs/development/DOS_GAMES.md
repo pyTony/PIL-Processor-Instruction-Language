@@ -72,7 +72,7 @@ python tools/dos_terminal.py --engine target/release/pil.exe --mount games/3dben
 ```
 
 The DOS terminal enables the host clock for PIT interrupts. In a scripted
-`Session`, explicitly send `clock 0`. `tools/verify_dos_games.py` makes private
+`Session`, explicitly send `clock 0`. `tests/integration/verify_dos_games.py` makes private
 temporary copies, enables that clock and checks for changing graphics frames.
 Its frame check is a smoke test, not a benchmark-score oracle.
 

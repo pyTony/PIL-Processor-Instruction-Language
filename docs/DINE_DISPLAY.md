@@ -82,7 +82,7 @@ The script writes `target/android/DineDisplay.apk` and keeps the local debug
 key in `target/android/`. Android requires uninstalling the previous build
 before switching signing keys. The included APK is for testing only.
 
-Run `python tools/verify_dine_display.py` after the light build on Linux.
+Run `python tests/integration/verify_dine_display.py` after the light build on Linux.
 It creates a temporary DOS program and checks rejection of an invalid PIN,
 text and graphics frames, a known pixel, unchanged frames, reconnection
 and keyboard-driven exit. It does not exercise the Android UI.

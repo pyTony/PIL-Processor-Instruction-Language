@@ -1466,7 +1466,7 @@ AL=24h behavior is recorded in [Ralf Brown's Interrupt List](https://delorie.com
 
 Development checks include malformed and relocated MZ images, stack/allocation
 bounds, hello execution, output limits, first-blocker reports, bounded loops,
-and debugger isolation. `python tools/verify_dos_probe.py` additionally authors
+and debugger isolation. `python tests/integration/verify_dos_probe.py` additionally authors
 its relocation fixture independently and checks actual CLI output. Runtime export
 and native-package smoke checks run both COM and MZ hello files.
 

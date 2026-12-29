@@ -1,6 +1,6 @@
 @echo off
 setlocal enabledelayedexpansion
-rem pilc.cmd - Compile a DOS .COM/.EXE to a native PIL executable in one command.
+rem Compile a DOS, static Linux i386 ELF32 or Win32 x86 PE32 application.
 rem Defaults: --pil, --force, --no-copy-runtime, --output-dir . (current directory).
 rem Uses the current dine.dll from PIL_RUNTIME or PATH (not copied into output dir).
 
@@ -67,13 +67,16 @@ python "!PIL_SCRIPT!" "!INPUT!" --pil --force --no-copy-runtime !OUT_ARG! !EXTRA
 exit /b !errorlevel!
 
 :usage
-echo Usage: pilc ^<input.com^|input.exe^> [output_dir] [compile_application.py options...]
+echo Usage: pilc ^<input^> [output_dir] [compile_application.py options...]
 echo.
-echo Compiles a DOS program to Native_^<name^>.exe using --pil, overwriting any
+echo Inputs: DOS COM/MZ, static Linux i386 ELF32, or Win32 x86 PE32.
+echo Execution depends on the system calls and imports supported by Dine.
+echo Compiles to Native_^<name^>.exe using --pil, overwriting any
 echo previous build in place and using dine.dll from PIL_RUNTIME / PATH without
 echo copying dine.dll into the output directory.
 echo.
 echo Examples:
 echo   pilc MAND2X.COM
-echo   pilc .\driveD\PIL\MAND2X.COM ..\Desktop\PIL_native
+echo   pilc hello.elf .\native
+echo   pilc hello32.exe .\native
 exit /b 0

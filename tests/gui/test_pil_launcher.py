@@ -37,6 +37,25 @@ class LauncherTests(unittest.TestCase):
         self.assertFalse((self.root / "disk").exists())
         self.assertEqual(len(list(self.images.iterdir())), 2)
 
+    def test_mcc_uses_floppy_and_installed_disk_independently_of_linux(self):
+        (self.root / "linux.conf").touch()
+        folder = self.images / "mcc-1.0"
+        folder.mkdir()
+        (folder / "hd40-backup.img").touch()
+        for name in ("nocdboot", "hd40.img"):
+            card = self.cards()["MCC Linux 1.0"]
+            self.assertIn(name, card.detail)
+            self.assertFalse(card.command)
+            self.assertTrue(card.problem)
+            (folder / name).touch()
+        card = self.cards()["MCC Linux 1.0"]
+        self.assertFalse(card.problem)
+        self.assertEqual(card.source, folder / "hd40.img")
+        self.assertEqual(card.command, (str(self.engine.resolve()), "--dos-console", "--window",
+                                        "--boot", "images/mcc-1.0/nocdboot", "--hd-image",
+                                        "images/mcc-1.0/hd40.img", "--rtc-year", "1994", "--fpu", "80387"))
+        self.assertIn("ro root=301", card.detail)
+
     def test_linux_iso_disk_and_profile_precedence(self):
         (self.images / "TinyCore demo.iso").touch()
         disk = self.images / "tinycore.img"
@@ -48,6 +67,95 @@ class LauncherTests(unittest.TestCase):
         self.assertIn("--boot-hd", self.cards()["Linux"].command)
         (self.root / "linux.conf").touch()
         self.assertEqual(self.cards()["Linux"].command[3:], ("--config", "linux.conf"))
+
+    def test_edited_launch_can_turn_off_profile_defaults_and_replace_media(self):
+        profile = self.root / "linux.conf"
+        original = "boot_hd=images/base.img\nmouse=true\nnet=true\nram_mb=128M\nload_state=old.pilstate\n"
+        profile.write_text(original)
+        (self.images / "new disk.img").touch()
+        (self.images / "test.iso").touch()
+        card = self.cards()["Linux"]
+        values = launcher.settings.defaults(card, self.root)
+        self.assertEqual(values["ram"], "128")
+        self.assertTrue(values["mouse"] and values["net"])
+        values.update(boot="images/new disk.img", cdrom="images/test.iso", mouse=False, net=False,
+                      ram="256", cow=True)
+        args, text = launcher.settings.command(card, values, self.root)
+        self.assertEqual(args[3:], ("--boot-hd", str(self.images / "new disk.img"),
+                                    "--cdrom", str(self.images / "test.iso"), "--cow"))
+        for value in ("ram=256", "mouse=false", "net=false"):
+            self.assertIn(value, text.splitlines())
+        self.assertNotIn("load_state", text)
+        self.assertEqual(profile.read_text(), original)
+        self.assertEqual(card.command, self.cards()["Linux"].command)
+        for ram in ("0", "1025", "1.5", "32\nnet=true"):
+            with self.assertRaises(ValueError):
+                launcher.settings.command(card, dict(values, ram=ram), self.root)
+
+    def test_configure_missing_media_and_dos_drives(self):
+        disk = self.images / "chosen.img"
+        disk.touch()
+        card = self.cards()["KolibriOS"]
+        values = launcher.settings.defaults(card, self.root)
+        values.update(boot=str(disk), hd_folder=str(self.images))
+        with self.assertRaisesRegex(ValueError, "fixed disk"):
+            launcher.settings.command(card, values, self.root)
+        values.update(hd_folder="", net=True)
+        args, text = launcher.settings.command(card, values, self.root)
+        self.assertIn("--boot", args)
+        self.assertIn("net=true", text)
+        card = self.cards()["DOS"]
+        values = launcher.settings.defaults(card, self.root)
+        values.update(program="images/chosen.img::SHELL.COM", d="images", args="/K TEST")
+        args, text = launcher.settings.command(card, values, self.root)
+        self.assertIn(f"program={disk}::SHELL.COM", text)
+        self.assertIn(f"d={self.images}", text)
+        self.assertIn("args=/K TEST", text)
+
+    def test_auxiliary_tile_settings(self):
+        with patch.object(launcher, "WINDOWS", True):
+            cards = self.cards()
+        fixture = self.images / "chosen file"
+        fixture.touch()
+        for name, flag in [("Retro", "--dos-catalog"), ("Disk images", "--dos-media"), ("CP/M", "--disk")]:
+            card = cards[name]
+            values = launcher.settings.defaults(card, self.root)
+            self.assertTrue(launcher.settings.fields(name))
+            values.update(shell=str(fixture), catalog=str(fixture), image=str(fixture),
+                          disk=str(self.images), backspace="bs")
+            args, text = launcher.settings.command(card, values, self.root)
+            self.assertEqual(args[1], flag)
+            self.assertEqual(args[-1], "bs" if name == "CP/M" else str(fixture))
+            self.assertFalse(text)
+
+    def test_browser_proxy_is_optional_and_reuses_the_running_listener(self):
+        settings = launcher.settings
+        values = settings.defaults(self.cards()["Windows 95"], self.root)
+        self.assertIsNone(settings.proxy_command(values, self.root))
+        values.update(proxy=True, net=False)
+        with self.assertRaisesRegex(ValueError, "Networking"):
+            settings.proxy_command(values, self.root)
+        script = self.root / "programs" / "local_browser" / "host_browser.py"
+        script.parent.mkdir(parents=True)
+        script.touch()
+        values.update(net=True, proxy_url="https://example.org/a?q=one&b=2")
+        spec = settings.proxy_command(values, self.root)
+        self.assertEqual(spec[0][1:], (str(script), "--port", "8765", "--url", values["proxy_url"]))
+        processes = {}
+        with patch.object(settings, "listening", return_value=False), patch.object(settings.subprocess, "Popen") as run:
+            process = settings.start_proxy(spec, processes)
+            process.poll.return_value = None
+            process.args = spec[0]
+            self.assertIs(settings.start_proxy(spec, processes), process)
+            run.assert_called_once()
+            self.assertEqual(run.call_args.args[0], spec[0])
+            with self.assertRaisesRegex(ValueError, "another URL"):
+                settings.start_proxy(settings.proxy_command(dict(values, proxy_url="about:blank"), self.root), processes)
+        with patch.object(settings, "listening", return_value=True):
+            with self.assertRaisesRegex(ValueError, "in use"):
+                settings.start_proxy(spec, {})
+        with self.assertRaisesRegex(ValueError, "port"):
+            settings.proxy_command(dict(values, proxy_port="65536"), self.root)
 
     def test_window_invocation_and_missing_engine(self):
         (self.root / "win95.conf").touch()
@@ -125,3 +233,18 @@ class LauncherTests(unittest.TestCase):
         states, errors = s.discover(self.root)
         self.assertFalse(states)
         self.assertEqual(len(errors), 1)
+
+    def test_vmdk_discovery_and_automatic_cow(self):
+        vmdk_dir = self.images / "Windows 98"
+        vmdk_dir.mkdir()
+        (vmdk_dir / "Windows 98.vmdk").touch()
+        card = self.cards()["Windows 98"]
+        self.assertFalse(card.problem)
+        self.assertIn("--boot-hd", card.command)
+        self.assertIn("images/Windows 98/Windows 98.vmdk", card.command)
+        self.assertIn("--cow", card.command)
+        defaults = launcher.settings.defaults(card, self.root)
+        self.assertEqual(defaults["mode"], "Hard disk")
+        self.assertTrue(defaults["cow"])
+        args, _ = launcher.settings.command(card, {**defaults, "cow": False}, self.root)
+        self.assertIn("--cow", args)

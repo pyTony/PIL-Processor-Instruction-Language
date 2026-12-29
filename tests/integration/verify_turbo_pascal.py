@@ -12,10 +12,12 @@ from pathlib import Path
 import shutil
 import subprocess
 import tempfile
+import sys
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools"))
 from dos_terminal import Session, paste_keys, screen_rows
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 SOURCE = ("program Proof;\r\nvar i: integer; total: longint;\r\nbegin\r\n"
           "  total := 0;\r\n  for i := 1 to 100 do total := total + i;\r\n"
           "  writeln('PIL native Pascal: ', total);\r\nend.\r\n")

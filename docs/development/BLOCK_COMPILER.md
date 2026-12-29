@@ -76,7 +76,7 @@ lockstep; immediates sharing a form and a changed fixed constant refused.
 **Local Linux release** (`PIL_PRECOMPILED=off` against the default):
 `pil --dos-probe --steps 1000000`, whole process, reports identical:
 MANDEL 143 -> 71 ms, MANDANSI 153 -> 74 ms, MANDBBC 166 -> 96 ms, MANDCGA
-240 -> 58 ms. `tools/verify_mandel_vga.py` (a full MANDVGA session through
+240 -> 58 ms. `tests/integration/verify_mandel_vga.py` (a full MANDVGA session through
 the terminal protocol, 296,960 pixels checked): 9.5 s -> 2.6 s.
 
 **Chains through CALL, RET, jumps and loops** (14 November 2026). Blocks

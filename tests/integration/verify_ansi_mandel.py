@@ -6,10 +6,12 @@ import os
 from pathlib import Path
 import re
 import time
+import sys
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools"))
 from dos_terminal import Session
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 
 
 def s16(value):

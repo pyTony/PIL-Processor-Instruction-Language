@@ -4,6 +4,9 @@ import json
 from pathlib import Path
 import subprocess
 import tempfile
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools"))
 from dos_terminal import Session
 
 parser = argparse.ArgumentParser(description=__doc__)

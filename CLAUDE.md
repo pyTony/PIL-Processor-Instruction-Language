@@ -131,7 +131,7 @@ Review of `--emit-native-pil` (#332 and later), asked for by Tony.
   instructions); with `PIL_PRECOMPILED=off` it was 99%. The fallback now runs
   one shared block per pass (src/dos.rs), so the next compiled start is seen.
   Untested: programs that are mostly not compiled may chain less.
-- tools/verify_native_application.py asserts `pil_compiled_instructions` for
+- tests/integration/verify_native_application.py asserts `pil_compiled_instructions` for
   `--pil` builds; `native_total_instructions` also counts the shared engine.
 - `.native.json` of a `--pil` build described the older shared-forms path.
 - Not fixed: data written inside the span of compiled code (min to max byte)
@@ -235,7 +235,7 @@ half-block characters). The same console loop now has an X11 window.
   and the tty-to-window graphics upgrade stay Windows only. cfg sites that
   said `windows` for the window now say `any(windows, all(unix,
   feature = "x11"))`; Windows behaviour is unchanged.
-- tools/verify_x11_window.py (by hand; needs Xvfb and python-xlib, skips
+- tests/integration/verify_x11_window.py (by hand; needs Xvfb and python-xlib, skips
   without them): an original boot sector that polls port 60h and prints each
   byte, keys pressed through XTEST, the screen read back from the window and
   recognised against src/bios/font8x16.txt. docs/DOS_CONSOLE.md has the new
@@ -1445,7 +1445,7 @@ view) and writes each one through write mode 2 with a one-bit mask and a
 latch read. Still 8086 only, 4.12 fixed point and 30 iterations: in a
 sample of 30,000 pixels 4.12 differs from double precision on 0.9%, all
 at the set's edge, and the two pictures look the same, so wider fixed
-point was not needed. tools/verify_mandel_vga.py and the ignored Rust
+point was not needed. tests/integration/verify_mandel_vga.py and the ignored Rust
 comparison test (dos_backend.rs) now check 640x464 individual pixels.
 
 Local Linux, release: 37.9M -> 150.8M guest instructions to the key
@@ -1768,8 +1768,8 @@ cases.json, and vga_planar::Planar::controller_io shared VGA port rules.
   sites (Site, InstructionProfile, BlockPlan), codegen, guards and a
   recorder without program identity. The InstructionBackend hook, native.rs
   backend comparison and the program-independent `dine` cdylib stay; the
-  cdylib is now tested by tools/verify_dine_library.py through ctypes.
-  tools/verify_dos_demos.py checks FACTOR, RECURFIB and the MZ demo in Dine.
+  cdylib is now tested by tests/integration/verify_dine_library.py through ctypes.
+  tests/integration/verify_dos_demos.py checks FACTOR, RECURFIB and the MZ demo in Dine.
 - The full blocks design is on dev (block PRs #133, #134, #140, #164, #167;
   NATIVE_DOS_ARCHITECTURE.md, COMPILER_REUSE.md, BLOCK_EXECUTION_UPGRADE.md);
   Tony's 10 November stashes hold nothing missing. Details and the
@@ -1836,7 +1836,7 @@ Local Linux, release: 806 Rust tests pass, 3 ignored (4 expectations
 changed: ENTER with a nonzero ESP upper half, the shift oracle, the
 host-CPU shift policy and the paging ENTER retry). The host-CPU oracle
 now compares CF at a count equal to the width and agrees.
-tools/verify_descriptions.py: 59,940 shift cases pass. SingleStepTests/80386
+tests/integration/verify_descriptions.py: 59,940 shift cases pass. SingleStepTests/80386
 for the shift and ENTER files (29 files, 72,500 cases): 70,728 pass, up 62
 (D2.5 2,404 -> 2,426, D3.5 2,459 -> 2,499), no new failures, 0
 generated-backend disagreements. The full suite was not rerun.
@@ -2394,7 +2394,7 @@ holds the four planes and is Ram's only MMIO window, at A0000h while a
 planar mode is set. It covers latches, write modes 0-3, read modes 0/1 and
 the map mask, and both backends embed it. src/dos_planar.rs: modes
 0D/0E/10/12, ports 3C0/3C4/3CE, AH10 palette/DAC, AX1130, AH12 BL10, AH1A.
-MANDVGA.COM and tools/verify_mandel_vga.py check 296,960 pixels.
+MANDVGA.COM and tests/integration/verify_mandel_vga.py check 296,960 pixels.
 Local Linux: 554 Rust tests, 41 GUI tests. Probe at 10,000 steps:
 151/156, 53 exits unchanged; IDLEDPMS now passes its EGA check.
 
@@ -2406,7 +2406,7 @@ an original ROM font at F000:FA6E (src/dos_font8x8.txt) and INT 1Fh for
 80h-FFh (stops when INT 1Fh is 0). AH0E/09/0A/08/06/07 in graphics, DOS
 output colour 7 (FreeDOS INT 29h BX=0007h), mode 5, BDA 0465h. New
 programs/dos/MANDCGA.COM (8086, mode 4, P palette, key exits). Local Linux:
-544 Rust, 40 GUI tests; tools/verify_mandel_cga.py checks 61,440 pixels.
+544 Rust, 40 GUI tests; tests/integration/verify_mandel_cga.py checks 61,440 pixels.
 No probe rerun, no EGA/VGA planar modes or SVGA.
 
 # 4DOS 8.00 under Dine — 2 November 2026
@@ -2971,7 +2971,7 @@ Keep these semantics in PIL,not hand-coded in one execution backend. Retain
 literal/native separate encodings,independent defined/preserved/undefined masks,
 zero-count retirement/permission checks,alias snapshots and full fault state.
 
-User can stay ondev and run python tools/verify_host_cpu.py onx86-64. Phone
+User can stay ondev and run python tests/integration/verify_host_cpu.py onx86-64. Phone
 may run cargo test --locked; its hardware test is ignored and must not be counted
 as native verification. Main contains no dev test files or handoff. Generated
 artifacts stay under target/dist; do not create extra home-version directories.
@@ -3051,7 +3051,7 @@ bytes,CF/flags snapshots and source/sentinel/upper-half checks precede both
 PIL comparisons; guest and long-mode encodings are separately recorded.
 Six known-answer stub checks; original cases only,not external386 vectors.
 Artifacts:target/host-cpu-oracle/run-*/ includingdata,source,CPU/toolchain/source
-provenance and first-field failures. Helper python tools/verify_host_cpu.py.
+provenance and first-field failures. Helper python tests/integration/verify_host_cpu.py.
 CI40415384652 passed on Linux/Intel and Windows/AMD:167 tests per host,
 20,280 native CPU cases per host checked against both PIL backends. Source
 24d28740c8d63a0ce393cec05b56320b7833b5c4. ARM hardware test remains ignored;
@@ -3713,7 +3713,7 @@ User-confirmed Termux result on 26 October 2026: 65 Rust tests passed,
 0 failed, 0 ignored, 0 measured, 0 filtered out, in 9.47 s.
 The authoring environment has no Rust compiler; Rust verification is from
 the user's phone.
-Run cargo test --locked, python3 tools/verify_memory.py, and the existing
+Run cargo test --locked, python3 tests/integration/verify_memory.py, and the existing
 Python oracles. Generated Rust embeds flow.rs and the non-test portion of
 memory.rs. A generated-memory test compares 560 cases, including cancelled
 stores and protection/bounds errors. Legacy arithmetic/flow tests remain.
@@ -3797,7 +3797,7 @@ Expected layout:
 - src/debugger.rs: predecoded demos, breakpoints, commands, stdio REPL.
 - isa/i386/: instruction and condition descriptions.
 - tests/unit/{cpu,serial,debugger}.rs: unit-test modules.
-- tools/verify_descriptions.py and tools/verify_flow.py: independent oracles.
+- tests/integration/verify_descriptions.py and tests/integration/verify_flow.py: independent oracles.
 - docs/: language, debugger, roadmap, reference/credits, history and Git notes.
 - Cargo.toml, Cargo.lock, README.md, CLAUDE.md and Git rules at root.
 
@@ -3806,8 +3806,8 @@ Expected layout:
 ```sh
 cd ~/pil_proof
 cargo test
-python3 tools/verify_descriptions.py
-python3 tools/verify_flow.py
+python3 tests/integration/verify_descriptions.py
+python3 tests/integration/verify_flow.py
 cargo run -- --repl
 ```
 

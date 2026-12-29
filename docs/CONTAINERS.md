@@ -112,7 +112,7 @@ separate extraction bundle. Project tests use original synthetic images/data.
 
 ## Validation and references
 
-`python tools/verify_containers.py` independently creates FAT16 and ZIP inputs
+`python tests/integration/verify_containers.py` independently creates FAT16 and ZIP inputs
 with Python struct/zipfile, including streaming ZIP data descriptors; it checks
 listing, probe deduplication, byte-identical extraction, unchanged inputs and
 unsafe/overwrite rejection. Rust tests include malformed inputs and independent

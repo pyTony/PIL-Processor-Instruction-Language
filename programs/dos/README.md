@@ -35,7 +35,7 @@ The `.COM` files are built from the `.asm` sources with NASM:
 
 `python tools/build_ansi_mandel.py` rebuilds MANDANSI.COM and its NASM source
 without an assembler dependency. `--check` verifies both assets.
-`python tools/verify_ansi_mandel.py` compares all 1896 coloured cells against
+`python tests/integration/verify_ansi_mandel.py` compares all 1896 coloured cells against
 an independent Python reference and Dine, after building standalone Rust.
 
 To run them, mount this folder as a drive:
@@ -57,7 +57,7 @@ text mode. The COM file is built from GNU assembler source:
 
 Check the frame, palette cycling and keyboard exit with a release build:
 
-    python tools/verify_mandel_cycle.py
+    python tests/integration/verify_mandel_cycle.py
 
 
 `CUBE2.BAS` adapts the user-supplied BASIC cube for CGA SCREEN 2 (640x200,
@@ -84,11 +84,11 @@ Run the CGA demo from the prompt (`D:` then `MANDCGA`) or directly with:
 Check every pixel, the caption, the palette key and the exit with a release
 build:
 
-    python tools/verify_mandel_cga.py
+    python tests/integration/verify_mandel_cga.py
 
 The VGA demo runs the same way (`MANDVGA` at the prompt, or
 `python tools/dos_terminal.py programs/dos/MANDVGA.COM`), and
-`python tools/verify_mandel_vga.py` checks its four planes pixel by pixel.
+`python tests/integration/verify_mandel_vga.py` checks its four planes pixel by pixel.
 
 ## Graphics and DOS compatibility probes
 

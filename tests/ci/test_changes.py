@@ -51,13 +51,13 @@ class ChangesTests(unittest.TestCase):
                      "crates/pil-cpu/src/precompiled/forms.rs",
                      "crates/pil-cpu/src/precompiled/common_forms.rs"]:
             with self.subTest(path=path):
-                self.assertIn("forms", ci.classify(["tools/verify_dosbox_cpu.py", path]))
+                self.assertIn("forms", ci.classify(["tests/integration/verify_dosbox_cpu.py", path]))
 
     def test_backend_execution_does_not_imply_form_generation(self):
         paths = ["src/lib.rs", "src/dine_window.rs", "src/host/config.rs",
                  "src/host/console.rs", "crates/pil-pc/src/ne2000.rs",
                  "crates/pil-pc/src/ports.rs", "src/dos/services.rs",
-                 "tools/verify_dosbox_cpu.py", "tools/bench.sh", "tests/unit/cpu.rs",
+                 "tests/integration/verify_dosbox_cpu.py", "tools/bench.sh", "tests/unit/cpu.rs",
                  "programs/selftest.hex", "tests/unit/host_console.rs"]
         selected = ci.classify(paths)
         self.assertIn("backends", selected)
@@ -87,7 +87,7 @@ class ChangesTests(unittest.TestCase):
         self.assertIn("core", ci.classify(["src/dos/services.rs", "crates/pil-cpu/src/guest.rs"]))
 
     def test_standalone_tools_do_not_schedule_cpu_suites(self):
-        for path in ["src/bin/pil-files.rs", "tools/verify_containers.py", "programs/unhex.py"]:
+        for path in ["src/bin/pil-files.rs", "tests/integration/verify_containers.py", "programs/unhex.py"]:
             self.assertEqual(ci.classify([path]), {"files"})
         for path in ["benches/execution.rs", "tools/bench.sh", "tools/compare.ps1"]:
             self.assertEqual(ci.classify([path]), {"performance"})

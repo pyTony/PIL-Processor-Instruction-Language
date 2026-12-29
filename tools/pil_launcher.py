@@ -2,6 +2,7 @@
 from dataclasses import dataclass, replace
 import sqlite3
 import tempfile
+import time
 import os
 from pathlib import Path
 import subprocess
@@ -10,6 +11,7 @@ import sys
 import make_os_shortcuts as boot
 import makecpmshortcut as cpm
 import pil_snapshots as snapshots
+import pil_launch_settings as settings
 
 ROOT = Path(__file__).resolve().parents[1]
 WINDOWS = sys.platform == "win32"
@@ -25,6 +27,7 @@ class Card:
     problem: str = ""
     icon: str = ""
     source: Path | None = None
+    shell: str = ""
 
 
 def library(root=ROOT):
@@ -40,9 +43,12 @@ def library(root=ROOT):
             return
         source = boot.rel_path(root, path)
         args = [engine, "--dos-console", "--window"]
+        cow = path.suffix.lower() == ".vmdk" or bool(disk and disk.suffix.lower() == ".vmdk")
         if path.suffix.lower() == ".conf":
             args.extend(["--config", source])
             config = snapshots.profile(path)
+            if "boot_hd" in config and str(config["boot_hd"]).lower().endswith(".vmdk"):
+                cow = True
             if "load_state" in config:
                 # An explicit boot disk suppresses the profile's default resume.
                 if "boot_hd" not in config:
@@ -54,6 +60,8 @@ def library(root=ROOT):
             if disk:
                 args.extend(["--hd-image", boot.rel_path(root, disk)])
             args.extend(["--cpu", "686", "--ram", str(ram)])
+        if cow and "--cow" not in args:
+            args.append("--cow")
         if devices:
             args.extend(["--mouse", "--net"])
         cards.append(Card(name, source, badge, color, tuple(args),
@@ -72,25 +80,48 @@ def library(root=ROOT):
     linux = boot.find_config(root, "PIL_LINUX_CONFIG", "linux.conf")
     hd = iso = boot_disk = None
     if not linux:
-        hd = boot.find_image(root, "PIL_LINUX_HD", ["tinycore*.img", "linux*.img"])
-        if hd and boot.has_mbr_boot_signature(hd):
+        hd = boot.find_image(root, "PIL_LINUX_HD",
+                             ["tinycore*.img", "linux*.img", "tinycore*.vmdk", "linux*.vmdk", "*/*linux*.vmdk"])
+        if hd and (hd.suffix.lower() == ".vmdk" or boot.has_mbr_boot_signature(hd)):
             boot_disk = hd
         else:
             iso = boot.find_image(root, "PIL_LINUX_IMAGE", ["*Core*.iso", "*core*.iso", "*linux*.iso"])
     system("Linux", "L", "#365874", linux or iso or boot_disk, "Add linux.conf or a Linux image",
            1024, hd=bool(boot_disk), disk=hd if iso else None, icon="PILlinux", devices=not linux)
-    react = boot.find_image(root, "PIL_REACTOS_IMAGE", ["*reactos*.img", "*reactos*dev-*.iso", "*reactos*.iso"])
+    # MCC loads its kernel from a floppy and mounts the installed HD0 as root.
+    mcc = root / "images" / "mcc-1.0"
+    floppy, drive = mcc / "nocdboot", mcc / "hd40.img"
+    missing = next((p for p in (floppy, drive) if not p.is_file()), None)
+    if missing:
+        cards.append(Card("MCC Linux 1.0", f"Missing {boot.rel_path(root, missing)}",
+                          "M", "#38634e", (), "Missing media"))
+    else:
+        command = (engine, "--dos-console", "--window", "--boot", boot.rel_path(root, floppy),
+                   "--hd-image", boot.rel_path(root, drive), "--rtc-year", "1994", "--fpu", "80387")
+        cards.append(Card("MCC Linux 1.0", "At boot: ro root=301    Login: root",
+                          "M", "#38634e", command, "" if engine else "Build PIL first", source=drive))
+    react = boot.find_image(root, "PIL_REACTOS_IMAGE",
+                            ["*reactos*.img", "*reactos*.vmdk", "*/*reactos*.vmdk",
+                             "*reactos*dev-*.iso", "*reactos*.iso"])
     system("ReactOS", "R", "#155578", react, "Set PIL_REACTOS_IMAGE", 256,
            hd=bool(react and react.suffix.lower() != ".iso"))
     win = boot.find_config(root, "PIL_WIN95_CONFIG", "win95.conf")
     if not win:
-        win = boot.find_image(root, "PIL_WIN95_IMAGE", ["win95-install-ready.img", "win95-hd.img", "*win95*.img"])
+        win = boot.find_image(root, "PIL_WIN95_IMAGE",
+                              ["win95-install-ready.img", "win95-hd.img", "*win95*.img",
+                               "*win95*.vmdk", "*/*95*.vmdk"])
     system("Windows 95", "95", "#51449c", win, "Add win95.conf or a Windows 95 disk", 128, hd=True)
+    win98 = boot.find_config(root, "PIL_WIN98_CONFIG", "win98.conf")
+    if not win98:
+        win98 = boot.find_image(root, "PIL_WIN98_IMAGE",
+                                ["*win98*.img", "*98*.img", "*win98*.vmdk", "*98*.vmdk", "*/*98*.vmdk"])
+    system("Windows 98", "98", "#3d6b99", win98, "Add win98.conf or a Windows 98 disk", 64, hd=True)
     if WINDOWS:
+        shell = "images/FD14LITE.img::COMMAND.COM"
         cards.append(Card("Retro", "Browse the DOS software catalog", "R", "#923659",
-                          ("wscript.exe", "tools/PILmedia.vbs")))
+                          ("wscript.exe", "tools/PILmedia.vbs"), shell=shell))
         cards.append(Card("Disk images", "Open the DOS media browser", "A:", "#265b52",
-                          (engine, "--dos-media", "images/FD14LITE.img::COMMAND.COM"),
+                          (engine, "--dos-media", shell),
                           "" if engine else "Build PIL first"))
     return cards
 
@@ -122,6 +153,8 @@ def main():
     app.option_add("*Font", "{Segoe UI} 10" if WINDOWS else "{DejaVu Sans} 10")
     icons = {}
     running = {}
+    proxies = {}
+    proxy_options = {}
     query = tk.StringVar()
     mode = tk.StringVar(value="All")
     status = tk.StringVar()
@@ -262,23 +295,151 @@ def main():
         picker.bind("<<ComboboxSelected>>", show)
         select(0)
 
-    def start(card):
-        log = None
+    def configure(card):
         try:
-            if "--load-state" in card.command:
+            initial = settings.defaults(card, ROOT)
+            if "proxy" in initial:
+                initial.update(proxy_options)
+        except (OSError, ValueError) as exc:
+            messagebox.showerror(card.name, str(exc), parent=app)
+            return
+        dialog = tk.Toplevel(app, bg=bg)
+        dialog.title(f"{card.name} — Launch settings")
+        dialog.transient(app)
+        dialog.grab_set()
+        dialog.bind("<Escape>", lambda e: dialog.destroy())
+        body = tk.Frame(dialog, bg=bg)
+        body.pack(fill="both", expand=True, padx=20, pady=18)
+        label(body, card.name, font=("Arial", 15, "bold")).pack(anchor="w")
+        label(body, "These settings apply to this launch only. Disk writes can persist.", muted).pack(
+            anchor="w", pady=(4, 14))
+        tabs = ttk.Notebook(body)
+        tabs.pack(fill="both", expand=True)
+        pages = {}
+        variables = {}
+
+        def browse(key, folder):
+            pick = filedialog.askdirectory if folder else filedialog.askopenfilename
+            value = pick(parent=dialog, initialdir=ROOT if folder else ROOT / "images")
+            if value:
+                # Keep the inner DOS path when swapping a shell image.
+                suffix = variables[key].get().partition("::")[2]
+                if suffix and Path(value).suffix.lower() in (".img", ".ima"):
+                    value += "::" + suffix
+                variables[key].set(value)
+
+        for key, title, kind in settings.fields(card.name):
+            group = "Drives and media" if kind in ("file", "folder", "drive", "program") or key in (
+                "mode", "args", "cow") else "Hardware"
+            if key.startswith("proxy"):
+                group = "Browser proxy"
+            if group not in pages:
+                page = tk.Frame(tabs, bg=panel, padx=14, pady=12)
+                page.columnconfigure(1, weight=1)
+                tabs.add(page, text=group)
+                pages[group] = page
+            page = pages[group]
+            row = page.grid_size()[1]
+            label(page, title, muted).grid(row=row, column=0, sticky="w", padx=(0, 14), pady=7)
+            cls = tk.BooleanVar if kind == "bool" else tk.StringVar
+            var = variables[key] = cls(dialog, value=initial.get(key, ""))
+            if kind == "bool":
+                control = tk.Checkbutton(page, variable=var, bg=panel, activebackground=panel,
+                                         selectcolor=panel, fg=white, highlightthickness=0, anchor="w")
+            elif isinstance(kind, tuple):
+                control = ttk.Combobox(page, values=kind, textvariable=var, state="readonly")
+            else:
+                control = ttk.Entry(page, textvariable=var, width=38)
+            control.grid(row=row, column=1, sticky="ew", pady=5)
+            if kind in ("file", "program", "drive"):
+                button(page, "File…", lambda k=key: browse(k, False)).grid(row=row, column=2, padx=4)
+            if kind in ("folder", "drive"):
+                button(page, "Folder…", lambda k=key: browse(k, True)).grid(row=row, column=3, padx=4)
+
+        if "Browser proxy" in pages:
+            page = pages["Browser proxy"]
+            label(page, "Enable Networking under Hardware. Start PILBROW.EXE in Windows 95\n"
+                  "with the address shown in the proxy console. Close that console to stop it.",
+                  muted, justify="left").grid(row=page.grid_size()[1], column=0, columnspan=3, sticky="w", pady=12)
+
+        def reset():
+            for key, var in variables.items():
+                var.set(initial.get(key, ""))
+
+        def run():
+            try:
+                values = {**initial, **{k: var.get() for k, var in variables.items()}}
+                args, text = settings.command(card, values, ROOT)
+                spec = settings.proxy_command(values, ROOT)
+                process = settings.start_proxy(spec, proxies) if spec else None
+            except (OSError, ValueError, SystemExit) as exc:
+                messagebox.showerror("Launch settings", str(exc), parent=dialog)
+                return
+            if spec:
+                proxy_options.update({k: values[k] for k, _, _ in settings.PROXY_FIELDS if k != "proxy"})
+
+            def finish():
+                submit.configure(state="normal", text="Start")
+                if start(replace(card, command=args, problem=""), text):
+                    dialog.destroy()
+
+            def wait_for_proxy():
+                if process.poll() is not None:
+                    error = f"Browser proxy exited with code {process.returncode} before boot."
+                elif settings.listening(spec[1]):
+                    finish()
+                    return
+                elif time.monotonic() < deadline:
+                    dialog.after(200, wait_for_proxy)
+                    return
+                else:
+                    error = f"Proxy is not listening on local port {spec[1]} after 15 seconds."
+                submit.configure(state="normal", text="Start")
+                messagebox.showerror("Browser proxy", error, parent=dialog)
+
+            if process is None:
+                finish()
+            else:
+                deadline = time.monotonic() + 15
+                submit.configure(state="disabled", text="Starting proxy…")
+                dialog.after(400, wait_for_proxy)
+
+        actions = tk.Frame(body, bg=bg)
+        actions.pack(fill="x", pady=(16, 0))
+        button(actions, "Reset", reset).pack(side="left")
+        submit = button(actions, "Start", run)
+        submit.pack(side="right")
+        button(actions, "Cancel", dialog.destroy).pack(side="right", padx=8)
+
+    def start(card, profile=""):
+        log = None
+        temp = None
+        try:
+            if profile:
+                temp = tempfile.TemporaryDirectory(prefix="pil-launch-")
+                path = Path(temp.name) / "session.conf"
+                path.write_text(profile, encoding="utf-8")
+                card = replace(card, command=card.command + ("--config", str(path)))
+            if profile or "--load-state" in card.command:
                 log = tempfile.TemporaryFile()
-            running[card.name] = launch(card, log), log, card
+            running[card.name] = launch(card, log), log, card, temp
         except (OSError, SystemExit, ValueError) as exc:
+            if temp:
+                temp.cleanup()
             if log:
                 log.close()
             messagebox.showerror(card.name, str(exc), parent=app)
+            return False
         draw()
+        return True
 
     def poll():
-        for name, (process, log, card) in list(running.items()):
+        for name, (process, log, card, temp) in list(running.items()):
             code = process.poll()
             if code is not None:
                 del running[name]
+                if temp:
+                    temp.cleanup()
                 refresh()
                 detail = ""
                 if log:
@@ -331,6 +492,10 @@ def main():
             label(top, card.detail, muted).place(x=78, y=35)
             actions = tk.Frame(box, bg=panel)
             actions.pack(fill="x", padx=16, pady=(0, 14))
+            edit = button(actions, "Settings…", lambda c=card: configure(c))
+            edit.pack(side="right", padx=(6, 0))
+            if busy:
+                edit.configure(state="disabled", cursor="")
             title = "Open"
             if card.source:
                 title = "Fresh start"

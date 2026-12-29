@@ -56,7 +56,7 @@ for driver setup and diagnostics.
   read modes 0–1, write modes 0–3, data rotate, ALU op, bit mask, map mask,
   `AH=10h` palette/DAC (`00h`–`03h`, `07h`–`09h`, `10h`, `12h`, `15h`,
   `17h`–`19h`), and `AX=1130h` (`BH=0/1/3`; `AX=1101h/1102h/1104h` font loads
-  for boot). Verified by `programs/dos/MANDVGA.COM` + `tools/verify_mandel_vga.py`.
+  for boot). Verified by `programs/dos/MANDVGA.COM` + `tests/integration/verify_mandel_vga.py`.
 - **VESA VBE 2.0 SVGA (`crates/pil-cpu/src/svga_vram.rs`, `crates/pil-bios/src/vbe.rs`):**
   4 MiB SVGA VRAM mapped behind the 64 KiB banked `A0000h` window and the
   Linear Framebuffer at `E0000000h`. `INT 10h AH=4Fh`: `4F00h` (VBE 1.2/2.0

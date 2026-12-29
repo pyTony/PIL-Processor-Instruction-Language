@@ -13,7 +13,7 @@ DINE_PROBE = {
 }
 # Only these reviewed frontend inputs bypass Rust/emulator verification.
 FRONTEND = {
-    "tools/pil_launcher.py", "tools/pil_snapshots.py", "tools/PILlauncher.cmd",
+    "tools/pil_launcher.py", "tools/pil_launch_settings.py", "tools/pil_snapshots.py", "tools/PILlauncher.cmd",
     "tools/termux_web.py", "tools/termux_web.html", "tools/dos_terminal.py",
     "tools/pil_debugger.py", "tools/makeshortcut.py",
     "tools/makecpmshortcut.py", "tools/make_os_shortcuts.py",
@@ -68,7 +68,7 @@ def classify(paths):
             selected.add("frontend")
             if path in {"tests/gui/test_export_runtime.py", "tests/gui/test_build_dine.py"}:
                 selected.add("delivery")
-        elif path in {"src/bin/pil-files.rs", "tools/verify_containers.py", "tools/verify_dos_probe.py", "programs/unhex.py"}:
+        elif path in {"src/bin/pil-files.rs", "tests/integration/verify_containers.py", "tests/integration/verify_dos_probe.py", "programs/unhex.py"}:
             selected.add("files")
         elif path in {"benches/execution.rs", "tools/bench.sh", "tools/bench.ps1", "tools/compare.sh", "tools/compare.ps1"}:
             selected.add("performance")

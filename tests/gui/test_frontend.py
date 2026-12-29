@@ -207,7 +207,7 @@ class FrontendTests(unittest.TestCase):
 
     def _dosbox_module(self):
         dosbox_spec = importlib.util.spec_from_file_location(
-            'verify_dosbox_cpu', Path(__file__).resolve().parents[2] / 'tools/verify_dosbox_cpu.py'
+            'verify_dosbox_cpu', Path(__file__).resolve().parents[2] / 'tests/integration/verify_dosbox_cpu.py'
         )
         dosbox_mod = importlib.util.module_from_spec(dosbox_spec)
         dosbox_spec.loader.exec_module(dosbox_mod)

@@ -149,37 +149,37 @@ jobs:
       if: github.event_name == 'schedule' || inputs.integration || inputs.backends
       name: 'integration: cargo build --locked --bins'
     - id: check_8
-      run: python tools/verify_debug_service.py
+      run: python tests/integration/verify_debug_service.py
       if: (github.event_name == 'schedule' || inputs.integration)
-      name: 'integration: python tools/verify_debug_service.py'
+      name: 'integration: python tests/integration/verify_debug_service.py'
     - id: check_9
       if: (github.event_name == 'schedule' || inputs.integration) && (runner.os == 'Windows')
-      run: python tools/verify_debug_service.py --window
-      name: 'integration: python tools/verify_debug_service.py --window'
+      run: python tests/integration/verify_debug_service.py --window
+      name: 'integration: python tests/integration/verify_debug_service.py --window'
     - id: check_10
-      run: python tools/verify_dos_probe.py
+      run: python tests/integration/verify_dos_probe.py
       if: (github.event_name == 'schedule' || inputs.integration || inputs.files)
-      name: 'integration: python tools/verify_dos_probe.py'
+      name: 'integration: python tests/integration/verify_dos_probe.py'
     - id: check_11
-      run: python tools/verify_dos_text_io.py
+      run: python tests/integration/verify_dos_text_io.py
       if: (github.event_name == 'schedule' || inputs.integration)
-      name: 'integration: python tools/verify_dos_text_io.py'
+      name: 'integration: python tests/integration/verify_dos_text_io.py'
     - id: check_12
-      run: python tools/verify_ansi_mandel.py
+      run: python tests/integration/verify_ansi_mandel.py
       if: (github.event_name == 'schedule' || inputs.integration)
-      name: 'integration: python tools/verify_ansi_mandel.py'
+      name: 'integration: python tests/integration/verify_ansi_mandel.py'
     - id: check_13
-      run: python tools/verify_dos_demos.py
+      run: python tests/integration/verify_dos_demos.py
       if: (github.event_name == 'schedule' || inputs.integration)
-      name: 'integration: python tools/verify_dos_demos.py'
+      name: 'integration: python tests/integration/verify_dos_demos.py'
     - id: check_14
       if: (github.event_name == 'schedule' || inputs.integration) && (runner.os == 'Linux')
-      run: python tools/verify_dos_console.py --engine target/debug/pil --out "${{ runner.temp }}/console-fixtures"
-      name: 'integration: python tools/verify_dos_console.py --engine target/debug/pil --out target/console-fixtures'
+      run: python tests/integration/verify_dos_console.py --engine target/debug/pil --out "${{ runner.temp }}/console-fixtures"
+      name: 'integration: python tests/integration/verify_dos_console.py --engine target/debug/pil --out target/console-fixtures'
     - id: check_15
       if: (github.event_name == 'schedule' || inputs.integration) && (runner.os == 'Windows')
-      run: python tools/verify_dos_console.py --engine target/debug/pil.exe --out "${{ runner.temp }}/console-fixtures"
-      name: 'integration: python tools/verify_dos_console.py --engine target/debug/pil.exe --out target/console-fixtures'
+      run: python tests/integration/verify_dos_console.py --engine target/debug/pil.exe --out "${{ runner.temp }}/console-fixtures"
+      name: 'integration: python tests/integration/verify_dos_console.py --engine target/debug/pil.exe --out target/console-fixtures'
     - id: check_16
       if: (github.event_name == 'schedule' || inputs.integration || inputs.backends) && runner.os == 'Linux'
       run: sudo apt-get update -q && sudo apt-get install -y -q dosbox-x
@@ -190,20 +190,20 @@ jobs:
         SDL_VIDEODRIVER: dummy
         SDL_AUDIODRIVER: dummy
       run: |
-        python tools/verify_dosbox_cpu.py --engine target/debug/pil --dosbox /usr/bin/dosbox-x --suite console --out "$RUNNER_TEMP/dosbox-console"
-        python tools/verify_dosbox_cpu.py --engine target/debug/pil --dosbox /usr/bin/dosbox-x --suite cga --out "$RUNNER_TEMP/dosbox-cga"
+        python tests/integration/verify_dosbox_cpu.py --engine target/debug/pil --dosbox /usr/bin/dosbox-x --suite console --out "$RUNNER_TEMP/dosbox-console"
+        python tests/integration/verify_dosbox_cpu.py --engine target/debug/pil --dosbox /usr/bin/dosbox-x --suite cga --out "$RUNNER_TEMP/dosbox-cga"
       name: 'integration: DOSBox console and CGA comparisons'
     - id: check_18
       if: (github.event_name == 'schedule' || inputs.backends) && runner.os == 'Linux'
       env:
         SDL_VIDEODRIVER: dummy
         SDL_AUDIODRIVER: dummy
-      run: python tools/verify_dosbox_cpu.py --engine target/debug/pil --dosbox /usr/bin/dosbox-x --suite cpu --out "${{ runner.temp }}/dosbox-cpu"
+      run: python tests/integration/verify_dosbox_cpu.py --engine target/debug/pil --dosbox /usr/bin/dosbox-x --suite cpu --out "${{ runner.temp }}/dosbox-cpu"
       name: 'backends: DOSBox CPU comparison'
     - id: check_19
-      run: python tools/verify_containers.py
+      run: python tests/integration/verify_containers.py
       if: (github.event_name == 'schedule' || inputs.integration || inputs.files)
-      name: 'integration: python tools/verify_containers.py'
+      name: 'integration: python tests/integration/verify_containers.py'
     - id: check_20
       if: (github.event_name == 'schedule' || inputs.integration) && (runner.os == 'Linux')
       run: sh tools/debug.sh --check
@@ -218,17 +218,17 @@ jobs:
       if: github.event_name == 'schedule' || inputs.integration
       run: cargo build --release --locked --bin pil
     - id: check_23
-      run: python tools/verify_mandel_cycle.py
+      run: python tests/integration/verify_mandel_cycle.py
       if: (github.event_name == 'schedule' || inputs.integration)
-      name: 'integration: python tools/verify_mandel_cycle.py'
+      name: 'integration: python tests/integration/verify_mandel_cycle.py'
     - id: check_24
-      run: python tools/verify_mandel_cga.py
+      run: python tests/integration/verify_mandel_cga.py
       if: (github.event_name == 'schedule' || inputs.integration)
-      name: 'integration: python tools/verify_mandel_cga.py'
+      name: 'integration: python tests/integration/verify_mandel_cga.py'
     - id: check_25
-      run: python tools/verify_mandel_vga.py
+      run: python tests/integration/verify_mandel_vga.py
       if: (github.event_name == 'schedule' || inputs.integration)
-      name: 'integration: python tools/verify_mandel_vga.py'
+      name: 'integration: python tests/integration/verify_mandel_vga.py'
     - id: check_26
       run: python tools/check_build_warnings.py
       if: github.event_name == 'schedule' || inputs.library || inputs.backends
@@ -250,28 +250,28 @@ jobs:
       if: runner.os == 'Linux' && (github.event_name == 'schedule' || inputs.forms)
       name: 'backends: cargo run --release --locked -- --emit-precompiled-forms crates/pil-cpu/src/precompiled/common_forms.rs --common --check'
     - id: check_31
-      run: python tools/verify_dine_library.py
+      run: python tests/integration/verify_dine_library.py
       if: (github.event_name == 'schedule' || inputs.library)
-      name: 'library: python tools/verify_dine_library.py'
+      name: 'library: python tests/integration/verify_dine_library.py'
     - id: check_32
       if: (github.event_name == 'schedule' || inputs.library) && (runner.os == 'Windows')
-      run: python tools/verify_dos_text_io.py --library target/release/dine.dll
-      name: 'library: python tools/verify_dos_text_io.py --library target/release/dine.dll'
+      run: python tests/integration/verify_dos_text_io.py --library target/release/dine.dll
+      name: 'library: python tests/integration/verify_dos_text_io.py --library target/release/dine.dll'
     - id: check_33
       if: (github.event_name == 'schedule' || inputs.library) && (runner.os == 'Linux')
-      run: python tools/verify_dos_text_io.py --library target/release/libdine.so
-      name: 'library: python tools/verify_dos_text_io.py --library target/release/libdine.so'
+      run: python tests/integration/verify_dos_text_io.py --library target/release/libdine.so
+      name: 'library: python tests/integration/verify_dos_text_io.py --library target/release/libdine.so'
     - id: check_34
-      run: python tools/verify_dine_executable.py
+      run: python tests/integration/verify_dine_executable.py
       if: (github.event_name == 'schedule' || inputs.library)
-      name: 'library: python tools/verify_dine_executable.py'
+      name: 'library: python tests/integration/verify_dine_executable.py'
     - id: check_35
       if: (github.event_name == 'schedule' || inputs.library) && runner.os == 'Windows'
-      run: python tools/verify_native_application.py --engine target/release/pil.exe --runtime target/release/dine.dll
+      run: python tests/integration/verify_native_application.py --engine target/release/pil.exe --runtime target/release/dine.dll
       name: 'library: native applications without original inputs'
     - id: check_36
       if: (github.event_name == 'schedule' || inputs.library) && runner.os == 'Linux'
-      run: python tools/verify_native_application.py --engine target/release/pil --runtime target/release/libdine.so
+      run: python tests/integration/verify_native_application.py --engine target/release/pil --runtime target/release/libdine.so
       name: 'library: native applications without original inputs'
     - id: check_37
       run: cargo test --locked -p pil --lib backend_proof_ -- --ignored
@@ -287,7 +287,7 @@ jobs:
       run: ./tools/mandelbrot.ps1 -Size $env:MANDEL_SIZE -Iterations 32
       name: 'backends: render Mandelbrot (Windows)'
     - id: check_40
-      run: python tools/verify_mandelbrot.py target/mandelbrot/${{ env.MANDEL_SIZE }}x${{ env.MANDEL_SIZE }}-i32/mandelbrot.pgm ${{ env.MANDEL_SIZE }} 32
+      run: python tests/integration/verify_mandelbrot.py target/mandelbrot/${{ env.MANDEL_SIZE }}x${{ env.MANDEL_SIZE }}-i32/mandelbrot.pgm ${{ env.MANDEL_SIZE }} 32
       if: (github.event_name == 'schedule' || inputs.backends)
       name: 'backends: verify Mandelbrot pixels'
     - id: check_41
@@ -364,7 +364,7 @@ jobs:
       if: always()
       env:
         STEP_RESULTS: ${{ toJSON(steps) }}
-        STEP_NAMES: '{"check_1":"dos: focused Rust tests","check_2":"core: cargo test --locked -- --show-output","check_3":"core: cargo run --locked -- --selftest","check_4":"core: cargo run --locked -- --numeric-test","check_5":"frontend: build engine once","check_6":"frontend: Python GUI and engine checks","check_7":"integration: cargo build --locked --bins","check_8":"integration: python tools/verify_debug_service.py","check_9":"integration: python tools/verify_debug_service.py --window","check_10":"integration: python tools/verify_dos_probe.py","check_11":"integration: python tools/verify_dos_text_io.py","check_12":"integration: python tools/verify_ansi_mandel.py","check_13":"integration: python tools/verify_dos_demos.py","check_14":"integration: python tools/verify_dos_console.py --engine target/debug/pil --out target/console-fixtures","check_15":"integration: python tools/verify_dos_console.py --engine target/debug/pil.exe --out target/console-fixtures","check_16":"integration: sudo apt-get update -q && sudo apt-get install -y -q dosbox-x","check_17":"integration: DOSBox console and CGA comparisons","check_18":"backends: DOSBox CPU comparison","check_19":"integration: python tools/verify_containers.py","check_20":"integration: sh tools/debug.sh --check","check_21":"integration: ./tools/debug.ps1 -Check","check_22":"integration: release engine for graphics checks","check_23":"integration: python tools/verify_mandel_cycle.py","check_24":"integration: python tools/verify_mandel_cga.py","check_25":"integration: python tools/verify_mandel_vga.py","check_26":"backends: python tools/check_build_warnings.py","check_27":"frontend: python tools/check_build_warnings.py check --locked --features x11","check_28":"backends: python tools/check_build_warnings.py build --release --locked --lib --features dine-library","check_29":"backends: cargo run --release --locked -- --emit-precompiled-forms crates/pil-cpu/src/precompiled/forms.rs --check","check_30":"backends: cargo run --release --locked -- --emit-precompiled-forms crates/pil-cpu/src/precompiled/common_forms.rs --common --check","check_31":"library: python tools/verify_dine_library.py","check_32":"library: python tools/verify_dos_text_io.py --library target/release/dine.dll","check_33":"library: python tools/verify_dos_text_io.py --library target/release/libdine.so","check_34":"library: python tools/verify_dine_executable.py","check_35":"library: native applications without original inputs","check_36":"library: native applications without original inputs","check_37":"backends: cargo test --locked -p pil --lib backend_proof_ -- --ignored","check_38":"backends: render Mandelbrot (Linux)","check_39":"backends: render Mandelbrot (Windows)","check_40":"backends: verify Mandelbrot pixels","check_41":"backends: sh tools/mandelbrot.sh --compare 256 32","check_42":"backends: ./tools/mandelbrot.ps1 -Compare -Size 256 -Iterations 32","check_43":"delivery: python tools/export_runtime.py target/runtime-source --verify","check_44":"delivery: release engine","check_45":"delivery: python tools/package.py","check_46":"performance: cargo test --locked -p pil --lib benchmark_ -- --ignored","check_47":"performance: sh tools/bench.sh 10000 5","check_48":"performance: sh tools/bench.sh 10000 5 --uncached","check_49":"performance: ./tools/bench.ps1 -Iterations 10000 -Samples 5","check_50":"performance: ./tools/bench.ps1 -Iterations 10000 -Samples 5 -Uncached","check_51":"performance: sh tools/compare.sh 10000 5","check_52":"performance: ./tools/compare.ps1 -Iterations 10000 -Samples 5","check_53":"Upload backend evidence"}'
+        STEP_NAMES: '{"check_1":"dos: focused Rust tests","check_2":"core: cargo test --locked -- --show-output","check_3":"core: cargo run --locked -- --selftest","check_4":"core: cargo run --locked -- --numeric-test","check_5":"frontend: build engine once","check_6":"frontend: Python GUI and engine checks","check_7":"integration: cargo build --locked --bins","check_8":"integration: python tests/integration/verify_debug_service.py","check_9":"integration: python tests/integration/verify_debug_service.py --window","check_10":"integration: python tests/integration/verify_dos_probe.py","check_11":"integration: python tests/integration/verify_dos_text_io.py","check_12":"integration: python tests/integration/verify_ansi_mandel.py","check_13":"integration: python tests/integration/verify_dos_demos.py","check_14":"integration: python tests/integration/verify_dos_console.py --engine target/debug/pil --out target/console-fixtures","check_15":"integration: python tests/integration/verify_dos_console.py --engine target/debug/pil.exe --out target/console-fixtures","check_16":"integration: sudo apt-get update -q && sudo apt-get install -y -q dosbox-x","check_17":"integration: DOSBox console and CGA comparisons","check_18":"backends: DOSBox CPU comparison","check_19":"integration: python tests/integration/verify_containers.py","check_20":"integration: sh tools/debug.sh --check","check_21":"integration: ./tools/debug.ps1 -Check","check_22":"integration: release engine for graphics checks","check_23":"integration: python tests/integration/verify_mandel_cycle.py","check_24":"integration: python tests/integration/verify_mandel_cga.py","check_25":"integration: python tests/integration/verify_mandel_vga.py","check_26":"backends: python tools/check_build_warnings.py","check_27":"frontend: python tools/check_build_warnings.py check --locked --features x11","check_28":"backends: python tools/check_build_warnings.py build --release --locked --lib --features dine-library","check_29":"backends: cargo run --release --locked -- --emit-precompiled-forms crates/pil-cpu/src/precompiled/forms.rs --check","check_30":"backends: cargo run --release --locked -- --emit-precompiled-forms crates/pil-cpu/src/precompiled/common_forms.rs --common --check","check_31":"library: python tests/integration/verify_dine_library.py","check_32":"library: python tests/integration/verify_dos_text_io.py --library target/release/dine.dll","check_33":"library: python tests/integration/verify_dos_text_io.py --library target/release/libdine.so","check_34":"library: python tests/integration/verify_dine_executable.py","check_35":"library: native applications without original inputs","check_36":"library: native applications without original inputs","check_37":"backends: cargo test --locked -p pil --lib backend_proof_ -- --ignored","check_38":"backends: render Mandelbrot (Linux)","check_39":"backends: render Mandelbrot (Windows)","check_40":"backends: verify Mandelbrot pixels","check_41":"backends: sh tools/mandelbrot.sh --compare 256 32","check_42":"backends: ./tools/mandelbrot.ps1 -Compare -Size 256 -Iterations 32","check_43":"delivery: python tools/export_runtime.py target/runtime-source --verify","check_44":"delivery: release engine","check_45":"delivery: python tools/package.py","check_46":"performance: cargo test --locked -p pil --lib benchmark_ -- --ignored","check_47":"performance: sh tools/bench.sh 10000 5","check_48":"performance: sh tools/bench.sh 10000 5 --uncached","check_49":"performance: ./tools/bench.ps1 -Iterations 10000 -Samples 5","check_50":"performance: ./tools/bench.ps1 -Iterations 10000 -Samples 5 -Uncached","check_51":"performance: sh tools/compare.sh 10000 5","check_52":"performance: ./tools/compare.ps1 -Iterations 10000 -Samples 5","check_53":"Upload backend evidence"}'
         TESTED_SHA: ${{ github.sha }}
       run: python tools/ci_report.py
     - name: Upload compact CI report
@@ -387,14 +387,14 @@ jobs:
     - run: python tools/build_selftest.py --check
     - run: python tools/build_hello.py --check
     - run: python tools/build_numeric.py --check
-    - run: python tools/verify_memory.py
-    - run: python tools/verify_descriptions.py
-    - run: python tools/verify_flow.py
-    - run: python tools/verify_extensions.py
-    - run: python tools/verify_rotates.py
-    - run: python tools/verify_exchange.py
-    - run: python tools/verify_flag_transfer.py
-    - run: python tools/verify_direction_flag.py
+    - run: python tests/integration/verify_memory.py
+    - run: python tests/integration/verify_descriptions.py
+    - run: python tests/integration/verify_flow.py
+    - run: python tests/integration/verify_extensions.py
+    - run: python tests/integration/verify_rotates.py
+    - run: python tests/integration/verify_exchange.py
+    - run: python tests/integration/verify_flag_transfer.py
+    - run: python tests/integration/verify_direction_flag.py
   policy:
     if: github.event_name == 'schedule' || inputs.policy
     runs-on: ubuntu-latest

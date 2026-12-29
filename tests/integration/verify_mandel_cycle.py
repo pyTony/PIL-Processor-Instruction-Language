@@ -3,10 +3,10 @@
 from pathlib import Path
 import sys
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools"))
 from dos_terminal import Session, find_engine
 
-root = Path(__file__).resolve().parents[1]
+root = Path(__file__).resolve().parents[2]
 engine = root / 'target' / 'release' / ('pil.exe' if sys.platform == 'win32' else 'pil')
 session = Session(find_engine(str(engine)), root / 'programs' / 'dos' / 'MANDCYC.COM')
 try:

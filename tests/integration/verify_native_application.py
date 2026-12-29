@@ -14,7 +14,7 @@ import subprocess
 import sys
 import tempfile
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 
 
 def build_elf32(code, writable=False, base_vaddr=0x08048000):

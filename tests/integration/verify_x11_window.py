@@ -14,9 +14,10 @@ such as Linux receives: set-1 scan codes with Shift, Ctrl, E0h keys, F-keys
 and a held key's repeats. Then the window is closed through the window
 manager protocol and pil must exit.
 
-    python tools/verify_x11_window.py [--pil PATH]
+    python tests/integration/verify_x11_window.py [--pil PATH]
 """
 import argparse
+from pathlib import Path
 import os
 import re
 import shutil
@@ -25,7 +26,7 @@ import sys
 import tempfile
 import time
 
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+ROOT = str(Path(__file__).resolve().parents[2])
 
 # X key codes are evdev codes + 8.
 A, SHIFT_L, CTRL_L, C, UP, F1, DELETE, CTRL_R, KP_ENTER = 38, 50, 37, 54, 111, 67, 119, 105, 104

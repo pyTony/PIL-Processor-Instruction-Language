@@ -7,7 +7,7 @@ It is not a64-bit guest implementation or a full386 hardware conformance claim.
 On an x86-64 PC,from the dev branch:
 
 ```sh
-python tools/verify_host_cpu.py
+python tests/integration/verify_host_cpu.py
 ```
 
 Or run directly without the helper:
