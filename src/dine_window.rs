@@ -181,8 +181,8 @@ fn capture_system_key(vk:u32,down:bool,alt:bool,ctrl:bool,active:bool,owned:u16)
     bit!=0&&(owned&bit!=0||down&&active&&(matches!(vk,0x5b|0x5c)||alt&&!ctrl))
 }
 
-#[cfg(any(windows,test))]
-fn merge_surface_dirty(
+#[cfg(any(windows,all(unix,feature="x11"),test))]
+pub(crate) fn merge_surface_dirty(
     prev:(usize,usize,usize,u8,crate::dine_surface::DirtyRegion),
     next:(usize,usize,usize,u8,crate::dine_surface::DirtyRegion),
 )->crate::dine_surface::DirtyRegion{
