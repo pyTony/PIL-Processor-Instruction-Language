@@ -13,7 +13,7 @@ DOCUMENTS={'README.md':'README.md','USAGE.md':'docs/USAGE.md',
            'PYTHON_EXTRAS.md':'docs/PYTHON_EXTRAS.md',
            'PYTHON_EXAMPLES.md':'docs/PYTHON_EXAMPLES.md',
            'EXAMPLES.md':'docs/EXAMPLES.md','CREDITS.md':'docs/CREDITS.md'}
-PATTERNS += ('.cargo/config.toml', 'tools/download_software.py', 'docs/software/catalog.json')
+PATTERNS += ('.cargo/config.toml', 'tools/download_software.py', 'docs/software/catalog.json', 'docs/TIMELINE.html')
 # No demonstration images, benchmark drivers, test modules or development tools.
 DEV_FILES = {"src/form_generator.rs", "src/native.rs", "src/mandelbrot.rs", "crates/pil-z80/src/tests.rs"}
 DEV_ATTR = re.compile(rb'(?m)^\s*#\[(?:test\]|cfg\((?:test\)|all\(test,|.*"(?:development|test-support)"))')
