@@ -190,10 +190,11 @@ mod tests {
         for (reg, expected) in [
             (0x04, 0x0010_0003),
             (0x34, 0x40),
-            (0x40, 0x003c_0009),
+            (0x40, 0x0040_0009),
             (0x44, u32::from_le_bytes(*b"DINE")),
-            (0x48, 0x0001_0002),
-            (0x4c, 3),
+            (0x48, 0x0001_0003),
+            (0x4c, 0x1f),
+            (0x7c, pil_cpu::dine_2d::DINE_MMIO_BASE),
         ] {
             p.cpu.regs[7] = reg;
             bios(&mut p, 0xb10a);
@@ -209,7 +210,7 @@ mod tests {
         out(&mut p, 0xcfc, 0);
         assert_eq!(input(&mut p, 0xcfe, 2) as u16, 0x10);
         out(&mut p, 0xcf8, 0x8000_1040);
-        assert_eq!(input(&mut p, 0xcfe, 1) as u8, 60);
+        assert_eq!(input(&mut p, 0xcfe, 1) as u8, 64);
         assert_eq!(pci::read(&p, 0, 0x34, 1), 0);
         assert_eq!(pci::read(&p, 0x11, 0x44, 4), u32::MAX);
         crate::boot::reset(&mut p).unwrap();
@@ -334,6 +335,72 @@ mod tests {
         assert_eq!(pci::read(&p, 0x10, 0x54, 4), 0);
         submit(&mut p, 3);
         assert_eq!(p.ram.svga().unwrap().bytes(), expected);
+    }
+
+    #[test]
+    fn dine_multi_bpp_fill_copy_and_mmio_work_and_survive_restore() {
+        use pil_cpu::dine_2d::{DINE_MMIO_BASE, OP_COPY_RECT, OP_FILL_RECT, STATUS_OK};
+        for (mode, bpp, color) in [
+            (0x4111u32, 2usize, 0xf81fu32),
+            (0x4121u32, 4usize, 0x0011_2233u32),
+        ] {
+            let mut p = pc();
+            p.cpu.regs[0] = 0x4f02;
+            p.cpu.regs[3] = mode;
+            crate::dispatch(&mut p, 0x10).unwrap();
+            let pitch = 640 * bpp;
+
+            // PCI mailbox multi-bpp FILL_RECT (0x0102)
+            pci::write(&mut p, 0x10, 0x50, 4, 0x2222_0101);
+            pci::write(&mut p, 0x10, 0x70, 4, (5 << 16) | 10);
+            pci::write(&mut p, 0x10, 0x74, 4, (3 << 16) | 4);
+            pci::write(&mut p, 0x10, 0x78, 4, color);
+            pci::write(&mut p, 0x10, 0x50, 4, 0x2222_0102);
+            assert_eq!(pci::read(&p, 0x10, 0x54, 4), 0x2222_0004);
+            let le = color.to_le_bytes();
+            let off = 5 * pitch + 10 * bpp;
+            assert_eq!(&p.ram.svga().unwrap().bytes()[off..off + bpp], &le[..bpp]);
+
+            // PCI mailbox COPY_RECT (0x0103)
+            pci::write(&mut p, 0x10, 0x50, 4, 0x2223_0101);
+            pci::write(&mut p, 0x10, 0x70, 4, (6 << 16) | 12); // dst (12,6) overlaps src (10,5)
+            pci::write(&mut p, 0x10, 0x74, 4, (3 << 16) | 4);
+            pci::write(&mut p, 0x10, 0x78, 4, (5 << 16) | 10); // src (10,5)
+            pci::write(&mut p, 0x10, 0x50, 4, 0x2223_0103);
+            assert_eq!(pci::read(&p, 0x10, 0x54, 4), 0x2223_0004);
+            let dst_off = 8 * pitch + 15 * bpp;
+            assert_eq!(&p.ram.svga().unwrap().bytes()[dst_off..dst_off + bpp], &le[..bpp]);
+
+            // Direct MMIO aperture (0xE100_0000)
+            let gen_before = p.ram.video_generation();
+            let _ = p.ram.svga().unwrap().take_dirty_range();
+            p.ram.store(DINE_MMIO_BASE + 0x30, MemWidth::Dword, (20 << 16) | 30).unwrap();
+            p.ram.store(DINE_MMIO_BASE + 0x34, MemWidth::Dword, (2 << 16) | 5).unwrap();
+            p.ram.store(DINE_MMIO_BASE + 0x3c, MemWidth::Dword, color).unwrap();
+            p.ram.store(DINE_MMIO_BASE + 0x40, MemWidth::Dword, OP_FILL_RECT).unwrap();
+            assert_eq!(p.ram.load(DINE_MMIO_BASE + 0x0c, MemWidth::Dword).unwrap(), STATUS_OK);
+            assert_ne!(p.ram.video_generation(), gen_before);
+            assert_eq!(p.ram.svga().unwrap().take_dirty_rows(0, pitch, 480), Some((20, 2)));
+
+            p.ram.store(DINE_MMIO_BASE + 0x30, MemWidth::Dword, (40 << 16) | 50).unwrap();
+            p.ram.store(DINE_MMIO_BASE + 0x34, MemWidth::Dword, (2 << 16) | 5).unwrap();
+            p.ram.store(DINE_MMIO_BASE + 0x38, MemWidth::Dword, (20 << 16) | 30).unwrap();
+            p.ram.store(DINE_MMIO_BASE + 0x40, MemWidth::Dword, OP_COPY_RECT).unwrap();
+            assert_eq!(p.ram.load(DINE_MMIO_BASE + 0x0c, MemWidth::Dword).unwrap(), STATUS_OK);
+            let copy_off = 40 * pitch + 50 * bpp;
+            assert_eq!(&p.ram.svga().unwrap().bytes()[copy_off..copy_off + bpp], &le[..bpp]);
+
+            // Savestate round-trip keeps VRAM and clears transient MMIO state.
+            p.disks = Default::default();
+            let mut state = Vec::new();
+            pil_pc::savestate::save_machine(&mut p, &[], &mut state).unwrap();
+            p.ram.store(DINE_MMIO_BASE + 0x30, MemWidth::Dword, 0x1234_5678).unwrap();
+            p.ram.svga_mut().unwrap().clear();
+            pil_pc::savestate::load_machine(&mut p, &mut state.as_slice(), false).unwrap();
+            assert_eq!(p.ram.load(DINE_MMIO_BASE + 0x0c, MemWidth::Dword).unwrap(), 0);
+            assert_eq!(p.ram.load(DINE_MMIO_BASE + 0x30, MemWidth::Dword).unwrap(), 0);
+            assert_eq!(&p.ram.svga().unwrap().bytes()[copy_off..copy_off + bpp], &le[..bpp]);
+        }
     }
 
     #[test]
