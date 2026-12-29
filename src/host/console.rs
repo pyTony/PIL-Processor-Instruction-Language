@@ -1570,6 +1570,14 @@ impl Front{
             groups.push((title,items));
         }
         use super::session::FolderMenu;
+        if booted && session.machine().is_some_and(|p|p.ata.has_secondary()||p.disks.cdrom.is_some()){
+            let mut items=Vec::new();
+            #[cfg(windows)]
+            items.push((141,"Mount ISO...".into()));
+            items.push((148,"Mount clipboard ISO path".into()));
+            items.push((147,"Eject CD-ROM".into()));
+            groups.push(("CD-ROM".into(),items));
+        }
         if matches!(session.folder_menu,FolderMenu::Available|FolderMenu::Mounted){
             let mut items=Vec::new();
             #[cfg(windows)]
@@ -1616,6 +1624,25 @@ impl Front{
     fn media_command(&mut self,session:&mut Session,id:u16)->Option<String>{
         #[cfg(any(windows,all(unix,feature="x11")))]
         {
+            if (140..=149).contains(&id){
+                let res=match id{
+                    #[cfg(windows)]
+                    141=>match media_dialog::cdrom(){
+                        Ok(Some(path))=>session.mount_cdrom(&path),
+                        Ok(None)=>return None,
+                        Err(e)=>Err(e),
+                    },
+                    148=>crate::dine_window::clipboard()
+                        .ok_or_else(||"clipboard has no text path; copy an ISO path first".to_string())
+                        .and_then(|text|{
+                            let path=clipboard_mount_path(&text)?;
+                            session.mount_cdrom(&crate::dos_config::host_path(path))
+                        }),
+                    147=>session.eject_cdrom(),
+                    _=>return None,
+                };
+                return Some(res.unwrap_or_else(|e|e));
+            }
             let drive=*b"ABDE".get(usize::from(id.saturating_sub(100)/10))?;
             let action=id%10;
             if drive==b'D' && session.machine().is_some_and(|p|p.booted){

@@ -103,13 +103,24 @@ impl Ata{
 
     pub fn activity(&self)->&[CommandActivity;2]{&self.activity}
 
+    pub fn enable_secondary(&mut self){
+        self.secondary.get_or_insert_with(Default::default);
+    }
+    pub fn has_secondary(&self)->bool{self.secondary.is_some()}
+    pub fn notify_cdrom_changed(&mut self){
+        self.secondary.get_or_insert_with(Default::default).media_changed();
+    }
+    pub fn notify_cdrom_ejected(&mut self){
+        if let Some(cd)=&mut self.secondary{cd.media_ejected();}
+    }
+
     /// Port I/O for the controller; None for other ports or without a disk.
     /// `word` is a 16-bit access, valid at the data port only.
     pub fn io<F>(p:&mut Machine<F>,port:u16,input:bool,word:bool,value:u16)->Result<Option<u16>,String>{
         if matches!(port,0x170..=0x177|0x376){
-            let Some(cd)=&mut p.disks.cdrom else{return Ok(None)};
+            if p.disks.cdrom.is_none() && p.ata.secondary.is_none(){return Ok(None);}
             let drive=p.ata.secondary.get_or_insert_with(Default::default);
-            return Ok(Some(drive.io(port,input,word,value,cd,&mut p.speaker.pic)));
+            return Ok(Some(drive.io(port,input,word,value,p.disks.cdrom.as_mut(),&mut p.speaker.pic)));
         }
         if p.disks.fixed().is_none()||!matches!(port,0x1f0..=0x1f7|0x3f6){return Ok(None);}
         if word!=(port==0x1f0){return Err(format!("{} ATA access to port {port:03X}h is not modelled",if word{"word"}else{"byte"}));}

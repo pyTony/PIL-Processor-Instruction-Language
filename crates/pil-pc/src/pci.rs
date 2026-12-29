@@ -248,12 +248,11 @@ fn mask(width: u8) -> u32 {
 
 pub fn read<F>(p: &Machine<F>, bdf: u16, offset: u8, width: u8) -> u32 {
     let reg = offset & 0xfc;
+    let has_fixed = p.disks.fixed().is_some();
+    let has_cdrom = p.disks.cdrom.is_some() || p.ata.has_secondary();
     let value = match bdf {
         0 => bridge(reg),
-        IDE if p.disks.fixed().is_some() || p.disks.cdrom.is_some() => p
-            .speaker
-            .pci
-            .ide(reg, p.disks.fixed().is_some(), p.disks.cdrom.is_some()),
+        IDE if has_fixed || has_cdrom => p.speaker.pci.ide(reg, has_fixed, has_cdrom),
         AUDIO => p.speaker.pci.audio.config(reg),
         VGA => p.speaker.pci.video(reg),
         NIC => p
@@ -278,9 +277,9 @@ pub fn write<F>(p: &mut Machine<F>, bdf: u16, offset: u8, width: u8, value: u32)
         let shift = (offset & 3) * 8;
         let bits = mask(width) << shift;
         audio.configure(reg, (audio.config(reg) & !bits) | ((value << shift) & bits));
-    } else if bdf == IDE && (p.disks.fixed().is_some() || p.disks.cdrom.is_some()) {
+    } else if bdf == IDE && (p.disks.fixed().is_some() || p.disks.cdrom.is_some() || p.ata.has_secondary()) {
         let has_fixed = p.disks.fixed().is_some();
-        let has_cdrom = p.disks.cdrom.is_some();
+        let has_cdrom = p.disks.cdrom.is_some() || p.ata.has_secondary();
         let bus = &mut p.speaker.pci;
         let shift = (offset & 3) * 8;
         let bits = mask(width) << shift;

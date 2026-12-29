@@ -73,6 +73,10 @@ pub(super) fn load_state()->Result<Option<PathBuf>,String>{
     let filter="PIL VM state (*.pilstate)\0*.pilstate\0All files\0*.*\0\0";
     choose_file_ext(filter,"Load VM state",false,"pilstate").map(|s|s.map(|(path,_)|path))
 }
+pub(super) fn cdrom()->Result<Option<PathBuf>,String>{
+    let filter="CD-ROM images (*.iso)\0*.iso\0All files\0*.*\0\0";
+    choose_file_ext(filter,"Mount CD-ROM image",false,"iso").map(|s|s.map(|(path,_)|path))
+}
 /// Choose an existing host path for the configuration editor.
 pub(crate) fn config_file(key:&str)->Result<Option<PathBuf>,String>{
     let filter=match key{
