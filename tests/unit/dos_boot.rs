@@ -1864,6 +1864,70 @@ fn vm86_rtc_callback_does_not_claim_unmodelled_functions_or_replacement_rom(){
 }
 
 #[test]
+fn vm86_rtc_mrci_probe_preserves_state_and_passes_through_other_b0_calls(){
+    for saved_flags in [0x3242u32,0x3243]{
+        let mut p=vm86_disk_frame();
+        p.cpu.eip=0xf04e;
+        p.cpu.regs[0]=0x1234_b001;
+        p.cpu.regs[1]=0x5678_4d52;
+        p.cpu.regs[2]=0x9abc_4349;
+        p.cpu.regs[3]=0x55;
+        p.selectors[0]=0x1111;
+        p.image.selectors[0]=0x1111;
+        p.cpu.regs[7]=0x2222;
+        p.ram.store(0x9004,MemWidth::Word,saved_flags).unwrap();
+        let regs=p.cpu.regs;
+        let r=run(p,2).unwrap();
+        assert!(matches!(r.stop,Stop::Budget),"{:?}",r.stop);
+        assert!(r.exceptions.is_empty(),"{:?}",r.exceptions);
+        let p=r.loaded;
+        assert_eq!((p.selectors[1],p.cpu.eip,p.cpu.regs[4]),(0,0x7c00,0x9006));
+        assert_eq!(p.cpu.regs[0],regs[0]);
+        assert_eq!(p.cpu.regs[1],regs[1]);
+        assert_eq!(p.cpu.regs[2],regs[2]);
+        assert_eq!(p.cpu.regs[3],regs[3]);
+        assert_eq!(p.cpu.regs[7],regs[7]);
+        assert_eq!(p.selectors[0],0x1111);
+        assert_eq!(p.cpu.eflags&1,saved_flags&1);
+    }
+    for (ax,cx,dx) in [(0xb000u32,0x4d52u32,0x4349u32),(0xb001,0,0x4349),(0xb001,0x4d52,0)]{
+        let mut p=vm86_disk_frame();
+        p.cpu.eip=0xf04e;
+        p.cpu.regs[0]=ax;
+        p.cpu.regs[1]=cx;
+        p.cpu.regs[2]=dx;
+        let before=p.cpu.clone();
+        assert!(!crate::bios::services::vm86_rtc_entry(&mut p).unwrap());
+        assert_eq!(p.cpu,before);
+    }
+}
+
+#[test]
+fn vm86_system_absent_probes_return_unsupported_and_pass_through_other_d8_calls(){
+    for ax in [0xd801u32,0xbf03]{
+        let mut p=vm86_disk_frame();
+        p.cpu.eip=0xf03f;
+        p.cpu.regs[0]=ax;
+        let before=p.cpu.clone();
+        assert!(!crate::bios::services::vm86_system_probe_entry(&mut p).unwrap());
+        assert_eq!(p.cpu,before);
+    }
+    for ax in [0x4100u32,0x8400,0xc100,0xc300,0xd800,0xbf00,0xe980,0xec00]{
+        let mut p=vm86_disk_frame();
+        p.cpu.eip=0xf03f;
+        p.cpu.regs[0]=0x2468_0000|ax;
+        p.ram.store(0x9004,MemWidth::Word,0x3242).unwrap();
+        let r=run(p,2).unwrap();
+        assert!(matches!(r.stop,Stop::Budget),"{ax:#x}: {:?}",r.stop);
+        assert!(r.exceptions.is_empty(),"{ax:#x}: {:?}",r.exceptions);
+        let p=r.loaded;
+        assert_eq!((p.selectors[1],p.cpu.eip,p.cpu.regs[4]),(0,0x7c00,0x9006));
+        assert_eq!(p.cpu.regs[0],0x2468_8600|(ax&0xff),"{ax:#x}");
+        assert_eq!(p.cpu.eflags&1,1,"{ax:#x}");
+    }
+}
+
+#[test]
 fn vm86_pci_bios_int1a_answers_install_find_config_and_unsupported(){
     let mut p=vm86_disk_frame();
     p.nic=Some(crate::pc::rtl8139::Rtl8139::new(false));
