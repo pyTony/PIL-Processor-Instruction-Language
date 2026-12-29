@@ -15,9 +15,13 @@ import subprocess
 import sys
 
 root = Path(__file__).resolve().parent.parent
+if str(root / "launcher") not in sys.path:
+    sys.path.insert(0, str(root / "launcher"))
+from pil_media import resolve_disk_root as _resolve_disk_root
+
 default_disk_root = root / "cpm_disks"
-icon = root / "tools" / "PILcpm.ico"
-png = root / "tools" / "PILcpm.png"
+icon = root / "launcher" / "icons" / "PILcpm.ico"
+png = root / "launcher" / "icons" / "PILcpm.png"
 
 
 def executable_candidates():
@@ -39,14 +43,7 @@ def has_disk_files(disk_dir):
 
 
 def resolve_disk_root(explicit):
-    raw = explicit or os.environ.get("PIL_CPM_DISK")
-    if not raw:
-        sibling = root.parent / "z80-cpm" / "disks"
-        if not has_disk_files(default_disk_root) and sibling.is_dir():
-            return sibling
-        return default_disk_root
-    path = Path(raw).expanduser()
-    return path if path.is_absolute() else (root / path)
+    return _resolve_disk_root(explicit, root=root)
 
 
 def validate_setup(disk_root):
@@ -83,7 +80,7 @@ def windows(disk_root, charset):
                 sizes=[(n, n) for n in (16, 24, 32, 48, 64, 128, 256)],
             )
         except ImportError:
-            fallback = root / "tools" / "PILdos.ico"
+            fallback = root / "launcher" / "icons" / "PILdos.ico"
             if fallback.is_file():
                 chosen_icon = fallback
     args_list = [f'--disk "{disk_root}"']

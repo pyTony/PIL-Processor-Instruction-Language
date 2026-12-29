@@ -30,9 +30,15 @@ with tempfile.TemporaryDirectory() as temp:
                     ('delivery/debug.ps1','debug.ps1')]:
         files[root/src]=dst
     files[root/'pildos.conf.example']='pildos.conf.example'
-    for path in ('tools/download_software.py', 'tools/install_env.py',
-                 'tools/makecpmshortcut.py', 'docs/software/catalog.json'):
+    for path in ('tools/download_software.py', 'tools/install_env.py', 'docs/software/catalog.json',
+                 'launcher/README.md', 'launcher/PILlauncher.cmd', 'launcher/PILlauncher.sh',
+                 'launcher/make_launcher_shortcut.py', 'launcher/pil_launcher.py',
+                 'launcher/pil_launch_settings.py', 'launcher/pil_snapshots.py',
+                 'launcher/pil_media.py', 'launcher/pil_installer.py'):
         files[root/path]=path
+    for icon in sorted((root/'launcher'/'icons').glob('*')):
+        if icon.is_file():
+            files[icon] = icon.relative_to(root).as_posix()
     with zipfile.ZipFile(dist/(name+'.zip'),'w',zipfile.ZIP_DEFLATED) as archive:
         manifest=[]
         for source,target in files.items():

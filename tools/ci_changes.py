@@ -18,11 +18,8 @@ FRONTEND = {
     "tools/pil_debugger.py", "tools/makeshortcut.py",
     "tools/makecpmshortcut.py", "tools/make_os_shortcuts.py",
     "tools/make_retro_shortcut.py",
-    "tools/PILdos.sh", "tools/PILdos.vbs", "tools/PILdos.ico", "tools/PILdos.png",
+    "tools/PILdos.sh", "tools/PILdos.vbs",
     "tools/PILboot.sh", "tools/PILboot.vbs",
-    "tools/PILcpm.ico", "tools/PILcpm.png",
-    "tools/PILkolibri.ico", "tools/PILkolibri.png",
-    "tools/PILlinux.ico", "tools/PILlinux.png",
     "pildos.conf.example",
 }
 # These only select/build/load the shared runtime; they do not implement CPU
@@ -64,9 +61,9 @@ def classify(paths):
             selected.add("web")
         elif path in RUNTIME_LAUNCHERS:
             selected.update(("frontend", "library", "delivery"))
-        elif path in FRONTEND or path.startswith("tests/gui/"):
+        elif path in FRONTEND or path.startswith(("tests/gui/", "launcher/")):
             selected.add("frontend")
-            if path in {"tests/gui/test_export_runtime.py", "tests/gui/test_build_dine.py"}:
+            if path in {"tests/gui/test_export_runtime.py", "tests/gui/test_build_dine.py"} or path.startswith("launcher/"):
                 selected.add("delivery")
         elif path in {"src/bin/pil-files.rs", "tests/integration/verify_containers.py", "tests/integration/verify_dos_probe.py", "programs/unhex.py"}:
             selected.add("files")

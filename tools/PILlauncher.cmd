@@ -1,2 +1,2 @@
 @echo off
-start "" pythonw.exe "%~dp0pil_launcher.py"
+call "%~dp0..\launcher\PILlauncher.cmd" %*

@@ -108,8 +108,8 @@ def write_executable(path, text):
 
 
 def create_windows_shortcut(root, name, description, boot_args, ico_path=None, png_path=None):
-    default_ico = root / "tools/PILdos.ico"
-    default_png = root / "tools/PILdos.png"
+    default_ico = root / "launcher/icons/PILdos.ico"
+    default_png = root / "launcher/icons/PILdos.png"
     ico_path = ico_path or default_ico
     png_path = png_path or default_png
     launcher = root / "tools/PILboot.vbs"
@@ -157,7 +157,7 @@ $link.Save()
 
 
 def create_unix_shortcut(root, slug, name, description, boot_args, png_path=None):
-    default_png = root / "tools/PILdos.png"
+    default_png = root / "launcher/icons/PILdos.png"
     png_path = png_path or default_png
     launcher = root / "tools/PILboot.sh"
     if not launcher.is_file():
@@ -188,11 +188,11 @@ def create_unix_shortcut(root, slug, name, description, boot_args, png_path=None
 def icons_for(slug, root=None):
     base = root or ROOT
     names = {
-        "pil-kolibri": ("tools/PILkolibri.ico", "tools/PILkolibri.png"),
-        "pil-linux": ("tools/PILlinux.ico", "tools/PILlinux.png"),
-        "pil-win95": ("tools/PILwin95.ico", "tools/PILwin95.png"),
+        "pil-kolibri": ("launcher/icons/PILkolibri.ico", "launcher/icons/PILkolibri.png"),
+        "pil-linux": ("launcher/icons/PILlinux.ico", "launcher/icons/PILlinux.png"),
+        "pil-win95": ("launcher/icons/PILwin95.ico", "launcher/icons/PILwin95.png"),
     }
-    ico_rel, png_rel = names.get(slug, ("tools/PILdos.ico", "tools/PILdos.png"))
+    ico_rel, png_rel = names.get(slug, ("launcher/icons/PILdos.ico", "launcher/icons/PILdos.png"))
     return base / ico_rel, base / png_rel
 
 

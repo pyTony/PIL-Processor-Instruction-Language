@@ -1,19 +1,19 @@
 #!/usr/bin/env python3
 """Export a strict user tree from dev. main is never a merge of the dev tree."""
 from pathlib import Path
-import argparse,hashlib,json,os,re,subprocess,sys,tempfile
+import argparse,hashlib,json,os,posixpath,re,subprocess,sys,tempfile
 ROOT=Path(__file__).resolve().parents[1]
 # Explicit run/build inputs only. Tests and development documents cannot leak
 # through a broad repository copy. These patterns are intentionally narrow.
 PATTERNS=('src/*.rs','src/bin/pil-files.rs','src/dos/*.rs','src/host/*.rs','src/block_compiler/*.rs','crates/pil-ir/Cargo.toml','crates/pil-ir/src/*.rs','crates/pil-cpu/Cargo.toml','crates/pil-cpu/src/*.rs','crates/pil-cpu/src/block_compiler/*.rs','crates/pil-cpu/src/precompiled/*.rs','crates/pil-pc/Cargo.toml','crates/pil-pc/src/*.rs','crates/pil-bios/Cargo.toml','crates/pil-bios/src/*.rs','crates/pil-bios/src/font8x8.txt','crates/pil-bios/src/font8x16.txt','crates/pil-z80/Cargo.toml','crates/pil-z80/src/*.rs','crates/pil-z80/examples/pil_cpm.rs','isa/i386/*.pil','isa/i486/*.pil','isa/i586/*.pil','isa/i686/*.pil','isa/z80/*.pil',
-          'Cargo.toml','Cargo.lock','.gitattributes','pildos.conf.example','win95.conf','tools/PILdos.vbs','tools/PILdos.ico','tools/PILdos.sh','tools/PILdos.png','tools/PILmedia.vbs','tools/PILmedia.cmd','tools/PILimages.cmd','tools/PILbuild.cmd','tools/make_retro_shortcut.py','tools/dos_terminal.py','tools/termux_web.py','tools/termux_web.html','tools/runtime_startup.py','tools/build_termux.sh','tools/makeshortcut.py','tools/pil_debugger.py','tools/build.sh','tools/build.ps1',
-          'tools/debug.sh','tools/debug.ps1','tools/compile_application.py','tools/install_env.py')
+          'Cargo.toml','Cargo.lock','.gitattributes','pildos.conf.example','win95.conf','tools/PILdos.vbs','tools/PILdos.sh','tools/PILmedia.vbs','tools/PILmedia.cmd','tools/PILimages.cmd','tools/PILbuild.cmd','tools/dos_terminal.py','tools/termux_web.py','tools/termux_web.html','tools/runtime_startup.py','tools/build_termux.sh','tools/pil_debugger.py','tools/build.sh','tools/build.ps1',
+          'tools/debug.sh','tools/debug.ps1','tools/compile_application.py','tools/install_env.py',
+          'launcher/README.md','launcher/PILlauncher.cmd','launcher/PILlauncher.sh','launcher/make_launcher_shortcut.py','launcher/pil_launcher.py','launcher/pil_launch_settings.py','launcher/pil_snapshots.py','launcher/pil_media.py','launcher/pil_installer.py','launcher/icons/*.ico','launcher/icons/*.png')
 DOCUMENTS={'README.md':'README.md','USAGE.md':'docs/USAGE.md',
            'PYTHON_EXTRAS.md':'docs/PYTHON_EXTRAS.md',
            'PYTHON_EXAMPLES.md':'docs/PYTHON_EXAMPLES.md',
            'EXAMPLES.md':'docs/EXAMPLES.md','CREDITS.md':'docs/CREDITS.md'}
-PATTERNS += ('.cargo/config.toml', 'tools/download_software.py', 'tools/makecpmshortcut.py',
-             'docs/software/catalog.json')
+PATTERNS += ('.cargo/config.toml', 'tools/download_software.py', 'docs/software/catalog.json')
 # No demonstration images, benchmark drivers, test modules or development tools.
 DEV_FILES = {"src/form_generator.rs", "src/native.rs", "src/mandelbrot.rs", "crates/pil-z80/src/tests.rs"}
 DEV_ATTR = re.compile(rb'(?m)^\s*#\[(?:test\]|cfg\((?:test\)|all\(test,|.*"(?:development|test-support)"))')
@@ -118,7 +118,7 @@ def export(destination,source_ref,source_branch='dev'):
         if relative.endswith('.md'):
             for link in re.findall(r'\]\(([^)]+)\)',data.decode()):
                 if '://' not in link and not link.startswith('#'):
-                    target=(Path(relative).parent/link.split('#')[0]).as_posix()
+                    target=posixpath.normpath((Path(relative).parent/link.split('#')[0]).as_posix())
                     if target not in files:raise SystemExit(f'broken user link: {relative}: {link}')
     print(f'Exported {len(files)} user files from {source_ref} to {destination}')
 

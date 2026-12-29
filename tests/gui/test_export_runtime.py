@@ -78,3 +78,28 @@ class RuntimeExportTests(unittest.TestCase):
                 (checkout / 'payload').write_bytes(b'changed')
                 with self.assertRaisesRegex(SystemExit, 'Changed.*payload'):
                     exporter.check_tree(exported, checkout)
+
+    def test_runtime_ships_contained_launcher_and_single_shortcut_maker(self):
+        patterns = set(exporter.PATTERNS)
+        for expected in (
+            "launcher/README.md",
+            "launcher/PILlauncher.cmd",
+            "launcher/PILlauncher.sh",
+            "launcher/make_launcher_shortcut.py",
+            "launcher/pil_launcher.py",
+            "launcher/pil_launch_settings.py",
+            "launcher/pil_snapshots.py",
+            "launcher/pil_media.py",
+            "launcher/pil_installer.py",
+            "launcher/icons/*.ico",
+            "launcher/icons/*.png",
+        ):
+            self.assertIn(expected, patterns)
+        for removed in (
+            "tools/makeshortcut.py",
+            "tools/make_retro_shortcut.py",
+            "tools/makecpmshortcut.py",
+            "tools/PILdos.ico",
+            "tools/PILdos.png",
+        ):
+            self.assertNotIn(removed, patterns)

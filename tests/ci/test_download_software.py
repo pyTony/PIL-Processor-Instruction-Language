@@ -143,7 +143,8 @@ class Downloads(unittest.TestCase):
         checkout.mkdir()
         sibling = self.root / "z80-cpm" / "disks"
         sibling.mkdir(parents=True)
-        with patch.object(shortcut, "root", checkout), patch.object(shortcut, "default_disk_root", checkout / "cpm_disks"), patch.dict(os.environ, {}, clear=True):
+        import pil_media
+        with patch.object(pil_media, "ROOT", checkout), patch.dict(os.environ, {}, clear=True):
             self.assertEqual(downloader.resolve_disk_root(None), sibling)
             self.assertFalse((checkout / "cpm_disks").exists())
             with patch.dict(os.environ, {"PIL_CPM_DISK": "../other/disks"}):

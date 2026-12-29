@@ -17,7 +17,3 @@ tools/PILimages.cmd | images/FD14LITE.img::COMMAND.COM | Default FreeDOS shell i
 tools/PILmedia.vbs | images/FD14LITE.img::COMMAND.COM | Default FreeDOS shell image passed to --dos-catalog; no guest switch
 tools/makecpmshortcut.py | "pil_cpm.exe" | Name of the CP/M front-end executable the shortcut launches; a build artifact name, no guest switch
 tools/ci_changes.py | "programs/dine/DINE.COM" | CI routing input for the guest fixture reproducibility test only, independent of host engine builds
-tools/pil_launcher.py | wscript.exe | Windows Script Host runs the existing DOS and Retro frontends
-tools/pil_launch_settings.py | pythonw.exe | Identify the windowed Python interpreter used to launch Tk on Windows
-tools/pil_launch_settings.py | python.exe | Use the console interpreter from the same Python installation for the proxy
-tools/pil_launcher.py | images/FD14LITE.img::COMMAND.COM | Default FreeDOS shell image for the same media browser as PILimages.cmd
