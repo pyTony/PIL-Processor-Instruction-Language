@@ -190,8 +190,18 @@ fn with_runner_mode(args:&[String],text_alias:bool,log_path:&str,
             Some(_)=>return Err("--load-state restores the boot drive; use --boot-hd to specify a fixed disk".into()),
             None=>defaults.boot_hd.as_deref(),
         };
-        let directory=folder.map(std::path::PathBuf::from).or(defaults.drive_d);
-        if directory.is_some() && hard_disk.is_some(){return Err("select either --hd-image or --hd-folder for HD1".into());}
+        let explicit_dir=folder.map(std::path::PathBuf::from).or(defaults.drive_d);
+        if explicit_dir.is_some() && hard_disk.is_some(){return Err("select either --hd-image or --hd-folder for HD1".into());}
+        let auto_folder=if explicit_dir.is_none() && hard_disk.is_none(){
+            dos::savestate::saved_folder_dir(&state_path)?
+        }else{
+            None
+        };
+        let folder_cow=cow || auto_folder.is_some();
+        if let Some(dir)=&auto_folder{
+            eprintln!("{} uses copy-on-write. Changes are discarded on exit unless saved in a snapshot.",dir.display());
+        }
+        let directory=explicit_dir.or(auto_folder);
         let folder_disk=directory.as_deref().map(dos::FolderDisk::create).transpose()?;
         let mut resumed=false;
         let result=(||{
@@ -199,7 +209,7 @@ fn with_runner_mode(args:&[String],text_alias:bool,log_path:&str,
                 &state_path,hd0.map(std::path::Path::new),hard_disk.as_deref().map(std::path::Path::new),
                 folder_disk.as_ref().map(|f| f.0.image.as_path()),
                 cdrom.or(defaults.cdrom.as_deref()).map(std::path::Path::new),
-                cow,net||defaults.net,force_load_state)?;
+                cow,folder_cow,net||defaults.net,force_load_state)?;
             session.boot_folder_path=directory;
             session.prompt_save_on_close=true;
             resumed=true;
@@ -208,7 +218,7 @@ fn with_runner_mode(args:&[String],text_alias:bool,log_path:&str,
             result
         })();
         if let Some((fd,_))=folder_disk{
-            if cow || !resumed {let _=std::fs::remove_file(&fd.image);}
+            if folder_cow || !resumed {let _=std::fs::remove_file(&fd.image);}
             else {write_stdout_line(&format!("--hd-folder {}",fd.finish()?));}
         }
         return result;
