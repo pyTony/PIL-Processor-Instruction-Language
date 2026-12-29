@@ -83,6 +83,7 @@ impl Session{
         }else{p.dos.drive.unmount(letter)?;}
         self.disk_sets.remove(&letter);Ok(format!("{}: unmounted",char::from(letter)))
     }
+    #[cfg(any(windows,all(unix,feature="x11"),test))]
     pub(crate) fn mount_cdrom(&mut self,path:&Path)->Result<String,String>{
         let p=self.loaded.as_mut().ok_or("session state lost")?;
         if !p.booted{return Err("CD-ROM hot-swap is only supported for booted machines".into());}
@@ -94,6 +95,7 @@ impl Session{
         let name=path.file_name().map(|n|n.to_string_lossy().into_owned()).unwrap_or_else(||path.display().to_string());
         Ok(format!("Mounted CD-ROM: {name}"))
     }
+    #[cfg(any(windows,all(unix,feature="x11"),test))]
     pub(crate) fn eject_cdrom(&mut self)->Result<String,String>{
         let p=self.loaded.as_mut().ok_or("session state lost")?;
         if !p.booted{return Err("CD-ROM hot-swap is only supported for booted machines".into());}
