@@ -50,7 +50,7 @@ fn hex_nibble(b: u8) -> u8 {
 
 /// Encode a 7-byte PNP/EISA identifier (3 uppercase letters + 4 hex digits)
 /// into the little-endian ACPI `EISAID` dword format.
-fn eisa_id(id: &[u8; 7]) -> u32 {
+pub(super) fn eisa_id(id: &[u8; 7]) -> u32 {
     let c0 = u16::from(id[0] - 0x40) & 0x1f;
     let c1 = u16::from(id[1] - 0x40) & 0x1f;
     let c2 = u16::from(id[2] - 0x40) & 0x1f;
@@ -158,7 +158,7 @@ fn aml_processor(name: &[u8; 4], id: u8, pblk_addr: u32, pblk_len: u8) -> Vec<u8
     out
 }
 
-fn res_io(base: u16, length: u8) -> [u8; 8] {
+pub(super) fn res_io(base: u16, length: u8) -> [u8; 8] {
     let [lo, hi] = base.to_le_bytes();
     [0x47, 0x01, lo, hi, lo, hi, 0x01, length]
 }
@@ -191,12 +191,12 @@ fn res_dword_memory(type_flags: u8, min: u32, max: u32, len: u32) -> [u8; 26] {
     b
 }
 
-fn res_irq(irq: u8) -> [u8; 3] {
+pub(super) fn res_irq(irq: u8) -> [u8; 3] {
     let mask = 1u16 << irq;
     [0x22, (mask & 0xff) as u8, (mask >> 8) as u8]
 }
 
-fn res_dma(channel: u8) -> [u8; 3] {
+pub(super) fn res_dma(channel: u8) -> [u8; 3] {
     [0x2a, 1u8 << channel, 0x00]
 }
 
