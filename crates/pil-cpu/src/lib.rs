@@ -7,6 +7,7 @@ pub mod profile;
 pub mod flow;
 pub mod memory;
 pub mod svga_vram;
+pub mod dine_2d;
 pub mod vga_planar;
 pub mod address;
 pub mod privilege;

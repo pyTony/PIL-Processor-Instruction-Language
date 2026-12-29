@@ -1,13 +1,53 @@
 //! PCI bus zero. Both firmware and mechanism #1 use the same functions.
 //! The synthetic VGA ID avoids binding drivers for hardware we do not emulate.
 use crate::Machine;
-use pil_cpu::svga_vram::{LFB_BASE, VRAM_BYTES};
+use pil_cpu::{
+    dine_2d::{self, DineDisplayLayout, DINE_ABI_1_3, DINE_FEATURES_1_3, DINE_MMIO_BASE},
+    svga_vram::{LFB_BASE, VRAM_BYTES},
+};
 const VGA_ID: u32 = 0x5049_fffe;
 // Vendor capability on the synthetic VGA function. No new
 // device, BAR, interrupt, host access or mutable save-state fields.
 const DINE_CAP: u32 = 0x40;
-const DINE_ABI: u32 = (1 << 16) | 2; // major.minor
-const DINE_FEATURES: u32 = 3; // display query and indexed fill
+const DINE_ABI: u32 = DINE_ABI_1_3; // major.minor (1.3)
+const DINE_FEATURES: u32 = DINE_FEATURES_1_3; // query, indexed/multi-bpp fill, copy, MMIO
+
+/// Build the transient Dine ABI 1.3 display layout from current VGA/VBE state.
+pub fn dine_layout(vga: &crate::vga::Vga) -> DineDisplayLayout {
+    let Some(m) = vga.vbe.active else {
+        return DineDisplayLayout {
+            active: false,
+            mode: u16::from(vga.display.mode),
+            mode_sets: vga.mode_sets,
+            ..DineDisplayLayout::default()
+        };
+    };
+    let bpp_bytes = match m.format {
+        crate::vga::PixelFormat::Indexed8 if m.bpp == 8 => 1,
+        crate::vga::PixelFormat::Rgb565 if m.bpp == 16 => 2,
+        crate::vga::PixelFormat::Xrgb8888 if m.bpp == 32 => 4,
+        _ => 0,
+    };
+    DineDisplayLayout {
+        active: true,
+        linear: m.linear,
+        mode: m.mode,
+        bpp: m.bpp,
+        bpp_bytes,
+        width: m.width,
+        height: m.height,
+        bytes_per_scanline: m.bytes_per_scanline,
+        display_start_x: m.display_start_x,
+        display_start_y: m.display_start_y,
+        mode_sets: vga.mode_sets,
+    }
+}
+
+/// Synchronize `Ram`'s transient Dine 2D MMIO layout snapshot with `p.vga`.
+pub fn sync_dine_layout<F>(p: &mut Machine<F>) {
+    let layout = dine_layout(&p.vga);
+    p.ram.sync_dine_layout(layout);
+}
 
 // The guest explicitly requests a snapshot with a single aligned dword.
 // This transient reply is invalid after reset or restore. Never serialize
@@ -36,41 +76,54 @@ impl DisplayReply {
     }
 }
 
-// A fill consumes one query and three fresh arguments. Validate everything
-// before taking mutable VRAM, which also invalidates the displayed frame.
-fn fill_indexed<F>(p: &mut Machine<F>, tag: u32, args: [Option<u32>; 3]) -> u32 {
+// A fill or copy consumes one query and three fresh arguments. Validate
+// everything before taking mutable VRAM, which also invalidates the frame.
+fn fill_rect_cmd<F>(p: &mut Machine<F>, tag: u32, args: [Option<u32>; 3]) -> u32 {
     let [Some(origin), Some(size), Some(color)] = args else { return 3 };
     let snapshot = DisplayReply::query(tag | 0x0101, &p.vga);
-    if tag == 0 || color > 255 || snapshot.0[0] != (tag | 1)
+    if tag == 0 || snapshot.0[0] != (tag | 1)
         || p.speaker.pci.reply.0 != snapshot.0 || p.speaker.pci.command & 2 == 0
     {
         return 3;
     }
-    let Some(m) = p.vga.vbe.active else { return 3 };
-    if m.format != crate::vga::PixelFormat::Indexed8 || m.bpp != 8 {
+    let layout = dine_layout(&p.vga);
+    let (x, y) = ((origin & 65535) as usize, (origin >> 16) as usize);
+    let (w, h) = ((size & 65535) as usize, (size >> 16) as usize);
+    let valid_color = match layout.bpp_bytes {
+        1 => color <= 0xff,
+        2 => color <= 0xffff,
+        4 => true,
+        _ => false,
+    };
+    let Some(vram) = p.ram.svga() else { return 3 };
+    if !valid_color || !layout.matches_visible(x, y, w, h, vram.bytes().len()) {
         return 3;
     }
-    let unpack = |v: u32| ((v & 65535) as usize, (v >> 16) as usize);
-    let (x, y) = unpack(origin);
-    let (w, h) = unpack(size);
-    let pitch = usize::from(m.bytes_per_scanline);
-    let left = usize::from(m.display_start_x);
-    let top = usize::from(m.display_start_y);
-    let width = usize::from(m.width);
-    let height = usize::from(m.height);
+    let svga = p.ram.svga_mut().unwrap();
+    if dine_2d::fill_rect(svga, &layout, x, y, w, h, color) { 4 } else { 3 }
+}
+
+fn copy_rect_cmd<F>(p: &mut Machine<F>, tag: u32, args: [Option<u32>; 3]) -> u32 {
+    let [Some(dst), Some(size), Some(src)] = args else { return 3 };
+    let snapshot = DisplayReply::query(tag | 0x0101, &p.vga);
+    if tag == 0 || snapshot.0[0] != (tag | 1)
+        || p.speaker.pci.reply.0 != snapshot.0 || p.speaker.pci.command & 2 == 0
+    {
+        return 3;
+    }
+    let layout = dine_layout(&p.vga);
+    let (dx, dy) = ((dst & 65535) as usize, (dst >> 16) as usize);
+    let (w, h) = ((size & 65535) as usize, (size >> 16) as usize);
+    let (sx, sy) = ((src & 65535) as usize, (src >> 16) as usize);
     let Some(vram) = p.ram.svga() else { return 3 };
-    // Bounding whole rows by division keeps offsets safe on 32-bit hosts too.
-    if w == 0 || h == 0 || x + w > width || y + h > height
-        || pitch == 0 || pitch < left + width || top + height > vram.bytes().len() / pitch
+    let vram_len = vram.bytes().len();
+    if !layout.matches_visible(dx, dy, w, h, vram_len)
+        || !layout.matches_visible(sx, sy, w, h, vram_len)
     {
         return 3;
     }
     let svga = p.ram.svga_mut().unwrap();
-    for row in top + y..top + y + h {
-        let start = row * pitch + left + x;
-        svga.write_slice_mut(start, w).unwrap().fill(color as u8);
-    }
-    4
+    if dine_2d::copy_rect(svga, &layout, dx, dy, sx, sy, w, h) { 4 } else { 3 }
 }
 
 const IDE_ID: u32 = 0x7010_8086;
@@ -167,11 +220,12 @@ impl Bus {
             0x10 => (if self.probing { BAR_MASK } else { self.base }) | 8,
             0x34 => DINE_CAP,
             0x3c => 0xff, // no interrupt pin
-            0x40 => 0x003c_0009, // vendor-specific, end of chain, 60 bytes
+            0x40 => 0x0040_0009, // vendor-specific, end of chain, 64 bytes
             0x44 => u32::from_le_bytes(*b"DINE"),
             0x48 => DINE_ABI,
             0x4c => DINE_FEATURES,
             0x54..=0x6c => self.reply.0[usize::from((reg - 0x54) / 4)],
+            0x7c => DINE_MMIO_BASE,
             _ => 0,
         }
     }
@@ -267,13 +321,19 @@ pub fn write<F>(p: &mut Machine<F>, bdf: u16, offset: u8, width: u8, value: u32)
         }
         if offset == 0x50 && width == 4 {
             let args = std::mem::take(&mut p.speaker.pci.fill);
-            p.speaker.pci.reply = if value as u16 == 0x0102 {
+            let op = value as u16;
+            p.speaker.pci.reply = if op == 0x0102 {
                 let tag = value & 0xffff_0000;
-                let status = fill_indexed(p, tag, args);
+                let status = fill_rect_cmd(p, tag, args);
+                DisplayReply([tag | status, 0, 0, 0, 0, 0, 0])
+            } else if op == 0x0103 {
+                let tag = value & 0xffff_0000;
+                let status = copy_rect_cmd(p, tag, args);
                 DisplayReply([tag | status, 0, 0, 0, 0, 0, 0])
             } else {
                 DisplayReply::query(value, &p.vga)
             };
+            sync_dine_layout(p);
             return;
         }
         let bus = &mut p.speaker.pci;
@@ -292,7 +352,9 @@ pub fn write<F>(p: &mut Machine<F>, bdf: u16, offset: u8, width: u8, value: u32)
             }
             _ => return,
         }
-        p.ram.map_lfb((bus.command & 2 != 0).then_some(bus.base));
+        let lfb_on = (bus.command & 2 != 0).then_some(bus.base);
+        p.ram.map_lfb(lfb_on);
+        sync_dine_layout(p);
     }
 }
 

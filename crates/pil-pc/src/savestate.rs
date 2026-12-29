@@ -460,6 +460,8 @@ pub fn load_machine<F, R: Read>(
     p.history = crate::history::History::from_env();
     p.services_trace = crate::history::ServiceTrace::default();
     p.transitions = crate::history::TransitionRing::default();
+    p.ram.reset_dine_2d();
+    crate::pci::sync_dine_layout(p);
     Ok(header)
 }
 

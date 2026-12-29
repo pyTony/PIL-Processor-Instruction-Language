@@ -17,11 +17,12 @@ implementation uses offset 40h. The discovery header is read-only. Fields are li
 |---|---:|---|
 | 00h | 1 | Vendor capability ID 09h |
 | 01h | 1 | Next pointer, currently zero |
-| 02h | 1 | Length including header, 60 for ABI 1.2 |
+| 02h | 1 | Length including header, 64 for ABI 1.3 |
 | 03h | 1 | Reserved, zero |
 | 04h | 4 | ASCII DINE |
-| 08h | 4 | Major in high word, minor in low word, 00010002h |
-| 0Ch | 4 | Features, bit 0 enables display queries, bit 1 enables indexed fills |
+| 08h | 4 | Major in high word, minor in low word, 00010003h |
+| 0Ch | 4 | Features: bit 0 display queries, bit 1 indexed fill, bit 2 multi-bpp fill (8/16/32), bit 3 `COPY_RECT`, bit 4 MMIO aperture |
+| 3Ch | 4 | Read-only physical base of the 4 KiB MMIO 2D command aperture (`E1000000h`, ABI 1.3) |
 
 A guest must ignore unknown feature bits. An absent, truncated or
 incompatible interface leaves guest drivers in control. No guest pointers,
@@ -89,6 +90,37 @@ Every request consumes the staged arguments. Query again before each fill.
 Reset and state restore discard pending arguments and replies. Saved VRAM
 retains completed pixels. The host uses CPU row fills. Existing OS drivers
 continue their usual drawing until a guest explicitly uses this protocol.
+
+## 5. Multi-bpp fills, screen copies and MMIO aperture (ABI 1.3, implemented)
+
+ABI 1.3 extends `FILL_RECT` (PCI opcode `0102h`) to 8-bpp `Indexed8`, 16-bpp
+`Rgb565` and 32-bpp `Xrgb8888`, adds overlap-safe screen-to-screen `COPY_RECT`
+(PCI opcode `0103h` with `30h` = destination X/Y, `34h` = width/height, `38h` =
+source X/Y), and exposes a transient 4 KiB MMIO command aperture at
+`E1000000h` (read-only at capability offset `3Ch`, PCI config `7Ch`).
+
+Aligned 32-bit little-endian MMIO registers (active while PCI memory decoding
+is enabled and an SVGA mode is configured):
+
+| Offset | Access | Contents |
+|---|---|---|
+| `00h` | RO | Magic `DINE` (`454E4944h`) |
+| `04h` | RO | ABI version (`00010003h`) |
+| `08h` | RO | Feature bits (`0000001Fh`) |
+| `0Ch` | RO | Last status (`0` idle, `1` completed, `2` rejected) |
+| `10h` | RO | Mode (lo16), bpp (23..16), linear (bit 24), active (bit 25) |
+| `14h` | RO | Width (lo16), height (hi16) |
+| `18h` | RO | Bytes per scanline |
+| `1Ch` | RO | Visible origin X (lo16), Y (hi16) |
+| `20h`, `24h` | RO | VGA mode-set counter (low and high dwords) |
+| `30h` | RW | `dst_xy`: destination X (lo16), Y (hi16) |
+| `34h` | RW | `wh`: width (lo16), height (hi16) |
+| `38h` | RW | `src_xy`: source X (lo16), Y (hi16) |
+| `3Ch` | RW | `color`: 8/16/32-bpp pixel value |
+| `40h` | WO | Doorbell (`1` = `FILL_RECT`, `2` = `COPY_RECT`); consumes staged args |
+
+No extra PCI BARs or save-state fields are added; transient registers clear on
+reset and state restore while saved VRAM retains completed pixels.
 
 ### Verify with a disposable boot image
 

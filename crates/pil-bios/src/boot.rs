@@ -148,6 +148,8 @@ pub fn reset<F>(p:&mut Machine<F>)->Result<(),String>{
     p.ram.store(0x410,MemWidth::Word,u32::from(p.fpu.equipment(equipment))).map_err(|e|format!("BIOS equipment write: {e:?}"))?;
     p.speaker=pil_pc::ports::Speaker::default();
     p.ram.map_lfb(Some(p.speaker.pci.framebuffer()));
+    p.ram.reset_dine_2d();
+    pil_pc::pci::sync_dine_layout(p);
     p.sb.reset_hardware();
     if let Some(nic)=p.nic.as_mut(){nic.reset_hardware();nic.sync_mmio(&mut p.ram);}
     p.rtc.reset_irqs();

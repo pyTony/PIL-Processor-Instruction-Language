@@ -63,16 +63,16 @@ vendor:
     je legacy
 .endif
 .ifdef floppy
-    cmp ecx, 0x10002
-    jne unknown
+    sub ecx, 0x10002
+    cmp ecx, 0xfffd
+    ja unknown
     cmp si, 60
     jb unknown
     cmp di, 0xcc
 .else
-    cmp ecx, 0x10002
-    je query
-    cmp ecx, 0x10001
-    jne unknown
+    sub ecx, 0x10001
+    cmp ecx, 0xfffe
+    ja unknown
 query:
     cmp si, 48
     jb unknown
