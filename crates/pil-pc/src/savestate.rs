@@ -415,9 +415,9 @@ pub fn load_machine<F, R: Read>(
         return Err("inconsistent save-state header or machine type".into());
     }
     for (mut storage, map) in overlays {
-        *storage
-            .overlay_mut()
-            .expect("checked while holding the disk lock") = map;
+        storage
+            .replace_overlay(map)
+            .map_err(|e| format!("updating COW journal: {e}"))?;
     }
     for (slot, floppy) in floppies.into_iter().enumerate() {
         if floppy.is_some() {
