@@ -2318,6 +2318,7 @@ pub fn emit_rust_support() -> String {
     // standalone body it must be an ordinary comment.
     out.push_str("\npub mod memory {\n");out.push_str(include_str!("memory.rs").split("#[cfg(test)]").next().unwrap());out.push_str("\n}\npub use memory::*;\n");
     out.push_str("\npub mod svga_vram {\n");out.push_str(include_str!("svga_vram.rs").split("#[cfg(test)]").next().unwrap());out.push_str("\n}\n");
+    out.push_str("\npub mod dine_2d {\n");out.push_str(include_str!("dine_2d.rs").split("#[cfg(test)]").next().unwrap());out.push_str("\n}\n");
     out.push_str("\npub mod vga_planar {\n");out.push_str(include_str!("vga_planar.rs").split("#[cfg(test)]").next().unwrap());out.push_str("\n}\n");
     out.push_str("\npub mod address {\n");
     out.push_str(include_str!("address.rs").split("#[cfg(test)]").next().unwrap());
