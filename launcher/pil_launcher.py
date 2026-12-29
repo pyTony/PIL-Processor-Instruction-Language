@@ -42,6 +42,8 @@ def documentation_links(root: Path = ROOT) -> list[dict]:
          ("docs/PYTHON_EXTRAS.md", "delivery/source/PYTHON_EXTRAS.md"), f"{GITHUB_REPO}/blob/main/docs/PYTHON_EXTRAS.md"),
         ("Credits & Provenance", "References, licensing status, and delivery metadata.",
          ("docs/CREDITS.md", "delivery/source/CREDITS.md"), f"{GITHUB_REPO}/blob/main/docs/CREDITS.md"),
+        ("Project Milestone Timeline", "Interactive HTML history with GitHub commits & checkout commands.",
+         ("docs/TIMELINE.html",), f"{GITHUB_REPO}/blob/main/docs/TIMELINE.html"),
     ]
     entries = []
     for title, summary, candidates, url in specs:
@@ -517,10 +519,21 @@ def main():
             summary_var.set(entry["summary"])
             local_path = entry["path"]
             if local_path is not None and local_path.is_file():
-                try:
-                    content = local_path.read_text(encoding="utf-8", errors="replace")
-                except OSError as exc:
-                    content = f"Could not read {local_path}: {exc}\n\nUse 'Open on GitHub' to view online."
+                if local_path.suffix.lower() in (".html", ".htm"):
+                    rel = local_path.relative_to(ROOT).as_posix() if local_path.is_relative_to(ROOT) else local_path.name
+                    content = (
+                        f"{entry['title']}\n"
+                        f"{'=' * len(entry['title'])}\n\n"
+                        f"{entry['summary']}\n\n"
+                        f"Local file: {rel}\n\n"
+                        "Click 'Open Local File' to view this interactive HTML page in your web browser,\n"
+                        "or click 'Open on GitHub' to browse it online."
+                    )
+                else:
+                    try:
+                        content = local_path.read_text(encoding="utf-8", errors="replace")
+                    except OSError as exc:
+                        content = f"Could not read {local_path}: {exc}\n\nUse 'Open on GitHub' to view online."
                 open_local_btn.configure(state="normal")
             else:
                 content = f"This document is not present locally.\n\nClick 'Open on GitHub' to view:\n{entry['url']}"
@@ -538,7 +551,9 @@ def main():
             if not path or not path.is_file():
                 return
             try:
-                if WINDOWS:
+                if path.suffix.lower() in (".html", ".htm"):
+                    webbrowser.open(path.resolve().as_uri())
+                elif WINDOWS:
                     os.startfile(str(path))
                 elif sys.platform == "darwin":
                     subprocess.Popen(["open", str(path)])
