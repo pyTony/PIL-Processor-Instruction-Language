@@ -261,3 +261,29 @@ class LauncherTests(unittest.TestCase):
         self.assertTrue(set(launcher.STARTER_PACK).issubset(ids))
         for row in rows:
             self.assertIn(row["status"], ("Available", "Cached", "Installed"))
+
+    def test_documentation_links_resolve_dev_and_main_layouts(self):
+        root = Path(__file__).resolve().parents[2]
+        dev_docs = launcher.documentation_links(root)
+        self.assertEqual(len(dev_docs), 6)
+        titles = [d["title"] for d in dev_docs]
+        self.assertIn("Overview & Features", titles)
+        self.assertIn("Usage Reference", titles)
+        for item in dev_docs:
+            self.assertTrue(item["url"].startswith("https://github.com/pyTony/PIL-Processor-Instruction-Language"))
+            self.assertIsNotNone(item["path"], f"missing local doc for {item['title']}")
+            self.assertTrue(item["path"].is_file())
+
+        # Synthetic exported main layout (docs/*.md without delivery/source/).
+        main_root = self.root / "main_export"
+        (main_root / "docs").mkdir(parents=True)
+        (main_root / "launcher").mkdir(parents=True)
+        for rel in ("README.md", "launcher/README.md", "docs/USAGE.md",
+                    "docs/EXAMPLES.md", "docs/PYTHON_EXTRAS.md", "docs/CREDITS.md"):
+            (main_root / rel).write_text("doc", encoding="utf-8")
+        main_docs = launcher.documentation_links(main_root)
+        self.assertEqual(len(main_docs), 6)
+        for item in main_docs:
+            self.assertIsNotNone(item["path"], f"missing main doc for {item['title']}")
+            self.assertTrue(item["path"].is_relative_to(main_root))
+            self.assertNotIn("delivery", item["path"].parts)

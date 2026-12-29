@@ -45,3 +45,10 @@ python launcher/pil_installer.py build --cpm
 
 All prerequisite installs require explicit confirmation (`--yes` on the CLI or
 the confirmation prompt in the GUI).
+
+## Documentation & features
+
+- [Overview & features](../README.md)
+- [Usage reference](../docs/USAGE.md)
+- [Runnable examples](../docs/EXAMPLES.md)
+- [Python extras & tools](../docs/PYTHON_EXTRAS.md)

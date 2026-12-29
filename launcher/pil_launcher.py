@@ -8,6 +8,7 @@ import sys
 import tempfile
 import threading
 import time
+import webbrowser
 
 _LAUNCHER_DIR = Path(__file__).resolve().parent
 if str(_LAUNCHER_DIR) not in sys.path:
@@ -22,6 +23,31 @@ import pil_snapshots as snapshots
 ROOT = _LAUNCHER_DIR.parent
 WINDOWS = sys.platform == "win32"
 STARTER_PACK = ("freedos", "edit", "cpm22", "kolibri")
+GITHUB_REPO = "https://github.com/pyTony/PIL-Processor-Instruction-Language"
+
+
+def documentation_links(root: Path = ROOT) -> list[dict]:
+    """Return Usage / Features documentation entries with local path (if present) and GitHub URL."""
+    root = Path(root)
+    specs = [
+        ("Overview & Features", "Current capabilities, supported guests, and quick start.",
+         ("README.md",), f"{GITHUB_REPO}#readme"),
+        ("Usage Reference", "CLI flags, guest profiles, PC boot, ELF32/PE32, and AOT native builds.",
+         ("docs/USAGE.md", "delivery/source/USAGE.md"), f"{GITHUB_REPO}/blob/main/docs/USAGE.md"),
+        ("PIL Launcher Guide", "Graphical launcher, icons, desktop shortcut, downloads, and installer.",
+         ("launcher/README.md",), f"{GITHUB_REPO}/blob/main/launcher/README.md"),
+        ("Runnable Examples", "Self-contained DOS, PC boot, ELF32/PE32, CP/M, and debugger examples.",
+         ("docs/EXAMPLES.md", "delivery/source/EXAMPLES.md"), f"{GITHUB_REPO}/blob/main/docs/EXAMPLES.md"),
+        ("Python Extras & Tools", "Native compiler wrapper, guest env installer, and catalog downloader.",
+         ("docs/PYTHON_EXTRAS.md", "delivery/source/PYTHON_EXTRAS.md"), f"{GITHUB_REPO}/blob/main/docs/PYTHON_EXTRAS.md"),
+        ("Credits & Provenance", "References, licensing status, and delivery metadata.",
+         ("docs/CREDITS.md", "delivery/source/CREDITS.md"), f"{GITHUB_REPO}/blob/main/docs/CREDITS.md"),
+    ]
+    entries = []
+    for title, summary, candidates, url in specs:
+        local = next((root / rel for rel in candidates if (root / rel).is_file()), None)
+        entries.append({"title": title, "summary": summary, "path": local, "url": url})
+    return entries
 
 
 @dataclass(frozen=True)
@@ -453,6 +479,85 @@ def main():
         action_buttons = [btn_deps, btn_upd, btn_build]
         recheck()
 
+    def open_docs():
+        dialog = tk.Toplevel(app, bg=bg)
+        dialog.title("Docs / Features — PIL documentation")
+        dialog.geometry("860x640")
+        dialog.transient(app)
+        body = tk.Frame(dialog, bg=bg)
+        body.pack(fill="both", expand=True, padx=20, pady=16)
+        label(body, "Usage & Features Documentation", font=("Arial", 15, "bold")).pack(fill="x")
+        label(body, "Read documentation locally or open the latest version on GitHub.", muted).pack(
+            fill="x", pady=(2, 10))
+
+        entries = documentation_links(ROOT)
+        picker_row = tk.Frame(body, bg=bg)
+        picker_row.pack(fill="x", pady=(0, 8))
+        picker = ttk.Combobox(picker_row, state="readonly", values=[e["title"] for e in entries], width=36)
+        picker.pack(side="left")
+        summary_var = tk.StringVar()
+        label(picker_row, "", muted, textvariable=summary_var).pack(side="left", padx=(12, 0), fill="x", expand=True)
+
+        text_frame = tk.Frame(body, bg=panel, highlightbackground=line, highlightthickness=1)
+        text_frame.pack(fill="both", expand=True, pady=(0, 10))
+        viewer = tk.Text(text_frame, bg=panel, fg=white, relief="flat", wrap="word",
+                         padx=12, pady=10, state="disabled",
+                         font=("Consolas", 10) if WINDOWS else ("DejaVu Sans Mono", 10))
+        scroll = ttk.Scrollbar(text_frame, orient="vertical", command=viewer.yview)
+        viewer.configure(yscrollcommand=scroll.set)
+        viewer.pack(side="left", fill="both", expand=True)
+        scroll.pack(side="right", fill="y")
+
+        selected = {"entry": entries[0]}
+
+        def show_doc(*_):
+            idx = max(0, picker.current())
+            entry = entries[idx]
+            selected["entry"] = entry
+            summary_var.set(entry["summary"])
+            local_path = entry["path"]
+            if local_path is not None and local_path.is_file():
+                try:
+                    content = local_path.read_text(encoding="utf-8", errors="replace")
+                except OSError as exc:
+                    content = f"Could not read {local_path}: {exc}\n\nUse 'Open on GitHub' to view online."
+                open_local_btn.configure(state="normal")
+            else:
+                content = f"This document is not present locally.\n\nClick 'Open on GitHub' to view:\n{entry['url']}"
+                open_local_btn.configure(state="disabled")
+            viewer.configure(state="normal")
+            viewer.delete("1.0", "end")
+            viewer.insert("1.0", content)
+            viewer.configure(state="disabled")
+
+        def open_github():
+            webbrowser.open(selected["entry"]["url"])
+
+        def open_local():
+            path = selected["entry"]["path"]
+            if not path or not path.is_file():
+                return
+            try:
+                if WINDOWS:
+                    os.startfile(str(path))
+                elif sys.platform == "darwin":
+                    subprocess.Popen(["open", str(path)])
+                else:
+                    subprocess.Popen(["xdg-open", str(path)])
+            except OSError as exc:
+                messagebox.showerror("Open document", str(exc), parent=dialog)
+
+        actions = tk.Frame(body, bg=bg)
+        actions.pack(fill="x")
+        button(actions, "Open on GitHub", open_github).pack(side="left", padx=(0, 6))
+        open_local_btn = button(actions, "Open Local File", open_local)
+        open_local_btn.pack(side="left")
+        button(actions, "Close", dialog.destroy).pack(side="right")
+
+        picker.bind("<<ComboboxSelected>>", show_doc)
+        picker.current(0)
+        show_doc()
+
     bar = tk.Frame(app, bg=bg)
     bar.pack(fill="x", padx=28, pady=20)
     label(bar, "PIL", accent, font=("Arial", 19, "bold")).pack(side="left")
@@ -464,7 +569,8 @@ def main():
     search.pack(side="left", fill="x", expand=True, ipady=6)
     button(bar, "Refresh", lambda: refresh()).pack(side="right", padx=(8, 0))
     button(bar, "Setup / Install…", open_setup).pack(side="right", padx=(8, 0))
-    button(bar, "Downloads…", open_downloads).pack(side="right", padx=(12, 0))
+    button(bar, "Downloads…", open_downloads).pack(side="right", padx=(8, 0))
+    button(bar, "Docs / Features…", open_docs).pack(side="right", padx=(12, 0))
     tabs = tk.Frame(app, bg=bg)
     tabs.pack(fill="x", padx=28, pady=(0, 12))
     filters = {}
