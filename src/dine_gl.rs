@@ -6,91 +6,91 @@ use crate::dine_surface::{DirtyRegion, PixelFormat, Surface};
 use std::ffi::{c_char, c_void, CStr, CString};
 use std::ptr;
 
-#[cfg_attr(not(any(windows, test)), allow(dead_code))]
+#[cfg_attr(not(any(windows, all(unix, feature = "x11"), test)), allow(dead_code))]
 pub(crate) const GL_TEXTURE_2D: u32 = 0x0DE1;
-#[cfg_attr(not(any(windows, test)), allow(dead_code))]
+#[cfg_attr(not(any(windows, all(unix, feature = "x11"), test)), allow(dead_code))]
 pub(crate) const GL_TEXTURE0: u32 = 0x84C0;
-#[cfg_attr(not(any(windows, test)), allow(dead_code))]
+#[cfg_attr(not(any(windows, all(unix, feature = "x11"), test)), allow(dead_code))]
 pub(crate) const GL_TEXTURE1: u32 = 0x84C1;
-#[cfg_attr(not(any(windows, test)), allow(dead_code))]
+#[cfg_attr(not(any(windows, all(unix, feature = "x11"), test)), allow(dead_code))]
 pub(crate) const GL_TEXTURE_MIN_FILTER: u32 = 0x2801;
-#[cfg_attr(not(any(windows, test)), allow(dead_code))]
+#[cfg_attr(not(any(windows, all(unix, feature = "x11"), test)), allow(dead_code))]
 pub(crate) const GL_TEXTURE_MAG_FILTER: u32 = 0x2800;
-#[cfg_attr(not(any(windows, test)), allow(dead_code))]
+#[cfg_attr(not(any(windows, all(unix, feature = "x11"), test)), allow(dead_code))]
 pub(crate) const GL_TEXTURE_WRAP_S: u32 = 0x2802;
-#[cfg_attr(not(any(windows, test)), allow(dead_code))]
+#[cfg_attr(not(any(windows, all(unix, feature = "x11"), test)), allow(dead_code))]
 pub(crate) const GL_TEXTURE_WRAP_T: u32 = 0x2803;
-#[cfg_attr(not(any(windows, test)), allow(dead_code))]
+#[cfg_attr(not(any(windows, all(unix, feature = "x11"), test)), allow(dead_code))]
 pub(crate) const GL_CLAMP_TO_EDGE: i32 = 0x812F;
-#[cfg_attr(not(any(windows, test)), allow(dead_code))]
+#[cfg_attr(not(any(windows, all(unix, feature = "x11"), test)), allow(dead_code))]
 pub(crate) const GL_NEAREST: i32 = 0x2600;
-#[cfg_attr(not(any(windows, test)), allow(dead_code))]
+#[cfg_attr(not(any(windows, all(unix, feature = "x11"), test)), allow(dead_code))]
 pub(crate) const GL_LINEAR: i32 = 0x2601;
 
-#[cfg_attr(not(any(windows, test)), allow(dead_code))]
+#[cfg_attr(not(any(windows, all(unix, feature = "x11"), test)), allow(dead_code))]
 const GL_COLOR_BUFFER_BIT: u32 = 0x0000_4000;
-#[cfg_attr(not(any(windows, test)), allow(dead_code))]
+#[cfg_attr(not(any(windows, all(unix, feature = "x11"), test)), allow(dead_code))]
 const GL_TRIANGLE_STRIP: u32 = 0x0005;
-#[cfg_attr(not(any(windows, test)), allow(dead_code))]
+#[cfg_attr(not(any(windows, all(unix, feature = "x11"), test)), allow(dead_code))]
 const GL_DEPTH_TEST: u32 = 0x0B71;
-#[cfg_attr(not(any(windows, test)), allow(dead_code))]
+#[cfg_attr(not(any(windows, all(unix, feature = "x11"), test)), allow(dead_code))]
 const GL_BLEND: u32 = 0x0BE2;
-#[cfg_attr(not(any(windows, test)), allow(dead_code))]
+#[cfg_attr(not(any(windows, all(unix, feature = "x11"), test)), allow(dead_code))]
 const GL_SCISSOR_TEST: u32 = 0x0C11;
-#[cfg_attr(not(any(windows, test)), allow(dead_code))]
+#[cfg_attr(not(any(windows, all(unix, feature = "x11"), test)), allow(dead_code))]
 const GL_UNPACK_ROW_LENGTH: u32 = 0x0CF2;
-#[cfg_attr(not(any(windows, test)), allow(dead_code))]
+#[cfg_attr(not(any(windows, all(unix, feature = "x11"), test)), allow(dead_code))]
 const GL_UNPACK_ALIGNMENT: u32 = 0x0CF5;
 
-#[cfg_attr(not(any(windows, test)), allow(dead_code))]
+#[cfg_attr(not(any(windows, all(unix, feature = "x11"), test)), allow(dead_code))]
 const GL_UNSIGNED_BYTE: u32 = 0x1401;
-#[cfg_attr(not(any(windows, test)), allow(dead_code))]
+#[cfg_attr(not(any(windows, all(unix, feature = "x11"), test)), allow(dead_code))]
 const GL_FLOAT: u32 = 0x1406;
-#[cfg_attr(not(any(windows, test)), allow(dead_code))]
+#[cfg_attr(not(any(windows, all(unix, feature = "x11"), test)), allow(dead_code))]
 const GL_UNSIGNED_SHORT_5_6_5: u32 = 0x8363;
 
-#[cfg_attr(not(any(windows, test)), allow(dead_code))]
+#[cfg_attr(not(any(windows, all(unix, feature = "x11"), test)), allow(dead_code))]
 const GL_RED: u32 = 0x1903;
-#[cfg_attr(not(any(windows, test)), allow(dead_code))]
+#[cfg_attr(not(any(windows, all(unix, feature = "x11"), test)), allow(dead_code))]
 const GL_RGB: u32 = 0x1907;
-#[cfg_attr(not(any(windows, test)), allow(dead_code))]
+#[cfg_attr(not(any(windows, all(unix, feature = "x11"), test)), allow(dead_code))]
 const GL_LUMINANCE: u32 = 0x1909;
-#[cfg_attr(not(any(windows, test)), allow(dead_code))]
+#[cfg_attr(not(any(windows, all(unix, feature = "x11"), test)), allow(dead_code))]
 const GL_BGRA: u32 = 0x80E1;
-#[cfg_attr(not(any(windows, test)), allow(dead_code))]
+#[cfg_attr(not(any(windows, all(unix, feature = "x11"), test)), allow(dead_code))]
 const GL_RGB8: i32 = 0x8051;
-#[cfg_attr(not(any(windows, test)), allow(dead_code))]
+#[cfg_attr(not(any(windows, all(unix, feature = "x11"), test)), allow(dead_code))]
 const GL_RGBA8: i32 = 0x8058;
-#[cfg_attr(not(any(windows, test)), allow(dead_code))]
+#[cfg_attr(not(any(windows, all(unix, feature = "x11"), test)), allow(dead_code))]
 const GL_R8: i32 = 0x8229;
 
-#[cfg_attr(not(any(windows, test)), allow(dead_code))]
+#[cfg_attr(not(any(windows, all(unix, feature = "x11"), test)), allow(dead_code))]
 const GL_ARRAY_BUFFER: u32 = 0x8892;
-#[cfg_attr(not(any(windows, test)), allow(dead_code))]
+#[cfg_attr(not(any(windows, all(unix, feature = "x11"), test)), allow(dead_code))]
 const GL_STATIC_DRAW: u32 = 0x88E4;
-#[cfg_attr(not(any(windows, test)), allow(dead_code))]
+#[cfg_attr(not(any(windows, all(unix, feature = "x11"), test)), allow(dead_code))]
 const GL_FRAGMENT_SHADER: u32 = 0x8B30;
-#[cfg_attr(not(any(windows, test)), allow(dead_code))]
+#[cfg_attr(not(any(windows, all(unix, feature = "x11"), test)), allow(dead_code))]
 const GL_VERTEX_SHADER: u32 = 0x8B31;
-#[cfg_attr(not(any(windows, test)), allow(dead_code))]
+#[cfg_attr(not(any(windows, all(unix, feature = "x11"), test)), allow(dead_code))]
 const GL_COMPILE_STATUS: u32 = 0x8B81;
-#[cfg_attr(not(any(windows, test)), allow(dead_code))]
+#[cfg_attr(not(any(windows, all(unix, feature = "x11"), test)), allow(dead_code))]
 const GL_LINK_STATUS: u32 = 0x8B82;
-#[cfg_attr(not(any(windows, test)), allow(dead_code))]
+#[cfg_attr(not(any(windows, all(unix, feature = "x11"), test)), allow(dead_code))]
 const GL_INFO_LOG_LENGTH: u32 = 0x8B84;
-#[cfg_attr(not(any(windows, test)), allow(dead_code))]
+#[cfg_attr(not(any(windows, all(unix, feature = "x11"), test)), allow(dead_code))]
 const GL_RENDERER: u32 = 0x1F01;
-#[cfg_attr(not(any(windows, test)), allow(dead_code))]
+#[cfg_attr(not(any(windows, all(unix, feature = "x11"), test)), allow(dead_code))]
 const GL_VERSION: u32 = 0x1F02;
 
-#[cfg_attr(not(any(windows, test)), allow(dead_code))]
+#[cfg_attr(not(any(windows, all(unix, feature = "x11"), test)), allow(dead_code))]
 const TAG_RGB32_OR_BGRX: u8 = 1;
-#[cfg_attr(not(any(windows, test)), allow(dead_code))]
+#[cfg_attr(not(any(windows, all(unix, feature = "x11"), test)), allow(dead_code))]
 const TAG_RGB565: u8 = 2;
-#[cfg_attr(not(any(windows, test)), allow(dead_code))]
+#[cfg_attr(not(any(windows, all(unix, feature = "x11"), test)), allow(dead_code))]
 const TAG_INDEXED8: u8 = 3;
 
-#[cfg_attr(not(any(windows, test)), allow(dead_code))]
+#[cfg_attr(not(any(windows, all(unix, feature = "x11"), test)), allow(dead_code))]
 const VERTEX_SHADER_SRC: &str = "\
 #version 120
 attribute vec2 a_pos;
@@ -102,7 +102,7 @@ void main() {
 }
 ";
 
-#[cfg_attr(not(any(windows, test)), allow(dead_code))]
+#[cfg_attr(not(any(windows, all(unix, feature = "x11"), test)), allow(dead_code))]
 const DIRECT_FRAG_SRC: &str = "\
 #version 120
 uniform sampler2D u_tex;
@@ -112,7 +112,7 @@ void main() {
 }
 ";
 
-#[cfg_attr(not(any(windows, test)), allow(dead_code))]
+#[cfg_attr(not(any(windows, all(unix, feature = "x11"), test)), allow(dead_code))]
 const INDEXED_FRAG_SRC: &str = "\
 #version 120
 uniform sampler2D u_tex;
@@ -125,7 +125,7 @@ void main() {
 }
 ";
 
-#[cfg_attr(not(any(windows, test)), allow(dead_code))]
+#[cfg_attr(not(any(windows, all(unix, feature = "x11"), test)), allow(dead_code))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum VideoBackend {
     Auto,
@@ -133,7 +133,7 @@ pub(crate) enum VideoBackend {
     Gdi,
 }
 
-#[cfg_attr(not(any(windows, test)), allow(dead_code))]
+#[cfg_attr(not(any(windows, all(unix, feature = "x11"), test)), allow(dead_code))]
 pub(crate) fn parse_video_backend(val: Option<&str>) -> VideoBackend {
     let Some(raw) = val else {
         return VideoBackend::Auto;
@@ -152,7 +152,7 @@ pub(crate) fn wgl_proc_valid(ptr: *const c_void) -> bool {
     !matches!(addr, 0 | 1 | 2 | 3) && addr != usize::MAX
 }
 
-#[cfg_attr(not(any(windows, test)), allow(dead_code))]
+#[cfg_attr(not(any(windows, all(unix, feature = "x11"), test)), allow(dead_code))]
 pub(crate) fn parse_gl_major_version(version: &str) -> u32 {
     let trimmed = version.trim_start();
     let digits_len = trimmed
@@ -166,7 +166,7 @@ pub(crate) fn parse_gl_major_version(version: &str) -> u32 {
 }
 
 /// Convert a top-left Win32/surface viewport into OpenGL's bottom-left origin.
-#[cfg_attr(not(any(windows, test)), allow(dead_code))]
+#[cfg_attr(not(any(windows, all(unix, feature = "x11"), test)), allow(dead_code))]
 pub(crate) fn gl_viewport(
     _client_w: i32,
     client_h: i32,
@@ -183,7 +183,7 @@ pub(crate) fn gl_viewport(
     )
 }
 
-#[cfg_attr(not(any(windows, test)), allow(dead_code))]
+#[cfg_attr(not(any(windows, all(unix, feature = "x11"), test)), allow(dead_code))]
 pub(crate) fn clamp_dirty_rows(height: usize, first: usize, count: usize) -> Option<(usize, usize)> {
     if count == 0 || first >= height {
         return None;
@@ -192,7 +192,7 @@ pub(crate) fn clamp_dirty_rows(height: usize, first: usize, count: usize) -> Opt
 }
 
 /// Choose `(GL_UNPACK_ALIGNMENT, GL_UNPACK_ROW_LENGTH)` for a row stride in bytes.
-#[cfg_attr(not(any(windows, test)), allow(dead_code))]
+#[cfg_attr(not(any(windows, all(unix, feature = "x11"), test)), allow(dead_code))]
 pub(crate) fn unpack_params(width: usize, stride: usize, bpp: usize) -> (i32, i32) {
     let packed_4 = width.saturating_mul(bpp).saturating_add(3) & !3;
     if stride == packed_4 {
@@ -206,7 +206,7 @@ pub(crate) fn unpack_params(width: usize, stride: usize, bpp: usize) -> (i32, i3
 
 /// Select `GL_NEAREST` or `GL_LINEAR`. Indexed palette textures always use
 /// `GL_NEAREST` so indices are never interpolated.
-#[cfg_attr(not(any(windows, test)), allow(dead_code))]
+#[cfg_attr(not(any(windows, all(unix, feature = "x11"), test)), allow(dead_code))]
 pub(crate) fn screen_filter(
     indexed: bool,
     free_scaling: bool,
@@ -234,7 +234,7 @@ pub(crate) fn screen_filter(
     }
 }
 
-#[cfg_attr(not(any(windows, test)), allow(dead_code))]
+#[cfg_attr(not(any(windows, all(unix, feature = "x11"), test)), allow(dead_code))]
 struct GlApi {
     // Core 1.1
     viewport: unsafe extern "system" fn(i32, i32, i32, i32),
@@ -279,7 +279,7 @@ struct GlApi {
     vertex_attrib_pointer: unsafe extern "system" fn(u32, i32, u32, u8, i32, *const c_void),
 }
 
-#[cfg_attr(not(any(windows, test)), allow(dead_code))]
+#[cfg_attr(not(any(windows, all(unix, feature = "x11"), test)), allow(dead_code))]
 impl GlApi {
     fn load(mut loader: impl FnMut(&str) -> *const c_void) -> Result<Self, String> {
         macro_rules! req {
@@ -364,7 +364,7 @@ impl GlApi {
     }
 }
 
-#[cfg_attr(not(any(windows, test)), allow(dead_code))]
+#[cfg_attr(not(any(windows, all(unix, feature = "x11"), test)), allow(dead_code))]
 struct ShaderProgram {
     program: u32,
     pos_loc: i32,
@@ -373,7 +373,7 @@ struct ShaderProgram {
     palette_loc: i32,
 }
 
-#[cfg_attr(not(any(windows, test)), allow(dead_code))]
+#[cfg_attr(not(any(windows, all(unix, feature = "x11"), test)), allow(dead_code))]
 fn gl_string(gl: &GlApi, name: u32) -> String {
     let ptr = unsafe { (gl.get_string)(name) };
     if ptr.is_null() {
@@ -384,7 +384,7 @@ fn gl_string(gl: &GlApi, name: u32) -> String {
         .into_owned()
 }
 
-#[cfg_attr(not(any(windows, test)), allow(dead_code))]
+#[cfg_attr(not(any(windows, all(unix, feature = "x11"), test)), allow(dead_code))]
 fn compile_shader(gl: &GlApi, kind: u32, source: &str) -> Result<u32, String> {
     let csrc = CString::new(source).map_err(|_| "shader source contains NUL".to_string())?;
     let shader = unsafe { (gl.create_shader)(kind) };
@@ -418,7 +418,7 @@ fn compile_shader(gl: &GlApi, kind: u32, source: &str) -> Result<u32, String> {
     Ok(shader)
 }
 
-#[cfg_attr(not(any(windows, test)), allow(dead_code))]
+#[cfg_attr(not(any(windows, all(unix, feature = "x11"), test)), allow(dead_code))]
 fn link_program(gl: &GlApi, vert_src: &str, frag_src: &str, indexed: bool) -> Result<ShaderProgram, String> {
     let vs = compile_shader(gl, GL_VERTEX_SHADER, vert_src)?;
     let fs = match compile_shader(gl, GL_FRAGMENT_SHADER, frag_src) {
@@ -480,7 +480,7 @@ fn link_program(gl: &GlApi, vert_src: &str, frag_src: &str, indexed: bool) -> Re
 
 /// Shared OpenGL 2D presenter. Caller guarantees the GL context is current
 /// for every method call, including `destroy`.
-#[cfg_attr(not(any(windows, test)), allow(dead_code))]
+#[cfg_attr(not(any(windows, all(unix, feature = "x11"), test)), allow(dead_code))]
 pub(crate) struct GlPresenter {
     gl: GlApi,
     direct: ShaderProgram,
@@ -497,7 +497,7 @@ pub(crate) struct GlPresenter {
     renderer: String,
 }
 
-#[cfg_attr(not(any(windows, test)), allow(dead_code))]
+#[cfg_attr(not(any(windows, all(unix, feature = "x11"), test)), allow(dead_code))]
 impl GlPresenter {
     pub(crate) fn new(loader: impl FnMut(&str) -> *const c_void) -> Result<Self, String> {
         let gl = GlApi::load(loader)?;
