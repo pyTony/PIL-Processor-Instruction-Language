@@ -131,3 +131,26 @@ class DineDrvTests(unittest.TestCase):
                 text=True,
             )
             self.assertIn("OK:", check.stdout)
+
+    def test_movzx_operands_use_32bit_66_prefix(self):
+        base = drv.build_ne_driver(1024, 768, 8, accel=False)
+        accel = drv.build_ne_driver(1024, 768, 8, accel=True)
+        for label, data in (("base", base), ("accel", accel)):
+            info = drv.check_ne(data)
+            s1_start, s1_len, _, _ = info["segments"][0]
+            s1 = data[s1_start:s1_start + s1_len]
+            pos = 0
+            while True:
+                idx = s1.find(b"\x0F\xB7", pos)
+                if idx == -1:
+                    break
+                self.assertGreater(idx, 0, f"{label}: unprefixed MOVZX at offset 0")
+                self.assertEqual(s1[idx - 1], 0x66, f"{label}: unprefixed 16-bit MOVZX at offset {idx:#x}")
+                pos = idx + 2
+        base_info = drv.check_ne(base)
+        s1_base = base[base_info["segments"][0][0]:base_info["segments"][0][0] + base_info["segments"][0][1]]
+        self.assertEqual(s1_base.count(b"\x66\x0F\xB7\x06"), 3)
+        accel_info = drv.check_ne(accel)
+        s1_accel = accel[accel_info["segments"][0][0]:accel_info["segments"][0][0] + accel_info["segments"][0][1]]
+        for modrm_disp in (b"\x46\x22", b"\x5E\x20", b"\x46\x16", b"\x5E\x14", b"\x46\x1A", b"\x5E\x18"):
+            self.assertIn(b"\x66\x0F\xB7" + modrm_disp, s1_accel)
