@@ -44,12 +44,35 @@ class DineDrvTests(unittest.TestCase):
                         self.assertEqual(dmode, drv.VBE_MODES[(width, height, bpp)])
                         self.assertEqual(dpitch, width * (bpp // 8))
                         self.assertEqual(daccel, int(accel))
-                        # Expected DIBENGINE flags at DG_DE_FLAGS.
-                        (de_flags,) = struct.unpack_from("<H", dg, drv.DG_DE_FLAGS)
+                        # Expected per-bpp DGROUP fields (GDIINFO & DIBENGINE).
+                        horz_mm, vert_mm, pdev_size, num_colors, pal_regs, pal_res, color_res, de_flags = (
+                            struct.unpack_from("<8H", dg, drv.DG_HORZ_MM)
+                        )
+                        (img_size,) = struct.unpack_from("<I", dg, drv.DG_IMG_SIZE)
+                        vdd_off, vdd_seg, vm_handle, num_pens = struct.unpack_from("<4H", dg, drv.DG_VDD_OFF)
+                        self.assertEqual((horz_mm, vert_mm), (round(width * 25.4 / 96), round(height * 25.4 / 96)))
+                        self.assertEqual(img_size, dpitch * height)
+                        self.assertEqual((vdd_off, vdd_seg, vm_handle), (0, 0, 0))
+                        if bpp == 8:
+                            self.assertEqual(pdev_size, 0x458)
+                            self.assertEqual((num_colors, num_pens), (20, 16))
+                            self.assertEqual((pal_regs, pal_res, color_res), (256, 20, 18))
+                            self.assertEqual(de_flags, 0x8003)
+                        elif bpp == 16:
+                            self.assertEqual(pdev_size, 0x64)
+                            self.assertEqual((num_colors, num_pens), (0xFFFF, 0xFFFF))
+                            self.assertEqual((pal_regs, pal_res, color_res), (0, 0, 0))
+                            self.assertEqual(de_flags, 0x8041)
+                        else:
+                            self.assertEqual(pdev_size, 0x58)
+                            self.assertEqual((num_colors, num_pens), (0xFFFF, 0xFFFF))
+                            self.assertEqual((pal_regs, pal_res, color_res), (0, 0, 0))
+                            self.assertEqual(de_flags, 0x8001)
                         self.assertTrue(de_flags & drv.DE_VRAM)
                         self.assertTrue(de_flags & drv.DE_MINIDRIVER)
                         self.assertEqual(bool(de_flags & drv.DE_PALETTIZED), bpp == 8)
                         self.assertEqual(bool(de_flags & drv.DE_FIVE6FIVE), bpp == 16)
+                        self.assertEqual(len(dg), drv.DG_DISPINFO + drv.DG_DISPINFO_ALLOC)
                         # Must carry DGROUP selector fixups and DIBENG ordinal imports.
                         internal = [r for r in info["relocs"] if r[1] == drv.NE_RELOC_INTERNALREF]
                         ord_imports = {r[3] for r in info["relocs"] if r[1] == drv.NE_RELOC_IMPORTORD and r[2] == "DIBENG"}
@@ -149,8 +172,43 @@ class DineDrvTests(unittest.TestCase):
                 pos = idx + 2
         base_info = drv.check_ne(base)
         s1_base = base[base_info["segments"][0][0]:base_info["segments"][0][0] + base_info["segments"][0][1]]
-        self.assertEqual(s1_base.count(b"\x66\x0F\xB7\x06"), 3)
+        # 3 in Enable (DG_PITCH, DG_SCR_X, DG_SCR_Y) + 2 in RefreshModeFromVDD (DG_SCR_X, DG_SCR_Y).
+        self.assertEqual(s1_base.count(b"\x66\x0F\xB7\x06"), 5)
         accel_info = drv.check_ne(accel)
         s1_accel = accel[accel_info["segments"][0][0]:accel_info["segments"][0][0] + accel_info["segments"][0][1]]
         for modrm_disp in (b"\x46\x22", b"\x5E\x20", b"\x46\x16", b"\x5E\x14", b"\x46\x1A", b"\x5E\x18"):
             self.assertIn(b"\x66\x0F\xB7" + modrm_disp, s1_accel)
+
+    def test_vdd_multimode_and_color_depth_opcodes(self):
+        base = drv.build_ne_driver(1024, 768, 8, accel=False)
+        accel = drv.build_ne_driver(1024, 768, 8, accel=True)
+        for data in (base, accel):
+            info = drv.check_ne(data)
+            s1_start, s1_len, _, _ = info["segments"][0]
+            s1 = data[s1_start:s1_start + s1_len]
+            # VDD discovery and display-config / mode-change notifications.
+            self.assertIn(b"\xB8\x83\x16\xCD\x2F", s1)                 # INT 2Fh AX=1683h
+            self.assertIn(b"\xB8\x84\x16\xBB\x0A\x00\xCD\x2F", s1)     # INT 2Fh AX=1684h BX=000Ah
+            self.assertIn(b"\x66\xB8\x85\x00\x00\x00", s1)             # VDD_GET_DISPLAY_CONFIG
+            self.assertIn(b"\x66\xB9\x32\x00\x00\x00", s1)             # sizeof(DISPLAYINFO) = 0x32
+            self.assertIn(b"\xB8\x86\x00", s1)                         # VDD_PRE_MODE_CHANGE
+            self.assertIn(b"\xB8\x87\x00", s1)                         # VDD_POST_MODE_CHANGE
+            self.assertIn(b"\xFF\x1E" + struct.pack("<H", drv.DG_VDD_OFF), s1)
+            # C1_DIBENGINE | C1_REINIT_ABLE (0x0090) and dpNumBrushes = 0xFFFF.
+            self.assertIn(b"\x26\x81\x4D\x5E" + struct.pack("<H", drv.C1_DIBENGINE | drv.C1_REINIT_ABLE), s1)
+            self.assertIn(b"\x26\xC7\x45\x10\xFF\xFF", s1)
+            # All three color-depth PDEVICE sizes and 8/16-bpp BITMAPINFOHEADER encodings.
+            for pdev_size in (0x0458, 0x0064, 0x0058):
+                self.assertIn(
+                    b"\xC7\x06" + struct.pack("<H", drv.DG_PDEV_SIZE) + struct.pack("<H", pdev_size),
+                    s1,
+                )
+            self.assertIn(b"\x66\x26\xC7\x45\x50" + struct.pack("<I", 256), s1)
+            self.assertIn(b"\x66\x26\xC7\x45\x40" + struct.pack("<I", 3), s1)
+            for mask in (0x0000F800, 0x000007E0, 0x0000001F):
+                self.assertIn(struct.pack("<I", mask), s1)
+        # Accelerated BitBlt encodes WHITENESS fill values for 32/16/8 bpp.
+        accel_info = drv.check_ne(accel)
+        s1_accel = accel[accel_info["segments"][0][0]:accel_info["segments"][0][0] + accel_info["segments"][0][1]]
+        for white in (0x00FFFFFF, 0x0000FFFF, 0x000000FF):
+            self.assertIn(b"\x66\xB8" + struct.pack("<I", white), s1_accel)
