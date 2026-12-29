@@ -351,8 +351,9 @@ pub fn vm86_rtc_entry<F>(p:&mut Machine<F>)->Result<bool,String>{
 /// A V86 caller must receive the same result as in real mode, not execute the
 /// ROM marker. C2h is the BIOS interface, independent of whether the guest can
 /// drive an attached PS/2 device directly via the 8042.
-/// Other system-service callbacks (such as APM 53h, block move 87h and A20
-/// 24h) require their own semantics and tests.
+/// Other system-service callbacks (such as block move 87h and A20 24h) require
+/// their own semantics and tests. APM 1.2 (AH=53h) is served by
+/// `vm86_apm_entry`.
 pub fn vm86_system_probe_entry<F>(p:&mut Machine<F>)->Result<bool,String>{
     // Limit optional firmware, PS/2 POS and EISA probes to exact subfunctions.
     let ax=p.cpu.regs[0] as u16;
@@ -368,6 +369,21 @@ pub fn vm86_system_probe_entry<F>(p:&mut Machine<F>)->Result<bool,String>{
     }
     vectors::finish_vm86_callback(p,frame,1)?;
     Ok(true)
+}
+
+/// Optional INT 15h APM 1.2 real-mode interface (AH=53h) when chained from a
+/// virtual-8086 monitor. Propagates CF (bit 0) into the VM86 interrupt frame
+/// and returns `Ok(Some(Some(0)))` when the caller requests system power-off
+/// (`AX=5307h`, `BX=0001h` or `FFFFh`, `CX=0003h`).
+pub fn vm86_apm_entry<F>(p:&mut Machine<F>)->Result<Option<Option<u8>>,String>{
+    if (p.cpu.regs[0]>>8)&0xff!=0x53{return Ok(None);}
+    let Some(frame)=vectors::vm86_callback_frame(p,0x15)? else{return Ok(None);};
+    let exit=match dispatch(p,0x15)?{
+        Some(exit)=>exit,
+        None=>return Err("unimplemented V86 BIOS INT 15h APM service".into()),
+    };
+    vectors::finish_vm86_callback(p,frame,1)?;
+    Ok(Some(exit))
 }
 
 /// The timer interrupt's effect while time runs on the host clock.

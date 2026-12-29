@@ -1928,6 +1928,70 @@ fn vm86_system_absent_probes_return_unsupported_and_pass_through_other_d8_calls(
 }
 
 #[test]
+fn vm86_apm_int15_answers_install_errors_and_power_off(){
+    // Installation check (AX=5300h, BX=0000h) with saved CF initially set.
+    let mut p=vm86_disk_frame();
+    p.cpu.eip=0xf03f;
+    p.cpu.regs[0]=0x1111_5300;
+    p.cpu.regs[3]=0x4444_0000;
+    p.cpu.regs[1]=0x2222_ffff;
+    p.ram.store(0x9004,MemWidth::Word,0x3243).unwrap();
+    let r=run(p,2).unwrap();
+    assert!(matches!(r.stop,Stop::Budget),"{:?}",r.stop);
+    assert!(r.exceptions.is_empty(),"{:?}",r.exceptions);
+    let p=r.loaded;
+    assert_eq!((p.selectors[1],p.cpu.eip,p.cpu.regs[4]),(0,0x7c00,0x9006));
+    assert_eq!(p.cpu.regs[0],0x1111_0102);
+    assert_eq!(p.cpu.regs[3],0x4444_504d);
+    assert_eq!(p.cpu.regs[1],0x2222_0000);
+    assert_eq!(p.cpu.eflags&1,0);
+
+    // Protected-mode interface connect requests report unsupported errors with CF=1.
+    for (ax,ah_err) in [(0x5302u32,0x86u32),(0x5303,0x06)]{
+        let mut p=vm86_disk_frame();
+        p.cpu.eip=0xf03f;
+        p.cpu.regs[0]=0xabcd_0000|ax;
+        p.ram.store(0x9004,MemWidth::Word,0x3242).unwrap();
+        let r=run(p,2).unwrap();
+        assert!(matches!(r.stop,Stop::Budget),"{ax:#x}: {:?}",r.stop);
+        assert!(r.exceptions.is_empty(),"{ax:#x}: {:?}",r.exceptions);
+        let p=r.loaded;
+        assert_eq!((p.selectors[1],p.cpu.eip,p.cpu.regs[4]),(0,0x7c00,0x9006));
+        assert_eq!(p.cpu.regs[0]>>8&0xff,ah_err,"{ax:#x}");
+        assert_eq!(p.cpu.eflags&1,1,"{ax:#x}");
+    }
+
+    // Power-off (AX=5307h, BX=0001h, CX=0003h) exits cleanly with code 0.
+    let mut p=vm86_disk_frame();
+    p.cpu.eip=0xf03f;
+    p.cpu.regs[0]=0x5307;
+    p.cpu.regs[3]=0x0001;
+    p.cpu.regs[1]=0x0003;
+    p.ram.store(0x9004,MemWidth::Word,0x3243).unwrap();
+    let r=run(p,2).unwrap();
+    assert!(matches!(r.stop,Stop::Exit(0)),"{:?}",r.stop);
+    assert!(r.exceptions.is_empty(),"{:?}",r.exceptions);
+
+    // Non-APM calls and replacement ROM pages are not claimed.
+    let mut p=vm86_disk_frame();
+    p.cpu.eip=0xf03f;
+    p.cpu.regs[0]=0x8700;
+    let before=p.cpu.clone();
+    assert_eq!(crate::bios::services::vm86_apm_entry(&mut p).unwrap(),None);
+    assert_eq!(p.cpu,before);
+
+    p.cpu.regs[0]=0x5300;
+    p.ram.store(0x1000,MemWidth::Dword,0x2007).unwrap();
+    p.ram.store(0x2000+4*0xff,MemWidth::Dword,0x18007).unwrap();
+    p.ram.write_bytes(0x1803f,&[0xf4,0x15,0xcf]).unwrap();
+    p.image.paging=true;p.image.controls[1]=0x1000;
+    p.ram.set_paging(p.image.segment_state().ram_paging());
+    let before=p.cpu.clone();
+    assert_eq!(crate::bios::services::vm86_apm_entry(&mut p).unwrap(),None);
+    assert_eq!(p.cpu,before);
+}
+
+#[test]
 fn vm86_pci_bios_int1a_answers_install_find_config_and_unsupported(){
     let mut p=vm86_disk_frame();
     p.nic=Some(crate::pc::rtl8139::Rtl8139::new(false));
