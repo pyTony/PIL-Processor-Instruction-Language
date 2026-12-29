@@ -24,6 +24,7 @@ pub mod rom_font;
 pub mod services;
 pub mod vbe;
 mod pci;
+mod pnp;
 pub mod vectors;
 pub mod video_parameters;
 

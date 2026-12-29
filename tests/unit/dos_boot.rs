@@ -3124,3 +3124,164 @@ fn ata_dword_pio_splits_into_two_little_endian_words(){
         assert_eq!(lo|(hi<<16),expected,"dword {i}");
     }
 }
+
+#[test]
+fn pnp_bios_real_mode_enumerates_all_nodes_and_rejects_bad_calls(){
+    // Tiny real-mode helper: executes `CALL FAR F000:C830` with caller-prepared stack args.
+    let call_pnp = |p: &mut Loaded, args: &[u16], df: bool| -> (u16, Loaded) {
+        let mut q = p.clone();
+        let sp = 0x7000u16 - (args.len() as u16) * 2;
+        q.selectors = [0, 0, 0, 0, 0, 0];
+        q.image.selectors = q.selectors;
+        for i in 0..6 {
+            q.image.segments[i] = pil_cpu::address::SegmentCache::real_mode(0);
+        }
+        q.cpu.regs[4] = u32::from(sp);
+        for (i, &w) in args.iter().enumerate() {
+            q.ram.store(u32::from(sp) + (i as u32) * 2, MemWidth::Word, u32::from(w)).unwrap();
+        }
+        // Preserve sentinel values across the call.
+        q.cpu.regs[3] = 0x1234_55AA;
+        q.cpu.regs[1] = 0x5678_33CC;
+        q.cpu.regs[2] = 0x9ABC_77EE;
+        q.cpu.regs[6] = 0x0000_BEEF;
+        q.cpu.regs[7] = 0x0000_CAFE;
+        q.cpu.eflags = 0x0202 | if df { 0x0400 } else { 0 };
+        // CALL FAR F000:C830; CLI; HLT at 0000:7C00
+        let code: [u8; 7] = [0x9a, 0x30, 0xc8, 0x00, 0xf0, 0xfa, 0xf4];
+        q.ram.write_bytes(0x7c00, &code).unwrap();
+        q.cpu.eip = 0x7c00;
+        let r = run(q, 500).unwrap();
+        assert!(matches!(r.stop, Stop::Monitor(_)), "{:?} CS:EIP={:04X}:{:04X} AX={:04X} SP={:04X}", r.stop, r.loaded.selectors[1], r.loaded.cpu.eip, r.loaded.cpu.regs[0] & 0xffff, r.loaded.cpu.regs[4] & 0xffff);
+        assert_eq!(r.loaded.cpu.regs[3] & 0xffff, 0x55AA);
+        assert_eq!(r.loaded.cpu.regs[1] & 0xffff, 0x33CC);
+        assert_eq!(r.loaded.cpu.regs[2] & 0xffff, 0x77EE);
+        assert_eq!(r.loaded.cpu.regs[6] & 0xffff, 0xBEEF);
+        assert_eq!(r.loaded.cpu.regs[7] & 0xffff, 0xCAFE);
+        assert_eq!(r.loaded.cpu.eflags & 0x0400 != 0, df, "DF must be preserved");
+        ((r.loaded.cpu.regs[0] & 0xffff) as u16, r.loaded)
+    };
+
+    let mut disk = vec![0u8; 1440 * 1024];
+    disk[510..512].copy_from_slice(&[0x55, 0xaa]);
+    let mut p = boot::boot(&disk, 0).unwrap();
+
+    // Function 0x00: GetNumberOfSystemDeviceNodes (with DF=1 to confirm CLD doesn't leak).
+    let (ax, mut p) = call_pnp(&mut p, &[0x0000, 0x8000, 0x0000, 0x8002, 0x0000, 0xf000], true);
+    assert_eq!(ax, 0);
+    let num_nodes = p.ram.load(0x8000, MemWidth::Byte).unwrap() as u8;
+    let max_size = p.ram.load(0x8002, MemWidth::Word).unwrap() as u16;
+    assert_eq!(num_nodes, 11);
+    assert!(max_size >= 24 && max_size <= 128);
+
+    // Function 0x01: Enumerate all 11 device nodes via returned handle chain.
+    let mut handle = 0u8;
+    let mut seen_eisa = Vec::new();
+    for expected in 0..11u8 {
+        p.ram.store(0x8000, MemWidth::Byte, u32::from(handle)).unwrap();
+        p.ram.write_bytes(0x8100, &vec![0xaa; max_size as usize]).unwrap();
+        let (ax, q) = call_pnp(&mut p, &[0x0001, 0x8000, 0x0000, 0x8100, 0x0000, 0x0001, 0xf000], false);
+        p = q;
+        assert_eq!(ax, 0);
+        let size = p.ram.load(0x8100, MemWidth::Word).unwrap() as usize;
+        assert!(size >= 18 && size <= max_size as usize);
+        let node_handle = p.ram.load(0x8102, MemWidth::Byte).unwrap() as u8;
+        assert_eq!(node_handle, expected);
+        let eisa = p.ram.load(0x8103, MemWidth::Dword).unwrap();
+        seen_eisa.push(eisa);
+        // Verify all 3 resource/compat EndTags ([0x79, 0x00]) exist at the tail.
+        let bytes: Vec<u8> = (0..size as u32)
+            .map(|i| p.ram.load(0x8100 + i, MemWidth::Byte).unwrap() as u8)
+            .collect();
+        assert_eq!(&bytes[size - 6..], &[0x79, 0x00, 0x79, 0x00, 0x79, 0x00]);
+        handle = p.ram.load(0x8000, MemWidth::Byte).unwrap() as u8;
+    }
+    assert_eq!(handle, 0xff);
+    assert_eq!(seen_eisa[0], 0x030a_d041, "first node must be PNP0A03 (PCI bus)");
+
+    // Invalid handle (0x0B -> 0x0083).
+    p.ram.store(0x8000, MemWidth::Byte, 11).unwrap();
+    let (ax, mut p) = call_pnp(&mut p, &[0x0001, 0x8000, 0x0000, 0x8100, 0x0000, 0x0001, 0xf000], false);
+    assert_eq!(ax, 0x0083);
+
+    // Invalid control (0 -> 0x0085).
+    p.ram.store(0x8000, MemWidth::Byte, 0).unwrap();
+    let (ax, mut p) = call_pnp(&mut p, &[0x0001, 0x8000, 0x0000, 0x8100, 0x0000, 0x0000, 0xf000], false);
+    assert_eq!(ax, 0x0085);
+
+    // Unsupported functions return FUNCTION_NOT_SUPPORTED (0x0082).
+    for func in [0x0002u16, 0x0040, 0x0041] {
+        let (ax, q) = call_pnp(&mut p, &[func, 0x8000, 0x0000, 0xf000], false);
+        p = q;
+        assert_eq!(ax, 0x0082, "func {func:#x}");
+    }
+}
+
+#[test]
+fn pnp_bios_protected_mode_16bit_enumerates_with_custom_selectors(){
+    let mut disk = vec![0u8; 1440 * 1024];
+    disk[510..512].copy_from_slice(&[0x55, 0xaa]);
+    let mut p = boot::boot(&disk, 0).unwrap();
+
+    // Build a 16-bit protected-mode GDT at 0x00008000:
+    //   0x00: null
+    //   0x08: 16-bit code, base 0x000F0000, limit 0xFFFF (PnP BIOS entry)
+    //   0x10: 16-bit data (RO), base 0x000F0000, limit 0xFFFF (BiosSelector)
+    //   0x18: 16-bit data (RW), base 0x00000000, limit 0xFFFF (stack & buffers)
+    //   0x20: 16-bit code, base 0x00000000, limit 0xFFFF (caller)
+    let gdt: [u64; 5] = [
+        0,
+        0x0000_9a0f_0000_ffff,
+        0x0000_900f_0000_ffff,
+        0x0000_9200_0000_ffff,
+        0x0000_9a00_0000_ffff,
+    ];
+    for (i, desc) in gdt.iter().enumerate() {
+        p.ram.write_bytes(0x8000 + (i as u32) * 8, &desc.to_le_bytes()).unwrap();
+    }
+    p.image.tables[0] = ((gdt.len() * 8 - 1) as u16, 0x8000);
+    p.image.msw = 1;
+    p.image.real_mode = false;
+    let load_seg = |p: &mut Loaded, reg: pil_cpu::address::SegmentRegister, sel: u16, base: u32, access: pil_cpu::address::SegmentAccess| {
+        p.selectors[reg.index()] = sel;
+        p.image.selectors[reg.index()] = sel;
+        p.image.segments[reg.index()] = pil_cpu::address::SegmentCache {
+            base,
+            limit: 0xffff,
+            access,
+        };
+    };
+    let code16 = pil_cpu::address::SegmentAccess::Code { readable: true, conforming: false, big: false, dpl: 0 };
+    let data16 = pil_cpu::address::SegmentAccess::Data { writable: true, expand_down: false, big: false, dpl: 0 };
+    load_seg(&mut p, pil_cpu::address::SegmentRegister::Cs, 0x20, 0, code16);
+    load_seg(&mut p, pil_cpu::address::SegmentRegister::Ds, 0x18, 0, data16);
+    load_seg(&mut p, pil_cpu::address::SegmentRegister::Es, 0x18, 0, data16);
+    load_seg(&mut p, pil_cpu::address::SegmentRegister::Ss, 0x18, 0, data16);
+
+    // Push cdecl args for Function 0x0000, call 0x08:0xC830, save AX in DX, then
+    // call Function 0x0001 for node 0 with BiosSelector=0x10 and buffer at 0x18:0x8200.
+    let sp = 0x7000u16;
+    p.cpu.regs[4] = u32::from(sp);
+    p.ram.store(0x8100, MemWidth::Byte, 0).unwrap();
+    let code: [u8; 42] = [
+        // Function 0x0000(NumNodes=0x18:0x8104, NodeSize=0x18:0x8106, BiosSel=0x10)
+        0x6a, 0x10, 0x6a, 0x18, 0x68, 0x06, 0x81, 0x6a, 0x18, 0x68, 0x04, 0x81, 0x6a, 0x00,
+        0x9a, 0x30, 0xc8, 0x08, 0x00,
+        0x89, 0xc2, // mov dx, ax
+        // Function 0x0001(Node=0x18:0x8100, Buf=0x18:0x8200, Control=1, BiosSel=0x10)
+        0x6a, 0x10, 0x6a, 0x01, 0x6a, 0x18, 0x68, 0x00, 0x82, 0x6a, 0x18, 0x68, 0x00, 0x81, 0x6a, 0x01,
+        0x9a, 0x30, 0xc8, 0x08, 0x00,
+    ];
+    let mut full = code.to_vec();
+    full.push(0xfa); // CLI
+    full.push(0xf4); // HLT
+    p.ram.write_bytes(0x7c00, &full).unwrap();
+    p.cpu.eip = 0x7c00;
+    let r = run(p, 500).unwrap();
+    assert!(matches!(r.stop, Stop::Monitor(_)), "{:?} CS:EIP={:04X}:{:04X} AX={:04X} DX={:04X}", r.stop, r.loaded.selectors[1], r.loaded.cpu.eip, r.loaded.cpu.regs[0] & 0xffff, r.loaded.cpu.regs[2] & 0xffff);
+    assert_eq!(r.loaded.cpu.regs[2] & 0xffff, 0, "PM16 Function 0x00 failed");
+    assert_eq!(r.loaded.cpu.regs[0] & 0xffff, 0, "PM16 Function 0x01 failed");
+    assert_eq!(r.loaded.ram.load(0x8104, MemWidth::Byte).unwrap(), 11);
+    assert_eq!(r.loaded.ram.load(0x8100, MemWidth::Byte).unwrap(), 1);
+    assert_eq!(r.loaded.ram.load(0x8203, MemWidth::Dword).unwrap(), 0x030a_d041);
+}
