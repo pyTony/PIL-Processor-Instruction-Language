@@ -90,7 +90,7 @@ pub fn memory_size<F>(p:&mut Machine<F>){
 }
 /// AX=E820h: BIOS system address map entry (`ES:DI`, 20-byte ARD).
 pub fn memory_map<F>(p:&mut Machine<F>)->Result<(),String>{
-    if !p.image.real_mode{return Err("INT 15h AX=E820h outside real mode is not modelled".into());}
+    if !p.image.real_mode && !p.image.segment_state().v86(){return Err("INT 15h AX=E820h outside real mode is not modelled".into());}
     const SMAP:u32=0x534d_4150;
     let fail=|p:&mut Machine<F>|{
         p.cpu.regs[0]=(p.cpu.regs[0]&0xffff_00ff)|0x8600;
