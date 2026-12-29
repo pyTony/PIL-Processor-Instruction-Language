@@ -18,41 +18,98 @@ pub(crate) fn default_state_path(boot_image: &str) -> PathBuf {
     }
 }
 
-// Keep only paths below the snapshot directory. External media require
-// an explicit path at resume, never a guess relative to the process CWD.
+// Keep paths below the snapshot directory, or one parent level up for sibling
+// media folders (e.g. `../driveD`). Deeper or external paths require an
+// explicit argument at resume, never a guess relative to the process CWD.
 fn portable_rel(target: &Path, base_dir: &Path) -> String {
     let relative = || {
         let path = target.canonicalize().ok()?;
         let base = base_dir.canonicalize().ok()?;
-        Some(path.strip_prefix(base).ok()?.to_str()?.replace('\\', "/"))
+        if path == base {
+            return None;
+        }
+        if let Ok(rel) = path.strip_prefix(&base) {
+            return Some(rel.to_str()?.replace('\\', "/"));
+        }
+        let parent = base.parent()?;
+        let rel = path.strip_prefix(parent).ok()?;
+        if rel.as_os_str().is_empty() {
+            return None;
+        }
+        Some(format!("../{}", rel.to_str()?.replace('\\', "/")))
     };
     relative().unwrap_or_default()
 }
 
-fn resolve_rel(saved: &str, state_file: &Path) -> Result<PathBuf, String> {
+fn resolve_rel_path(saved: &str, state_file: &Path, expect_dir: bool) -> Result<PathBuf, String> {
     let parent = state_file
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
         .unwrap_or(Path::new("."));
-    let base = parent.canonicalize().map_err(|e| e.to_string())?;
-    if saved.is_empty()
-        || saved.contains([':', '\\'])
-        || Path::new(saved)
-            .components()
-            .any(|c| !matches!(c, Component::Normal(_)))
-    {
-        return Err(
-            "supply the backing image explicitly for media outside the snapshot directory".into(),
-        );
+    let state_base = parent.canonicalize().map_err(|e| e.to_string())?;
+    let reject = || {
+        Err(
+            "supply the backing image explicitly for media outside the snapshot directory"
+                .to_string(),
+        )
+    };
+    if saved.is_empty() || saved.contains([':', '\\']) {
+        return reject();
     }
-    let path = base
-        .join(saved)
-        .canonicalize()
-        .map_err(|e| format!("{saved}: {e}"))?;
-    if !path.starts_with(&base) || !path.is_file() {
-        return Err("saved media must be a regular file below the snapshot directory".into());
+    let mut comps = Path::new(saved).components();
+    let (base, first) = match comps.next() {
+        Some(Component::ParentDir) => {
+            let Some(up) = state_base.parent() else {
+                return reject();
+            };
+            (up.to_path_buf(), None)
+        }
+        Some(c @ Component::Normal(_)) => (state_base, Some(c)),
+        _ => return reject(),
+    };
+    let mut joined = base.clone();
+    let mut count = 0usize;
+    for comp in first.into_iter().chain(comps) {
+        let Component::Normal(part) = comp else {
+            return reject();
+        };
+        joined.push(part);
+        count += 1;
+    }
+    if count == 0 {
+        return reject();
+    }
+    let path = joined.canonicalize().map_err(|e| format!("{saved}: {e}"))?;
+    let valid_kind = if expect_dir {
+        path.is_dir()
+    } else {
+        path.is_file()
+    };
+    if !path.starts_with(&base) || path == base || !valid_kind {
+        return Err(if expect_dir {
+            "saved folder must be a directory within the snapshot directory or its parent".into()
+        } else {
+            "saved media must be a regular file within the snapshot directory or its parent".into()
+        });
     }
     Ok(path)
+}
+
+fn resolve_rel(saved: &str, state_file: &Path) -> Result<PathBuf, String> {
+    resolve_rel_path(saved, state_file, false)
+}
+
+pub(crate) fn saved_folder_dir(state: &Path) -> Result<Option<PathBuf>, String> {
+    let header = peek_file(state)?;
+    for rec in &header.disks {
+        if let DiskOrigin::Folder(rel) = &rec.origin {
+            if rel.is_empty() {
+                return Ok(None);
+            }
+            return Ok(Some(resolve_rel_path(rel, state, true)?));
+        }
+    }
+    Ok(None)
 }
 
 pub(crate) fn peek_file(path: &Path) -> Result<SaveStateHeader, String> {
@@ -205,6 +262,7 @@ pub(crate) fn resume(
     folder_image: Option<&Path>,
     cd: Option<&Path>,
     cow: bool,
+    folder_cow: bool,
     net: bool,
     force: bool,
 ) -> Result<Session, String> {
@@ -221,8 +279,12 @@ pub(crate) fn resume(
     }
     let mut machine = super::load(&[0xf4], "BOOT")?;
     machine.select_xms(false)?;
-    if net {
-        machine.nic = Some(crate::pc::rtl8139::Rtl8139::new(true));
+    if header.has_nic {
+        // Restore offline NIC hardware automatically; host network I/O still
+        // requires an explicit `--net` flag in the current session.
+        machine.nic = Some(crate::pc::rtl8139::Rtl8139::new(net));
+    } else if net {
+        return Err("snapshot was saved without a network adapter; omit --net".into());
     }
     let mut cdrom_path = None;
     for rec in &header.disks {
@@ -248,7 +310,7 @@ pub(crate) fn resume(
             }
             (DiskOrigin::Folder(_), 2 | 3) => Disk::open_fixed(
                 folder_image.ok_or("resume requires the original --hd-folder")?,
-                cow || rec.overlay.is_some(),
+                cow || folder_cow || rec.overlay.is_some(),
             )?,
             (DiskOrigin::File(rel), 4) => {
                 let resolved = match cd {
@@ -343,7 +405,8 @@ mod tests {
         let mut session = Session::new(super::super::boot(&data, 0).unwrap());
         session.run(8).unwrap();
         save_session(&mut session, &path, None, None).unwrap();
-        let mut restored = resume(&path, None, None, None, None, false, false, false).unwrap();
+        let mut restored =
+            resume(&path, None, None, None, None, false, false, false, false).unwrap();
         fs::remove_file(path).unwrap();
         assert_eq!(
             restored.machine().unwrap().cpu,
@@ -387,7 +450,7 @@ mod tests {
         drop(session);
 
         let mut automatic =
-            resume(&state_path, None, None, None, None, false, false, false).unwrap();
+            resume(&state_path, None, None, None, None, false, false, false, false).unwrap();
         assert_eq!(automatic.machine().unwrap().cpu.regs[0], ax_saved);
         assert!(automatic
             .machine()
@@ -454,7 +517,10 @@ mod tests {
         )
         .unwrap();
         drop(folder_session);
-        assert!(resume(&state_path, None, None, None, None, false, false, false).is_err());
+        assert!(saved_folder_dir(&state_path).unwrap().is_none());
+        assert!(
+            resume(&state_path, None, None, None, None, false, false, false, false).is_err()
+        );
         let folder = resume(
             &state_path,
             None,
@@ -464,8 +530,184 @@ mod tests {
             false,
             false,
             false,
+            false,
         )
         .unwrap();
         drop(folder);
+    }
+
+    #[test]
+    fn sibling_relative_paths_and_traversal_guards() {
+        let root = temp_path("rel-root");
+        let images_dir = root.join("images");
+        let folder_dir = root.join("drive_test");
+        let other_dir = root.join("other");
+        struct Cleanup(PathBuf);
+        impl Drop for Cleanup {
+            fn drop(&mut self) {
+                let _ = fs::remove_dir_all(&self.0);
+            }
+        }
+        let _cleanup = Cleanup(root.clone());
+        fs::create_dir_all(&images_dir).unwrap();
+        fs::create_dir_all(&folder_dir).unwrap();
+        fs::create_dir_all(&other_dir).unwrap();
+        let disk_file = other_dir.join("disk.img");
+        let state_file = images_dir.join("vm.pilstate");
+        fs::write(&disk_file, minimal_mbr_image()).unwrap();
+        fs::write(&state_file, b"").unwrap();
+
+        assert_eq!(portable_rel(&images_dir, &images_dir), "");
+        assert_eq!(portable_rel(&root, &images_dir), "");
+        assert_eq!(portable_rel(&folder_dir, &images_dir), "../drive_test");
+        assert_eq!(portable_rel(&disk_file, &images_dir), "../other/disk.img");
+
+        assert_eq!(
+            resolve_rel_path("../drive_test", &state_file, true).unwrap(),
+            folder_dir.canonicalize().unwrap()
+        );
+        assert_eq!(
+            resolve_rel_path("../other/disk.img", &state_file, false).unwrap(),
+            disk_file.canonicalize().unwrap()
+        );
+        for bad in [
+            "",
+            "../",
+            "..",
+            "../../escape",
+            "sub/../drive_test",
+            "./vm.pilstate",
+            "/abs/path",
+            "C:/abs/path",
+            "..\\drive_test",
+            "other\\disk.img",
+        ] {
+            assert!(
+                resolve_rel_path(bad, &state_file, false).is_err(),
+                "expected rejection for file path {bad:?}"
+            );
+            assert!(
+                resolve_rel_path(bad, &state_file, true).is_err(),
+                "expected rejection for dir path {bad:?}"
+            );
+        }
+
+        // Symlink escaping outside root must also be rejected when supported.
+        let outside_dir = temp_path("rel-outside");
+        let _cleanup_outside = Cleanup(outside_dir.clone());
+        fs::create_dir_all(&outside_dir).unwrap();
+        let outside_file = outside_dir.join("secret.img");
+        fs::write(&outside_file, b"x").unwrap();
+        #[cfg(unix)]
+        {
+            let link = root.join("escape_link");
+            std::os::unix::fs::symlink(&outside_file, &link).unwrap();
+            assert!(resolve_rel_path("../escape_link", &state_file, false).is_err());
+        }
+        #[cfg(windows)]
+        {
+            let link = root.join("escape_link");
+            if std::os::windows::fs::symlink_dir(&outside_dir, &link).is_ok() {
+                assert!(resolve_rel_path("../escape_link", &state_file, true).is_err());
+            }
+        }
+
+        // Save a snapshot referencing a sibling folder and confirm auto-discovery.
+        let mut machine = super::super::boot_with_overlay(
+            disk_file.to_str().unwrap(),
+            0x80,
+            None,
+            None,
+            None,
+            false,
+        )
+        .unwrap();
+        let _ = &mut machine;
+        let _ = fs::remove_file(&state_file);
+        let mut session = Session::new(machine);
+        save_session(&mut session, &state_file, Some(&folder_dir), None).unwrap();
+        assert_eq!(
+            saved_folder_dir(&state_file).unwrap(),
+            Some(folder_dir.canonicalize().unwrap())
+        );
+        let header = peek_file(&state_file).unwrap();
+        assert_eq!(
+            header.disks[0].origin,
+            DiskOrigin::Folder("../drive_test".into())
+        );
+    }
+
+    #[test]
+    fn resume_restores_nic_offline_by_default_and_rejects_unrequested_net() {
+        let root = temp_path("nic-resume");
+        struct Cleanup(PathBuf);
+        impl Drop for Cleanup {
+            fn drop(&mut self) {
+                let _ = fs::remove_dir_all(&self.0);
+            }
+        }
+        let _cleanup = Cleanup(root.clone());
+        fs::create_dir_all(&root).unwrap();
+        let img_path = root.join("disk.img");
+        let nic_state = root.join("with_nic.pilstate");
+        let plain_state = root.join("no_nic.pilstate");
+        fs::write(&img_path, minimal_mbr_image()).unwrap();
+
+        let mut with_nic = super::super::boot_with_overlay(
+            img_path.to_str().unwrap(),
+            0x80,
+            None,
+            None,
+            None,
+            false,
+        )
+        .unwrap();
+        let nic = crate::pc::rtl8139::Rtl8139::new(true);
+        nic.sync_mmio(&mut with_nic.ram);
+        with_nic.nic = Some(nic);
+        let mut session = Session::new(with_nic);
+        save_session(&mut session, &nic_state, None, None).unwrap();
+        drop(session);
+
+        // Without --net: hardware is restored, host network I/O remains off.
+        let offline =
+            resume(&nic_state, None, None, None, None, false, false, false, false).unwrap();
+        assert!(!offline
+            .machine()
+            .unwrap()
+            .nic
+            .as_ref()
+            .unwrap()
+            .allows_host_io());
+        drop(offline);
+
+        // With --net: host network I/O is enabled.
+        let online =
+            resume(&nic_state, None, None, None, None, false, false, true, false).unwrap();
+        assert!(online
+            .machine()
+            .unwrap()
+            .nic
+            .as_ref()
+            .unwrap()
+            .allows_host_io());
+        drop(online);
+
+        // Without NIC in snapshot: passing --net is rejected.
+        let no_nic = super::super::boot_with_overlay(
+            img_path.to_str().unwrap(),
+            0x80,
+            None,
+            None,
+            None,
+            false,
+        )
+        .unwrap();
+        let mut plain_session = Session::new(no_nic);
+        save_session(&mut plain_session, &plain_state, None, None).unwrap();
+        drop(plain_session);
+        assert!(
+            resume(&plain_state, None, None, None, None, false, false, true, false).is_err()
+        );
     }
 }

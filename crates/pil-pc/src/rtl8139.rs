@@ -225,7 +225,7 @@ impl Rtl8139 {
         Self { state: Arc::new(Mutex::new(state)), work_hint }
     }
 
-    pub(crate) fn allows_host_io(&self) -> bool {
+    pub fn allows_host_io(&self) -> bool {
         self.state.lock().is_ok_and(|s| s.nat.allows_host_io())
     }
 
