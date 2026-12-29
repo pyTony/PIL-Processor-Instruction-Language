@@ -2,7 +2,7 @@
 //! Loads GL 2.0+ entry points dynamically through a caller-supplied loader
 //! closure (zero external crates, zero CPU/PC/DOS dependencies).
 
-use crate::dine_surface::{DirtyRegion, PixelFormat, Surface};
+use crate::dine_surface::{DirtyRegion, PixelFormat, Surface, VideoFormat, VideoOverlay};
 use std::ffi::{c_char, c_void, CStr, CString};
 use std::ptr;
 
@@ -12,6 +12,8 @@ pub(crate) const GL_TEXTURE_2D: u32 = 0x0DE1;
 pub(crate) const GL_TEXTURE0: u32 = 0x84C0;
 #[cfg_attr(not(any(windows, test)), allow(dead_code))]
 pub(crate) const GL_TEXTURE1: u32 = 0x84C1;
+#[cfg_attr(not(any(windows, test)), allow(dead_code))]
+pub(crate) const GL_TEXTURE2: u32 = 0x84C2;
 #[cfg_attr(not(any(windows, test)), allow(dead_code))]
 pub(crate) const GL_TEXTURE_MIN_FILTER: u32 = 0x2801;
 #[cfg_attr(not(any(windows, test)), allow(dead_code))]
@@ -53,6 +55,8 @@ const GL_UNSIGNED_SHORT_5_6_5: u32 = 0x8363;
 const GL_RED: u32 = 0x1903;
 #[cfg_attr(not(any(windows, test)), allow(dead_code))]
 const GL_RGB: u32 = 0x1907;
+#[cfg_attr(not(any(windows, test)), allow(dead_code))]
+const GL_RGBA: u32 = 0x1908;
 #[cfg_attr(not(any(windows, test)), allow(dead_code))]
 const GL_LUMINANCE: u32 = 0x1909;
 #[cfg_attr(not(any(windows, test)), allow(dead_code))]
@@ -124,6 +128,82 @@ void main() {
     gl_FragColor = vec4(rgb, 1.0);
 }
 ";
+
+#[cfg_attr(not(any(windows, test)), allow(dead_code))]
+const YUV_PLANAR_FRAG_SRC: &str = "\
+#version 120
+uniform sampler2D u_tex;
+uniform sampler2D u_u;
+uniform sampler2D u_v;
+varying vec2 v_uv;
+void main() {
+    float y = texture2D(u_tex, v_uv).r;
+    float u = texture2D(u_u, v_uv).r;
+    float v = texture2D(u_v, v_uv).r;
+    float c = max(y * 255.0 - 16.0, 0.0);
+    float d = u * 255.0 - 128.0;
+    float e = v * 255.0 - 128.0;
+    vec3 rgb = vec3(
+        (298.0 * c + 409.0 * e + 128.0) / 65280.0,
+        (298.0 * c - 100.0 * d - 208.0 * e + 128.0) / 65280.0,
+        (298.0 * c + 516.0 * d + 128.0) / 65280.0
+    );
+    gl_FragColor = vec4(clamp(rgb, 0.0, 1.0), 1.0);
+}
+";
+
+#[cfg_attr(not(any(windows, test)), allow(dead_code))]
+const YUY2_FRAG_SRC: &str = "\
+#version 120
+uniform sampler2D u_tex;
+uniform int u_width;
+varying vec2 v_uv;
+void main() {
+    vec4 p = texture2D(u_tex, v_uv);
+    float px = floor(v_uv.x * float(u_width));
+    float y = (mod(px, 2.0) < 0.5) ? p.r : p.b;
+    float u = p.g;
+    float v = p.a;
+    float c = max(y * 255.0 - 16.0, 0.0);
+    float d = u * 255.0 - 128.0;
+    float e = v * 255.0 - 128.0;
+    vec3 rgb = vec3(
+        (298.0 * c + 409.0 * e + 128.0) / 65280.0,
+        (298.0 * c - 100.0 * d - 208.0 * e + 128.0) / 65280.0,
+        (298.0 * c + 516.0 * d + 128.0) / 65280.0
+    );
+    gl_FragColor = vec4(clamp(rgb, 0.0, 1.0), 1.0);
+}
+";
+
+/// Map a guest desktop overlay rectangle into OpenGL viewport coordinates.
+#[cfg_attr(not(any(windows, test)), allow(dead_code))]
+pub(crate) fn overlay_viewport(
+    fw: i32,
+    fh: i32,
+    vx: i32,
+    vy: i32,
+    vw: i32,
+    vh: i32,
+    dst_x: usize,
+    dst_y: usize,
+    dst_w: usize,
+    dst_h: usize,
+) -> Option<(i32, i32, i32, i32)> {
+    if fw <= 0 || fh <= 0 || vw <= 0 || vh <= 0 || dst_w == 0 || dst_h == 0 {
+        return None;
+    }
+    let sx = f64::from(vw) / f64::from(fw);
+    let sy = f64::from(vh) / f64::from(fh);
+    let ox = vx + (dst_x as f64 * sx).round() as i32;
+    let oy = vy + (dst_y as f64 * sy).round() as i32;
+    let ow = (dst_w as f64 * sx).round() as i32;
+    let oh = (dst_h as f64 * sy).round() as i32;
+    if ow <= 0 || oh <= 0 {
+        return None;
+    }
+    Some((ox, oy, ow, oh))
+}
 
 #[cfg_attr(not(any(windows, test)), allow(dead_code))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -371,6 +451,9 @@ struct ShaderProgram {
     uv_loc: i32,
     tex_loc: i32,
     palette_loc: i32,
+    u_loc: i32,
+    v_loc: i32,
+    width_loc: i32,
 }
 
 #[cfg_attr(not(any(windows, test)), allow(dead_code))]
@@ -469,12 +552,18 @@ fn link_program(gl: &GlApi, vert_src: &str, frag_src: &str, indexed: bool) -> Re
     } else {
         -1
     };
+    let u_loc = unsafe { (gl.get_uniform_location)(program, c"u_u".as_ptr()) };
+    let v_loc = unsafe { (gl.get_uniform_location)(program, c"u_v".as_ptr()) };
+    let width_loc = unsafe { (gl.get_uniform_location)(program, c"u_width".as_ptr()) };
     Ok(ShaderProgram {
         program,
         pos_loc,
         uv_loc,
         tex_loc,
         palette_loc,
+        u_loc,
+        v_loc,
+        width_loc,
     })
 }
 
@@ -485,9 +574,15 @@ pub(crate) struct GlPresenter {
     gl: GlApi,
     direct: ShaderProgram,
     indexed: ShaderProgram,
+    yuv_planar: Option<ShaderProgram>,
+    yuy2: Option<ShaderProgram>,
     vbo: u32,
     screen_tex: u32,
     palette_tex: u32,
+    overlay_y_tex: u32,
+    overlay_u_tex: u32,
+    overlay_v_tex: u32,
+    overlay_key: Option<(u64, usize, usize, u8)>,
     use_r8: bool,
     tex_width: usize,
     tex_height: usize,
@@ -567,9 +662,15 @@ impl GlPresenter {
             gl,
             direct,
             indexed,
+            yuv_planar: None,
+            yuy2: None,
             vbo,
             screen_tex,
             palette_tex,
+            overlay_y_tex: 0,
+            overlay_u_tex: 0,
+            overlay_v_tex: 0,
+            overlay_key: None,
             use_r8,
             tex_width: 0,
             tex_height: 0,
@@ -848,7 +949,142 @@ impl GlPresenter {
             vh,
             free_scaling,
         );
+        if let Some(ov) = surface.overlay.as_ref() {
+            self.present_overlay(ov, surface.width as i32, surface.height as i32, cw, ch, vx, vy, vw, vh);
+        }
         true
+    }
+
+    fn ensure_overlay_textures(&mut self) {
+        let init_tex = |slot: &mut u32| {
+            if *slot == 0 {
+                let mut id = 0u32;
+                unsafe {
+                    (self.gl.gen_textures)(1, &mut id);
+                    (self.gl.bind_texture)(GL_TEXTURE_2D, id);
+                    (self.gl.tex_parameter_i)(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+                    (self.gl.tex_parameter_i)(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+                    (self.gl.tex_parameter_i)(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+                    (self.gl.tex_parameter_i)(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+                }
+                *slot = id;
+            }
+        };
+        init_tex(&mut self.overlay_y_tex);
+        init_tex(&mut self.overlay_u_tex);
+        init_tex(&mut self.overlay_v_tex);
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn present_overlay(
+        &mut self,
+        ov: &VideoOverlay,
+        fw: i32,
+        fh: i32,
+        cw: i32,
+        ch: i32,
+        vx: i32,
+        vy: i32,
+        vw: i32,
+        vh: i32,
+    ) {
+        if !ov.is_valid() {
+            return;
+        }
+        let Some((ox, oy, ow, oh)) = overlay_viewport(fw, fh, vx, vy, vw, vh, ov.dst_x, ov.dst_y, ov.dst_w, ov.dst_h) else {
+            return;
+        };
+        self.ensure_overlay_textures();
+        let key = (ov.generation, ov.src_w, ov.src_h, ov.format.tag());
+        let need_upload = self.overlay_key != Some(key);
+        let prog = match ov.format {
+            VideoFormat::I420 | VideoFormat::Yv12 => {
+                if self.yuv_planar.is_none() {
+                    self.yuv_planar = link_program(&self.gl, VERTEX_SHADER_SRC, YUV_PLANAR_FRAG_SRC, false).ok();
+                }
+                let Some(prog) = self.yuv_planar.as_ref() else { return; };
+                if need_upload {
+                    let (internal, fmt) = if self.use_r8 {
+                        (GL_R8, GL_RED)
+                    } else {
+                        (GL_LUMINANCE as i32, GL_LUMINANCE)
+                    };
+                    let y_len = ov.src_w * ov.src_h;
+                    let uv_w = ov.src_w / 2;
+                    let uv_h = ov.src_h / 2;
+                    let uv_len = uv_w * uv_h;
+                    let (u_off, v_off) = if ov.format == VideoFormat::I420 {
+                        (y_len, y_len + uv_len)
+                    } else {
+                        (y_len + uv_len, y_len)
+                    };
+                    unsafe {
+                        (self.gl.pixel_store_i)(GL_UNPACK_ALIGNMENT, 1);
+                        (self.gl.pixel_store_i)(GL_UNPACK_ROW_LENGTH, 0);
+                        (self.gl.active_texture)(GL_TEXTURE0);
+                        (self.gl.bind_texture)(GL_TEXTURE_2D, self.overlay_y_tex);
+                        (self.gl.tex_image_2d)(GL_TEXTURE_2D, 0, internal, ov.src_w as i32, ov.src_h as i32, 0, fmt, GL_UNSIGNED_BYTE, ov.data.as_ptr().cast());
+                        (self.gl.active_texture)(GL_TEXTURE1);
+                        (self.gl.bind_texture)(GL_TEXTURE_2D, self.overlay_u_tex);
+                        (self.gl.tex_image_2d)(GL_TEXTURE_2D, 0, internal, uv_w as i32, uv_h as i32, 0, fmt, GL_UNSIGNED_BYTE, ov.data[u_off..].as_ptr().cast());
+                        (self.gl.active_texture)(GL_TEXTURE2);
+                        (self.gl.bind_texture)(GL_TEXTURE_2D, self.overlay_v_tex);
+                        (self.gl.tex_image_2d)(GL_TEXTURE_2D, 0, internal, uv_w as i32, uv_h as i32, 0, fmt, GL_UNSIGNED_BYTE, ov.data[v_off..].as_ptr().cast());
+                    }
+                    self.overlay_key = Some(key);
+                }
+                prog
+            }
+            VideoFormat::Yuy2 => {
+                if self.yuy2.is_none() {
+                    self.yuy2 = link_program(&self.gl, VERTEX_SHADER_SRC, YUY2_FRAG_SRC, false).ok();
+                }
+                let Some(prog) = self.yuy2.as_ref() else { return; };
+                if need_upload {
+                    unsafe {
+                        (self.gl.pixel_store_i)(GL_UNPACK_ALIGNMENT, 4);
+                        (self.gl.pixel_store_i)(GL_UNPACK_ROW_LENGTH, 0);
+                        (self.gl.active_texture)(GL_TEXTURE0);
+                        (self.gl.bind_texture)(GL_TEXTURE_2D, self.overlay_y_tex);
+                        (self.gl.tex_image_2d)(GL_TEXTURE_2D, 0, GL_RGBA8, (ov.src_w / 2) as i32, ov.src_h as i32, 0, GL_RGBA, GL_UNSIGNED_BYTE, ov.data.as_ptr().cast());
+                    }
+                    self.overlay_key = Some(key);
+                }
+                prog
+            }
+        };
+        let (gx, gy, gw, gh) = gl_viewport(cw, ch, ox, oy, ow, oh);
+        let float_bytes = std::mem::size_of::<f32>();
+        let stride = (4 * float_bytes) as i32;
+        let uv_offset = (2 * float_bytes) as *const c_void;
+        unsafe {
+            (self.gl.viewport)(gx, gy, gw, gh);
+            (self.gl.active_texture)(GL_TEXTURE0);
+            (self.gl.bind_texture)(GL_TEXTURE_2D, self.overlay_y_tex);
+            if matches!(ov.format, VideoFormat::I420 | VideoFormat::Yv12) {
+                (self.gl.active_texture)(GL_TEXTURE1);
+                (self.gl.bind_texture)(GL_TEXTURE_2D, self.overlay_u_tex);
+                (self.gl.active_texture)(GL_TEXTURE2);
+                (self.gl.bind_texture)(GL_TEXTURE_2D, self.overlay_v_tex);
+            }
+            (self.gl.use_program)(prog.program);
+            if prog.tex_loc >= 0 { (self.gl.uniform_1i)(prog.tex_loc, 0); }
+            if prog.u_loc >= 0 { (self.gl.uniform_1i)(prog.u_loc, 1); }
+            if prog.v_loc >= 0 { (self.gl.uniform_1i)(prog.v_loc, 2); }
+            if prog.width_loc >= 0 { (self.gl.uniform_1i)(prog.width_loc, ov.src_w as i32); }
+            (self.gl.bind_buffer)(GL_ARRAY_BUFFER, self.vbo);
+            if prog.pos_loc >= 0 {
+                let loc = prog.pos_loc as u32;
+                (self.gl.enable_vertex_attrib_array)(loc);
+                (self.gl.vertex_attrib_pointer)(loc, 2, GL_FLOAT, 0, stride, ptr::null());
+            }
+            if prog.uv_loc >= 0 {
+                let loc = prog.uv_loc as u32;
+                (self.gl.enable_vertex_attrib_array)(loc);
+                (self.gl.vertex_attrib_pointer)(loc, 2, GL_FLOAT, 0, stride, uv_offset);
+            }
+            (self.gl.draw_arrays)(GL_TRIANGLE_STRIP, 0, 4);
+        }
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -911,6 +1147,13 @@ impl GlPresenter {
                 (self.gl.delete_textures)(1, &tex);
                 self.palette_tex = 0;
             }
+            for slot in [&mut self.overlay_y_tex, &mut self.overlay_u_tex, &mut self.overlay_v_tex] {
+                if *slot != 0 {
+                    let tex = *slot;
+                    (self.gl.delete_textures)(1, &tex);
+                    *slot = 0;
+                }
+            }
             if self.vbo != 0 {
                 let vbo = self.vbo;
                 (self.gl.delete_buffers)(1, &vbo);
@@ -924,7 +1167,18 @@ impl GlPresenter {
                 (self.gl.delete_program)(self.indexed.program);
                 self.indexed.program = 0;
             }
+            if let Some(prog) = self.yuv_planar.take() {
+                if prog.program != 0 {
+                    (self.gl.delete_program)(prog.program);
+                }
+            }
+            if let Some(prog) = self.yuy2.take() {
+                if prog.program != 0 {
+                    (self.gl.delete_program)(prog.program);
+                }
+            }
         }
+        self.overlay_key = None;
         self.tex_width = 0;
         self.tex_height = 0;
         self.tex_format_tag = 0;
@@ -1276,6 +1530,7 @@ mod tests {
             },
             pixels: vec![0u8; 24],
             dirty: DirtyRegion::Full,
+            overlay: None,
         };
         assert!(presenter.present_surface(&surface, 80, 60, 0, 0, 80, 60, false));
         MOCK.with(|s| {
@@ -1330,6 +1585,7 @@ mod tests {
             format: PixelFormat::Rgb565,
             pixels: vec![0u8; 48],
             dirty: DirtyRegion::Full,
+            overlay: None,
         };
         assert!(presenter.present_surface(&rgb565, 80, 60, 0, 0, 80, 60, true));
         MOCK.with(|s| {
@@ -1349,6 +1605,138 @@ mod tests {
             assert_eq!(st.deleted_textures, vec![1, 2]);
             assert_eq!(st.deleted_buffers, vec![1]);
             assert_eq!(st.deleted_programs, vec![1, 2]);
+        });
+    }
+
+    #[test]
+    fn overlay_viewport_scales_and_rejects_empty_rects() {
+        assert_eq!(overlay_viewport(320, 200, 10, 20, 640, 400, 16, 10, 80, 50), Some((42, 40, 160, 100)));
+        assert_eq!(overlay_viewport(320, 200, 0, 0, 320, 200, 0, 0, 0, 10), None);
+        assert_eq!(overlay_viewport(0, 200, 0, 0, 320, 200, 0, 0, 10, 10), None);
+    }
+
+    #[test]
+    fn mock_gl_presenter_uploads_dedups_and_destroys_yuv_overlays() {
+        #[derive(Default)]
+        struct St {
+            next_tex: u32,
+            next_buf: u32,
+            next_shader: u32,
+            next_prog: u32,
+            bound_tex: u32,
+            tex_images: Vec<(u32, i32, i32, i32, u32)>,
+            deleted_textures: Vec<u32>,
+            deleted_programs: Vec<u32>,
+            draws: usize,
+        }
+        thread_local! { static S: RefCell<St> = RefCell::new(St::default()); }
+        unsafe extern "system" fn noop_4i(_a: i32, _b: i32, _c: i32, _d: i32) {}
+        unsafe extern "system" fn noop_4f(_a: f32, _b: f32, _c: f32, _d: f32) {}
+        unsafe extern "system" fn noop_1u(_a: u32) {}
+        unsafe extern "system" fn noop_2i(_a: i32, _b: i32) {}
+        unsafe extern "system" fn noop_3u(_a: u32, _b: u32, _c: i32) {}
+        unsafe extern "system" fn noop_buf(_t: u32, _s: isize, _d: *const c_void, _u: u32) {}
+        unsafe extern "system" fn noop_sub(_t: u32, _l: i32, _x: i32, _y: i32, _w: i32, _h: i32, _f: u32, _ty: u32, _p: *const c_void) {}
+        unsafe extern "system" fn noop_src(_s: u32, _c: i32, _p: *const *const c_char, _l: *const i32) {}
+        unsafe extern "system" fn noop_log(_s: u32, _c: i32, l: *mut i32, _b: *mut c_char) { *l = 0; }
+        unsafe extern "system" fn noop_iv(_s: u32, _p: u32, o: *mut i32) { *o = 1; }
+        unsafe extern "system" fn noop_ptr(_l: u32, _s: i32, _t: u32, _n: u8, _st: i32, _p: *const c_void) {}
+        unsafe extern "system" fn gen_t(n: i32, out: *mut u32) {
+            S.with(|s| { let mut st = s.borrow_mut(); for i in 0..n { st.next_tex += 1; *out.add(i as usize) = st.next_tex; } });
+        }
+        unsafe extern "system" fn del_t(n: i32, ids: *const u32) {
+            S.with(|s| { let mut st = s.borrow_mut(); for i in 0..n { st.deleted_textures.push(*ids.add(i as usize)); } });
+        }
+        unsafe extern "system" fn bind_t(_t: u32, id: u32) { S.with(|s| s.borrow_mut().bound_tex = id); }
+        unsafe extern "system" fn tex_img(_t: u32, _l: i32, int: i32, w: i32, h: i32, _b: i32, fmt: u32, _ty: u32, _p: *const c_void) {
+            S.with(|s| { let mut st = s.borrow_mut(); let id = st.bound_tex; st.tex_images.push((id, int, w, h, fmt)); });
+        }
+        unsafe extern "system" fn draw(_m: u32, _f: i32, _c: i32) { S.with(|s| s.borrow_mut().draws += 1); }
+        unsafe extern "system" fn get_s(name: u32) -> *const u8 {
+            if name == GL_VERSION { c"3.3".as_ptr().cast() } else { c"Mock".as_ptr().cast() }
+        }
+        unsafe extern "system" fn get_e() -> u32 { 0 }
+        unsafe extern "system" fn gen_b(n: i32, out: *mut u32) {
+            S.with(|s| { let mut st = s.borrow_mut(); for i in 0..n { st.next_buf += 1; *out.add(i as usize) = st.next_buf; } });
+        }
+        unsafe extern "system" fn bind_b(_t: u32, _b: u32) {}
+        unsafe extern "system" fn del_b(_n: i32, _p: *const u32) {}
+        unsafe extern "system" fn mk_sh(_k: u32) -> u32 { S.with(|s| { let mut st = s.borrow_mut(); st.next_shader += 1; st.next_shader }) }
+        unsafe extern "system" fn mk_pr() -> u32 { S.with(|s| { let mut st = s.borrow_mut(); st.next_prog += 1; st.next_prog }) }
+        unsafe extern "system" fn att(_p: u32, _s: u32) {}
+        unsafe extern "system" fn del_pr(p: u32) { S.with(|s| s.borrow_mut().deleted_programs.push(p)); }
+        unsafe extern "system" fn loc(_p: u32, _n: *const c_char) -> i32 { 1 }
+        let loader = |name: &str| -> *const c_void {
+            match name {
+                "glViewport" => noop_4i as *const c_void,
+                "glClearColor" => noop_4f as *const c_void,
+                "glClear" | "glDisable" | "glActiveTexture" | "glDeleteShader" | "glLinkProgram" | "glUseProgram" | "glEnableVertexAttribArray" => noop_1u as *const c_void,
+                "glGenTextures" => gen_t as *const c_void,
+                "glDeleteTextures" => del_t as *const c_void,
+                "glBindTexture" => bind_t as *const c_void,
+                "glTexParameteri" => noop_3u as *const c_void,
+                "glPixelStorei" | "glUniform1i" => noop_2i as *const c_void,
+                "glTexImage2D" => tex_img as *const c_void,
+                "glTexSubImage2D" => noop_sub as *const c_void,
+                "glDrawArrays" => draw as *const c_void,
+                "glGetString" => get_s as *const c_void,
+                "glGetError" => get_e as *const c_void,
+                "glGenBuffers" => gen_b as *const c_void,
+                "glBindBuffer" => bind_b as *const c_void,
+                "glBufferData" => noop_buf as *const c_void,
+                "glDeleteBuffers" => del_b as *const c_void,
+                "glCreateShader" => mk_sh as *const c_void,
+                "glShaderSource" => noop_src as *const c_void,
+                "glCompileShader" => noop_1u as *const c_void,
+                "glGetShaderiv" | "glGetProgramiv" => noop_iv as *const c_void,
+                "glGetShaderInfoLog" | "glGetProgramInfoLog" => noop_log as *const c_void,
+                "glCreateProgram" => mk_pr as *const c_void,
+                "glAttachShader" => att as *const c_void,
+                "glDeleteProgram" => del_pr as *const c_void,
+                "glGetUniformLocation" | "glGetAttribLocation" => loc as *const c_void,
+                "glVertexAttribPointer" => noop_ptr as *const c_void,
+                _ => ptr::null(),
+            }
+        };
+        S.with(|s| *s.borrow_mut() = St::default());
+        let mut p = GlPresenter::new(loader).unwrap();
+        let mut s = Surface {
+            width: 8, height: 8, stride: 32,
+            format: PixelFormat::Bgrx8888, pixels: vec![0; 256], dirty: DirtyRegion::Full,
+            overlay: Some(VideoOverlay {
+                format: VideoFormat::I420, src_w: 4, src_h: 4,
+                dst_x: 1, dst_y: 1, dst_w: 4, dst_h: 4,
+                data: vec![128; 24], generation: 1,
+            }),
+        };
+        assert!(p.present_surface(&s, 80, 80, 0, 0, 80, 80, false));
+        let uploaded_after_first = S.with(|st| (st.borrow().tex_images.len(), st.borrow().draws));
+        // palette(1) + screen(1) + Y/U/V(3) = 5, draws = 2 (desktop + overlay)
+        assert_eq!(uploaded_after_first, (5, 2));
+
+        // Same generation skips re-uploading Y/U/V textures while still drawing both quads.
+        s.dirty = DirtyRegion::None;
+        assert!(p.present_surface(&s, 80, 80, 0, 0, 80, 80, false));
+        assert_eq!(S.with(|st| (st.borrow().tex_images.len(), st.borrow().draws)), (5, 4));
+
+        // Switch to YUY2 with new generation uploads packed half-width RGBA texture.
+        s.overlay = Some(VideoOverlay {
+            format: VideoFormat::Yuy2, src_w: 4, src_h: 4,
+            dst_x: 0, dst_y: 0, dst_w: 8, dst_h: 8,
+            data: vec![128; 32], generation: 2,
+        });
+        assert!(p.present_surface(&s, 80, 80, 0, 0, 80, 80, false));
+        S.with(|st| {
+            let st = st.borrow();
+            assert_eq!(st.tex_images.len(), 6);
+            assert_eq!(st.tex_images[5], (3, GL_RGBA8, 2, 4, GL_RGBA));
+        });
+
+        p.destroy();
+        S.with(|st| {
+            let st = st.borrow();
+            assert_eq!(st.deleted_textures, vec![1, 2, 3, 4, 5]);
+            assert_eq!(st.deleted_programs, vec![1, 2, 3, 4]);
         });
     }
 }

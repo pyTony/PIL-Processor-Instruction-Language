@@ -921,7 +921,24 @@ pub(crate) fn desktop_vbe_surface(p:&Loaded)->Option<crate::dine_surface::Surfac
         Some((0,h)) if h==height=>DirtyRegion::Full,
         Some((first,count))=>DirtyRegion::Rows{first,count},
     };
-    Some(Surface{width,height,stride,format,pixels,dirty})
+    let overlay=svga.video_overlay().and_then(|spec|{
+        let format=crate::dine_surface::VideoFormat::from_tag(spec.format)?;
+        let len=pil_cpu::svga_vram::overlay_byte_len(spec.format,usize::from(spec.src_w),usize::from(spec.src_h))?;
+        let end=spec.src_offset.checked_add(len)?;
+        let data=vram.get(spec.src_offset..end)?.to_vec();
+        Some(crate::dine_surface::VideoOverlay{
+            format,
+            src_w:usize::from(spec.src_w),
+            src_h:usize::from(spec.src_h),
+            dst_x:usize::from(spec.dst_x),
+            dst_y:usize::from(spec.dst_y),
+            dst_w:usize::from(spec.dst_w),
+            dst_h:usize::from(spec.dst_h),
+            data,
+            generation:spec.generation,
+        })
+    });
+    Some(Surface{width,height,stride,format,pixels,dirty,overlay})
 }
 #[cfg(test)]
 mod desktop_vbe_surface_tests {
@@ -992,6 +1009,27 @@ mod desktop_vbe_surface_tests {
         session.run(5).unwrap();
         assert!(desktop_vbe_surface(session.machine().unwrap()).is_none());
         assert!(desktop_vga_frame(session.machine().unwrap()).is_some());
+    }
+
+    #[test]
+    fn desktop_vbe_surface_attaches_and_composites_yuv_overlay(){
+        let mut p=setup_vbe(VbeFormat::Xrgb8888,32,8,8,32,0,0);
+        let svga=p.ram.svga_mut().unwrap();
+        let off=1024usize;
+        // Solid white 2x2 I420 frame at off.
+        svga.write_slice_mut(off,6).unwrap().copy_from_slice(&[235,235,235,235,128,128]);
+        assert!(svga.set_video_overlay(pil_cpu::svga_vram::VideoOverlaySpec{
+            format:pil_cpu::svga_vram::OVERLAY_I420,
+            src_w:2,src_h:2,src_offset:off,
+            dst_x:2,dst_y:2,dst_w:4,dst_h:4,generation:0,
+        }));
+        let surface=desktop_vbe_surface(&p).unwrap();
+        assert!(surface.overlay.is_some());
+        let rgb=surface.to_rgb32();
+        assert_eq!(rgb[0],0);
+        assert_eq!(rgb[2*8+2],0x00ff_ffff);
+        assert_eq!(rgb[5*8+5],0x00ff_ffff);
+        assert_eq!(rgb[6*8+6],0);
     }
 }
 #[cfg(any(windows,unix,test))]
