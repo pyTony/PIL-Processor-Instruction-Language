@@ -233,3 +233,18 @@ class LauncherTests(unittest.TestCase):
         states, errors = s.discover(self.root)
         self.assertFalse(states)
         self.assertEqual(len(errors), 1)
+
+    def test_vmdk_discovery_and_automatic_cow(self):
+        vmdk_dir = self.images / "Windows 98"
+        vmdk_dir.mkdir()
+        (vmdk_dir / "Windows 98.vmdk").touch()
+        card = self.cards()["Windows 98"]
+        self.assertFalse(card.problem)
+        self.assertIn("--boot-hd", card.command)
+        self.assertIn("images/Windows 98/Windows 98.vmdk", card.command)
+        self.assertIn("--cow", card.command)
+        defaults = launcher.settings.defaults(card, self.root)
+        self.assertEqual(defaults["mode"], "Hard disk")
+        self.assertTrue(defaults["cow"])
+        args, _ = launcher.settings.command(card, {**defaults, "cow": False}, self.root)
+        self.assertIn("--cow", args)

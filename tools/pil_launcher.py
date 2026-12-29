@@ -43,9 +43,12 @@ def library(root=ROOT):
             return
         source = boot.rel_path(root, path)
         args = [engine, "--dos-console", "--window"]
+        cow = path.suffix.lower() == ".vmdk" or bool(disk and disk.suffix.lower() == ".vmdk")
         if path.suffix.lower() == ".conf":
             args.extend(["--config", source])
             config = snapshots.profile(path)
+            if "boot_hd" in config and str(config["boot_hd"]).lower().endswith(".vmdk"):
+                cow = True
             if "load_state" in config:
                 # An explicit boot disk suppresses the profile's default resume.
                 if "boot_hd" not in config:
@@ -57,6 +60,8 @@ def library(root=ROOT):
             if disk:
                 args.extend(["--hd-image", boot.rel_path(root, disk)])
             args.extend(["--cpu", "686", "--ram", str(ram)])
+        if cow and "--cow" not in args:
+            args.append("--cow")
         if devices:
             args.extend(["--mouse", "--net"])
         cards.append(Card(name, source, badge, color, tuple(args),
@@ -75,8 +80,9 @@ def library(root=ROOT):
     linux = boot.find_config(root, "PIL_LINUX_CONFIG", "linux.conf")
     hd = iso = boot_disk = None
     if not linux:
-        hd = boot.find_image(root, "PIL_LINUX_HD", ["tinycore*.img", "linux*.img"])
-        if hd and boot.has_mbr_boot_signature(hd):
+        hd = boot.find_image(root, "PIL_LINUX_HD",
+                             ["tinycore*.img", "linux*.img", "tinycore*.vmdk", "linux*.vmdk", "*/*linux*.vmdk"])
+        if hd and (hd.suffix.lower() == ".vmdk" or boot.has_mbr_boot_signature(hd)):
             boot_disk = hd
         else:
             iso = boot.find_image(root, "PIL_LINUX_IMAGE", ["*Core*.iso", "*core*.iso", "*linux*.iso"])
@@ -94,13 +100,22 @@ def library(root=ROOT):
                    "--hd-image", boot.rel_path(root, drive), "--rtc-year", "1994", "--fpu", "80387")
         cards.append(Card("MCC Linux 1.0", "At boot: ro root=301    Login: root",
                           "M", "#38634e", command, "" if engine else "Build PIL first", source=drive))
-    react = boot.find_image(root, "PIL_REACTOS_IMAGE", ["*reactos*.img", "*reactos*dev-*.iso", "*reactos*.iso"])
+    react = boot.find_image(root, "PIL_REACTOS_IMAGE",
+                            ["*reactos*.img", "*reactos*.vmdk", "*/*reactos*.vmdk",
+                             "*reactos*dev-*.iso", "*reactos*.iso"])
     system("ReactOS", "R", "#155578", react, "Set PIL_REACTOS_IMAGE", 256,
            hd=bool(react and react.suffix.lower() != ".iso"))
     win = boot.find_config(root, "PIL_WIN95_CONFIG", "win95.conf")
     if not win:
-        win = boot.find_image(root, "PIL_WIN95_IMAGE", ["win95-install-ready.img", "win95-hd.img", "*win95*.img"])
+        win = boot.find_image(root, "PIL_WIN95_IMAGE",
+                              ["win95-install-ready.img", "win95-hd.img", "*win95*.img",
+                               "*win95*.vmdk", "*/*95*.vmdk"])
     system("Windows 95", "95", "#51449c", win, "Add win95.conf or a Windows 95 disk", 128, hd=True)
+    win98 = boot.find_config(root, "PIL_WIN98_CONFIG", "win98.conf")
+    if not win98:
+        win98 = boot.find_image(root, "PIL_WIN98_IMAGE",
+                                ["*win98*.img", "*98*.img", "*win98*.vmdk", "*98*.vmdk", "*/*98*.vmdk"])
+    system("Windows 98", "98", "#3d6b99", win98, "Add win98.conf or a Windows 98 disk", 64, hd=True)
     if WINDOWS:
         shell = "images/FD14LITE.img::COMMAND.COM"
         cards.append(Card("Retro", "Browse the DOS software catalog", "R", "#923659",

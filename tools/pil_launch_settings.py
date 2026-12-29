@@ -16,6 +16,10 @@ PROXY_FIELDS = [
 ]
 
 
+def _is_vmdk(value):
+    return bool(value) and Path(value).suffix.lower() == ".vmdk"
+
+
 def proxy_command(values, root):
     """Pass the URL as one argument even when it contains spaces or shell characters."""
     if not values.get("proxy"):
@@ -140,11 +144,12 @@ def defaults(card, root):
         return values
     hd = option("--boot-hd") or (media("boot_hd") if explicit else "")
     folder = media("d") if explicit else ""
-    values.update(mode="Hard disk" if hd or (not args and card.name == "Windows 95") else "Floppy or ISO",
+    values.update(mode="Hard disk" if hd or (not args and card.name in ("Windows 95", "Windows 98")) else "Floppy or ISO",
                   boot=hd or option("--boot"), hd_image=option("--hd-image"),
                   hd_folder=folder if folder and (root / folder).is_dir() else "",
                   cdrom=media("cdrom") if explicit else "", floppy="",
-                  guest_keymap=values.get("guest_keymap", "us"), cow=bool(explicit and values["cow"]))
+                  guest_keymap=values.get("guest_keymap", "us"),
+                  cow=bool(values["cow"] or _is_vmdk(hd) or _is_vmdk(option("--hd-image"))))
     if not args and card.name == "MCC Linux 1.0":
         values.update(boot="images/mcc-1.0/nocdboot", hd_image="images/mcc-1.0/hd40.img",
                       rtc_year="1994", fpu="80387")
@@ -214,7 +219,7 @@ def command(card, values, root):
             if not v["rtc_year"].isdigit() or not 1980 <= int(v["rtc_year"]) <= 2099:
                 raise ValueError("RTC year must be from 1980 to 2099.")
             args.extend(["--rtc-year", v["rtc_year"]])
-        if v["cow"]:
+        if v["cow"] or _is_vmdk(v.get("boot", "")) or _is_vmdk(v.get("hd_image", "")):
             args.append("--cow")
     return tuple(args), "".join(f"{key}={str(value).lower() if isinstance(value, bool) else value}\n"
                                 for key, value in profile.items())
