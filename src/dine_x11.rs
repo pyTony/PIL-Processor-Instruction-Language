@@ -8,10 +8,14 @@
 //! One thread reads X events and sends `Input` (keys through
 //! `dine_x11_keys`); the caller's thread draws, scaled in whole numbers
 //! (`dine_window::view`), under a lock shared with the event thread.
-use crate::dine_window::{border_rects,AutoSize,current_view as view,Frame,Input,MenuGroups};
+use crate::dine_gl::{parse_video_backend, GlPresenter, VideoBackend};
+use crate::dine_surface::{DirtyRegion, Surface};
+use crate::dine_window::{border_rects, AutoSize, current_view as view, free_scaling, merge_surface_dirty, Frame, Input, MenuGroups};
 use crate::dine_x11_keys::{self as keys,Keymap};
 use crate::dine_x11_menu::{Action as MenuAction,PopupMenu,Rect};
+use std::ffi::{c_char, c_int, c_ulong, c_void, CString};
 use std::io::Write as _;
+use std::ptr;
 use std::sync::atomic::{AtomicBool,Ordering};
 use std::sync::{mpsc,Arc,Mutex};
 use std::thread;
@@ -22,8 +26,416 @@ use x11rb::protocol::xproto::{self as x,ConnectionExt as _};
 use x11rb::protocol::Event as XEvent;
 use x11rb::rust_connection::{DefaultStream,RustConnection};
 use x11rb::wrapper::ConnectionExt as _;
-use x11rb::COPY_DEPTH_FROM_PARENT;
 use x11rb::CURRENT_TIME;
+
+fn debug_log(message: &str) {
+    let Some(path) = std::env::var_os("DINE_VIDEO_LOG") else { return; };
+    if path.is_empty() { return; }
+    let ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis());
+    let line = format!("{ms} pid={} {message}\n", std::process::id());
+    let _ = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(std::path::Path::new(&path))
+        .and_then(|mut f| f.write_all(line.as_bytes()));
+}
+
+enum StoredFrame {
+    Rgb32 { frame: Frame, dirty: bool },
+    Surface(Surface),
+}
+
+impl StoredFrame {
+    fn dims(&self) -> (i32, i32) {
+        match self {
+            Self::Rgb32 { frame, .. } => (frame.width, frame.height),
+            Self::Surface(s) => (s.width as i32, s.height as i32),
+        }
+    }
+
+    fn clear_dirty(&mut self) {
+        match self {
+            Self::Rgb32 { dirty, .. } => *dirty = false,
+            Self::Surface(s) => s.dirty = DirtyRegion::None,
+        }
+    }
+}
+
+fn replace_frame(slot: &mut Option<StoredFrame>, mut incoming: StoredFrame) {
+    match (slot.as_ref(), &mut incoming) {
+        (Some(StoredFrame::Surface(prev)), StoredFrame::Surface(next)) => {
+            next.dirty = merge_surface_dirty(
+                (prev.width, prev.height, prev.stride, prev.format.tag(), prev.dirty),
+                (next.width, next.height, next.stride, next.format.tag(), next.dirty),
+            );
+        }
+        (Some(StoredFrame::Rgb32 { .. }), StoredFrame::Surface(next)) => {
+            next.dirty = DirtyRegion::Full;
+        }
+        _ => {}
+    }
+    *slot = Some(incoming);
+}
+
+/// Optional dynamic GLX loader (zero new crates, zero link-time libX11/libGL deps).
+mod glx {
+    use super::*;
+
+    const RTLD_LAZY: c_int = 1;
+    const RTLD_LOCAL: c_int = 0;
+
+    const GLX_RGBA: c_int = 4;
+    const GLX_DOUBLEBUFFER: c_int = 5;
+    const GLX_RED_SIZE: c_int = 8;
+    const GLX_GREEN_SIZE: c_int = 9;
+    const GLX_BLUE_SIZE: c_int = 10;
+
+    #[cfg_attr(any(target_os = "linux", target_os = "android"), link(name = "dl"))]
+    extern "C" {
+        fn dlopen(filename: *const c_char, flags: c_int) -> *mut c_void;
+        fn dlsym(handle: *mut c_void, symbol: *const c_char) -> *mut c_void;
+        fn dlclose(handle: *mut c_void) -> c_int;
+    }
+
+    #[repr(C)]
+    #[derive(Clone, Copy, Debug)]
+    pub(super) struct XVisualInfo {
+        pub(super) visual: *mut c_void,
+        pub(super) visualid: c_ulong,
+        pub(super) screen: c_int,
+        pub(super) depth: c_int,
+        pub(super) class: c_int,
+        pub(super) red_mask: c_ulong,
+        pub(super) green_mask: c_ulong,
+        pub(super) blue_mask: c_ulong,
+        pub(super) colormap_size: c_int,
+        pub(super) bits_per_rgb: c_int,
+    }
+
+    type FnXOpenDisplay = unsafe extern "C" fn(*const c_char) -> *mut c_void;
+    type FnXCloseDisplay = unsafe extern "C" fn(*mut c_void) -> c_int;
+    type FnXFree = unsafe extern "C" fn(*mut c_void) -> c_int;
+    type FnXSync = unsafe extern "C" fn(*mut c_void, c_int) -> c_int;
+    type FnGlxChooseVisual = unsafe extern "C" fn(*mut c_void, c_int, *const c_int) -> *mut XVisualInfo;
+    type FnGlxCreateContext = unsafe extern "C" fn(*mut c_void, *mut XVisualInfo, *mut c_void, c_int) -> *mut c_void;
+    type FnGlxDestroyContext = unsafe extern "C" fn(*mut c_void, *mut c_void);
+    type FnGlxMakeCurrent = unsafe extern "C" fn(*mut c_void, c_ulong, *mut c_void) -> c_int;
+    type FnGlxSwapBuffers = unsafe extern "C" fn(*mut c_void, c_ulong);
+    type FnGlxGetProcAddress = unsafe extern "C" fn(*const u8) -> *mut c_void;
+
+    unsafe fn sym<T: Copy>(lib: *mut c_void, name: &str) -> Option<T> {
+        let cname = CString::new(name).ok()?;
+        let ptr = dlsym(lib, cname.as_ptr());
+        if ptr.is_null() {
+            return None;
+        }
+        Some(std::mem::transmute_copy::<*mut c_void, T>(&ptr))
+    }
+
+    pub(super) struct Probe {
+        libx11: *mut c_void,
+        libgl: *mut c_void,
+        dpy: *mut c_void,
+        vis: *mut XVisualInfo,
+        x_close_display: FnXCloseDisplay,
+        x_free: FnXFree,
+        x_sync: FnXSync,
+        glx_create_context: FnGlxCreateContext,
+        glx_destroy_context: FnGlxDestroyContext,
+        glx_make_current: FnGlxMakeCurrent,
+        glx_swap_buffers: FnGlxSwapBuffers,
+        glx_get_proc_address: FnGlxGetProcAddress,
+        pub(super) visualid: u32,
+        pub(super) depth: u8,
+    }
+
+    impl Probe {
+        pub(super) fn visual_info(
+            screen: &x::Screen,
+            screen_number: usize,
+        ) -> Result<Self, String> {
+            let setting = std::env::var("DINE_VIDEO_BACKEND").ok();
+            if parse_video_backend(setting.as_deref()) == VideoBackend::Gdi {
+                return Err("disabled by DINE_VIDEO_BACKEND=gdi".into());
+            }
+            unsafe {
+                let libx11 = dlopen(c"libX11.so.6".as_ptr(), RTLD_LAZY | RTLD_LOCAL);
+                if libx11.is_null() {
+                    return Err("libX11.so.6 unavailable".into());
+                }
+                let libgl = dlopen(c"libGL.so.1".as_ptr(), RTLD_LAZY | RTLD_LOCAL);
+                if libgl.is_null() {
+                    let _ = dlclose(libx11);
+                    return Err("libGL.so.1 unavailable".into());
+                }
+                let cleanup = || {
+                    let _ = dlclose(libgl);
+                    let _ = dlclose(libx11);
+                };
+                let (Some(x_open_display), Some(x_close_display), Some(x_free), Some(x_sync)) = (
+                    sym::<FnXOpenDisplay>(libx11, "XOpenDisplay"),
+                    sym::<FnXCloseDisplay>(libx11, "XCloseDisplay"),
+                    sym::<FnXFree>(libx11, "XFree"),
+                    sym::<FnXSync>(libx11, "XSync"),
+                ) else {
+                    cleanup();
+                    return Err("missing required libX11 symbols".into());
+                };
+                let (
+                    Some(glx_choose_visual),
+                    Some(glx_create_context),
+                    Some(glx_destroy_context),
+                    Some(glx_make_current),
+                    Some(glx_swap_buffers),
+                    Some(glx_get_proc_address),
+                ) = (
+                    sym::<FnGlxChooseVisual>(libgl, "glXChooseVisual"),
+                    sym::<FnGlxCreateContext>(libgl, "glXCreateContext"),
+                    sym::<FnGlxDestroyContext>(libgl, "glXDestroyContext"),
+                    sym::<FnGlxMakeCurrent>(libgl, "glXMakeCurrent"),
+                    sym::<FnGlxSwapBuffers>(libgl, "glXSwapBuffers"),
+                    sym::<FnGlxGetProcAddress>(libgl, "glXGetProcAddressARB")
+                        .or_else(|| sym::<FnGlxGetProcAddress>(libgl, "glXGetProcAddress")),
+                ) else {
+                    cleanup();
+                    return Err("missing required GLX symbols".into());
+                };
+                let disp_name = std::env::var("DISPLAY")
+                    .ok()
+                    .filter(|d| !d.is_empty())
+                    .unwrap_or_else(|| ":0".into());
+                let cdisp = CString::new(disp_name).map_err(|_| {
+                    cleanup();
+                    "DISPLAY contains NUL".to_string()
+                })?;
+                let dpy = x_open_display(cdisp.as_ptr());
+                if dpy.is_null() {
+                    cleanup();
+                    return Err("XOpenDisplay returned null".into());
+                }
+                let attrs: [c_int; 9] = [
+                    GLX_RGBA,
+                    GLX_DOUBLEBUFFER,
+                    GLX_RED_SIZE, 8,
+                    GLX_GREEN_SIZE, 8,
+                    GLX_BLUE_SIZE, 8,
+                    0,
+                ];
+                let vis = glx_choose_visual(dpy, screen_number as c_int, attrs.as_ptr());
+                if vis.is_null() {
+                    let _ = x_close_display(dpy);
+                    cleanup();
+                    return Err("glXChooseVisual returned null".into());
+                }
+                let info = *vis;
+                let visualid = info.visualid as u32;
+                let depth = info.depth as u8;
+                let valid = (depth == 24 || depth == 32)
+                    && screen
+                        .allowed_depths
+                        .iter()
+                        .filter(|d| d.depth == depth)
+                        .flat_map(|d| d.visuals.iter())
+                        .any(|v| v.visual_id == visualid && v.red_mask != 0);
+                if !valid {
+                    let _ = x_free(vis.cast());
+                    let _ = x_close_display(dpy);
+                    cleanup();
+                    return Err(format!("GLX visual {visualid:#x} (depth {depth}) is not 24/32-bit TrueColor"));
+                }
+                Ok(Self {
+                    libx11,
+                    libgl,
+                    dpy,
+                    vis,
+                    x_close_display,
+                    x_free,
+                    x_sync,
+                    glx_create_context,
+                    glx_destroy_context,
+                    glx_make_current,
+                    glx_swap_buffers,
+                    glx_get_proc_address,
+                    visualid,
+                    depth,
+                })
+            }
+        }
+    }
+
+    impl Drop for Probe {
+        fn drop(&mut self) {
+            unsafe {
+                if !self.vis.is_null() {
+                    let _ = (self.x_free)(self.vis.cast());
+                    self.vis = ptr::null_mut();
+                }
+                if !self.dpy.is_null() {
+                    let _ = (self.x_close_display)(self.dpy);
+                    self.dpy = ptr::null_mut();
+                }
+                if !self.libgl.is_null() {
+                    let _ = dlclose(self.libgl);
+                    self.libgl = ptr::null_mut();
+                }
+                if !self.libx11.is_null() {
+                    let _ = dlclose(self.libx11);
+                    self.libx11 = ptr::null_mut();
+                }
+            }
+        }
+    }
+
+    pub(super) struct GlxState {
+        libx11: *mut c_void,
+        libgl: *mut c_void,
+        dpy: *mut c_void,
+        ctx: *mut c_void,
+        win: c_ulong,
+        x_close_display: FnXCloseDisplay,
+        x_sync: FnXSync,
+        glx_destroy_context: FnGlxDestroyContext,
+        glx_make_current: FnGlxMakeCurrent,
+        glx_swap_buffers: FnGlxSwapBuffers,
+        presenter: GlPresenter,
+    }
+
+    // Safety: every access is serialized by Shared's draw mutex and the GLX
+    // context is unbound before unlocking so any thread may acquire it next.
+    unsafe impl Send for GlxState {}
+
+    impl GlxState {
+        pub(super) fn create(mut probe: Probe, win: x::Window) -> Result<Self, String> {
+            unsafe {
+                let ctx = (probe.glx_create_context)(probe.dpy, probe.vis, ptr::null_mut(), 1);
+                let _ = (probe.x_free)(probe.vis.cast());
+                probe.vis = ptr::null_mut();
+                if ctx.is_null() {
+                    return Err("glXCreateContext returned null".into());
+                }
+                let xwin = c_ulong::from(win);
+                if (probe.glx_make_current)(probe.dpy, xwin, ctx) == 0 {
+                    (probe.glx_destroy_context)(probe.dpy, ctx);
+                    return Err("glXMakeCurrent failed".into());
+                }
+                // Best-effort disable vsync so host presentation does not stall emulation.
+                let ext = (probe.glx_get_proc_address)(b"glXSwapIntervalEXT\0".as_ptr());
+                if !ext.is_null() {
+                    let f: unsafe extern "C" fn(*mut c_void, c_ulong, c_int) = std::mem::transmute(ext);
+                    f(probe.dpy, xwin, 0);
+                } else {
+                    let mesa = (probe.glx_get_proc_address)(b"glXSwapIntervalMESA\0".as_ptr());
+                    if !mesa.is_null() {
+                        let f: unsafe extern "C" fn(c_int) -> c_int = std::mem::transmute(mesa);
+                        let _ = f(0);
+                    } else {
+                        let sgi = (probe.glx_get_proc_address)(b"glXSwapIntervalSGI\0".as_ptr());
+                        if !sgi.is_null() {
+                            let f: unsafe extern "C" fn(c_int) -> c_int = std::mem::transmute(sgi);
+                            let _ = f(0);
+                        }
+                    }
+                }
+                let libgl = probe.libgl;
+                let get_proc = probe.glx_get_proc_address;
+                let presenter = match GlPresenter::new(|name| {
+                    let Ok(cname) = CString::new(name) else { return ptr::null(); };
+                    let p = get_proc(cname.as_ptr().cast::<u8>());
+                    if !p.is_null() {
+                        return p;
+                    }
+                    dlsym(libgl, cname.as_ptr())
+                }) {
+                    Ok(p) => p,
+                    Err(err) => {
+                        let _ = (probe.glx_make_current)(probe.dpy, 0, ptr::null_mut());
+                        (probe.glx_destroy_context)(probe.dpy, ctx);
+                        return Err(err);
+                    }
+                };
+                let _ = (probe.glx_make_current)(probe.dpy, 0, ptr::null_mut());
+                let (version, renderer) = presenter.info();
+                debug_log(&format!("GLX initialized: {version} / {renderer}"));
+                let state = Self {
+                    libx11: probe.libx11,
+                    libgl: probe.libgl,
+                    dpy: probe.dpy,
+                    ctx,
+                    win: xwin,
+                    x_close_display: probe.x_close_display,
+                    x_sync: probe.x_sync,
+                    glx_destroy_context: probe.glx_destroy_context,
+                    glx_make_current: probe.glx_make_current,
+                    glx_swap_buffers: probe.glx_swap_buffers,
+                    presenter,
+                };
+                // Transfer ownership out of Probe so its Drop does not close handles.
+                probe.dpy = ptr::null_mut();
+                probe.libgl = ptr::null_mut();
+                probe.libx11 = ptr::null_mut();
+                Ok(state)
+            }
+        }
+
+        pub(super) fn present(
+            &mut self,
+            stored: &mut StoredFrame,
+            cw: i32,
+            ch: i32,
+            vx: i32,
+            vy: i32,
+            vw: i32,
+            vh: i32,
+            free: bool,
+        ) -> bool {
+            unsafe {
+                if (self.glx_make_current)(self.dpy, self.win, self.ctx) == 0 {
+                    return false;
+                }
+                let ok = match stored {
+                    StoredFrame::Rgb32 { frame, dirty } => {
+                        self.presenter.present_rgb32(
+                            frame.width, frame.height, &frame.pixels, *dirty,
+                            cw, ch, vx, vy, vw, vh, free,
+                        )
+                    }
+                    StoredFrame::Surface(surface) => {
+                        self.presenter.present_surface(surface, cw, ch, vx, vy, vw, vh, free)
+                    }
+                };
+                if ok {
+                    (self.glx_swap_buffers)(self.dpy, self.win);
+                    stored.clear_dirty();
+                }
+                let _ = (self.glx_make_current)(self.dpy, 0, ptr::null_mut());
+                ok
+            }
+        }
+
+        pub(super) fn sync(&self) {
+            unsafe {
+                let _ = (self.x_sync)(self.dpy, 0);
+            }
+        }
+    }
+
+    impl Drop for GlxState {
+        fn drop(&mut self) {
+            unsafe {
+                if (self.glx_make_current)(self.dpy, self.win, self.ctx) != 0 {
+                    self.presenter.destroy();
+                    let _ = (self.glx_make_current)(self.dpy, 0, ptr::null_mut());
+                }
+                (self.glx_destroy_context)(self.dpy, self.ctx);
+                let _ = (self.x_close_display)(self.dpy);
+                let _ = dlclose(self.libgl);
+                let _ = dlclose(self.libx11);
+            }
+        }
+    }
+}
 
 /// The display's number and screen from `DISPLAY` (":0", ":1.0"), `:0` when
 /// it is not set: Termux:X11 is display 0.
@@ -76,6 +488,7 @@ impl Format{
 struct Shared{
     conn:RustConnection,
     win:x::Window,
+    colormap:Option<x::Colormap>,
     gc:x::Gcontext,
     blank:x::Cursor,
     format:Format,
@@ -83,7 +496,9 @@ struct Shared{
     wake:x::Atom,
     net_wm_name:x::Atom,
     utf8:x::Atom,
-    frame:Mutex<Option<Frame>>,
+    frame:Mutex<Option<StoredFrame>>,
+    glx:Mutex<Option<glx::GlxState>>,
+    glx_reported:AtomicBool,
     room:(i32,i32),
     auto_size:Mutex<AutoSize>,
     /// The window's client size.
@@ -112,7 +527,7 @@ impl Shared{
     /// The picture's place in the window, from the current frame.
     fn picture(&self)->(i32,i32,i32,i32){
         let (cw,ch)=self.client.lock().map_or((0,0),|c|*c);
-        let size=self.frame.lock().ok().and_then(|f|f.as_ref().map(|f|(f.width,f.height)));
+        let size=self.frame.lock().ok().and_then(|f|f.as_ref().map(|f|f.dims()));
         match size{Some((fw,fh))=>view(cw,ch,fw,fh),None=>(0,0,cw,ch)}
     }
     fn apply_cursor(&self){
@@ -144,52 +559,79 @@ impl Shared{
         }
         true
     }
-    /// Draw the current frame: nearest-neighbour, whole-number scaling, clearing
+    /// Draw the current frame: OpenGL (GLX) when available, otherwise software
+    /// nearest-neighbour whole-number scaling via x11rb `put_image`, clearing
     /// borders whenever the picture rectangle shrinks or moves, plus any open popup menu.
     fn draw(&self){self.draw_inner(false);}
     fn draw_inner(&self,clear_borders:bool){
         let Ok(_busy)=self.draw.lock() else{return;};
         let (cw,ch)=self.client.lock().map_or((0,0),|c|*c);
         let menu=self.menu.lock().ok().and_then(|m|m.clone());
-        let Ok(frame)=self.frame.lock() else{return;};
-        if let Some(frame)=frame.as_ref(){
-            if frame.width>0&&frame.height>0&&frame.pixels.len()>=(frame.width*frame.height) as usize{
-                let (vx,vy,vw,vh)=view(cw,ch,frame.width,frame.height);
+        let Ok(mut frame_slot)=self.frame.lock() else{return;};
+        let mut presented_gl=false;
+        if let Some(stored)=frame_slot.as_mut(){
+            let (fw,fh)=stored.dims();
+            if fw>0&&fh>0{
+                let (vx,vy,vw,vh)=view(cw,ch,fw,fh);
                 let mut view_changed=false;
                 if let Ok(mut prev)=self.last_view.lock(){
                     view_changed=*prev!=Some((vx,vy,vw,vh));
                     *prev=Some((vx,vy,vw,vh));
                 }
-                if clear_borders||view_changed{
-                    for (bx,by,bw,bh) in border_rects(cw,ch,vx,vy,vw,vh){
-                        let _=self.conn.clear_area(false,self.win,bx as i16,by as i16,bw as u16,bh as u16);
-                    }
-                }
-                if vw>0&&vh>0{
-                    let packed:Vec<u32>=frame.pixels.iter().map(|&p|self.format.pack(p)).collect();
-                    let columns:Vec<usize>=(0..vw).map(|x|(i64::from(x)*i64::from(frame.width)/i64::from(vw)) as usize).collect();
-                    let stride=vw as usize*4;
-                    let rows=((self.max_bytes.saturating_sub(64))/stride.max(1)).clamp(1,vh as usize);
-                    let mut y=0;
-                    while y<vh{
-                        let band=rows.min((vh-y) as usize);
-                        let mut data=Vec::with_capacity(band*stride);
-                        for row in 0..band{
-                            let sy=(i64::from(y)+row as i64)*i64::from(frame.height)/i64::from(vh);
-                            let source=&packed[sy as usize*frame.width as usize..][..frame.width as usize];
-                            for &c in &columns{
-                                let value=source[c];
-                                data.extend_from_slice(&if self.format.msb_first{value.to_be_bytes()}else{value.to_le_bytes()});
+                if let Ok(mut glx_slot)=self.glx.lock(){
+                    if let Some(glx)=glx_slot.as_mut(){
+                        if glx.present(stored,cw,ch,vx,vy,vw,vh,free_scaling()){
+                            if menu.is_some(){glx.sync();}
+                            presented_gl=true;
+                            if !self.glx_reported.swap(true,Ordering::AcqRel){
+                                debug_log(&format!("first OpenGL (GLX) frame; client={cw}x{ch}; scanout={fw}x{fh}"));
                             }
                         }
-                        let sent=self.conn.put_image(x::ImageFormat::Z_PIXMAP,self.win,self.gc,vw as u16,band as u16,vx as i16,(vy+y) as i16,0,24,&data);
-                        if sent.is_err(){self.closed.store(true,Ordering::Release);return;}
-                        y+=band as i32;
+                    }
+                }
+                if !presented_gl{
+                    if clear_borders||view_changed{
+                        for (bx,by,bw,bh) in border_rects(cw,ch,vx,vy,vw,vh){
+                            let _=self.conn.clear_area(false,self.win,bx as i16,by as i16,bw as u16,bh as u16);
+                        }
+                    }
+                    if vw>0&&vh>0{
+                        let converted;
+                        let pixels:&[u32]=match stored{
+                            StoredFrame::Rgb32{frame,..}=>&frame.pixels,
+                            StoredFrame::Surface(surface)=>{
+                                converted=surface.to_rgb32();
+                                &converted
+                            }
+                        };
+                        if pixels.len()>=(fw*fh) as usize{
+                            let packed:Vec<u32>=pixels.iter().map(|&p|self.format.pack(p)).collect();
+                            let columns:Vec<usize>=(0..vw).map(|x|(i64::from(x)*i64::from(fw)/i64::from(vw)) as usize).collect();
+                            let stride=vw as usize*4;
+                            let rows=((self.max_bytes.saturating_sub(64))/stride.max(1)).clamp(1,vh as usize);
+                            let mut y=0;
+                            while y<vh{
+                                let band=rows.min((vh-y) as usize);
+                                let mut data=Vec::with_capacity(band*stride);
+                                for row in 0..band{
+                                    let sy=(i64::from(y)+row as i64)*i64::from(fh)/i64::from(vh);
+                                    let source=&packed[sy as usize*fw as usize..][..fw as usize];
+                                    for &c in &columns{
+                                        let value=source[c];
+                                        data.extend_from_slice(&if self.format.msb_first{value.to_be_bytes()}else{value.to_le_bytes()});
+                                    }
+                                }
+                                let sent=self.conn.put_image(x::ImageFormat::Z_PIXMAP,self.win,self.gc,vw as u16,band as u16,vx as i16,(vy+y) as i16,0,24,&data);
+                                if sent.is_err(){self.closed.store(true,Ordering::Release);return;}
+                                y+=band as i32;
+                            }
+                            stored.clear_dirty();
+                        }
                     }
                 }
             }
         }
-        drop(frame);
+        drop(frame_slot);
         if let Some(menu)=menu{
             for (rect,pixels) in menu.render_panels(&self.font){
                 if !self.put_rgb(rect,&pixels){return;}
@@ -218,11 +660,21 @@ fn open(title:&str,frame_w:i32,frame_h:i32)->Result<Arc<Shared>,String>{
     let (conn,screen_number)=connect()?;
     let setup=conn.setup();
     let screen=setup.roots.get(screen_number).ok_or("the X server has no such screen")?;
-    let depth=screen.root_depth;
-    let visual=screen.allowed_depths.iter().filter(|d|d.depth==depth).flat_map(|d|d.visuals.iter())
-        .find(|v|v.visual_id==screen.root_visual).ok_or("the X server's root visual is unknown")?;
-    let bits=setup.pixmap_formats.iter().find(|f|f.depth==depth).map_or(0,|f|f.bits_per_pixel);
-    if bits!=32||visual.red_mask==0{return Err(format!("the X server's pixel format ({depth} bits deep, {bits} per pixel) is not supported; a 24-bit TrueColor screen is needed"));}
+    let probe=match glx::Probe::visual_info(screen,screen_number){
+        Ok(p)=>Some(p),
+        Err(reason)=>{
+            debug_log(&format!("GLX unavailable, using software X11: {reason}"));
+            None
+        }
+    };
+    let (win_depth,win_visual)=match probe.as_ref(){
+        Some(p)=>(p.depth,p.visualid),
+        None=>(screen.root_depth,screen.root_visual),
+    };
+    let visual=screen.allowed_depths.iter().filter(|d|d.depth==win_depth).flat_map(|d|d.visuals.iter())
+        .find(|v|v.visual_id==win_visual).ok_or("the X server's root visual is unknown")?;
+    let bits=setup.pixmap_formats.iter().find(|f|f.depth==win_depth).map_or(0,|f|f.bits_per_pixel);
+    if bits!=32||visual.red_mask==0{return Err(format!("the X server's pixel format ({win_depth} bits deep, {bits} per pixel) is not supported; a 24-bit TrueColor screen is needed"));}
     let format=Format{red:visual.red_mask,green:visual.green_mask,blue:visual.blue_mask,msb_first:setup.image_byte_order==x::ImageOrder::MSB_FIRST};
     let setting=std::env::var("DINE_WINDOW_SCALE").ok();
     let room=(i32::from(screen.width_in_pixels)-16,i32::from(screen.height_in_pixels)-48);
@@ -231,8 +683,15 @@ fn open(title:&str,frame_w:i32,frame_h:i32)->Result<Arc<Shared>,String>{
     let win=conn.generate_id().map_err(|e|e.to_string())?;
     let events=x::EventMask::KEY_PRESS|x::EventMask::KEY_RELEASE|x::EventMask::BUTTON_PRESS|x::EventMask::BUTTON_RELEASE
         |x::EventMask::POINTER_MOTION|x::EventMask::EXPOSURE|x::EventMask::STRUCTURE_NOTIFY|x::EventMask::FOCUS_CHANGE|x::EventMask::KEYMAP_STATE;
-    conn.create_window(COPY_DEPTH_FROM_PARENT,win,screen.root,0,0,width as u16,height as u16,0,x::WindowClass::INPUT_OUTPUT,screen.root_visual,
-        &x::CreateWindowAux::new().background_pixel(screen.black_pixel).event_mask(events)).map_err(|e|e.to_string())?;
+    let mut colormap=None;
+    let mut aux=x::CreateWindowAux::new().background_pixel(screen.black_pixel).event_mask(events);
+    if win_visual!=screen.root_visual{
+        let cmap=conn.generate_id().map_err(|e|e.to_string())?;
+        conn.create_colormap(x::ColormapAlloc::NONE,cmap,screen.root,win_visual).map_err(|e|e.to_string())?;
+        colormap=Some(cmap);
+        aux=aux.border_pixel(0).colormap(cmap);
+    }
+    conn.create_window(win_depth,win,screen.root,0,0,width as u16,height as u16,0,x::WindowClass::INPUT_OUTPUT,win_visual,&aux).map_err(|e|e.to_string())?;
     let gc=conn.generate_id().map_err(|e|e.to_string())?;
     conn.create_gc(gc,win,&x::CreateGCAux::new()).map_err(|e|e.to_string())?;
     // A pointer with no shape, for programs that draw their own.
@@ -259,10 +718,20 @@ fn open(title:&str,frame_w:i32,frame_h:i32)->Result<Arc<Shared>,String>{
             if let Ok(cookie)=conn.xkb_per_client_flags(xkb::ID::USE_CORE_KBD.into(),flag,flag,none,none,none){let _=cookie.reply();}
         }
     }
+    // Ensure the X server has processed window creation before Xlib/GLX binds it.
+    let _=conn.sync();
+    let glx=probe.and_then(|p|match glx::GlxState::create(p,win){
+        Ok(state)=>Some(state),
+        Err(reason)=>{
+            debug_log(&format!("GLX init failed, using software X11: {reason}"));
+            None
+        }
+    });
     let max_bytes=conn.maximum_request_bytes().min(1<<20);
     let font=crate::bios::rom_font::font().unwrap_or_else(|_|vec![0;256*crate::bios::rom_font::CELL_HEIGHT]);
-    let shared=Arc::new(Shared{conn,win,gc,blank,format,max_bytes,wake,net_wm_name,utf8,
-        room,auto_size:Mutex::new(size),frame:Mutex::new(None),client:Mutex::new((width,height)),last_view:Mutex::new(None),
+    let shared=Arc::new(Shared{conn,win,colormap,gc,blank,format,max_bytes,wake,net_wm_name,utf8,
+        room,auto_size:Mutex::new(size),frame:Mutex::new(None),glx:Mutex::new(glx),glx_reported:AtomicBool::new(false),
+        client:Mutex::new((width,height)),last_view:Mutex::new(None),
         last_pointer:Mutex::new((24,24)),menu:Mutex::new(None),font,draw:Mutex::new(()),
         closed:AtomicBool::new(false),stop:AtomicBool::new(false),hidden:AtomicBool::new(false),keymap:Mutex::new(Keymap::default())});
     shared.set_title(title);
@@ -456,10 +925,17 @@ impl Window{
         if let Some(s)=self.shared.as_ref(){s.set_title(text);}
     }
     pub(crate) fn present(&mut self,frame:Frame){
+        self.present_stored(StoredFrame::Rgb32{frame,dirty:true});
+    }
+    pub(crate) fn present_surface(&mut self,surface:Surface){
+        self.present_stored(StoredFrame::Surface(surface));
+    }
+    fn present_stored(&mut self,stored:StoredFrame){
         if self.failed{return;}
+        let dims=stored.dims();
         if self.shared.is_none(){
             let title=self.title.lock().map_or_else(|_|"PIL console".into(),|t|t.clone());
-            match open(&title,frame.width,frame.height){
+            match open(&title,dims.0,dims.1){
                 Ok(shared)=>{
                     let (s,input)=(shared.clone(),self.input.clone());
                     match thread::Builder::new().name("dine-x11".into()).spawn(move||events(&s,&input)){
@@ -472,7 +948,6 @@ impl Window{
             }
         }
         let Some(s)=self.shared.as_ref() else{return;};
-        let dims=(frame.width,frame.height);
         if let (Ok(mut size),Ok(client))=(s.auto_size.lock(),s.client.lock()){
             if size.changed(dims,*client){
                 let setting=std::env::var("DINE_WINDOW_SCALE").ok();
@@ -481,12 +956,8 @@ impl Window{
                 if s.conn.configure_window(s.win,&config).is_ok(){*size=next;}
             }
         }
-        if let Ok(mut slot)=s.frame.lock(){*slot=Some(frame);}
+        if let Ok(mut slot)=s.frame.lock(){replace_frame(&mut slot,stored);}
         s.draw();
-    }
-    pub(crate) fn present_surface(&mut self,surface:crate::dine_surface::Surface){
-        let pixels=surface.to_rgb32();
-        self.present(Frame{width:surface.width as i32,height:surface.height as i32,pixels});
     }
 }
 
@@ -499,7 +970,9 @@ impl Drop for Window{
         let _=s.conn.send_event(false,s.win,x::EventMask::NO_EVENT,wake);
         let _=s.conn.flush();
         if let Some(worker)=self.worker.take(){let _=worker.join();}
+        if let Ok(mut glx)=s.glx.lock(){*glx=None;}
         let _=s.conn.destroy_window(s.win);
+        if let Some(cmap)=s.colormap{let _=s.conn.free_colormap(cmap);}
         let _=s.conn.flush();
     }
 }
@@ -597,5 +1070,39 @@ mod tests{
         let started=Instant::now();
         assert!(tool("sh",&["-c","cat >/dev/null; sleep 5 &"],Some(b"hello")).is_some());
         assert!(started.elapsed()<Duration::from_secs(2));
+    }
+
+    #[test]
+    fn stored_frame_merges_surface_dirty_regions_and_clears_dirty(){
+        let mk=|dirty|StoredFrame::Surface(Surface{
+            width:4,height:4,stride:16,
+            format:crate::dine_surface::PixelFormat::Bgrx8888,
+            pixels:vec![0;64],dirty,overlay:None,
+        });
+        let mut slot=None;
+        replace_frame(&mut slot,mk(DirtyRegion::Rows{first:1,count:1}));
+        replace_frame(&mut slot,mk(DirtyRegion::Rows{first:3,count:1}));
+        match slot.as_ref().unwrap(){
+            StoredFrame::Surface(s)=>assert_eq!(s.dirty,DirtyRegion::Rows{first:1,count:3}),
+            _=>panic!("expected surface"),
+        }
+        slot.as_mut().unwrap().clear_dirty();
+        match slot.as_ref().unwrap(){
+            StoredFrame::Surface(s)=>assert_eq!(s.dirty,DirtyRegion::None),
+            _=>panic!("expected surface"),
+        }
+        replace_frame(&mut slot,StoredFrame::Rgb32{frame:Frame{width:4,height:4,pixels:vec![0;16]},dirty:true});
+        replace_frame(&mut slot,mk(DirtyRegion::Rows{first:1,count:1}));
+        match slot.as_ref().unwrap(){
+            StoredFrame::Surface(s)=>assert_eq!(s.dirty,DirtyRegion::Full),
+            _=>panic!("expected surface"),
+        }
+    }
+
+    #[test]
+    fn xvisual_info_layout_matches_xlib_abi(){
+        assert_eq!(std::mem::size_of::<glx::XVisualInfo>(),
+            std::mem::size_of::<*mut c_void>() + 4 * std::mem::size_of::<c_ulong>() + 5 * std::mem::size_of::<c_int>()
+            + if std::mem::size_of::<c_ulong>() == 8 { 4 } else { 0 });
     }
 }
