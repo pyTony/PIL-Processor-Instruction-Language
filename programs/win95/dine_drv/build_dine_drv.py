@@ -6,8 +6,10 @@ No proprietary driver binaries or external assemblers are used.
 
 Modes:
   --passthrough  Stage 2a baseline: initializes VBE linear framebuffer, GDIINFO,
-                 DIBENGINE, palette and cursor wrappers, and forwards all GDI
-                 drawing entry points directly to DIBENG.DLL.
+                 DIBENGINE, palette and cursor wrappers, queries Windows VDD
+                 for the active resolution/color depth (VDD_GET_DISPLAY_CONFIG),
+                 supports live ReEnable switching (C1_REINIT_ABLE), and forwards
+                 all GDI drawing entry points directly to DIBENG.DLL.
   (default)      Stage 2d: also probes the Dine ABI 1.3 MMIO command aperture
                  (E1000000h) and accelerates VRAM solid fills (BLACKNESS,
                  WHITENESS) and VRAM-to-VRAM SRCCOPY BitBlt calls with
@@ -149,6 +151,17 @@ FB_ACCESS_CURSOR = 0x0008
 # GDIINFO constants
 RC_PALETTE = 0x0100
 C1_DIBENGINE = 0x0010
+C1_REINIT_ABLE = 0x0080
+
+# Windows 95/98 Mini-VDD protected-mode API constants (ddk/minivdd.h)
+VDD_ID = 0x000A
+VDD_GET_DISPLAY_CONFIG = 0x0085
+VDD_PRE_MODE_CHANGE = 0x0086
+VDD_POST_MODE_CHANGE = 0x0087
+DISPINFO_SIZE = 0x32
+DI_BPP_NOT_VALID = 0x0008
+DI_RES_NOT_VALID = 0x0010
+DI_DPI_NOT_VALID = 0x0020
 
 
 @dataclass(frozen=True)
@@ -272,6 +285,12 @@ DG_IMG_SIZE = 0x30     # u32
 DG_RMCS = 0x34         # 50 bytes (DPMI real-mode call structure)
 DG_RMCS_SIZE = 0x32
 DG_MODE_TABLE = 0x66   # 9 entries * 8 bytes + 2-byte zero terminator
+DG_VDD_OFF = 0xB0      # u16 (VDD protected-mode entry offset)
+DG_VDD_SEG = 0xB2      # u16 (VDD protected-mode entry selector)
+DG_VM_HANDLE = 0xB4    # u16 (System VM handle from INT 2Fh AX=1683h)
+DG_NUM_PENS = 0xB6     # u16 (16 for 8bpp, 0xFFFF for direct color)
+DG_DISPINFO = 0xB8     # 64 bytes zeroed (DISPLAYINFO is 0x32 bytes)
+DG_DISPINFO_ALLOC = 64
 
 
 def build_dgroup(width: int, height: int, bpp: int, accel: bool) -> bytes:
@@ -282,9 +301,10 @@ def build_dgroup(width: int, height: int, bpp: int, accel: bool) -> bytes:
     extra_bmi = 1024 if bpp == 8 else (12 if bpp == 16 else 0)
     pdev_size = 0x30 + 0x28 + extra_bmi
     num_colors = 20 if bpp == 8 else 0xFFFF
+    num_pens = 16 if bpp == 8 else 0xFFFF
     pal_regs = 256 if bpp == 8 else 0
     pal_res = 20 if bpp == 8 else 0
-    color_res = 18 if bpp == 8 else (16 if bpp == 16 else 24)
+    color_res = 18 if bpp == 8 else 0
     de_flags = DE_VRAM | DE_MINIDRIVER | (DE_PALETTIZED if bpp == 8 else 0) | (DE_FIVE6FIVE if bpp == 16 else 0)
     img_size = pitch * height
 
@@ -305,6 +325,9 @@ def build_dgroup(width: int, height: int, bpp: int, accel: bool) -> bytes:
     for (mw, mh, mb), mm in sorted(VBE_MODES.items(), key=lambda item: item[1]):
         data.extend(struct.pack("<4H", mw, mh, mb, mm))
     data.extend(b"\x00\x00")
+    assert len(data) == DG_VDD_OFF
+    data.extend(struct.pack("<4H", 0, 0, 0, num_pens))
+    data.extend(bytes(DG_DISPINFO_ALLOC))
     return bytes(data)
 
 
@@ -518,6 +541,179 @@ def emit_code(accel: bool) -> tuple[bytes, dict[int, int], list[tuple[int, int, 
     a.emit(0x31, 0xC0)                    # xor ax, ax
     a.emit(0xC3)
 
+    # 7b) EnsureVdd near helper: DS=DGROUP.
+    #     Queries System VM handle (INT 2Fh AX=1683h) and VDD PM entry point
+    #     (INT 2Fh AX=1684h, BX=000Ah) once and caches them in DGROUP.
+    a.label("EnsureVdd")
+    a.emit(0x83, 0x3E); a.w(DG_VDD_SEG); a.emit(0x00)
+    a.rel8(0x75, "ev_ret")
+    a.emit(0x50, 0x53, 0x57, 0x06)        # push ax, bx, di, es
+    a.emit(0xB8, 0x83, 0x16)              # mov ax, 0x1683 (Get Current VM Handle)
+    a.emit(0xCD, 0x2F)                    # int 0x2F
+    a.emit(0x89, 0x1E); a.w(DG_VM_HANDLE) # mov [DG_VM_HANDLE], bx
+    a.emit(0x31, 0xFF)                    # xor di, di
+    a.emit(0x8E, 0xC7)                    # mov es, di
+    a.emit(0xB8, 0x84, 0x16)              # mov ax, 0x1684 (Get Device Entry Point)
+    a.emit(0xBB); a.w(VDD_ID)             # mov bx, VDD_ID (0x000A)
+    a.emit(0xCD, 0x2F)                    # int 0x2F
+    a.emit(0x8C, 0xC0, 0x09, 0xF8)        # mov ax, es; or ax, di
+    a.rel8(0x74, "ev_done")
+    a.emit(0x89, 0x3E); a.w(DG_VDD_OFF)   # mov [DG_VDD_OFF], di
+    a.emit(0x8C, 0x06); a.w(DG_VDD_SEG)   # mov [DG_VDD_SEG], es
+    a.label("ev_done")
+    a.emit(0x07, 0x5F, 0x5B, 0x58)        # pop es, di, bx, ax
+    a.label("ev_ret")
+    a.emit(0xC3)                          # ret
+
+    # 7c) NotifyVddModeChange near helper: DS=DGROUP, AX=VDD_PRE_MODE_CHANGE / VDD_POST_MODE_CHANGE.
+    a.label("NotifyVddModeChange")
+    a.emit(0x66, 0x50, 0x66, 0x53, 0x66, 0x51, 0x66, 0x52)  # push eax, ebx, ecx, edx
+    a.emit(0x66, 0x56, 0x66, 0x57, 0x06, 0x55)              # push esi, edi, es, bp
+    a.emit(0x83, 0x3E); a.w(DG_VDD_SEG); a.emit(0x00)
+    a.rel8(0x74, "nv_done")
+    a.emit(0x66, 0x0F, 0xB7, 0xC0)        # movzx eax, ax
+    a.emit(0x66, 0x0F, 0xB7, 0x1E); a.w(DG_VM_HANDLE)  # movzx ebx, word [DG_VM_HANDLE]
+    a.emit(0xFF, 0x1E); a.w(DG_VDD_OFF)   # call far [DG_VDD_OFF]
+    a.label("nv_done")
+    a.emit(0x5D, 0x07, 0x66, 0x5F, 0x66, 0x5E)              # pop bp, es, edi, esi
+    a.emit(0x66, 0x5A, 0x66, 0x59, 0x66, 0x5B, 0x66, 0x58)  # pop edx, ecx, ebx, eax
+    a.emit(0xC3)                          # ret
+
+    # 7d) RefreshModeFromVDD near helper: DS=DGROUP.
+    #     Calls VDD_GET_DISPLAY_CONFIG (0x85) and updates DGROUP geometry and
+    #     per-bpp constants if the reported (width, height, bpp) matches DG_MODE_TABLE.
+    a.label("RefreshModeFromVDD")
+    a.emit(0x66, 0x50, 0x66, 0x53, 0x66, 0x51, 0x66, 0x52)  # push eax, ebx, ecx, edx
+    a.emit(0x66, 0x56, 0x66, 0x57, 0x06, 0x55)              # push esi, edi, es, bp
+    a.rel16(b"\xE8", "EnsureVdd")
+    a.emit(0x83, 0x3E); a.w(DG_VDD_SEG); a.emit(0x00)
+    a.rel16(b"\x0F\x84", "rmv_done")
+    # Zero DG_DISPINFO (64 bytes = 32 words).
+    a.emit(0x1E, 0x07)                    # push ds; pop es
+    a.emit(0xBF); a.w(DG_DISPINFO)        # mov di, DG_DISPINFO
+    a.emit(0xB9); a.w(DG_DISPINFO_ALLOC // 2)  # mov cx, 32
+    a.emit(0x31, 0xC0)                    # xor ax, ax
+    a.emit(0xFC, 0xF3, 0xAB)              # cld; rep stosw
+    # Call VDD_GET_DISPLAY_CONFIG(EAX=0x85, EBX=vm, ECX=0x32, EDX=0, ES:EDI=DGROUP:DG_DISPINFO).
+    a.emit(0x66, 0xB8); a.d(VDD_GET_DISPLAY_CONFIG)
+    a.emit(0x66, 0x0F, 0xB7, 0x1E); a.w(DG_VM_HANDLE)
+    a.emit(0x66, 0xB9); a.d(DISPINFO_SIZE)
+    a.emit(0x66, 0x31, 0xD2)              # xor edx, edx
+    a.emit(0x66, 0xBF); a.d(DG_DISPINFO)  # mov edi, DG_DISPINFO (upper 16 bits zeroed)
+    a.emit(0x1E, 0x07)                    # push ds; pop es
+    a.emit(0xFF, 0x1E); a.w(DG_VDD_OFF)   # call far [DG_VDD_OFF]
+    a.emit(0x66, 0x85, 0xC0)              # test eax, eax
+    a.rel16(b"\x0F\x85", "rmv_done")
+    # Update DG_DPI if valid and non-zero.
+    a.emit(0xF7, 0x06); a.w(DG_DISPINFO + 0x02); a.w(DI_DPI_NOT_VALID)
+    a.rel8(0x75, "rmv_dpi_done")
+    a.emit(0xA1); a.w(DG_DISPINFO + 0x1C)
+    a.emit(0x85, 0xC0)
+    a.rel8(0x74, "rmv_dpi_done")
+    a.emit(0xA3); a.w(DG_DPI)
+    a.label("rmv_dpi_done")
+    # Load candidate (DX=width, AX=height), overriding with diXRes/diYRes if valid and non-zero.
+    a.emit(0x8B, 0x16); a.w(DG_SCR_X)
+    a.emit(0xA1); a.w(DG_SCR_Y)
+    a.emit(0xF7, 0x06); a.w(DG_DISPINFO + 0x02); a.w(DI_RES_NOT_VALID)
+    a.rel8(0x75, "rmv_res_done")
+    a.emit(0x8B, 0x1E); a.w(DG_DISPINFO + 0x18)  # bx = diXRes
+    a.emit(0x8B, 0x36); a.w(DG_DISPINFO + 0x1A)  # si = diYRes
+    a.emit(0x85, 0xDB); a.rel8(0x74, "rmv_res_done")
+    a.emit(0x85, 0xF6); a.rel8(0x74, "rmv_res_done")
+    a.emit(0x89, 0xDA)                    # mov dx, bx
+    a.emit(0x89, 0xF0)                    # mov ax, si
+    a.label("rmv_res_done")
+    # Load candidate CX=bpp, overriding with diBpp if valid and non-zero.
+    a.emit(0x8B, 0x0E); a.w(DG_BPP)
+    a.emit(0xF7, 0x06); a.w(DG_DISPINFO + 0x02); a.w(DI_BPP_NOT_VALID)
+    a.rel8(0x75, "rmv_bpp_done")
+    a.emit(0x0F, 0xB6, 0x1E); a.w(DG_DISPINFO + 0x1F)  # movzx bx, byte [diBpp]
+    a.emit(0x85, 0xDB); a.rel8(0x74, "rmv_bpp_done")
+    a.emit(0x89, 0xD9)                    # mov cx, bx
+    a.label("rmv_bpp_done")
+    # Scan DG_MODE_TABLE for (DX, AX, CX).
+    a.emit(0xBE); a.w(DG_MODE_TABLE)
+    a.label("rmv_loop")
+    a.emit(0x83, 0x3C, 0x00)
+    a.rel16(b"\x0F\x84", "rmv_done")
+    a.emit(0x39, 0x14); a.rel8(0x75, "rmv_next")
+    a.emit(0x39, 0x44, 0x02); a.rel8(0x75, "rmv_next")
+    a.emit(0x39, 0x4C, 0x04); a.rel8(0x74, "rmv_match")
+    a.label("rmv_next")
+    a.emit(0x83, 0xC6, 0x08)
+    a.rel8(0xEB, "rmv_loop")
+    a.label("rmv_match")
+    a.emit(0xA3); a.w(DG_SCR_Y)
+    a.emit(0x89, 0x16); a.w(DG_SCR_X)
+    a.emit(0x89, 0x0E); a.w(DG_BPP)
+    a.emit(0x8B, 0x44, 0x06)              # mov ax, [si+6] (VBE mode)
+    a.emit(0xA3); a.w(DG_VBE_MODE)
+    # pitch = w * (bpp >> 3)
+    a.emit(0x89, 0xCB)                    # mov bx, cx
+    a.emit(0xC1, 0xEB, 0x03)              # shr bx, 3
+    a.emit(0x89, 0xD0)                    # mov ax, dx
+    a.emit(0xF7, 0xE3)                    # mul bx
+    a.emit(0xA3); a.w(DG_PITCH)
+    # DG_IMG_SIZE = (u32)pitch * (u32)h
+    a.emit(0x66, 0x0F, 0xB7, 0xC0)        # movzx eax, ax
+    a.emit(0x66, 0x0F, 0xB7, 0x1E); a.w(DG_SCR_Y)
+    a.emit(0x66, 0xF7, 0xE3)              # mul ebx
+    a.emit(0x66, 0xA3); a.w(DG_IMG_SIZE)
+    # DG_HORZ_MM = (w * 254 + 480) / 960
+    a.emit(0x66, 0x0F, 0xB7, 0x06); a.w(DG_SCR_X)
+    a.emit(0x66, 0x69, 0xC0); a.d(254)    # imul eax, eax, 254
+    a.emit(0x66, 0x05); a.d(480)          # add eax, 480
+    a.emit(0x66, 0x31, 0xD2)              # xor edx, edx
+    a.emit(0x66, 0xB9); a.d(960)          # mov ecx, 960
+    a.emit(0x66, 0xF7, 0xF1)              # div ecx
+    a.emit(0xA3); a.w(DG_HORZ_MM)
+    # DG_VERT_MM = (h * 254 + 480) / 960
+    a.emit(0x66, 0x0F, 0xB7, 0x06); a.w(DG_SCR_Y)
+    a.emit(0x66, 0x69, 0xC0); a.d(254)    # imul eax, eax, 254
+    a.emit(0x66, 0x05); a.d(480)          # add eax, 480
+    a.emit(0x66, 0x31, 0xD2)              # xor edx, edx
+    a.emit(0x66, 0xB9); a.d(960)          # mov ecx, 960
+    a.emit(0x66, 0xF7, 0xF1)              # div ecx
+    a.emit(0xA3); a.w(DG_VERT_MM)
+    # Update per-bpp GDIINFO and DIBENGINE fields.
+    a.emit(0x83, 0x3E); a.w(DG_BPP); a.emit(0x08)
+    a.rel8(0x74, "rmv_bpp8")
+    a.emit(0x83, 0x3E); a.w(DG_BPP); a.emit(0x10)
+    a.rel8(0x74, "rmv_bpp16")
+    # 32 bpp (XRGB8888, BI_RGB)
+    a.emit(0xC7, 0x06); a.w(DG_PDEV_SIZE); a.w(0x0058)
+    a.emit(0xC7, 0x06); a.w(DG_NUM_COLORS); a.w(0xFFFF)
+    a.emit(0xC7, 0x06); a.w(DG_NUM_PENS); a.w(0xFFFF)
+    a.emit(0xC7, 0x06); a.w(DG_PAL_REGS); a.w(0)
+    a.emit(0xC7, 0x06); a.w(DG_PAL_RES); a.w(0)
+    a.emit(0xC7, 0x06); a.w(DG_COLOR_RES); a.w(0)
+    a.emit(0xC7, 0x06); a.w(DG_DE_FLAGS); a.w(DE_VRAM | DE_MINIDRIVER)
+    a.rel8(0xEB, "rmv_done")
+    a.label("rmv_bpp16")
+    # 16 bpp (RGB565, BI_BITFIELDS)
+    a.emit(0xC7, 0x06); a.w(DG_PDEV_SIZE); a.w(0x0064)
+    a.emit(0xC7, 0x06); a.w(DG_NUM_COLORS); a.w(0xFFFF)
+    a.emit(0xC7, 0x06); a.w(DG_NUM_PENS); a.w(0xFFFF)
+    a.emit(0xC7, 0x06); a.w(DG_PAL_REGS); a.w(0)
+    a.emit(0xC7, 0x06); a.w(DG_PAL_RES); a.w(0)
+    a.emit(0xC7, 0x06); a.w(DG_COLOR_RES); a.w(0)
+    a.emit(0xC7, 0x06); a.w(DG_DE_FLAGS); a.w(DE_VRAM | DE_MINIDRIVER | DE_FIVE6FIVE)
+    a.rel8(0xEB, "rmv_done")
+    a.label("rmv_bpp8")
+    # 8 bpp (palettized, BI_RGB + 256 RGBQUADs)
+    a.emit(0xC7, 0x06); a.w(DG_PDEV_SIZE); a.w(0x0458)
+    a.emit(0xC7, 0x06); a.w(DG_NUM_COLORS); a.w(20)
+    a.emit(0xC7, 0x06); a.w(DG_NUM_PENS); a.w(16)
+    a.emit(0xC7, 0x06); a.w(DG_PAL_REGS); a.w(256)
+    a.emit(0xC7, 0x06); a.w(DG_PAL_RES); a.w(20)
+    a.emit(0xC7, 0x06); a.w(DG_COLOR_RES); a.w(18)
+    a.emit(0xC7, 0x06); a.w(DG_DE_FLAGS); a.w(DE_VRAM | DE_MINIDRIVER | DE_PALETTIZED)
+    a.label("rmv_done")
+    a.emit(0x5D, 0x07, 0x66, 0x5F, 0x66, 0x5E)              # pop bp, es, edi, esi
+    a.emit(0x66, 0x5A, 0x66, 0x59, 0x66, 0x5B, 0x66, 0x58)  # pop edx, ecx, ebx, eax
+    a.emit(0xC3)                          # ret
+
     # 8) Enable (ordinal 5, Pascal 18-byte args -> retf 18):
     #    Enable(lpDestDev, wStyle, lpDeviceType, lpOutputFile, lpStuff)
     #    InquireInfo calls DIBENG.DIB_ENABLE first and patches GDIINFO.
@@ -537,7 +733,8 @@ def emit_code(accel: bool) -> tuple[bytes, dict[int, int], list[tuple[int, int, 
     a.emit(0xF6, 0x46, 0x12, 0x01)        # test byte [bp+18], 1
     a.rel16(b"\x0F\x84", "en_device")
 
-    # --- InquireInfo: call DIB_ENABLE first, then patch GDIINFO at lpDestDev ---
+    # --- InquireInfo: refresh mode from VDD, call DIB_ENABLE, then patch GDIINFO at lpDestDev ---
+    a.rel16(b"\xE8", "RefreshModeFromVDD")
     for off in (22, 20, 18, 16, 14, 12, 10, 8, 6):
         a.emit(0xFF, 0x76, off)
     a.call_far_ord(2, DIB_ENABLE)
@@ -555,8 +752,11 @@ def emit_code(accel: bool) -> tuple[bytes, dict[int, int], list[tuple[int, int, 
         (DG_SCR_X, 0x08),
         (DG_SCR_Y, 0x0A),
         (DG_BPP, 0x0C),
+        (DG_NUM_PENS, 0x12),
         (DG_NUM_COLORS, 0x18),
         (DG_PDEV_SIZE, 0x1A),
+        (DG_DPI, 0x58),
+        (DG_DPI, 0x5A),
         (DG_PAL_REGS, 0x68),
         (DG_PAL_RES, 0x6A),
         (DG_COLOR_RES, 0x6C),
@@ -564,9 +764,8 @@ def emit_code(accel: bool) -> tuple[bytes, dict[int, int], list[tuple[int, int, 
         a.emit(0xA1); a.w(dg_off)
         a.emit(0x26, 0x89, 0x45, gdi_off)
     a.emit(0x26, 0xC7, 0x45, 0x0E); a.w(0x0001)   # dpPlanes = 1
-    a.emit(0x26, 0xC7, 0x45, 0x58); a.w(96)       # dpLogPixelsX = 96
-    a.emit(0x26, 0xC7, 0x45, 0x5A); a.w(96)       # dpLogPixelsY = 96
-    a.emit(0x26, 0x81, 0x4D, 0x5E); a.w(C1_DIBENGINE)  # dpCaps1 |= C1_DIBENGINE
+    a.emit(0x26, 0xC7, 0x45, 0x10); a.w(0xFFFF)   # dpNumBrushes = 0xFFFF
+    a.emit(0x26, 0x81, 0x4D, 0x5E); a.w(C1_DIBENGINE | C1_REINIT_ABLE)  # dpCaps1 |= C1_DIBENGINE | C1_REINIT_ABLE
     # Set or clear RC_PALETTE in dpRaster (+0x26) based on bpp == 8.
     a.emit(0x83, 0x3E); a.w(DG_BPP); a.emit(0x08)
     a.rel8(0x75, "en_not_pal")
@@ -597,16 +796,23 @@ def emit_code(accel: bool) -> tuple[bytes, dict[int, int], list[tuple[int, int, 
     a.emit(0x8B, 0x5E, 0x16)              # mov bx, [bp+22] (lpDestDev seg)
     a.emit(0xA3); a.w(DG_PDEV_OFF)
     a.emit(0x89, 0x1E); a.w(DG_PDEV_SEG)
+    a.rel16(b"\xE8", "RefreshModeFromVDD")
     a.rel8(0xEB, "en_modeset")
     a.label("en_maybe_ic")
     a.emit(0x83, 0x3E); a.w(DG_LFB_SEL); a.emit(0x00)
     a.rel16(b"\x0F\x85", "en_fill_pdev")
     a.label("en_modeset")
-    # Set VBE linear framebuffer mode.
+    # Set VBE linear framebuffer mode wrapped with VDD pre/post notifications.
+    a.emit(0xB8); a.w(VDD_PRE_MODE_CHANGE)
+    a.rel16(b"\xE8", "NotifyVddModeChange")
     a.emit(0x8B, 0x1E); a.w(DG_VBE_MODE)
     a.emit(0x81, 0xCB, 0x00, 0x40)        # or bx, 0x4000 (LFB)
     a.emit(0xB8, 0x02, 0x4F)              # mov ax, 0x4F02
     a.emit(0xCD, 0x10)                    # int 0x10
+    a.emit(0x50)                          # push ax (preserve INT 10h status)
+    a.emit(0xB8); a.w(VDD_POST_MODE_CHANGE)
+    a.rel16(b"\xE8", "NotifyVddModeChange")
+    a.emit(0x58)                          # pop ax
     a.emit(0x3D, 0x4F, 0x00)              # cmp ax, 0x004F
     a.rel16(b"\x0F\x85", "en_fail")
     # Map VBE LFB once via DPMI.
