@@ -8,6 +8,57 @@ pub const BANK_SIZE: usize = 0x10000;
 pub const WINDOW_BASE: usize = 0xa0000;
 pub const LFB_BASE: u32 = 0xe000_0000;
 
+pub const OVERLAY_I420: u8 = 1;
+pub const OVERLAY_YV12: u8 = 2;
+pub const OVERLAY_YUY2: u8 = 3;
+
+/// Transient host-only video overlay descriptor pointing into SVGA VRAM.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct VideoOverlaySpec {
+    pub format: u8,
+    pub src_w: u16,
+    pub src_h: u16,
+    pub src_offset: usize,
+    pub dst_x: u16,
+    pub dst_y: u16,
+    pub dst_w: u16,
+    pub dst_h: u16,
+    pub generation: u64,
+}
+
+/// Byte size required for a packed/planar YUV overlay frame, or `None` if invalid.
+pub fn overlay_byte_len(format: u8, src_w: usize, src_h: usize) -> Option<usize> {
+    if src_w == 0 || src_h == 0 || !src_w.is_multiple_of(2) {
+        return None;
+    }
+    match format {
+        OVERLAY_I420 | OVERLAY_YV12 => {
+            if !src_h.is_multiple_of(2) {
+                return None;
+            }
+            let y = src_w.checked_mul(src_h)?;
+            let uv = (src_w / 2).checked_mul(src_h / 2)?;
+            y.checked_add(uv)?.checked_add(uv)
+        }
+        OVERLAY_YUY2 => src_w.checked_mul(src_h)?.checked_mul(2),
+        _ => None,
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+struct OverlaySlot {
+    spec: Option<VideoOverlaySpec>,
+    next_gen: u64,
+}
+
+impl PartialEq for OverlaySlot {
+    fn eq(&self, _other: &Self) -> bool {
+        true
+    }
+}
+
+impl Eq for OverlaySlot {}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SvgaVram {
     vram: Vec<u8>,
@@ -15,6 +66,7 @@ pub struct SvgaVram {
     banked: bool,
     lfb: bool,
     dirty: DirtyRange,
+    overlay: OverlaySlot,
 }
 
 // Host-only dirty byte bounds `[start, end)`. Architectural equality ignores
@@ -94,6 +146,7 @@ impl SvgaVram {
             banked: true,
             lfb: true,
             dirty: DirtyRange::full(VRAM_BYTES),
+            overlay: OverlaySlot::default(),
         }
     }
 
@@ -105,12 +158,42 @@ impl SvgaVram {
             banked,
             lfb,
             dirty: DirtyRange::full(len),
+            overlay: OverlaySlot::default(),
         }
     }
 
     pub fn clear(&mut self) {
         self.vram.fill(0);
         self.dirty.mark(0, self.vram.len());
+        self.overlay.spec = None;
+    }
+
+    pub fn set_video_overlay(&mut self, mut spec: VideoOverlaySpec) -> bool {
+        if spec.dst_w == 0 || spec.dst_h == 0 {
+            return false;
+        }
+        let Some(len) = overlay_byte_len(spec.format, usize::from(spec.src_w), usize::from(spec.src_h)) else {
+            return false;
+        };
+        if spec.src_offset.checked_add(len).is_none_or(|end| end > self.vram.len()) {
+            return false;
+        }
+        self.overlay.next_gen = self.overlay.next_gen.wrapping_add(1).max(1);
+        spec.generation = self.overlay.next_gen;
+        self.overlay.spec = Some(spec);
+        true
+    }
+
+    pub fn clear_video_overlay(&mut self) {
+        self.overlay.spec = None;
+    }
+
+    pub fn video_overlay(&self) -> Option<VideoOverlaySpec> {
+        self.overlay.spec
+    }
+
+    pub fn video_overlay_generation(&self) -> u64 {
+        self.overlay.spec.map_or(0, |s| s.generation)
     }
 
     pub fn bytes(&self) -> &[u8] {
@@ -286,5 +369,44 @@ mod tests {
         assert_eq!(SvgaVram::dirty_rows_for_range((500 * 800, 505 * 800), 5, 800, 480), None);
         assert_eq!(SvgaVram::dirty_rows_for_range((0, 10), 0, 0, 480), None);
         assert_eq!(SvgaVram::dirty_rows_for_range((0, 10), 0, 800, 0), None);
+    }
+
+    #[test]
+    fn video_overlay_validates_bounds_bumps_generation_and_ignores_eq() {
+        let mut a = SvgaVram::new();
+        let b = a.clone();
+        assert_eq!(overlay_byte_len(OVERLAY_I420, 4, 4), Some(24));
+        assert_eq!(overlay_byte_len(OVERLAY_YV12, 4, 4), Some(24));
+        assert_eq!(overlay_byte_len(OVERLAY_YUY2, 4, 4), Some(32));
+        assert_eq!(overlay_byte_len(OVERLAY_I420, 3, 4), None);
+        assert_eq!(overlay_byte_len(OVERLAY_I420, 4, 3), None);
+        assert_eq!(overlay_byte_len(99, 4, 4), None);
+
+        let spec = VideoOverlaySpec {
+            format: OVERLAY_I420,
+            src_w: 4,
+            src_h: 4,
+            src_offset: 1024,
+            dst_x: 10,
+            dst_y: 20,
+            dst_w: 40,
+            dst_h: 40,
+            generation: 0,
+        };
+        assert!(a.set_video_overlay(spec));
+        assert_eq!(a.video_overlay_generation(), 1);
+        assert_eq!(a, b);
+        assert!(a.set_video_overlay(spec));
+        assert_eq!(a.video_overlay_generation(), 2);
+
+        // Out-of-bounds VRAM offset rejected without clobbering active overlay.
+        let mut bad = spec;
+        bad.src_offset = VRAM_BYTES - 8;
+        assert!(!a.set_video_overlay(bad));
+        assert_eq!(a.video_overlay_generation(), 2);
+
+        a.clear();
+        assert!(a.video_overlay().is_none());
+        assert_eq!(a.video_overlay_generation(), 0);
     }
 }

@@ -1077,7 +1077,7 @@ mod tests{
         let mk=|dirty|StoredFrame::Surface(Surface{
             width:4,height:4,stride:16,
             format:crate::dine_surface::PixelFormat::Bgrx8888,
-            pixels:vec![0;64],dirty,
+            pixels:vec![0;64],dirty,overlay:None,
         });
         let mut slot=None;
         replace_frame(&mut slot,mk(DirtyRegion::Rows{first:1,count:1}));
