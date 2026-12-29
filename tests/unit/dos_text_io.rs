@@ -6,6 +6,9 @@ fn cdrom_option_requires_one_image_and_a_boot_disk(){
         ("--cdrom --boot-hd disk.img","takes an ISO"),
         ("--cdrom one.iso --cdrom two.iso","only one"),
         ("--cdrom one.iso","needs --boot-hd"),
+        ("--cow --cow-persist --boot-hd disk.img","either --cow"),
+        ("--cow-persist","requires a booted guest"),
+        ("--cow-persist --load-state vm.pilstate","cannot be combined with --load-state"),
     ]{
         let args:Vec<_>=args.split_whitespace().map(str::to_owned).collect();
         let err=cli(&args,false,"").unwrap_err();

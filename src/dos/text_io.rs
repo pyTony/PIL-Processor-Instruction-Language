@@ -111,6 +111,7 @@ fn with_runner_mode(args:&[String],text_alias:bool,log_path:&str,
     let mut cdrom=None;
     let mut hard_disk:Option<String>=None;
     let mut cow=false;
+    let mut cow_persist=false;
     let mut load_state:Option<std::path::PathBuf>=None;
     let mut force_load_state=false;
     let mut folder:Option<String>=None;
@@ -143,6 +144,7 @@ fn with_runner_mode(args:&[String],text_alias:bool,log_path:&str,
             "--cdrom"=>{dos::cdrom_arg(&mut cdrom,args.get(at+1))?;at+=1;},
             "--hd-image"=>{hard_disk=Some(args.get(at+1).ok_or("--hd-image takes a fixed-disk image")?.clone());at+=1;},
             "--cow"=>cow=true,
+            "--cow-persist"=>cow_persist=true,
             "--load-state"=>{
                 let value=args.get(at+1).ok_or("--load-state takes a .pilstate file")?;
                 if load_state.replace(std::path::PathBuf::from(value)).is_some(){return Err("duplicate --load-state".into());}at+=1;
@@ -171,6 +173,8 @@ fn with_runner_mode(args:&[String],text_alias:bool,log_path:&str,
     }
     let defaults=crate::dos_config::console_settings(config)?;
     cow|=defaults.cow;
+    cow_persist|=defaults.cow_persist;
+    if cow && cow_persist{return Err("choose either --cow (discard on exit) or --cow-persist (persistent .pilcow journal)".into());}
     options.guest_keymap=options.guest_keymap.or(defaults.guest_keymap);
     options.ansi|=defaults.ansi;options.mouse|=defaults.mouse;
     options.utc_offset=options.utc_offset.or(defaults.utc_offset);
@@ -181,6 +185,7 @@ fn with_runner_mode(args:&[String],text_alias:bool,log_path:&str,
         load_state=defaults.load_state.clone().map(std::path::PathBuf::from);
     }
     if let Some(state_path)=load_state{
+        if cow_persist{return Err("--cow-persist cannot be combined with --load-state (snapshots carry their own COW overlay)".into());}
         dos::savestate::validate_load_state_flags(cpu.is_some(),fpu.is_some(),ram_mb.is_some())?;
         if program.is_some() || mount.is_some() || tail.is_some() || !floppies.is_empty() || options.rtc_year.is_some() {
             return Err("--load-state cannot be combined with a program, --mount, --args, --floppy or --rtc-year".into());
@@ -241,7 +246,7 @@ fn with_runner_mode(args:&[String],text_alias:bool,log_path:&str,
             if let Some((_,notes))=&folder{for note in notes{eprintln!("--hd-folder: {note}");}}
             let mut restart=None;
             let result=(||{
-                let mut machine=dos::boot_with_overlay(&image,drive,hard_disk.as_deref(),folder.as_ref().map(|f|f.0.image.as_path()),cdrom,cow)?;
+                let mut machine=dos::boot_with_cow_mode(&image,drive,hard_disk.as_deref(),folder.as_ref().map(|f|f.0.image.as_path()),cdrom,cow,cow_persist)?;
                 if let Some(mb)=ram_mb.or(defaults.ram_mb){machine.select_ram_mb(mb)?;}
                 let cpu=cpu.or(defaults.cpu.map(|c|c.name()));
                 let fpu=fpu.or(defaults.fpu.map(|on|if on{"80387"}else{"none"}));
@@ -283,6 +288,7 @@ fn with_runner_mode(args:&[String],text_alias:bool,log_path:&str,
         }
     }
     if cow{return Err("--cow requires a booted guest".into());}
+    if cow_persist{return Err("--cow-persist requires a booted guest".into());}
     if folder.is_some(){return Err("--hd-folder needs --boot (a booted machine); for DOS use --mount".into());}
     if !floppies.is_empty(){return Err("--floppy needs --boot (a booted machine)".into());}
     let startup=if program.is_none(){Some(crate::dos_config::startup(config)?)}else{None};
