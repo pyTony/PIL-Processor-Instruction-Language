@@ -24,8 +24,9 @@ class ShortcutTests(unittest.TestCase):
     def checkout(self, name):
         root = Path(self.temp.name) / name
         (root / 'tools').mkdir(parents=True)
+        (root / 'launcher' / 'icons').mkdir(parents=True)
         shutil.copyfile(ROOT / 'tools/makeshortcut.py', root / 'tools/makeshortcut.py')
-        for name in ('tools/PILdos.vbs', 'tools/PILdos.ico', 'tools/PILdos.sh', 'tools/PILdos.png'):
+        for name in ('tools/PILdos.vbs', 'tools/PILdos.sh', 'launcher/icons/PILdos.ico', 'launcher/icons/PILdos.png'):
             (root / name).write_bytes(b'fixture')
         spec = importlib.util.spec_from_file_location('shortcut_fixture', root / 'tools/makeshortcut.py')
         module = importlib.util.module_from_spec(spec)
@@ -110,14 +111,14 @@ class ShortcutTests(unittest.TestCase):
             link = json.loads(result.stdout.lstrip('\ufeff'))
             self.assertEqual(Path(link['target']), module.root / 'tools/PILdos.vbs')
             self.assertEqual(Path(link['directory']), module.root)
-            self.assertEqual(Path(link['icon'].rsplit(',', 1)[0]), module.root / 'tools/PILdos.ico')
+            self.assertEqual(Path(link['icon'].rsplit(',', 1)[0]), module.root / 'launcher/icons/PILdos.ico')
 
     def test_cpm_and_os_shortcut_scripts_select_part_specific_icons(self):
         cpm_spec = importlib.util.spec_from_file_location('cpm_shortcut', ROOT / 'tools/makecpmshortcut.py')
         cpm = importlib.util.module_from_spec(cpm_spec)
         cpm_spec.loader.exec_module(cpm)
-        self.assertEqual(cpm.icon, ROOT / 'tools/PILcpm.ico')
-        self.assertEqual(cpm.png, ROOT / 'tools/PILcpm.png')
+        self.assertEqual(cpm.icon, ROOT / 'launcher/icons/PILcpm.ico')
+        self.assertEqual(cpm.png, ROOT / 'launcher/icons/PILcpm.png')
         self.assertTrue(cpm.icon.is_file())
         self.assertTrue(cpm.png.is_file())
 
@@ -126,8 +127,8 @@ class ShortcutTests(unittest.TestCase):
         os_spec.loader.exec_module(os_mod)
         for slug, stem in [('pil-kolibri', 'PILkolibri'), ('pil-linux', 'PILlinux'), ('pil-custom', 'PILdos')]:
             ico_path, png_path = os_mod.icons_for(slug)
-            self.assertEqual(ico_path, ROOT / f'tools/{stem}.ico')
-            self.assertEqual(png_path, ROOT / f'tools/{stem}.png')
+            self.assertEqual(ico_path, ROOT / f'launcher/icons/{stem}.ico')
+            self.assertEqual(png_path, ROOT / f'launcher/icons/{stem}.png')
             self.assertTrue(ico_path.is_file())
             self.assertTrue(png_path.is_file())
 
@@ -139,8 +140,8 @@ class ShortcutTests(unittest.TestCase):
         fake_root = Path(self.temp.name) / 'checkout'
         (fake_root / 'images').mkdir(parents=True)
         ico_path, png_path = os_mod.icons_for('pil-win95', fake_root)
-        self.assertEqual(ico_path, fake_root / 'tools/PILwin95.ico')
-        self.assertEqual(png_path, fake_root / 'tools/PILwin95.png')
+        self.assertEqual(ico_path, fake_root / 'launcher/icons/PILwin95.ico')
+        self.assertEqual(png_path, fake_root / 'launcher/icons/PILwin95.png')
 
         blank = fake_root / 'images/blank.img'
         blank.write_bytes(bytes(512))

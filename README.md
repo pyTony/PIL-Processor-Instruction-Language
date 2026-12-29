@@ -1,6 +1,6 @@
 # PIL development branch
 
-| <img src="tools/PILdos.png" width="72" alt="PIL DOS logo"> | <img src="tools/PILcpm.png" width="72" alt="PIL CP/M logo"> | <img src="tools/PILkolibri.png" width="72" alt="PIL KolibriOS logo"> | <img src="tools/PILlinux.png" width="72" alt="PIL Linux logo"> |
+| <img src="launcher/icons/PILdos.png" width="72" alt="PIL DOS logo"> | <img src="launcher/icons/PILcpm.png" width="72" alt="PIL CP/M logo"> | <img src="launcher/icons/PILkolibri.png" width="72" alt="PIL KolibriOS logo"> | <img src="launcher/icons/PILlinux.png" width="72" alt="PIL Linux logo"> |
 | :---: | :---: | :---: | :---: |
 | **PIL DOS** | **PIL CP/M** | **PIL KolibriOS** | **PIL Linux** |
 
@@ -41,9 +41,11 @@ On Linux, macOS, or Termux, use `./target/release/pil`.
 
 ### PIL Launcher
 
-- **Graphical launcher (Python/Tk):** Run `tools\PILlauncher.cmd` on Windows, or
-  `python tools/pil_launcher.py` from the repository root, to discover and
-  launch DOS, CP/M, OS images, and saved `.pilstate` machines.
+- **Graphical launcher (Python/Tk):** Run `launcher\PILlauncher.cmd` on Windows, or
+  `sh launcher/PILlauncher.sh` (or `python launcher/pil_launcher.py`) from the
+  repository root, to discover and launch DOS, CP/M, OS images, and saved
+  `.pilstate` machines, download starter software, and check/update/build PIL.
+  Create a desktop shortcut with `python launcher/make_launcher_shortcut.py`.
 - **Built-in Rust profile browser (no Python):** Run
   `.\target\release\pil.exe --launcher` (or `./target/release/pil --launcher`)
   to browse, edit, and start guest `.conf` profiles.

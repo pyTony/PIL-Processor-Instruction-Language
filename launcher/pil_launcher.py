@@ -1,0 +1,817 @@
+"""PIL Launcher. Discover local media, download starter software, and manage setup."""
+from dataclasses import dataclass, replace
+import os
+from pathlib import Path
+import sqlite3
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+
+_LAUNCHER_DIR = Path(__file__).resolve().parent
+if str(_LAUNCHER_DIR) not in sys.path:
+    sys.path.insert(0, str(_LAUNCHER_DIR))
+
+import make_launcher_shortcut as shortcut
+import pil_installer as installer
+import pil_launch_settings as settings
+import pil_media as boot
+import pil_snapshots as snapshots
+
+ROOT = _LAUNCHER_DIR.parent
+WINDOWS = sys.platform == "win32"
+STARTER_PACK = ("freedos", "edit", "cpm22", "kolibri")
+
+
+@dataclass(frozen=True)
+class Card:
+    name: str
+    detail: str
+    badge: str
+    color: str
+    command: tuple
+    problem: str = ""
+    icon: str = ""
+    source: Path | None = None
+    shell: str = ""
+
+
+def _load_downloader():
+    tools_dir = ROOT / "tools"
+    if str(tools_dir) not in sys.path:
+        sys.path.insert(0, str(tools_dir))
+    import download_software
+    return download_software
+
+
+def catalog_status(root: Path = ROOT) -> tuple[list[dict], list[dict]]:
+    """Return (packages_with_status, sources) from docs/software/catalog.json without network access."""
+    root = Path(root)
+    cat_path = root / "docs" / "software" / "catalog.json"
+    if not cat_path.is_file():
+        return [], []
+    dl = _load_downloader()
+    catalog = dl.load_catalog(cat_path)
+    downloads_dir = root / "images" / "downloads"
+    disk_root = boot.resolve_disk_root(None, root=root)
+    rows = []
+    for item in catalog.get("packages", []):
+        archive = downloads_dir / item["group"] / item["filename"]
+        status = "Available"
+        if item["install"] == "cpm" and dl.installed_cpm(item, disk_root):
+            status = "Installed"
+        elif item["install"] == "dos" and (root / "driveD" / "APPS" / item.get("folder", item["id"].upper())).is_dir():
+            status = "Installed"
+        elif item["install"] == "media" and (root / "images" / "software" / item["group"] / item["id"]).is_dir():
+            status = "Installed"
+        elif archive.is_file():
+            status = "Cached"
+        rows.append({**item, "status": status, "archive": archive})
+    return rows, list(catalog.get("sources", []))
+
+
+def library(root=ROOT):
+    cards = []
+    try:
+        engine = str(boot.find_engine(root).resolve())
+    except SystemExit:
+        engine = ""
+
+    def system(name, badge, color, path, hint, ram, *, hd=False, disk=None, icon="", devices=True):
+        if not path or not path.is_file():
+            cards.append(Card(name, hint, badge, color, (), "Missing media", icon))
+            return
+        source = boot.rel_path(root, path)
+        args = [engine, "--dos-console", "--window"]
+        cow = path.suffix.lower() == ".vmdk" or bool(disk and disk.suffix.lower() == ".vmdk")
+        if path.suffix.lower() == ".conf":
+            args.extend(["--config", source])
+            config = snapshots.profile(path)
+            if "boot_hd" in config and str(config["boot_hd"]).lower().endswith(".vmdk"):
+                cow = True
+            if "load_state" in config:
+                # An explicit boot disk suppresses the profile's default resume.
+                if "boot_hd" not in config:
+                    cards.append(Card(name, source, badge, color, (), "No fresh boot disk", icon, path))
+                    return
+                args.extend(["--boot-hd", str(config["boot_hd"])])
+        else:
+            args.extend(["--boot-hd" if hd else "--boot", source])
+            if disk:
+                args.extend(["--hd-image", boot.rel_path(root, disk)])
+            args.extend(["--cpu", "686", "--ram", str(ram)])
+        if cow and "--cow" not in args:
+            args.append("--cow")
+        if devices:
+            args.extend(["--mouse", "--net"])
+        cards.append(Card(name, source, badge, color, tuple(args),
+                          "" if engine else "Build PIL first", icon, path))
+
+    dos = ("wscript.exe", "tools/PILdos.vbs") if WINDOWS else ("sh", "tools/PILdos.sh")
+    cards.append(Card("DOS", "PILdos setup and command shell", "D", "#214d83", dos, icon="PILdos"))
+    exe = next((p for p in boot.cpm_executable_candidates(root) if p.is_file()), None)
+    disk = boot.resolve_disk_root(None, root=root)
+    cards.append(Card("CP/M", "Z80 command shell", "8", "#3b5961",
+                      (str(exe), "--disk", str(disk), "--backspace", "del"),
+                      "" if exe else "Build pil_cpm first", "PILcpm"))
+
+    kolibri = boot.find_image(root, "PIL_KOLIBRI_IMAGE", ["*kolibri*.img"])
+    system("KolibriOS", "K", "#673353", kolibri, "Set PIL_KOLIBRI_IMAGE", 128, icon="PILkolibri")
+    linux = boot.find_config(root, "PIL_LINUX_CONFIG", "linux.conf")
+    hd = iso = boot_disk = None
+    if not linux:
+        hd = boot.find_image(root, "PIL_LINUX_HD",
+                             ["tinycore*.img", "linux*.img", "tinycore*.vmdk", "linux*.vmdk", "*/*linux*.vmdk"])
+        if hd and (hd.suffix.lower() == ".vmdk" or boot.has_mbr_boot_signature(hd)):
+            boot_disk = hd
+        else:
+            iso = boot.find_image(root, "PIL_LINUX_IMAGE", ["*Core*.iso", "*core*.iso", "*linux*.iso"])
+    system("Linux", "L", "#365874", linux or iso or boot_disk, "Add linux.conf or a Linux image",
+           1024, hd=bool(boot_disk), disk=hd if iso else None, icon="PILlinux", devices=not linux)
+    # MCC loads its kernel from a floppy and mounts the installed HD0 as root.
+    mcc = root / "images" / "mcc-1.0"
+    floppy, drive = mcc / "nocdboot", mcc / "hd40.img"
+    missing = next((p for p in (floppy, drive) if not p.is_file()), None)
+    if missing:
+        cards.append(Card("MCC Linux 1.0", f"Missing {boot.rel_path(root, missing)}",
+                          "M", "#38634e", (), "Missing media"))
+    else:
+        command = (engine, "--dos-console", "--window", "--boot", boot.rel_path(root, floppy),
+                   "--hd-image", boot.rel_path(root, drive), "--rtc-year", "1994", "--fpu", "80387")
+        cards.append(Card("MCC Linux 1.0", "At boot: ro root=301    Login: root",
+                          "M", "#38634e", command, "" if engine else "Build PIL first", source=drive))
+    react = boot.find_image(root, "PIL_REACTOS_IMAGE",
+                            ["*reactos*.img", "*reactos*.vmdk", "*/*reactos*.vmdk",
+                             "*reactos*dev-*.iso", "*reactos*.iso"])
+    system("ReactOS", "R", "#155578", react, "Set PIL_REACTOS_IMAGE", 256,
+           hd=bool(react and react.suffix.lower() != ".iso"))
+    win = boot.find_config(root, "PIL_WIN95_CONFIG", "win95.conf")
+    if not win:
+        win = boot.find_image(root, "PIL_WIN95_IMAGE",
+                              ["win95-install-ready.img", "win95-hd.img", "*win95*.img",
+                               "*win95*.vmdk", "*/*95*.vmdk"])
+    system("Windows 95", "95", "#51449c", win, "Add win95.conf or a Windows 95 disk", 128, hd=True)
+    win98 = boot.find_config(root, "PIL_WIN98_CONFIG", "win98.conf")
+    if not win98:
+        win98 = boot.find_image(root, "PIL_WIN98_IMAGE",
+                                ["*win98*.img", "*98*.img", "*win98*.vmdk", "*98*.vmdk", "*/*98*.vmdk"])
+    system("Windows 98", "98", "#3d6b99", win98, "Add win98.conf or a Windows 98 disk", 64, hd=True)
+    if WINDOWS:
+        shell = "images/FD14LITE.img::COMMAND.COM"
+        cards.append(Card("Retro", "Browse the DOS software catalog", "R", "#923659",
+                          ("wscript.exe", "tools/PILmedia.vbs"), shell=shell))
+        cards.append(Card("Disk images", "Open the DOS media browser", "A:", "#265b52",
+                          (engine, "--dos-media", shell),
+                          "" if engine else "Build PIL first"))
+    return cards
+
+
+def launch(card, stderr=None):
+    if card.problem:
+        raise ValueError(card.problem)
+    flags = 0
+    if card.name == "CP/M":
+        boot.validate_cpm_setup(Path(card.command[2]), ROOT)
+        if WINDOWS:
+            flags = subprocess.CREATE_NEW_CONSOLE
+    elif WINDOWS:
+        flags = subprocess.CREATE_NO_WINDOW
+    return subprocess.Popen(card.command, cwd=ROOT, creationflags=flags, stderr=stderr)
+
+
+def main():
+    import tkinter as tk
+    from tkinter import filedialog, messagebox, ttk
+
+    bg, panel, line = "#101114", "#17191e", "#30333c"
+    white, muted, accent = "#f4f6ff", "#adb3c1", "#8596ff"
+    app = tk.Tk()
+    app.title("PIL Launcher")
+    app.geometry("1040x780")
+    app.minsize(720, 480)
+    app.configure(bg=bg)
+    app.option_add("*Font", "{Segoe UI} 10" if WINDOWS else "{DejaVu Sans} 10")
+    icons = {}
+    running = {}
+    proxies = {}
+    proxy_options = {}
+    query = tk.StringVar()
+    mode = tk.StringVar(value="All")
+    status = tk.StringVar()
+
+    def label(parent, text, color=white, **kw):
+        return tk.Label(parent, text=text, fg=color, bg=parent["bg"], anchor="w", **kw)
+
+    def button(parent, text, action):
+        return tk.Button(parent, text=text, command=action, bg="#22252e", fg=white,
+                         relief="flat", activebackground="#394272", activeforeground=white,
+                         disabledforeground=muted, cursor="hand2", padx=14, pady=4,
+                         highlightthickness=0, borderwidth=0)
+
+    def append_log(widget, text):
+        def _do():
+            widget.configure(state="normal")
+            widget.insert("end", text + "\n")
+            widget.see("end")
+            widget.configure(state="disabled")
+        app.after(0, _do)
+
+    def open_downloads():
+        dialog = tk.Toplevel(app, bg=bg)
+        dialog.title("Downloads — Starter software catalog")
+        dialog.geometry("820x620")
+        dialog.transient(app)
+        body = tk.Frame(dialog, bg=bg)
+        body.pack(fill="both", expand=True, padx=20, pady=16)
+        label(body, "Software Catalog", font=("Arial", 15, "bold")).pack(fill="x")
+        label(body, "Downloads are verified by SHA-256 over HTTPS. Existing user files are never overwritten.",
+              muted).pack(fill="x", pady=(2, 10))
+        try:
+            rows, sources = catalog_status(ROOT)
+        except Exception as exc:
+            label(body, f"Could not load catalog: {exc}", "#ff8b8b").pack(fill="x", pady=12)
+            return
+
+        list_frame = tk.Frame(body, bg=panel, highlightbackground=line, highlightthickness=1)
+        list_frame.pack(fill="both", expand=True)
+        canvas_dl = tk.Canvas(list_frame, bg=panel, highlightthickness=0)
+        scroll = ttk.Scrollbar(list_frame, orient="vertical", command=canvas_dl.yview)
+        inner = tk.Frame(canvas_dl, bg=panel)
+        inner_slot = canvas_dl.create_window((0, 0), window=inner, anchor="nw")
+        canvas_dl.configure(yscrollcommand=scroll.set)
+        canvas_dl.pack(side="left", fill="both", expand=True)
+        scroll.pack(side="right", fill="y")
+        canvas_dl.bind("<Configure>", lambda e: canvas_dl.itemconfigure(inner_slot, width=e.width))
+        inner.bind("<Configure>", lambda e: canvas_dl.configure(scrollregion=canvas_dl.bbox("all")))
+
+        checks = {}
+        for item in rows:
+            var = tk.BooleanVar(dialog, value=False)
+            checks[item["id"]] = (var, item)
+            row = tk.Frame(inner, bg=panel)
+            row.pack(fill="x", padx=12, pady=6)
+            tk.Checkbutton(row, variable=var, bg=panel, activebackground=panel,
+                           selectcolor=panel, fg=white, highlightthickness=0).pack(side="left", anchor="n")
+            text_box = tk.Frame(row, bg=panel)
+            text_box.pack(side="left", fill="x", expand=True, padx=(4, 8))
+            header = f"{item['title']}  ({item['version']})  [{item['group']}]  —  {item['license']}"
+            label(text_box, header, font=("Arial", 10, "bold")).pack(fill="x")
+            label(text_box, item["description"], muted, wraplength=600, justify="left").pack(fill="x")
+            badge_color = "#6be08c" if item["status"] == "Installed" else (accent if item["status"] == "Cached" else muted)
+            label(row, item["status"], badge_color, width=10, anchor="e").pack(side="right", anchor="n")
+
+        opts = tk.Frame(body, bg=bg)
+        opts.pack(fill="x", pady=(10, 6))
+        unpack_var = tk.BooleanVar(dialog, value=True)
+        tk.Checkbutton(opts, text="Unpack after download", variable=unpack_var,
+                       bg=bg, activebackground=bg, selectcolor=panel, fg=white,
+                       highlightthickness=0).pack(side="left")
+
+        log_box = tk.Text(body, height=7, bg=panel, fg=white, relief="flat",
+                          highlightthickness=1, highlightbackground=line, state="disabled")
+        log_box.pack(fill="x", pady=(4, 8))
+
+        if sources:
+            src_text = "Discovery links: " + "  ·  ".join(s["title"] for s in sources[:4])
+            label(body, src_text, muted, wraplength=760, justify="left").pack(fill="x", pady=(0, 6))
+
+        def select_starter():
+            for pid, (var, _) in checks.items():
+                var.set(pid in STARTER_PACK)
+
+        def run_downloads():
+            selected = [item for var, item in checks.values() if var.get()]
+            if not selected:
+                messagebox.showinfo("Downloads", "Select at least one package.", parent=dialog)
+                return
+            dl_btn.configure(state="disabled")
+            do_unpack = unpack_var.get()
+
+            def worker():
+                try:
+                    dl = _load_downloader()
+                    for item in selected:
+                        append_log(log_box, f"==> {item['title']} ({item['id']})")
+                        dest_dir = ROOT / "images" / "downloads" / item["group"]
+                        archive = dl.fetch(item, dest_dir)
+                        append_log(log_box, f"  verified: {archive.name}")
+                        if do_unpack:
+                            if item["install"] == "cpm":
+                                cpm_root = boot.resolve_disk_root(None, root=ROOT)
+                                target = cpm_root / "A" / "0"
+                                dl.unpack(archive, target, disk=cpm_root)
+                                append_log(log_box, f"  unpacked CP/M tools into {target}")
+                            elif item["install"] == "dos":
+                                target = ROOT / "driveD" / "APPS" / item.get("folder", item["id"].upper())
+                                dl.unpack(archive, target)
+                                append_log(log_box, f"  unpacked DOS app into {target}")
+                            else:
+                                target = ROOT / "images" / "software" / item["group"] / item["id"]
+                                dl.unpack(archive, target)
+                                append_log(log_box, f"  unpacked media into {target}")
+                    append_log(log_box, "Done.")
+                except Exception as exc:
+                    append_log(log_box, f"ERROR: {exc}")
+                finally:
+                    app.after(0, lambda: (dl_btn.configure(state="normal"), refresh()))
+
+            threading.Thread(target=worker, daemon=True).start()
+
+        actions = tk.Frame(body, bg=bg)
+        actions.pack(fill="x")
+        button(actions, "Select Starter Pack", select_starter).pack(side="left")
+        dl_btn = button(actions, "Download Selected", run_downloads)
+        dl_btn.pack(side="right")
+        button(actions, "Close", dialog.destroy).pack(side="right", padx=8)
+
+    def open_setup():
+        dialog = tk.Toplevel(app, bg=bg)
+        dialog.title("Setup / Install — PIL prerequisites, updater & builder")
+        dialog.geometry("760x600")
+        dialog.transient(app)
+        body = tk.Frame(dialog, bg=bg)
+        body.pack(fill="both", expand=True, padx=20, pady=16)
+        label(body, "Setup & Installer", font=("Arial", 15, "bold")).pack(fill="x")
+        label(body, "Checks local tools, downloads or updates PIL (main), builds binaries, and creates the desktop shortcut.",
+              muted, wraplength=700, justify="left").pack(fill="x", pady=(2, 10))
+
+        status_frame = tk.Frame(body, bg=panel, highlightbackground=line, highlightthickness=1)
+        status_frame.pack(fill="x", pady=(0, 10))
+
+        log_box = tk.Text(body, height=10, bg=panel, fg=white, relief="flat",
+                          highlightthickness=1, highlightbackground=line, state="disabled")
+        log_box.pack(fill="both", expand=True, pady=(4, 10))
+
+        opt_row = tk.Frame(body, bg=bg)
+        opt_row.pack(fill="x", pady=(0, 8))
+        inc_python = tk.BooleanVar(dialog, value=False)
+        build_cpm_var = tk.BooleanVar(dialog, value=False)
+        tk.Checkbutton(opt_row, text="Include Python/Tk in prerequisite install", variable=inc_python,
+                       bg=bg, activebackground=bg, selectcolor=panel, fg=white,
+                       highlightthickness=0).pack(side="left", padx=(0, 16))
+        tk.Checkbutton(opt_row, text="Also build CP/M shell (pil_cpm)", variable=build_cpm_var,
+                       bg=bg, activebackground=bg, selectcolor=panel, fg=white,
+                       highlightthickness=0).pack(side="left")
+
+        current_env = {}
+
+        def recheck():
+            nonlocal current_env
+            current_env = installer.detect_environment(ROOT)
+            for w in status_frame.winfo_children():
+                w.destroy()
+            for row_idx, item in enumerate(current_env.values()):
+                mark = "OK" if item.available else "MISSING"
+                color = "#6be08c" if item.available else "#ffae6b"
+                label(status_frame, mark, color, width=9, font=("Arial", 9, "bold")).grid(
+                    row=row_idx, column=0, sticky="w", padx=(10, 4), pady=2)
+                label(status_frame, item.name, white, width=18).grid(row=row_idx, column=1, sticky="w", pady=2)
+                label(status_frame, item.detail, muted).grid(row=row_idx, column=2, sticky="w", padx=(4, 10), pady=2)
+
+        def run_bg(title, fn):
+            for b in action_buttons:
+                b.configure(state="disabled")
+            append_log(log_box, f"==> {title}")
+
+            def worker():
+                try:
+                    result = fn(lambda msg: append_log(log_box, msg))
+                    if result:
+                        append_log(log_box, str(result))
+                except Exception as exc:
+                    append_log(log_box, f"ERROR: {exc}")
+                finally:
+                    app.after(0, lambda: (
+                        [b.configure(state="normal") for b in action_buttons],
+                        recheck(),
+                        refresh(),
+                    ))
+
+            threading.Thread(target=worker, daemon=True).start()
+
+        def install_deps():
+            steps = installer.prerequisite_install_plan(
+                current_env or installer.detect_environment(ROOT),
+                include_rust=True,
+                include_python=inc_python.get(),
+                include_build_tools=True,
+            )
+            if not steps:
+                messagebox.showinfo("Prerequisites", "All selected prerequisites are already installed.", parent=dialog)
+                return
+            summary = "\n\n".join(f"{s.name}:\n  {' '.join(s.command)}" for s in steps)
+            if not messagebox.askyesno(
+                "Confirm prerequisite installation",
+                f"Run these commands now?\n\n{summary}",
+                default="no", parent=dialog,
+            ):
+                return
+
+            def task(log):
+                for s in steps:
+                    rc = installer._run_stream(list(s.command), None, log)
+                    if rc != 0:
+                        raise RuntimeError(f"{s.name} failed with exit code {rc}")
+                return "Prerequisite installation finished. Re-check or restart the launcher if PATH changed."
+
+            run_bg("Installing missing prerequisites", task)
+
+        def update_pil():
+            dest = filedialog.askdirectory(parent=dialog, initialdir=ROOT, title="Destination folder for PIL (main)")
+            if not dest:
+                return
+            run_bg(f"Updating PIL (main) in {dest}", lambda log: installer.update_pil_main(Path(dest), branch="main", log=log))
+
+        def do_build():
+            run_bg("Building PIL", lambda log: installer.build_pil(ROOT, release=True, build_cpm=build_cpm_var.get(), log=log))
+
+        def make_shortcut():
+            try:
+                msg = shortcut.create_shortcut(ROOT)
+                append_log(log_box, msg)
+                messagebox.showinfo("Desktop Shortcut", msg, parent=dialog)
+            except Exception as exc:
+                append_log(log_box, f"ERROR: {exc}")
+                messagebox.showerror("Desktop Shortcut", str(exc), parent=dialog)
+
+        btn_row1 = tk.Frame(body, bg=bg)
+        btn_row1.pack(fill="x", pady=(0, 6))
+        btn_deps = button(btn_row1, "Install Missing Prerequisites…", install_deps)
+        btn_deps.pack(side="left", padx=(0, 6))
+        btn_upd = button(btn_row1, "Download / Update PIL (main)…", update_pil)
+        btn_upd.pack(side="left", padx=(0, 6))
+        btn_build = button(btn_row1, "Build PIL", do_build)
+        btn_build.pack(side="left")
+
+        btn_row2 = tk.Frame(body, bg=bg)
+        btn_row2.pack(fill="x")
+        button(btn_row2, "Re-check", recheck).pack(side="left", padx=(0, 6))
+        button(btn_row2, "Create Desktop Shortcut", make_shortcut).pack(side="left")
+        button(btn_row2, "Close", dialog.destroy).pack(side="right")
+
+        action_buttons = [btn_deps, btn_upd, btn_build]
+        recheck()
+
+    bar = tk.Frame(app, bg=bg)
+    bar.pack(fill="x", padx=28, pady=20)
+    label(bar, "PIL", accent, font=("Arial", 19, "bold")).pack(side="left")
+    label(bar, "  LAUNCHER", font=("Arial", 12, "bold")).pack(side="left", padx=(0, 24))
+    label(bar, "Search   Ctrl+K", muted).pack(side="left", padx=8)
+    search = tk.Entry(bar, textvariable=query, bg=panel, fg=white, insertbackground=white,
+                      relief="flat", highlightthickness=1, highlightbackground=line,
+                      highlightcolor=accent)
+    search.pack(side="left", fill="x", expand=True, ipady=6)
+    button(bar, "Refresh", lambda: refresh()).pack(side="right", padx=(8, 0))
+    button(bar, "Setup / Install…", open_setup).pack(side="right", padx=(8, 0))
+    button(bar, "Downloads…", open_downloads).pack(side="right", padx=(12, 0))
+    tabs = tk.Frame(app, bg=bg)
+    tabs.pack(fill="x", padx=28, pady=(0, 12))
+    filters = {}
+    button(tabs, "Snapshots", lambda: choose(states)).pack(side="right")
+    for key in ("All", "Ready", "Running"):
+        filters[key] = button(tabs, key, lambda k=key: mode.set(k))
+        filters[key].pack(side="left", padx=(0, 2))
+    label(app, "", muted, textvariable=status).pack(side="bottom", fill="x", padx=28, pady=9)
+    canvas = tk.Canvas(app, bg=bg, highlightthickness=0, yscrollincrement=32)
+    canvas.pack(fill="both", expand=True, padx=20)
+    grid = tk.Frame(canvas, bg=bg)
+    slot = canvas.create_window(0, 0, window=grid, anchor="nw")
+    canvas.bind("<Configure>", lambda e: canvas.itemconfigure(slot, width=e.width))
+    grid.bind("<Configure>", lambda e: canvas.configure(scrollregion=canvas.bbox("all")))
+    grid.columnconfigure((0, 1), weight=1, uniform="cards")
+    app.bind("<MouseWheel>", lambda e: canvas.yview_scroll(-2 if e.delta > 0 else 2, "units"))
+    app.bind("<Control-k>", lambda e: (search.focus_set(), search.selection_range(0, "end")))
+    app.bind("<Escape>", lambda e: query.set(""))
+    app.bind("<F5>", lambda e: refresh())
+
+    def choose(choices):
+        dialog = tk.Toplevel(app, bg=bg)
+        dialog.title("Resume snapshot")
+        dialog.transient(app)
+        dialog.grab_set()
+        dialog.resizable(False, False)
+        body = tk.Frame(dialog, bg=bg)
+        body.pack(padx=22, pady=20)
+        label(body, "Saved machines", font=("Arial", 15, "bold")).pack(fill="x", pady=(0, 12))
+        picker = ttk.Combobox(body, state="readonly", width=64)
+        picker.pack(fill="x")
+        rows = tk.Frame(body, bg=bg)
+        rows.pack(fill="x", pady=12)
+        choices = list(choices)
+        paths = {}
+        selected = None
+        owner = None
+
+        def reconnect(disk):
+            select = filedialog.askdirectory if disk.kind == 1 else filedialog.askopenfilename
+            value = select(parent=dialog, initialdir=selected.path.parent,
+                           title="Choose original media for " + snapshots.SLOTS[disk.slot])
+            if value:
+                try:
+                    snapshots.remember(selected, disk, Path(value))
+                    show()
+                except (OSError, sqlite3.Error) as exc:
+                    messagebox.showerror("Disk assignment", str(exc), parent=dialog)
+
+        def show(*_):
+            nonlocal selected, paths, owner
+            for widget in rows.winfo_children():
+                widget.destroy()
+            resume.configure(state="disabled")
+            if picker.current() < 0:
+                label(rows, "No snapshots found. Browse for a trusted .pilstate file.", muted).pack()
+                return
+            selected = choices[picker.current()]
+            owner = next((c for c in cards if c.source and snapshots.matches(selected, c.source)), None)
+            try:
+                paths = snapshots.assignments(selected, ROOT, owner.source if owner else None)
+            except (OSError, sqlite3.Error, ValueError) as exc:
+                messagebox.showerror("Disk assignments", str(exc), parent=dialog)
+                return
+            network = "Network enabled" if selected.network else "Offline"
+            name = owner.name if owner else selected.path.name
+            label(rows, f"{name}    /    {selected.ram >> 20} MiB    /    {network}", accent).pack(fill="x")
+            for disk in selected.disks:
+                row = tk.Frame(rows, bg=panel)
+                row.pack(fill="x", pady=(8, 0))
+                label(row, snapshots.SLOTS[disk.slot], width=10).pack(side="left", padx=6)
+                if disk.flag:
+                    button(row, "Change", lambda d=disk: reconnect(d)).pack(side="right")
+                path = paths.get(disk.slot)
+                text = "Embedded" if disk.kind == 2 else "Missing — " + (disk.name or "select original media")
+                if path:
+                    text = boot.rel_path(ROOT, path)
+                label(row, text, muted, wraplength=320, justify="left").pack(side="left", pady=7)
+            if name in running:
+                label(rows, "Already running", accent).pack()
+            elif all(paths.values()):
+                resume.configure(state="normal")
+
+        def select(index):
+            picker.configure(values=[boot.rel_path(ROOT, s.path) for s in choices])
+            if choices:
+                picker.current(index)
+            show()
+
+        def browse():
+            path = filedialog.askopenfilename(parent=dialog, initialdir=ROOT / "images",
+                                               filetypes=[("PIL snapshot", "*.pilstate")])
+            if path:
+                try:
+                    choices.append(snapshots.read(Path(path)))
+                    select(len(choices) - 1)
+                except (OSError, ValueError) as exc:
+                    messagebox.showerror("Snapshot", str(exc), parent=dialog)
+
+        def restore():
+            try:
+                args = snapshots.command(boot.find_engine(ROOT), selected, paths)
+                name = owner.name if owner else selected.path.name
+                dialog.destroy()
+                start(Card(name, "", "", "", args))
+            except (OSError, ValueError, SystemExit) as exc:
+                messagebox.showerror("Resume", str(exc), parent=dialog)
+
+        label(body, "Only resume trusted snapshots. Disks use copy-on-write.\nSave another snapshot to keep changes.",
+              muted, justify="left").pack(fill="x", pady=(0, 12))
+        button(body, "Browse…", browse).pack(side="left")
+        resume = button(body, "Resume", restore)
+        resume.pack(side="right")
+        button(body, "Cancel", dialog.destroy).pack(side="right", padx=8)
+        picker.bind("<<ComboboxSelected>>", show)
+        select(0)
+
+    def configure(card):
+        try:
+            initial = settings.defaults(card, ROOT)
+            if "proxy" in initial:
+                initial.update(proxy_options)
+        except (OSError, ValueError) as exc:
+            messagebox.showerror(card.name, str(exc), parent=app)
+            return
+        dialog = tk.Toplevel(app, bg=bg)
+        dialog.title(f"{card.name} — Launch settings")
+        dialog.transient(app)
+        dialog.grab_set()
+        dialog.bind("<Escape>", lambda e: dialog.destroy())
+        body = tk.Frame(dialog, bg=bg)
+        body.pack(fill="both", expand=True, padx=20, pady=18)
+        label(body, card.name, font=("Arial", 15, "bold")).pack(anchor="w")
+        label(body, "These settings apply to this launch only. Disk writes can persist.", muted).pack(
+            anchor="w", pady=(4, 14))
+        tabs = ttk.Notebook(body)
+        tabs.pack(fill="both", expand=True)
+        pages = {}
+        variables = {}
+
+        def browse(key, folder):
+            pick = filedialog.askdirectory if folder else filedialog.askopenfilename
+            value = pick(parent=dialog, initialdir=ROOT if folder else ROOT / "images")
+            if value:
+                # Keep the inner DOS path when swapping a shell image.
+                suffix = variables[key].get().partition("::")[2]
+                if suffix and Path(value).suffix.lower() in (".img", ".ima"):
+                    value += "::" + suffix
+                variables[key].set(value)
+
+        for key, title, kind in settings.fields(card.name):
+            group = "Drives and media" if kind in ("file", "folder", "drive", "program") or key in (
+                "mode", "args", "cow") else "Hardware"
+            if key.startswith("proxy"):
+                group = "Browser proxy"
+            if group not in pages:
+                page = tk.Frame(tabs, bg=panel, padx=14, pady=12)
+                page.columnconfigure(1, weight=1)
+                tabs.add(page, text=group)
+                pages[group] = page
+            page = pages[group]
+            row = page.grid_size()[1]
+            label(page, title, muted).grid(row=row, column=0, sticky="w", padx=(0, 14), pady=7)
+            cls = tk.BooleanVar if kind == "bool" else tk.StringVar
+            var = variables[key] = cls(dialog, value=initial.get(key, ""))
+            if kind == "bool":
+                control = tk.Checkbutton(page, variable=var, bg=panel, activebackground=panel,
+                                         selectcolor=panel, fg=white, highlightthickness=0, anchor="w")
+            elif isinstance(kind, tuple):
+                control = ttk.Combobox(page, values=kind, textvariable=var, state="readonly")
+            else:
+                control = ttk.Entry(page, textvariable=var, width=38)
+            control.grid(row=row, column=1, sticky="ew", pady=5)
+            if kind in ("file", "program", "drive"):
+                button(page, "File…", lambda k=key: browse(k, False)).grid(row=row, column=2, padx=4)
+            if kind in ("folder", "drive"):
+                button(page, "Folder…", lambda k=key: browse(k, True)).grid(row=row, column=3, padx=4)
+
+        if "Browser proxy" in pages:
+            page = pages["Browser proxy"]
+            label(page, "Enable Networking under Hardware. Start PILBROW.EXE in Windows 95\n"
+                  "with the address shown in the proxy console. Close that console to stop it.",
+                  muted, justify="left").grid(row=page.grid_size()[1], column=0, columnspan=3, sticky="w", pady=12)
+
+        def reset():
+            for key, var in variables.items():
+                var.set(initial.get(key, ""))
+
+        def run():
+            try:
+                values = {**initial, **{k: var.get() for k, var in variables.items()}}
+                args, text = settings.command(card, values, ROOT)
+                spec = settings.proxy_command(values, ROOT)
+                process = settings.start_proxy(spec, proxies) if spec else None
+            except (OSError, ValueError, SystemExit) as exc:
+                messagebox.showerror("Launch settings", str(exc), parent=dialog)
+                return
+            if spec:
+                proxy_options.update({k: values[k] for k, _, _ in settings.PROXY_FIELDS if k != "proxy"})
+
+            def finish():
+                submit.configure(state="normal", text="Start")
+                if start(replace(card, command=args, problem=""), text):
+                    dialog.destroy()
+
+            def wait_for_proxy():
+                if process.poll() is not None:
+                    error = f"Browser proxy exited with code {process.returncode} before boot."
+                elif settings.listening(spec[1]):
+                    finish()
+                    return
+                elif time.monotonic() < deadline:
+                    dialog.after(200, wait_for_proxy)
+                    return
+                else:
+                    error = f"Proxy is not listening on local port {spec[1]} after 15 seconds."
+                submit.configure(state="normal", text="Start")
+                messagebox.showerror("Browser proxy", error, parent=dialog)
+
+            if process is None:
+                finish()
+            else:
+                deadline = time.monotonic() + 15
+                submit.configure(state="disabled", text="Starting proxy…")
+                dialog.after(400, wait_for_proxy)
+
+        actions = tk.Frame(body, bg=bg)
+        actions.pack(fill="x", pady=(16, 0))
+        button(actions, "Reset", reset).pack(side="left")
+        submit = button(actions, "Start", run)
+        submit.pack(side="right")
+        button(actions, "Cancel", dialog.destroy).pack(side="right", padx=8)
+
+    def start(card, profile=""):
+        log = None
+        temp = None
+        try:
+            if profile:
+                temp = tempfile.TemporaryDirectory(prefix="pil-launch-")
+                path = Path(temp.name) / "session.conf"
+                path.write_text(profile, encoding="utf-8")
+                card = replace(card, command=card.command + ("--config", str(path)))
+            if profile or "--load-state" in card.command:
+                log = tempfile.TemporaryFile()
+            running[card.name] = launch(card, log), log, card, temp
+        except (OSError, SystemExit, ValueError) as exc:
+            if temp:
+                temp.cleanup()
+            if log:
+                log.close()
+            messagebox.showerror(card.name, str(exc), parent=app)
+            return False
+        draw()
+        return True
+
+    def poll():
+        for name, (process, log, card, temp) in list(running.items()):
+            code = process.poll()
+            if code is not None:
+                del running[name]
+                if temp:
+                    temp.cleanup()
+                refresh()
+                detail = ""
+                if log:
+                    log.seek(max(0, log.seek(0, 2) - 1800))
+                    detail = log.read().decode("utf-8", "replace").strip()
+                    log.close()
+                if (code and "contents changed since save" in detail and "--cow" in card.command
+                        and "--force-load-state" not in card.command):
+                    if messagebox.askyesno(name, detail + "\n\nThe saved machine may have stale filesystem data. "
+                                            "Retry once with these changed disks in copy-on-write mode? "
+                                            "This may cause guest errors. Keep the original snapshot.",
+                                            default="no", parent=app):
+                        start(replace(card, command=card.command + ("--force-load-state",)))
+                elif code:
+                    messagebox.showerror(name, detail or f"Exited with code {code}. Check the media and configuration.", parent=app)
+        app.after(800, poll)
+
+    def draw(*_):
+        for widget in grid.winfo_children():
+            widget.destroy()
+        for key, tab in filters.items():
+            tab.configure(bg="#343e70" if key == mode.get() else panel)
+        shown = 0
+        for card in cards:
+            busy = card.name in running
+            if mode.get() == "Running" and not busy:
+                continue
+            if mode.get() == "Ready" and (card.problem or busy):
+                continue
+            if query.get().strip().casefold() not in (card.name + " " + card.detail).casefold():
+                continue
+            box = tk.Frame(grid, bg=panel, highlightbackground=line, highlightthickness=1)
+            box.grid(row=shown // 2, column=shown % 2, sticky="ew", padx=8, pady=7)
+            shown += 1
+            top = tk.Frame(box, bg=panel, height=64)
+            top.pack(fill="x", padx=16, pady=14)
+            top.pack_propagate(False)
+            badge = tk.Label(top, text=card.badge, bg=card.color, fg=white, font=("Arial", 18, "bold"))
+            badge.place(width=64, height=64)
+            if card.icon:
+                if card.icon not in icons:
+                    try:
+                        photo = tk.PhotoImage(file=str(boot.icon_path(ROOT, card.icon, "png")))
+                        icons[card.icon] = photo.subsample((max(photo.width(), photo.height()) + 63) // 64)
+                    except tk.TclError:
+                        icons[card.icon] = None
+                if icons[card.icon]:
+                    badge.configure(image=icons[card.icon], bg=panel)
+            label(top, card.name, font=("Arial", 13, "bold")).place(x=78, y=4)
+            label(top, card.detail, muted).place(x=78, y=35)
+            actions = tk.Frame(box, bg=panel)
+            actions.pack(fill="x", padx=16, pady=(0, 14))
+            edit = button(actions, "Settings…", lambda c=card: configure(c))
+            edit.pack(side="right", padx=(6, 0))
+            if busy:
+                edit.configure(state="disabled", cursor="")
+            title = "Open"
+            if card.source:
+                title = "Fresh start"
+                matches = [s for s in states if snapshots.matches(s, card.source)]
+                if matches and not busy:
+                    button(actions, f"Resume… ({len(matches)})", lambda m=matches: choose(m)).pack(side="right", padx=(6, 0))
+            action = button(actions, "Running" if busy else card.problem or title, lambda c=card: start(c))
+            if busy or card.problem:
+                action.configure(state="disabled", cursor="")
+            action.pack(fill="x")
+        if not shown:
+            label(grid, "No matching entries", muted).grid(padx=12, pady=28)
+        status.set(f"{shown} shown     /     {len(running)} running     /     {len(states)} snapshots" +
+                   (f"     /     {len(errors)} unreadable" if errors else ""))
+
+    def refresh():
+        nonlocal cards, states, errors
+        cards = library()
+        states, errors = snapshots.discover(ROOT)
+        draw()
+
+    cards = []
+    states, errors = [], []
+    query.trace_add("write", draw)
+    mode.trace_add("write", draw)
+    refresh()
+    poll()
+    app.mainloop()
+
+
+if __name__ == "__main__":
+    main()

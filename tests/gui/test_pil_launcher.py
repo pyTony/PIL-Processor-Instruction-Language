@@ -6,7 +6,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "launcher"))
 import pil_launcher as launcher
 
 
@@ -248,3 +248,16 @@ class LauncherTests(unittest.TestCase):
         self.assertTrue(defaults["cow"])
         args, _ = launcher.settings.command(card, {**defaults, "cow": False}, self.root)
         self.assertIn("--cow", args)
+
+    def test_icons_live_in_contained_launcher_dir_and_catalog_status_works(self):
+        root = Path(__file__).resolve().parents[2]
+        for stem in ("PILdos", "PILcpm", "PILkolibri", "PILlinux"):
+            self.assertTrue(launcher.boot.icon_path(root, stem, "png").is_file())
+            self.assertTrue(launcher.boot.icon_path(root, stem, "ico").is_file())
+        rows, sources = launcher.catalog_status(root)
+        self.assertTrue(rows)
+        self.assertTrue(sources)
+        ids = {row["id"] for row in rows}
+        self.assertTrue(set(launcher.STARTER_PACK).issubset(ids))
+        for row in rows:
+            self.assertIn(row["status"], ("Available", "Cached", "Installed"))

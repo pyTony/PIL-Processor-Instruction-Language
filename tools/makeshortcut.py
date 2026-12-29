@@ -8,11 +8,11 @@ Targets always use this script's checkout, independent of the current directory.
 Setup is checked before writing shortcuts. After moving a checkout, rerun this
 script to refresh the absolute paths.
 
-Windows: uses the bundled tools/PILdos.ico (Pillow is needed only if it is missing) and puts
+Windows: uses the bundled launcher/icons/PILdos.ico (Pillow is needed only if it is missing) and puts
 "PIL DOS.lnk" on the Desktop, starting tools/PILdos.vbs.
 
 Linux: writes pildos.desktop, starting tools/PILdos.sh in a terminal with
-tools/PILdos.png as its icon, into ~/.local/share/applications (the desktop's
+launcher/icons/PILdos.png as its icon, into ~/.local/share/applications (the desktop's
 application menu) and onto the Desktop folder if there is one.
 Termux: also writes ~/.shortcuts/PIL DOS for the Termux:Widget widget, which
 opens the setup screen in a Termux session (no Termux-x11 needed).
@@ -23,7 +23,7 @@ import subprocess
 import sys
 
 root = Path(__file__).resolve().parent.parent
-png = root / "tools/PILdos.png"
+png = root / "launcher/icons/PILdos.png"
 
 
 def validate_setup():
@@ -49,7 +49,7 @@ def validate_setup():
 
 def windows():
     launcher = root / "tools/PILdos.vbs"
-    icon = root / "tools/PILdos.ico"
+    icon = root / "launcher/icons/PILdos.ico"
     if not launcher.exists():
         raise SystemExit(f"Missing launcher: {launcher}")
 

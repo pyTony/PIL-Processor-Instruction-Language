@@ -1,7 +1,7 @@
 """Create a "PIL Retro" Desktop shortcut for the native retro software browser.
 
 Windows: puts "PIL Retro.lnk" on the Desktop, starting tools/PILmedia.vbs
-with tools/PILdos.ico as its icon and the repository root as its working directory.
+with launcher/icons/PILdos.ico as its icon and the repository root as its working directory.
 """
 from pathlib import Path
 import subprocess
@@ -9,7 +9,7 @@ import sys
 
 root = Path(__file__).resolve().parent.parent
 launcher = root / "tools" / "PILmedia.vbs"
-icon = root / "tools" / "PILdos.ico"
+icon = root / "launcher" / "icons" / "PILdos.ico"
 
 
 def quote(value):
