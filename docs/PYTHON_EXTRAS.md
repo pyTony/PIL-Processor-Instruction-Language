@@ -38,21 +38,21 @@ python tools/download_software.py --list
 python tools/download_software.py freedos edit --unpack
 ```
 
-## 4. Optional graphical and web frontends
+## 4. Contained PIL Launcher, installer, and optional frontends
 
 | Script | Purpose | Requirements |
 |---|---|---|
+| `launcher/PILlauncher.cmd`, `launcher/PILlauncher.sh`, `launcher/pil_launcher.py` | Graphical launcher with guest cards, snapshots, **Downloads…** (catalog downloader), and **Setup / Install…** (prerequisite checker, PIL `main` updater, builder, and shortcut maker). Falls back to `pil --launcher` when Python/Tk is unavailable. | Python 3.10+ with Tk |
+| `launcher/pil_installer.py` | Headless CLI/backend for checking Rust/Cargo, C build tools, optional Python/Tk, and X11 headers; updating PIL `main`; and building `pil` / `pil_cpm`. Prerequisite installs require explicit confirmation (`--yes`). | Python 3.10+ stdlib |
+| `launcher/make_launcher_shortcut.py` | Creates the single **PIL Launcher** desktop shortcut (using `launcher/icons/PILdos.ico` / `PILdos.png`). | Python 3.10+ stdlib |
 | `tools/pil_debugger.py` | Optional Tk GUI debugger over `pil --debug-service`. | Python 3.10+ with Tk |
 | `tools/dos_terminal.py` | Older Tk DOS terminal frontend (the Rust terminal/window via `pil --pildos` or `pil --dos-console` is the default). | Python 3.10+ with Tk |
 | `tools/termux_web.py` | Browser-based DOS frontend for Android/Termux. | Python 3.10+ stdlib |
 
-## 5. Desktop shortcuts and optional freshness check
+## 5. Optional build-freshness check
 
 | Script | Purpose |
 |---|---|
-| `tools/makeshortcut.py` | Creates a desktop shortcut pointing at `tools/PILdos.vbs` or `tools/PILdos.sh`. |
-| `tools/make_retro_shortcut.py` | Creates a desktop shortcut pointing at `tools/PILmedia.vbs`. |
-| `tools/makecpmshortcut.py` | Creates a shortcut for the Z80/CP/M runner. |
 | `tools/runtime_startup.py` | Optional build-freshness check invoked by `PILbuild.cmd` and (only when Python is present) by `PILdos.sh`, `PILdos.vbs`, and `PILmedia.vbs`. |
 
-See [Python examples](PYTHON_EXAMPLES.md) for runnable examples using these scripts, and [Usage reference](USAGE.md) for core Rust commands.
+See [PIL Launcher guide](../launcher/README.md), [Python examples](PYTHON_EXAMPLES.md), and [Usage reference](USAGE.md).

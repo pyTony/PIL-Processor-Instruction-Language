@@ -267,6 +267,7 @@ pub struct Ram {
     planar:Option<Box<super::vga_planar::Planar>>,
     svga:Option<Box<super::svga_vram::SvgaVram>>,
     lfb_base:Option<u32>,
+    dine_2d:Option<Box<super::dine_2d::Dine2dMmio>>,
     mmio:Option<MmioSlot>,
     video_gen:VideoGen,
     /// A Cell so that `as_level` can make one access supervisor-level (a
@@ -292,7 +293,7 @@ pub struct Ram {
 /// mode guest addresses end at 10FFEFh, so guests cannot reach it.
 pub const PLANE_ALIAS:u32=0xf000_0000;
 impl Ram {
-    pub fn new(bytes:usize)->Self {Self{data:vec![0;bytes],readonly:Vec::new(),readonly_end:0,rom:Vec::new(),a20_enabled:true,pc_high_pci_reads:false,planar:None,svga:None,lfb_base:Some(super::svga_vram::LFB_BASE),mmio:None,video_gen:VideoGen(0),paging:std::cell::Cell::new(None),micro_tlb:Default::default(),marks:Default::default(),has_marks:std::cell::Cell::new(false),tlb:std::cell::RefCell::new(Tlb::new(bytes)),code_watch:CodeWatch::new(bytes),text_watch:None,video_watch:None,planar_trace:None,code_origins:Default::default()}}
+    pub fn new(bytes:usize)->Self {Self{data:vec![0;bytes],readonly:Vec::new(),readonly_end:0,rom:Vec::new(),a20_enabled:true,pc_high_pci_reads:false,planar:None,svga:None,lfb_base:Some(super::svga_vram::LFB_BASE),dine_2d:None,mmio:None,video_gen:VideoGen(0),paging:std::cell::Cell::new(None),micro_tlb:Default::default(),marks:Default::default(),has_marks:std::cell::Cell::new(false),tlb:std::cell::RefCell::new(Tlb::new(bytes)),code_watch:CodeWatch::new(bytes),text_watch:None,video_watch:None,planar_trace:None,code_origins:Default::default()}}
     /// Resize physical RAM cleanly before execution (preserving existing contents
     /// below `bytes` and invalidating cached code/TLB state).
     pub fn resize(&mut self,bytes:usize)->Result<(),String>{
@@ -737,6 +738,23 @@ impl Ram {
     pub fn map_lfb(&mut self,base:Option<u32>){
         self.lfb_base=base;
     }
+    /// Update the transient Dine ABI 1.3 MMIO display layout snapshot.
+    pub fn sync_dine_layout(&mut self,layout:super::dine_2d::DineDisplayLayout){
+        if let Some(d)=self.dine_2d.as_deref_mut(){
+            d.set_layout(layout);
+        }else if self.svga.is_some(){
+            self.dine_2d=Some(Box::new(super::dine_2d::Dine2dMmio::new(layout)));
+        }
+    }
+    /// Clear transient Dine 2D MMIO staged args/status on reset or restore.
+    pub fn reset_dine_2d(&mut self){
+        if let Some(d)=self.dine_2d.as_deref_mut(){d.reset();}
+    }
+    fn dine_mmio_span(&self,bus:u32,bytes:usize)->Option<u32>{
+        if self.lfb_base.is_none()||self.svga.is_none()||self.dine_2d.is_none(){return None;}
+        let off=bus.checked_sub(super::dine_2d::DINE_MMIO_BASE)?;
+        (u64::from(off)+bytes as u64<=u64::from(super::dine_2d::DINE_MMIO_SIZE)).then_some(off)
+    }
     /// Attach or detach a single device-independent MMIO aperture on the physical bus.
     pub fn map_mmio(&mut self,mapping:Option<(u32,u32,std::sync::Arc<std::sync::Mutex<dyn MmioDevice + Send>>)>){
         self.mmio=mapping.map(|(base,size,device)|MmioSlot{base,size,device});
@@ -789,6 +807,14 @@ impl Ram {
     fn high_pci_read(&self,bus:u32,bytes:usize)->bool{
         bus>=0xfef0_0000 && self.pc_high_pci_reads && bus as usize>=self.data.len()
             && u64::from(bus)+bytes as u64<=0xffe0_0000
+    }
+    /// Unpopulated physical DRAM above installed RAM and below the 3 GiB PCI
+    /// MMIO window behaves as open bus on a booted PC (reads return 0xFF, writes
+    /// are silently dropped). Standalone CPU/DOS tests and DMA remain strict.
+    fn open_dram_bus(&self,bus:u32,bytes:usize)->bool{
+        self.pc_high_pci_reads
+            && (bus as usize)>=self.data.len()
+            && u64::from(bus)+bytes as u64<=0xc000_0000
     }
     pub fn set_a20_enabled(&mut self,enabled:bool){self.a20_enabled=enabled;}
     pub fn physical_address(&self,address:u32)->u32{if self.a20_enabled{address}else{address&!0x10_0000}}
@@ -852,13 +878,13 @@ impl Ram {
                         if end<=self.data.len()&&(!write||index>=self.readonly_end){return Ok(());}
                     }
                 }
-                if self.svga_lfb_span(at,bytes).is_none()&&self.mmio_span(at,bytes).is_none()&&(write||!self.high_pci_read(at,bytes)){self.range(at,bytes,write).map_err(|_|fault)?;}
+                if self.svga_lfb_span(at,bytes).is_none()&&self.dine_mmio_span(at,bytes).is_none()&&self.mmio_span(at,bytes).is_none()&&!self.open_dram_bus(at,bytes)&&(write||!self.high_pci_read(at,bytes)){self.range(at,bytes,write).map_err(|_|fault)?;}
                 return Ok(());
             }
             // Byte by byte: a page fault names the first byte that faults.
             for i in 0..bytes as u32{
                 let at=self.locate(address+i,write)?;
-                if self.svga_lfb(at).is_none()&&self.mmio_span(at,1).is_none()&&(write||!self.high_pci_read(at,1)){self.range(at,1,write).map_err(|_|fault)?;}
+                if self.svga_lfb(at).is_none()&&self.dine_mmio_span(at,1).is_none()&&self.mmio_span(at,1).is_none()&&!self.open_dram_bus(at,1)&&(write||!self.high_pci_read(at,1)){self.range(at,1,write).map_err(|_|fault)?;}
             }
             return Ok(());
         }
@@ -868,20 +894,21 @@ impl Ram {
             let guest=address+done as u32;
             let chunk=if self.a20_enabled{bytes-done}else{(bytes-done).min(0x100000-(guest as usize&0xfffff))};
             let phys=self.physical_address(guest);
-            if self.svga_lfb_span(phys,chunk).is_none()&&self.mmio_span(phys,chunk).is_none()&&(write||!self.high_pci_read(phys,chunk)){self.range(phys,chunk,write).map_err(|_|fault)?;}
+            if self.svga_lfb_span(phys,chunk).is_none()&&self.dine_mmio_span(phys,chunk).is_none()&&self.mmio_span(phys,chunk).is_none()&&!self.open_dram_bus(phys,chunk)&&(write||!self.high_pci_read(phys,chunk)){self.range(phys,chunk,write).map_err(|_|fault)?;}
             done+=chunk;
         }
         if bytes==0{
             let phys=self.physical_address(address);
-            if self.svga_lfb(phys).is_none()&&self.mmio_span(phys,0).is_none(){self.range(phys,0,write).map_err(|_|fault)?;}
+            if self.svga_lfb(phys).is_none()&&self.dine_mmio_span(phys,0).is_none()&&self.mmio_span(phys,0).is_none()&&!self.open_dram_bus(phys,0){self.range(phys,0,write).map_err(|_|fault)?;}
         }
         Ok(())
     }
     fn load_bus_byte(&self,bus:u32,paged:bool)->u8{
         if let Some(off)=self.svga_lfb(bus){return self.svga.as_deref().unwrap().read_at(off);}
+        if let Some(off)=self.dine_mmio_span(bus,1){return self.dine_2d.as_deref().unwrap().read(off,1) as u8;}
         if let Some((dev,off))=self.mmio_span(bus,1){return dev.lock().unwrap().mmio_read(off,1) as u8;}
         let index=bus as usize;
-        if self.high_pci_read(bus,1){return 0xff;}
+        if self.high_pci_read(bus,1)||self.open_dram_bus(bus,1){return 0xff;}
         if let Some(at)=self.window(index){return self.planar.as_deref().unwrap().read(at);}
         if let Some(off)=self.svga_window(index){return self.svga.as_deref().unwrap().read_at(off);}
         if paged{self.byte(index)}else{self.data[index]}
@@ -894,6 +921,7 @@ impl Ram {
             self.svga.as_deref_mut().unwrap().write_at(off,byte);
             return;
         }
+        if self.dine_mmio_span(bus,1).is_some()||self.open_dram_bus(bus,1){return;}
         if let Some((dev,off))=self.mmio_span(bus,1){
             dev.lock().unwrap().mmio_write(off,1,u32::from(byte),&self.data);
             return;
@@ -963,6 +991,8 @@ impl Ram {
                         MemWidth::Word=>u32::from(u16::from_le_bytes([v[0],v[1]])),
                         MemWidth::Dword=>u32::from_le_bytes([v[0],v[1],v[2],v[3]]),
                     });
+                }else if let Some(off)=self.dine_mmio_span(bus,bytes){
+                    return Ok(self.dine_2d.as_deref().unwrap().read(off,width.bytes()));
                 }else if let Some((dev,off))=self.mmio_span(bus,bytes){
                     return Ok(dev.lock().unwrap().mmio_read(off,width.bytes()));
                 }
@@ -983,7 +1013,11 @@ impl Ram {
             return Ok(value);
         }
         if self.a20_enabled||bytes<=0x100000-(address as usize&0xfffff){
-            if let Some((dev,off))=self.mmio_span(self.physical_address(address),bytes){
+            let phys=self.physical_address(address);
+            if let Some(off)=self.dine_mmio_span(phys,bytes){
+                return Ok(self.dine_2d.as_deref().unwrap().read(off,width.bytes()));
+            }
+            if let Some((dev,off))=self.mmio_span(phys,bytes){
                 return Ok(dev.lock().unwrap().mmio_read(off,width.bytes()));
             }
         }
@@ -1043,7 +1077,7 @@ impl Ram {
                 }else if let Some(off)=self.svga_lfb_span(bus,bytes){
                     if self.video_watch.is_none(){
                         self.bump_video();
-                        let v=&mut self.svga.as_deref_mut().unwrap().bytes_mut()[off..off+bytes];
+                        let v=self.svga.as_deref_mut().unwrap().write_slice_mut(off,bytes).unwrap();
                         match width{
                             MemWidth::Byte=>v[0]=value as u8,
                             MemWidth::Word=>v.copy_from_slice(&(value as u16).to_le_bytes()),
@@ -1052,6 +1086,14 @@ impl Ram {
                         if self.has_marks.get(){self.settle();}
                         return Ok(());
                     }
+                }else if let Some(off)=self.dine_mmio_span(bus,bytes){
+                    let mut changed=false;
+                    if let (Some(d),Some(svga))=(self.dine_2d.as_deref_mut(),self.svga.as_deref_mut()){
+                        changed=d.write(off,width.bytes(),value,svga);
+                    }
+                    if changed{self.bump_video();}
+                    if self.has_marks.get(){self.settle();}
+                    return Ok(());
                 }else if let Some((dev,off))=self.mmio_span(bus,bytes){
                     dev.lock().unwrap().mmio_write(off,width.bytes(),value,&self.data);
                     if self.has_marks.get(){self.settle();}
@@ -1072,7 +1114,16 @@ impl Ram {
             return Ok(());
         }
         if self.a20_enabled||bytes<=0x100000-(address as usize&0xfffff){
-            if let Some((dev,off))=self.mmio_span(self.physical_address(address),bytes){
+            let phys=self.physical_address(address);
+            if let Some(off)=self.dine_mmio_span(phys,bytes){
+                let mut changed=false;
+                if let (Some(d),Some(svga))=(self.dine_2d.as_deref_mut(),self.svga.as_deref_mut()){
+                    changed=d.write(off,width.bytes(),value,svga);
+                }
+                if changed{self.bump_video();}
+                return Ok(());
+            }
+            if let Some((dev,off))=self.mmio_span(phys,bytes){
                 dev.lock().unwrap().mmio_write(off,width.bytes(),value,&self.data);
                 return Ok(());
             }
@@ -1114,7 +1165,7 @@ impl Ram {
         };
         if let Some(off)=self.svga_lfb_span(bus,n_bytes){
             self.bump_video();
-            fill(&mut self.svga.as_deref_mut().unwrap().bytes_mut()[off..off+n_bytes]);
+            fill(self.svga.as_deref_mut().unwrap().write_slice_mut(off,n_bytes).unwrap());
             if self.has_marks.get(){self.settle();}
             return count;
         }
@@ -1171,8 +1222,8 @@ impl Ram {
                 let Some(se)=si.checked_add(n_bytes) else{return 0;};
                 if se>self.data.len(){return 0;}
                 self.bump_video();
-                let vram=self.svga.as_deref_mut().unwrap().bytes_mut();
-                vram[doff..doff+n_bytes].copy_from_slice(&self.data[si..se]);
+                let vram=self.svga.as_deref_mut().unwrap().write_slice_mut(doff,n_bytes).unwrap();
+                vram.copy_from_slice(&self.data[si..se]);
                 count
             },
             (Some(soff),None)=>{
@@ -1194,7 +1245,7 @@ impl Ram {
             (Some(soff),Some(doff))=>{
                 if soff<doff+n_bytes&&doff<soff+n_bytes{return 0;}
                 self.bump_video();
-                self.svga.as_deref_mut().unwrap().bytes_mut().copy_within(soff..soff+n_bytes,doff);
+                self.svga.as_deref_mut().unwrap().copy_within(soff..soff+n_bytes,doff);
                 count
             },
             (None,None)=>{
@@ -1312,6 +1363,7 @@ impl Ram {
             planar,
             svga,
             lfb_base,
+            dine_2d: None,
             mmio: None,
             video_gen: VideoGen(1),
             paging: std::cell::Cell::new(paging),

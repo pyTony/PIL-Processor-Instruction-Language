@@ -16,9 +16,11 @@ import urllib.parse
 import urllib.request
 import zipfile
 
-from makecpmshortcut import resolve_disk_root
-
 ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT / "launcher") not in sys.path:
+    sys.path.insert(0, str(ROOT / "launcher"))
+from pil_media import resolve_disk_root
+
 CATALOG = ROOT / "docs" / "software" / "catalog.json"
 MAX_DOWNLOAD = 1024 * 1024 * 1024
 MAX_UNPACKED = 2 * MAX_DOWNLOAD

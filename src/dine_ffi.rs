@@ -3,7 +3,7 @@
 //! The library is program-independent: the host passes the bytes of any DOS
 //! program at run time, and the same PIL interpreter, DOS/BIOS services, VGA
 //! device and memory model run them in-process. Nothing here, and no build
-//! step, embeds a guest program. tools/verify_dine_library.py calls it with
+//! step, embeds a guest program. tests/integration/verify_dine_library.py calls it with
 //! ctypes.
 use std::ffi::{c_char, CStr};
 #[path = "dine_compiled.rs"]

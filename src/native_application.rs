@@ -1020,6 +1020,7 @@ std::process::exit(if status<0{1}else{status});
     Ok(format!("prepared {} native instruction entries; relocation completed at compilation; generated/modified code and executable resources retained separately",offsets.len()))
 }
 
+#[cfg(any(feature = "dine-library", test))]
 const PIL_IMG_MAGIC: &[u8; 8] = b"PILIMG01";
 const PIL_IMG_MAGIC_V2: &[u8; 8] = b"PILIMG02";
 
@@ -1031,7 +1032,8 @@ pub(crate) enum GuestOs {
     Win32Pe = 3,
 }
 
-// ELF and PE runners share this context even in CLI-only builds.
+// Shared native execution context for DOS, ELF and PE compiled blocks.
+#[cfg(any(feature = "dine-library", test))]
 #[repr(C)]
 pub struct DinePilCtx {
     pub regs: [u32; 8],
@@ -1055,6 +1057,7 @@ pub struct DinePilCtx {
     pub host: *mut std::ffi::c_void,
 }
 
+#[cfg(any(feature = "dine-library", test))]
 pub(crate) type PilEntryFn = unsafe extern "C" fn(*mut DinePilCtx, u32);
 
 #[cfg(any(feature = "dine-library", test))]
@@ -1275,6 +1278,7 @@ pub(crate) fn emit_pil(input: &str, output: &str) -> Result<String, String> {
     ))
 }
 
+#[cfg(any(feature = "dine-library", test))]
 pub(crate) struct HostMem<'a> {
     pub(crate) ram: *mut Ram,
     pub(crate) segments: &'a [address::SegmentCache; 6],

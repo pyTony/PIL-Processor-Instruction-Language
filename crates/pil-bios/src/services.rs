@@ -306,24 +306,39 @@ pub fn vm86_keyboard_entry<F>(p:&mut Machine<F>)->Result<bool,String>{
     Ok(true)
 }
 
-/// A virtual-8086 monitor can chain RTC calendar/time/alarm (AH=02h..=07h) and
-/// PCI BIOS 2.10 (AH=B1h) calls to the BIOS. RTC operations access the
-/// session-local RTC, not the host clock or the BDA/PIT tick counter. PCI BIOS
-/// calls share PCI bus 0 with mechanism #1. Both propagate CF (bit 0) into the
-/// VM86 interrupt frame. Leave other INT 1Ah functions to their existing paths
-/// until their VM86 semantics are implemented.
+/// A virtual-8086 monitor can chain BDA system tick counter (AH=00h..=01h),
+/// RTC calendar/time/alarm (AH=02h..=07h) and PCI BIOS 2.10 (AH=B1h) calls to
+/// the BIOS. AH=00h reads the guest BDA tick counter at 0040:006Ch and clears
+/// midnight rollover at 0040:0070h without overwriting the guest counter. RTC
+/// operations access the session-local RTC, and PCI BIOS calls share PCI bus 0
+/// with mechanism #1. All propagate CF (bit 0) into the VM86 interrupt frame.
+/// Leave other INT 1Ah functions to their existing paths until their VM86
+/// semantics are implemented.
 pub fn vm86_rtc_entry<F>(p:&mut Machine<F>)->Result<bool,String>{
-    if !matches!((p.cpu.regs[0]>>8)&255,0x02..=0x07|0xb1){return Ok(false);}
+    let ah=(p.cpu.regs[0]>>8)&255;
+    if !matches!(ah,0x00..=0x07|0xb1){return Ok(false);}
     let Some(frame)=vectors::vm86_callback_frame(p,0x1a)? else{return Ok(false);};
-    match dispatch(p,0x1a)?{
-        Some(None)=>{},
-        _=>return Err("unimplemented V86 BIOS INT 1Ah service".into()),
+    if ah==0x00{
+        let ticks=p.ram.load(0x046c,MemWidth::Dword).map_err(|e|format!("BIOS timer BDA read: {e:?}"))?;
+        let rollover=p.ram.load(0x0470,MemWidth::Byte).map_err(|e|format!("BIOS timer rollover read: {e:?}"))?;
+        p.ram.check_write(0x0470,MemWidth::Byte).map_err(|e|format!("BIOS timer rollover write: {e:?}"))?;
+        p.ram.store(0x0470,MemWidth::Byte,0).map_err(|e|format!("BIOS timer rollover write: {e:?}"))?;
+        p.cpu.regs[0]=(p.cpu.regs[0]&!0xff)|u32::from(rollover!=0);
+        p.cpu.regs[1]=(p.cpu.regs[1]&0xffff0000)|((ticks>>16)&0xffff);
+        p.cpu.regs[2]=(p.cpu.regs[2]&0xffff0000)|(ticks&0xffff);
+        p.cpu.eflags&=!1;p.cpu.undefined_flags&=!1;
+    }else{
+        match dispatch(p,0x1a)?{
+            Some(None)=>{},
+            _=>return Err("unimplemented V86 BIOS INT 1Ah service".into()),
+        }
     }
     vectors::finish_vm86_callback(p,frame,1)?;
     Ok(true)
 }
 
-/// Optional INT 15h keyboard intercept (4Fh), device busy/complete (90h/91h),
+/// Optional INT 15h keyboard intercept (4Fh), extended memory queries
+/// (AH=88h, AX=E801h, AX=E820h), device busy/complete (90h/91h),
 /// system configuration (C0h), PS/2 pointing-device BIOS (C2h) and OEM (F9h)
 /// services when chained from a virtual-8086 monitor.
 /// A V86 caller must receive the same result as in real mode, not execute the
@@ -333,7 +348,7 @@ pub fn vm86_rtc_entry<F>(p:&mut Machine<F>)->Result<bool,String>{
 pub fn vm86_system_probe_entry<F>(p:&mut Machine<F>)->Result<bool,String>{
     // Limit the HP and PS/2 POS probes to their exact subfunctions.
     let ax=p.cpu.regs[0] as u16;
-    if !matches!(ax,0x4dd4|0xc400) && !matches!(ax>>8,0x4f|0x90|0x91|0xc0|0xc2|0xf9){return Ok(false);}
+    if !matches!(ax,0x4dd4|0xc400) && !matches!(ax>>8,0x4f|0x88|0x90|0x91|0xc0|0xc2|0xe8|0xf9){return Ok(false);}
     let Some(frame)=vectors::vm86_callback_frame(p,0x15)? else{return Ok(false);};
     match dispatch(p,0x15)?{
         Some(None)=>{},

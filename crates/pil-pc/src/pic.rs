@@ -174,6 +174,9 @@ impl Pair{
             self.master.mask&=!0x04;
         }
     }
+    // In normal fully nested mode the master IR2 ISR bit blocks another
+    // slave interrupt, even if its slave priority is higher. The guest must
+    // EOI the cascade (special fully nested mode is not modelled).
     pub fn slave_ready(&self,irq:u8)->bool{
         if irq>=8||!self.ready()||self.slave.init!=Init::Ready{return false;}
         let bit=1u8<<irq;let higher=bit-1;

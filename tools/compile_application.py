@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Compile a DOS application's prepared calls against the shared Dine library.
+"""Compile DOS COM/MZ, static Linux i386 ELF32 or Win32 x86 PE32 with shared Dine.
 
 Unlike the byte-loader launcher, this emits an application address dispatcher
-and native-form arguments ahead of time. Relocation is completed by the compiler.
+and native-form arguments ahead of time. ELF32 and PE32 select PIL lowering automatically.
 Executable resources remain data; code loaded or modified later uses the shared
 reference path. Inspect measured coverage before claiming complete native code.
 """
