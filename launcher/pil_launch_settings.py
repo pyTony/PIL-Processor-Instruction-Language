@@ -16,6 +16,12 @@ PROXY_FIELDS = [
 ]
 
 
+DISK_MODE_NORMAL = "Normal"
+DISK_MODE_COW = "Copy-on-write (discard)"
+DISK_MODE_PERSIST = "Persistent COW (.pilcow)"
+DISK_MODES = (DISK_MODE_NORMAL, DISK_MODE_COW, DISK_MODE_PERSIST)
+
+
 def _is_vmdk(value):
     return bool(value) and Path(value).suffix.lower() == ".vmdk"
 
@@ -80,7 +86,7 @@ def fields(name):
                          ("ansi", "ANSI driver", "bool")] + [
             (key, f"Drive {key.upper()}", "drive") for key in "abcde"] + PROXY_FIELDS
     return common + [
-        ("cow", "Discard disk writes", "bool"), ("guest_keymap", "Paste layout", ("us", "uk", "fi")),
+        ("disk_mode", "Disk writes", DISK_MODES), ("guest_keymap", "Paste layout", ("us", "uk", "fi")),
         ("rtc_year", "RTC year", "text"), ("mode", "Boot from", ("Hard disk", "Floppy or ISO")),
         ("boot", "Boot image", "file"), ("hd_image", "Additional hard disk", "file"),
         ("hd_folder", "Shared folder", "folder"), ("cdrom", "CD-ROM", "file"),
@@ -130,8 +136,8 @@ def defaults(card, root):
     for key in ("cpu", "ram", "fpu", "rtc_year"):
         values[key] = option("--" + key.replace("_", "-"), values.get(key, ""))
     values["ram"] = re.sub(r"(?i)\s*m(ib|b)?$", "", values["ram"] or "16")
-    for key in ("mouse", "net", "cow", "ansi"):
-        values[key] = "--" + key in args or str(values.get(key, "")).lower() in ("true", "1")
+    for key in ("mouse", "net", "cow", "cow_persist", "ansi"):
+        values[key] = "--" + key.replace("_", "-") in args or str(values.get(key, "")).lower() in ("true", "1")
 
     def media(key):
         value = local.get(key, "")
@@ -144,12 +150,21 @@ def defaults(card, root):
         return values
     hd = option("--boot-hd") or (media("boot_hd") if explicit else "")
     folder = media("d") if explicit else ""
+    is_vmdk = _is_vmdk(hd) or _is_vmdk(option("--hd-image"))
+    if values["cow_persist"]:
+        disk_mode = DISK_MODE_PERSIST
+    elif values["cow"]:
+        disk_mode = DISK_MODE_COW
+    elif is_vmdk:
+        disk_mode = DISK_MODE_PERSIST
+    else:
+        disk_mode = DISK_MODE_NORMAL
     values.update(mode="Hard disk" if hd or (not args and card.name in ("Windows 95", "Windows 98")) else "Floppy or ISO",
                   boot=hd or option("--boot"), hd_image=option("--hd-image"),
                   hd_folder=folder if folder and (root / folder).is_dir() else "",
                   cdrom=media("cdrom") if explicit else "", floppy="",
                   guest_keymap=values.get("guest_keymap", "us"),
-                  cow=bool(values["cow"] or _is_vmdk(hd) or _is_vmdk(option("--hd-image"))))
+                  disk_mode=disk_mode)
     if not args and card.name == "MCC Linux 1.0":
         values.update(boot="images/mcc-1.0/nocdboot", hd_image="images/mcc-1.0/hd40.img",
                       rtc_year="1994", fpu="80387")
@@ -219,7 +234,26 @@ def command(card, values, root):
             if not v["rtc_year"].isdigit() or not 1980 <= int(v["rtc_year"]) <= 2099:
                 raise ValueError("RTC year must be from 1980 to 2099.")
             args.extend(["--rtc-year", v["rtc_year"]])
-        if v["cow"] or _is_vmdk(v.get("boot", "")) or _is_vmdk(v.get("hd_image", "")):
+        is_vmdk = _is_vmdk(v.get("boot", "")) or _is_vmdk(v.get("hd_image", ""))
+        disk_mode = v.get("disk_mode")
+        if not disk_mode:
+            if v.get("cow_persist"):
+                disk_mode = DISK_MODE_PERSIST
+            elif v.get("cow"):
+                disk_mode = DISK_MODE_COW
+            elif is_vmdk:
+                disk_mode = DISK_MODE_PERSIST
+            else:
+                disk_mode = DISK_MODE_NORMAL
+        if disk_mode not in DISK_MODES:
+            raise ValueError(f"Unsupported disk write mode: {disk_mode}")
+        if disk_mode == DISK_MODE_NORMAL and is_vmdk:
+            raise ValueError(
+                "Sparse VMDK images are read-only; choose Persistent COW (.pilcow) or Copy-on-write (discard)."
+            )
+        if disk_mode == DISK_MODE_PERSIST:
+            args.append("--cow-persist")
+        elif disk_mode == DISK_MODE_COW:
             args.append("--cow")
     return tuple(args), "".join(f"{key}={str(value).lower() if isinstance(value, bool) else value}\n"
                                 for key, value in profile.items())

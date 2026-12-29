@@ -118,6 +118,74 @@ pub(crate) fn peek_file(path: &Path) -> Result<SaveStateHeader, String> {
     crate::pc::savestate::peek_header(&mut reader)
 }
 
+#[cfg(any(windows, unix, test))]
+pub(crate) fn thumbnail_path(state: &Path) -> PathBuf {
+    let mut s = state.as_os_str().to_os_string();
+    s.push(".ppm");
+    PathBuf::from(s)
+}
+
+#[cfg(any(windows, unix, test))]
+fn encode_thumbnail_ppm(
+    width: usize,
+    height: usize,
+    pixels: &[u32],
+    max_w: usize,
+    max_h: usize,
+) -> Option<Vec<u8>> {
+    if width == 0 || height == 0 || max_w == 0 || max_h == 0 {
+        return None;
+    }
+    if pixels.len() != width.checked_mul(height)? {
+        return None;
+    }
+    let (tw, th) = if width <= max_w && height <= max_h {
+        (width, height)
+    } else if width.saturating_mul(max_h) >= height.saturating_mul(max_w) {
+        (max_w, ((height.saturating_mul(max_w)) / width).max(1))
+    } else {
+        (((width.saturating_mul(max_h)) / height).max(1), max_h)
+    };
+    let header = format!("P6\n{tw} {th}\n255\n");
+    let mut out = Vec::with_capacity(header.len() + tw * th * 3);
+    out.extend_from_slice(header.as_bytes());
+    for y in 0..th {
+        let sy = (y * height) / th;
+        let row = sy * width;
+        for x in 0..tw {
+            let sx = (x * width) / tw;
+            let px = pixels[row + sx];
+            out.push((px >> 16) as u8);
+            out.push((px >> 8) as u8);
+            out.push(px as u8);
+        }
+    }
+    Some(out)
+}
+
+#[cfg(any(windows, unix, test))]
+fn write_thumbnail(machine: &Loaded, state_path: &Path) {
+    let Some((w, h, pixels)) = crate::dos::desktop_vga_raw(machine) else {
+        return;
+    };
+    let Some(ppm) = encode_thumbnail_ppm(w, h, &pixels, 240, 180) else {
+        return;
+    };
+    let thumb = thumbnail_path(state_path);
+    let mut tmp = thumb.as_os_str().to_os_string();
+    tmp.push(".tmp");
+    let tmp = PathBuf::from(tmp);
+    let ok = File::create_new(&tmp)
+        .and_then(|mut f| {
+            f.write_all(&ppm)?;
+            f.sync_all()
+        })
+        .and_then(|()| fs::rename(&tmp, &thumb));
+    if ok.is_err() {
+        let _ = fs::remove_file(&tmp);
+    }
+}
+
 pub(crate) fn save_session(
     session: &mut Session,
     path: &Path,
@@ -226,6 +294,8 @@ pub(crate) fn save_session(
         let _ = fs::remove_file(&tmp_path);
         format!("{}: {e}", path.display())
     })?;
+    #[cfg(any(windows, unix, test))]
+    write_thumbnail(machine, path);
     let bytes = fs::metadata(path).map(|m| m.len()).unwrap_or(0);
     let mib = bytes as f64 / (1024.0 * 1024.0);
     let ms = started.elapsed().as_millis();
@@ -425,6 +495,7 @@ mod tests {
             fn drop(&mut self) {
                 let _ = fs::remove_file(&self.0);
                 let _ = fs::remove_file(&self.1);
+                let _ = fs::remove_file(thumbnail_path(&self.1));
             }
         }
         let _cleanup = Cleanup(img_path.clone(), state_path.clone());
@@ -447,6 +518,24 @@ mod tests {
         let ip_saved = session.machine().unwrap().cpu.eip;
         let msg = save_session(&mut session, &state_path, None, None).unwrap();
         assert!(msg.starts_with("Saved state to "), "{msg}");
+        let thumb = thumbnail_path(&state_path);
+        if thumb.exists() {
+            let bytes = fs::read(&thumb).unwrap();
+            assert!(bytes.starts_with(b"P6\n"), "thumbnail should be binary P6 PPM");
+            let text_end = bytes.windows(4).position(|w| w == b"255\n").unwrap();
+            let header = std::str::from_utf8(&bytes[..text_end + 4]).unwrap();
+            let mut lines = header.lines();
+            assert_eq!(lines.next(), Some("P6"));
+            let dims: Vec<usize> = lines
+                .next()
+                .unwrap()
+                .split_whitespace()
+                .map(|v| v.parse().unwrap())
+                .collect();
+            assert_eq!(dims.len(), 2);
+            assert!((1..=240).contains(&dims[0]) && (1..=180).contains(&dims[1]));
+            assert_eq!(bytes.len(), text_end + 4 + dims[0] * dims[1] * 3);
+        }
         drop(session);
 
         let mut automatic =
@@ -709,5 +798,26 @@ mod tests {
         assert!(
             resume(&plain_state, None, None, None, None, false, false, true, false).is_err()
         );
+    }
+
+    #[test]
+    fn encode_thumbnail_ppm_scales_preserving_aspect_ratio() {
+        let pixels = vec![0x0011_2233u32; 640 * 480];
+        let ppm = encode_thumbnail_ppm(640, 480, &pixels, 240, 180).unwrap();
+        let header = b"P6\n240 180\n255\n";
+        assert!(ppm.starts_with(header));
+        assert_eq!(ppm.len(), header.len() + 240 * 180 * 3);
+        assert_eq!(&ppm[header.len()..header.len() + 3], &[0x11, 0x22, 0x33]);
+
+        let wide = vec![0x00aa_bbccu32; 1024 * 256];
+        let ppm_wide = encode_thumbnail_ppm(1024, 256, &wide, 240, 180).unwrap();
+        assert!(ppm_wide.starts_with(b"P6\n240 60\n255\n"));
+
+        let small = vec![0x0044_5566u32; 80 * 50];
+        let ppm_small = encode_thumbnail_ppm(80, 50, &small, 240, 180).unwrap();
+        assert!(ppm_small.starts_with(b"P6\n80 50\n255\n"));
+
+        assert!(encode_thumbnail_ppm(0, 10, &[], 240, 180).is_none());
+        assert!(encode_thumbnail_ppm(10, 10, &[0; 5], 240, 180).is_none());
     }
 }
