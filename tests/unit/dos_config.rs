@@ -202,9 +202,11 @@ fn boot_profile_is_separate_from_dos_startup(){
     assert_eq!(profile.cdrom.as_deref(),Path::new("base").join("images/Win95 OSR2.ISO").to_str());
     assert_eq!(profile.cow,None);
     assert_eq!(parse("boot_hd=test.img\ncow=true",Path::new("base")).unwrap().cow,Some(true));
+    assert_eq!(parse("boot_hd=test.img\ncow_persist=true",Path::new("base")).unwrap().cow_persist,Some(true));
+    assert_eq!(parse("boot_hd=test.img\ncow-persist=false",Path::new("base")).unwrap().cow_persist,Some(false));
     assert_eq!(parse("boot_hd=test.img\nnet=true",Path::new("base")).unwrap().net,Some(true));
     assert_eq!(parse("boot_hd=test.img\nnet=false",Path::new("base")).unwrap().net,Some(false));
-    for bad in ["cow=invalid","cow=true\ncow=false","net=invalid","net=true\nnet=false","boot-hd=","cdrom=","boot_hd=a\nboot-hd=b","cdrom=a\nCDROM=b",
+    for bad in ["cow=invalid","cow=true\ncow=false","cow_persist=invalid","cow_persist=true\ncow-persist=false","net=invalid","net=true\nnet=false","boot-hd=","cdrom=","boot_hd=a\nboot-hd=b","cdrom=a\nCDROM=b",
         "program=x\nboot_hd=y","boot_hd=x\nargs=y","guest_keymap=invalid"]{
         assert!(parse(bad,Path::new("base")).is_err(),"{bad}");
     }

@@ -248,6 +248,7 @@ pub struct FileStorage {
     host_len: u64,
     writable: bool,
     overlay: Option<std::collections::BTreeMap<u64, Box<[u8; 512]>>>,
+    journal: Option<crate::cow_journal::CowJournal>,
 }
 impl FileStorage {
     pub fn open(path: &Path, writable: bool) -> io::Result<Self> {
@@ -305,7 +306,28 @@ impl FileStorage {
             host_len,
             writable,
             overlay: None,
+            journal: None,
         })
+    }
+    /// Open a fixed disk (raw or sparse VMDK) read-only and attach a persistent
+    /// `PILCOW01` sidecar journal for all guest writes.
+    pub(crate) fn fixed_journaled(
+        path: &Path,
+        journal_path: &Path,
+    ) -> io::Result<(Self, crate::cow_journal::CowRecoveryReport)> {
+        let probe = OpenOptions::new().read(true).open(path)?;
+        let mut disk = Self::from_file(probe, false)?;
+        let backend = disk
+            .backend
+            .get_mut()
+            .map_err(|_| io::Error::other("disk lock poisoned"))?;
+        backend.file.try_lock_shared().map_err(io::Error::from)?;
+        let fp = disk.base_fingerprint()?;
+        let (journal, map, report) =
+            crate::cow_journal::CowJournal::open_or_create(journal_path, disk.len, fp)?;
+        disk.overlay = Some(map);
+        disk.journal = Some(journal);
+        Ok((disk, report))
     }
     /// Fast sampled FNV-1a 64-bit fingerprint over the backing file bytes
     /// (ignoring any in-memory COW overlay).
@@ -326,6 +348,16 @@ impl FileStorage {
     }
     pub(crate) fn overlay_mut(&mut self) -> Option<&mut std::collections::BTreeMap<u64, Box<[u8; 512]>>> {
         self.overlay.as_mut()
+    }
+    pub(crate) fn replace_overlay(
+        &mut self,
+        map: std::collections::BTreeMap<u64, Box<[u8; 512]>>,
+    ) -> io::Result<()> {
+        if let Some(journal) = &mut self.journal {
+            journal.replace_all(&map)?;
+        }
+        self.overlay = Some(map);
+        Ok(())
     }
 }
 /// Same sampled FNV-1a 64-bit fingerprint over an in-memory disk slice.
@@ -408,8 +440,12 @@ impl Storage for FileStorage {
                 return Err(io::Error::new(io::ErrorKind::InvalidInput, "unaligned overlay write"));
             }
             for (i, chunk) in buf.chunks_exact(512).enumerate() {
-                let sector = map.entry(offset / 512 + i as u64).or_insert_with(|| Box::new([0; 512]));
+                let lba = offset / 512 + i as u64;
+                let sector = map.entry(lba).or_insert_with(|| Box::new([0; 512]));
                 sector.copy_from_slice(chunk);
+                if let Some(journal) = &mut self.journal {
+                    journal.append_sector(lba, sector)?;
+                }
             }
             return Ok(());
         }
@@ -422,6 +458,9 @@ impl Storage for FileStorage {
         backend.file.write_all(buf)
     }
     fn flush(&mut self) -> io::Result<()> {
+        if let Some(journal) = &mut self.journal {
+            journal.flush()?;
+        }
         if self.writable {
             self.backend.get_mut().map_err(|_| io::Error::other("storage lock poisoned"))?.file.sync_all()?;
         }
