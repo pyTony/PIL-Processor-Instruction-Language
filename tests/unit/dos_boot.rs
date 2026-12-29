@@ -512,6 +512,29 @@ fn probes_of_absent_isa_cards_read_the_open_bus(){
 }
 
 #[test]
+fn dword_probes_of_unassigned_ports_read_the_open_bus(){
+    let mut disk=vec![0u8;1_228_800];disk[510]=0x55;disk[511]=0xaa;
+    let mut p=boot(&disk,0).unwrap();
+    // Unassigned 32-bit reads return all-ones and writes are discarded.
+    p.cpu.regs[0]=0x1234_5678;
+    ports::transfer(&mut p,0xed,0x4200,4).unwrap();
+    assert_eq!(p.cpu.regs[0],u32::MAX);
+    p.cpu.regs[0]=0xdead_beef;
+    ports::transfer(&mut p,0xef,0x4200,4).unwrap();
+    assert_eq!(p.cpu.regs[0],0xdead_beef);
+    // Accesses on or overlapping assigned or special ports still stop.
+    for port in [0x0060,0x0cf7,0x03be,0xfffd]{
+        p.cpu.regs[0]=0;
+        let err=ports::transfer(&mut p,0xed,port,4).unwrap_err();
+        assert!(err.contains("dword I/O"),"port {port:04x}h: {err}");
+    }
+    // Outside a booted machine an unassigned dword port still stops.
+    let mut q=boot(&disk,0).unwrap();q.booted=false;q.cpu.regs[0]=0;
+    let err=ports::transfer(&mut q,0xed,0x4200,4).unwrap_err();
+    assert!(err.contains("dword I/O"),"{err}");
+}
+
+#[test]
 fn polling_an_at_keyboard_observes_serial_refill_between_bytes(){
     let mut disk=vec![0u8;1_228_800];disk[510]=0x55;disk[511]=0xaa;
     let mut p=boot(&disk,0).unwrap();
