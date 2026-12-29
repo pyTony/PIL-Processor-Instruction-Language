@@ -1,0 +1,665 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PIL Project Milestone Timeline</title>
+<style>
+  :root {
+    --bg: #0f1117;
+    --panel: #171a23;
+    --panel-2: #1f2431;
+    --line: #2a3142;
+    --text: #eef1f7;
+    --muted: #98a2b8;
+    --accent: #6c8cff;
+    --accent-2: #4dd0a8;
+    --warn: #f0b65c;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    background: radial-gradient(circle at top right, #1b2136 0%, var(--bg) 52%);
+    color: var(--text);
+    line-height: 1.55;
+    min-height: 100vh;
+  }
+  .wrap { max-width: 1120px; margin: 0 auto; padding: 28px 20px 56px; }
+  header {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: flex-end;
+    gap: 16px;
+    border-bottom: 1px solid var(--line);
+    padding-bottom: 18px;
+    margin-bottom: 22px;
+  }
+  h1 { margin: 0; font-size: 28px; letter-spacing: -0.02em; }
+  .subtitle { margin: 6px 0 0; color: var(--muted); font-size: 14px; }
+  .repo-link {
+    color: var(--accent);
+    text-decoration: none;
+    border: 1px solid var(--line);
+    background: var(--panel);
+    padding: 8px 14px;
+    border-radius: 8px;
+    font-size: 13px;
+  }
+  .repo-link:hover { border-color: var(--accent); }
+  .filters {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-bottom: 18px;
+  }
+  .chip {
+    appearance: none;
+    border: 1px solid var(--line);
+    background: var(--panel);
+    color: var(--muted);
+    padding: 6px 12px;
+    border-radius: 999px;
+    cursor: pointer;
+    font-size: 13px;
+    transition: all 0.15s ease;
+  }
+  .chip:hover { color: var(--text); border-color: var(--accent); }
+  .chip.active { background: var(--accent); color: #0c1020; border-color: var(--accent); font-weight: 600; }
+  .scrubber {
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    padding: 16px 18px;
+    margin-bottom: 20px;
+  }
+  .scrubber-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    margin-bottom: 10px;
+    flex-wrap: wrap;
+  }
+  .step-controls { display: flex; gap: 8px; align-items: center; }
+  .btn {
+    appearance: none;
+    border: 1px solid var(--line);
+    background: var(--panel-2);
+    color: var(--text);
+    padding: 6px 12px;
+    border-radius: 7px;
+    cursor: pointer;
+    font-size: 13px;
+  }
+  .btn:hover:not(:disabled) { border-color: var(--accent); }
+  .btn:disabled { opacity: 0.4; cursor: default; }
+  input[type="range"] {
+    width: 100%;
+    accent-color: var(--accent);
+    cursor: pointer;
+  }
+  .scrubber-meta { color: var(--muted); font-size: 13px; }
+  .layout {
+    display: grid;
+    grid-template-columns: 310px 1fr;
+    gap: 18px;
+  }
+  .rail {
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    padding: 10px;
+    max-height: 540px;
+    overflow-y: auto;
+  }
+  .rail-item {
+    display: block;
+    width: 100%;
+    text-align: left;
+    border: 1px solid transparent;
+    background: transparent;
+    color: var(--text);
+    padding: 10px 12px;
+    border-radius: 8px;
+    cursor: pointer;
+    margin-bottom: 4px;
+  }
+  .rail-item:hover { background: var(--panel-2); }
+  .rail-item.active {
+    background: rgba(108, 140, 255, 0.14);
+    border-color: var(--accent);
+  }
+  .rail-date { font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
+  .rail-title { font-size: 13px; font-weight: 600; margin-top: 2px; }
+  .detail {
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    padding: 24px 26px;
+  }
+  .badge {
+    display: inline-block;
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    padding: 3px 9px;
+    border-radius: 999px;
+    background: rgba(77, 208, 168, 0.16);
+    color: var(--accent-2);
+    margin-bottom: 10px;
+  }
+  .detail h2 { margin: 0 0 8px; font-size: 24px; line-height: 1.25; }
+  .detail-date { color: var(--muted); font-size: 13px; margin-bottom: 14px; }
+  .summary { font-size: 15px; margin: 0 0 18px; color: #dfe4f0; }
+  .box {
+    background: var(--panel-2);
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    padding: 14px 16px;
+    margin-bottom: 14px;
+  }
+  .box-label {
+    font-size: 11px;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: var(--muted);
+    margin-bottom: 8px;
+  }
+  .links { display: flex; flex-wrap: wrap; gap: 8px; }
+  .links a {
+    color: var(--accent);
+    text-decoration: none;
+    background: var(--panel);
+    border: 1px solid var(--line);
+    padding: 5px 10px;
+    border-radius: 6px;
+    font-size: 13px;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  }
+  .links a:hover { border-color: var(--accent); }
+  .cmd-row {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+    flex-wrap: wrap;
+  }
+  code.cmd {
+    flex: 1;
+    min-width: 220px;
+    background: #0b0d12;
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    padding: 8px 10px;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 13px;
+    color: #c9d4ff;
+    overflow-x: auto;
+  }
+  .notes { margin: 0; color: var(--warn); font-size: 14px; }
+  .copied { color: var(--accent-2); font-size: 12px; min-height: 16px; margin-top: 6px; }
+  footer {
+    margin-top: 22px;
+    color: var(--muted);
+    font-size: 12px;
+    display: flex;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  @media (max-width: 820px) {
+    .layout { grid-template-columns: 1fr; }
+    .rail { max-height: 220px; }
+  }
+  @media print {
+    body { background: #fff; color: #111; }
+    .filters, .scrubber, .rail, .btn, .copied { display: none !important; }
+    .layout { grid-template-columns: 1fr; }
+    .detail, .box { background: #fff; border-color: #ccc; color: #111; }
+    .summary, .detail-date, .box-label, .notes { color: #222; }
+    .links a { color: #0645ad; border-color: #bbb; background: #f8f8f8; }
+    code.cmd { background: #f4f4f4; color: #111; border-color: #ccc; }
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <h1>PIL Project Milestone Timeline</h1>
+      <p class="subtitle">Verified development history of PIL (Processor Instruction Language) from first interpreter prototype to Windows 95/98 bring-up and original display drivers.</p>
+    </div>
+    <a class="repo-link" href="https://github.com/pyTony/PIL-Processor-Instruction-Language" target="_blank" rel="noopener">Open Repository on GitHub</a>
+  </header>
+
+  <div class="filters" id="filters" role="group" aria-label="Filter milestones by era"></div>
+
+  <section class="scrubber" aria-label="Timeline slider">
+    <div class="scrubber-top">
+      <div class="step-controls">
+        <button class="btn" id="prevBtn" type="button">&larr; Previous</button>
+        <button class="btn" id="nextBtn" type="button">Next &rarr;</button>
+      </div>
+      <div class="scrubber-meta" id="counter"></div>
+    </div>
+    <input id="slider" type="range" min="0" max="0" value="0" aria-label="Select milestone">
+  </section>
+
+  <main class="layout">
+    <nav class="rail" id="rail" aria-label="Milestone list"></nav>
+    <article class="detail" id="detail"></article>
+  </main>
+
+  <footer>
+    <span>Tip: use Left and Right arrow keys to step through milestones.</span>
+    <span>Self-contained HTML &mdash; no external scripts or fonts required.</span>
+  </footer>
+</div>
+
+<script>
+const REPO = "https://github.com/pyTony/PIL-Processor-Instruction-Language";
+const ERAS = ["All", "CPU & ISA", "DOS & CP/M", "AOT Native", "PC & OS Boot", "GPU & Drivers", "Launcher & UX"];
+
+const MILESTONES = [
+  {
+    date: "2026-10-26",
+    era: "CPU & ISA",
+    title: "Initial PIL CPU Interpreter & Debugger Prototype",
+    summary: "First committed PIL CPU interpreter, segmented execution foundations, and interactive debugger selftest establishing the program-independent execution model.",
+    checkout: "cfd41435",
+    links: [
+      { label: "cfd41435", url: REPO + "/commit/cfd41435" }
+    ],
+    recording: "Start with the debugger selftest and simple Hello-world guest running inside the earliest prototype."
+  },
+  {
+    date: "2026-10-29",
+    era: "DOS & CP/M",
+    title: "FreeDOS Service Compatibility",
+    summary: "Expanded DOS INT 21h and system services in the shared engine so FreeDOS utilities and real-mode shells run directly on Dine.",
+    checkout: "e3414df2",
+    links: [
+      { label: "PR #43", url: REPO + "/pull/43" },
+      { label: "e3414df2", url: REPO + "/commit/e3414df2" }
+    ],
+    recording: "Show booting into a DOS prompt and running classic command-line utilities."
+  },
+  {
+    date: "2026-11-06",
+    era: "GPU & Drivers",
+    title: "EGA/VGA Planar Modes & Mandelbrot Demos",
+    summary: "Added planar EGA/VGA memory handling, palette/DAC services, and graphics-mode text alongside the original CGA/VGA Mandelbrot programs.",
+    checkout: "41e6057c",
+    links: [
+      { label: "PR #91", url: REPO + "/pull/91" },
+      { label: "41e6057c", url: REPO + "/commit/41e6057c" }
+    ],
+    recording: "Capture the planar VGA Mandelbrot render completing pixel-by-pixel with crisp 16-color/256-color palettes."
+  },
+  {
+    date: "2026-11-09",
+    era: "CPU & ISA",
+    title: "Native Block Compilation & Protected-Mode DOS Games",
+    summary: "Introduced native block execution and expanded protected-mode support, unlocking classic DOS software and games in the following merge.",
+    checkout: "057fc7f9",
+    links: [
+      { label: "PR #133", url: REPO + "/pull/133" },
+      { label: "057fc7f9", url: REPO + "/commit/057fc7f9" },
+      { label: "PR #138", url: REPO + "/pull/138" },
+      { label: "221c51b3", url: REPO + "/commit/221c51b3" }
+    ],
+    recording: "Compare interpreter throughput against block-compiled execution on a graphical DOS demo."
+  },
+  {
+    date: "2026-11-20",
+    era: "AOT Native",
+    title: "Ahead-of-Time Native Rust Applications (--emit-native-pil)",
+    summary: "Added ahead-of-time native application generation emitting PIL-lowered Rust blocks that call into the shared Dine library for DOS, BIOS, memory, and device services.",
+    checkout: "b2b19a8a",
+    links: [
+      { label: "PR #285", url: REPO + "/pull/285" },
+      { label: "c05ed71f", url: REPO + "/commit/c05ed71f" },
+      { label: "PR #332", url: REPO + "/pull/332" },
+      { label: "b2b19a8a", url: REPO + "/commit/b2b19a8a" }
+    ],
+    recording: "Compile a small DOS program with --emit-native-pil and launch the resulting native executable side by side."
+  },
+  {
+    date: "2026-11-23",
+    era: "PC & OS Boot",
+    title: "BIOS Boot & Full PC Disk Bootstrap",
+    summary: "Implemented PC BIOS POST, IVT setup, and disk bootstrap, paving the way for booting full operating systems including MCC Linux 1.0.",
+    checkout: "87b304d8",
+    links: [
+      { label: "PR #294", url: REPO + "/pull/294" },
+      { label: "87b304d8", url: REPO + "/commit/87b304d8" },
+      { label: "PR #317", url: REPO + "/pull/317" },
+      { label: "c3932846", url: REPO + "/commit/c3932846" }
+    ],
+    recording: "Record MCC Linux 1.0 booting from floppy and mounted root disk straight to a Linux login prompt."
+  },
+  {
+    date: "2026-12-02",
+    era: "GPU & Drivers",
+    title: "VESA VBE 2.0 SVGA Linear Framebuffer",
+    summary: "Added VESA VBE 2.0 linear framebuffer modes enabling high-resolution packed-pixel graphics for modern-era DOS programs and graphical OSes.",
+    checkout: "6005f119",
+    links: [
+      { label: "PR #342", url: REPO + "/pull/342" },
+      { label: "6005f119", url: REPO + "/commit/6005f119" }
+    ],
+    recording: "Show mode switching into high-resolution VBE LFB graphics."
+  },
+  {
+    date: "2026-12-04",
+    era: "DOS & CP/M",
+    title: "Multi-Architecture PIL-IR Z80 & CP/M 2.2 Parity",
+    summary: "Proved PIL-IR is genuinely architecture-independent by adding Z80 instruction descriptions and reaching CP/M 2.2 parity.",
+    checkout: "697e7f76",
+    links: [
+      { label: "PR #351", url: REPO + "/pull/351" },
+      { label: "697e7f76", url: REPO + "/commit/697e7f76" }
+    ],
+    recording: "Run pil_cpm side by side with FreeDOS to highlight x86 and Z80 sharing one PIL-IR toolchain."
+  },
+  {
+    date: "2026-12-09",
+    era: "PC & OS Boot",
+    title: "KolibriOS Interactive Desktop & Execution Tuning",
+    summary: "Fixed numeric key handling and tuned protected-mode execution so KolibriOS boots smoothly into a responsive desktop GUI.",
+    checkout: "b4e37483",
+    links: [
+      { label: "PR #367", url: REPO + "/pull/367" },
+      { label: "40a24d1e", url: REPO + "/commit/40a24d1e" },
+      { label: "PR #368", url: REPO + "/pull/368" },
+      { label: "b4e37483", url: REPO + "/commit/b4e37483" }
+    ],
+    recording: "Show KolibriOS booting to its desktop, moving the mouse, and launching built-in apps."
+  },
+  {
+    date: "2026-12-13 \u2013 2026-12-21",
+    era: "PC & OS Boot",
+    title: "Windows 95 Bring-Up (Input, UART, VBE DAC & CD-ROM)",
+    summary: "A series of targeted device fixes (planar cursor mask, PS/2 mouse deltas, COM1 per-byte IRQ, PIT read-back, VBE 8-bit DAC, and CD-ROM guidance) brought Windows 95 up interactively.",
+    checkout: "5834ad2e",
+    links: [
+      { label: "PR #403", url: REPO + "/pull/403" },
+      { label: "PR #406", url: REPO + "/pull/406" },
+      { label: "PR #516", url: REPO + "/pull/516" },
+      { label: "PR #531", url: REPO + "/pull/531" },
+      { label: "5834ad2e", url: REPO + "/commit/5834ad2e" }
+    ],
+    recording: "Record Windows 95 booting cleanly to the desktop with working PS/2 mouse and 256-color VBE graphics."
+  },
+  {
+    date: "2026-12-22 \u2013 2026-12-25",
+    era: "PC & OS Boot",
+    title: "Full PCI PC Platform (VGA, AC97, RTL8139, PIIX3 IDE, ACPI 1.0)",
+    summary: "Completed the core PCI PC hardware stack with PCI VGA + DDC, AC97 audio playback, RTL8139 Ethernet with user-mode NAT, compatibility-mode PIIX3 IDE, and ACPI 1.0 BIOS tables.",
+    checkout: "fe5b5a14",
+    links: [
+      { label: "PR #536", url: REPO + "/pull/536" },
+      { label: "PR #537", url: REPO + "/pull/537" },
+      { label: "PR #541", url: REPO + "/pull/541" },
+      { label: "PR #549", url: REPO + "/pull/549" },
+      { label: "PR #551", url: REPO + "/pull/551" }
+    ],
+    recording: "Show Device Manager or PCI enumeration detecting VGA, audio, IDE, and RTL8139 networking inside the guest."
+  },
+  {
+    date: "2026-12-27",
+    era: "PC & OS Boot",
+    title: "Booted PC Save-State Snapshots (PILSTAT1)",
+    summary: "Added atomic VM save/restore capturing CPU, FPU, sparse RAM, VRAM, device state, and COW sector overlays for instant sub-second resume.",
+    checkout: "69939bb2",
+    links: [
+      { label: "PR #579", url: REPO + "/pull/579" },
+      { label: "69939bb2", url: REPO + "/commit/69939bb2" }
+    ],
+    recording: "Demonstrate saving a running Windows desktop to a .pilstate file and resuming straight back in milliseconds."
+  },
+  {
+    date: "2026-12-28",
+    era: "PC & OS Boot",
+    title: "Sparse VMDK & LBA28 Large-Disk Support",
+    summary: "Added read-only/COW monolithicSparse VMDK support and LBA28 addressing beyond the 7.87 GiB CHS ceiling.",
+    checkout: "c6a47a1a",
+    links: [
+      { label: "PR #604", url: REPO + "/pull/604" },
+      { label: "c6a47a1a", url: REPO + "/commit/c6a47a1a" }
+    ],
+    recording: "Boot a multi-gigabyte guest disk image directly from a sparse .vmdk with --cow."
+  },
+  {
+    date: "2026-12-28 \u2013 2026-12-29",
+    era: "Launcher & UX",
+    title: "PIL Launcher, Icons, Catalog Downloader & Installer",
+    summary: "Created the self-contained launcher/ directory bringing together OS cards, snapshot controls, prepared icons, SHA-256 software downloads, embedded docs, and Windows/Linux setup checks.",
+    checkout: "a042c594",
+    links: [
+      { label: "PR #602", url: REPO + "/pull/602" },
+      { label: "0cf688aa", url: REPO + "/commit/0cf688aa" },
+      { label: "PR #618", url: REPO + "/pull/618" },
+      { label: "a042c594", url: REPO + "/commit/a042c594" }
+    ],
+    recording: "Walk through launching guests, opening Downloads, Docs / Features, and Setup / Install from the GUI."
+  },
+  {
+    date: "2026-12-28 \u2013 2026-12-29",
+    era: "GPU & Drivers",
+    title: "Native OpenGL/GLX Pipeline, Dine 1.3 MMIO & Win95 DINE.DRV",
+    summary: "Built native-format VBE scanout, OpenGL/GLX presenters, Dine 1.3 MMIO 2D fill/copy & video overlay support, and brought up the original pure-Python 16-bit NE display driver live in Windows 95 at 1024x768.",
+    checkout: "61400d09",
+    links: [
+      { label: "PR #601", url: REPO + "/pull/601" },
+      { label: "PR #603", url: REPO + "/pull/603" },
+      { label: "PR #613", url: REPO + "/pull/613" },
+      { label: "PR #614", url: REPO + "/pull/614" },
+      { label: "PR #617", url: REPO + "/pull/617" }
+    ],
+    recording: "Open Display Properties -> Advanced in Windows 95 showing PIL Dine PCI VESA/VBE Display Driver (Dine 1.3 MMIO) active at 1024x768."
+  },
+  {
+    date: "2026-12-29",
+    era: "PC & OS Boot",
+    title: "Plug and Play BIOS 1.0A ($PnP) for Windows 98 SE",
+    summary: "Added the static $PnP 1.0A ROM table and pure 16-bit x86 cdecl RETF entry point in BIOS ROM space to resolve Windows 98 SE Plug and Play BIOS (fail safe) Code 24.",
+    checkout: "701fee31",
+    links: [
+      { label: "PR #620", url: REPO + "/pull/620" },
+      { label: "701fee31", url: REPO + "/commit/701fee31" }
+    ],
+    recording: "Show Windows 98 SE Device Manager enumerating system devices without the fail-safe BIOS warning."
+  }
+];
+
+let activeEra = "All";
+let currentIndex = MILESTONES.length - 1;
+
+function filtered() {
+  return activeEra === "All" ? MILESTONES : MILESTONES.filter(m => m.era === activeEra);
+}
+
+function renderFilters() {
+  const host = document.getElementById("filters");
+  host.innerHTML = "";
+  for (const era of ERAS) {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "chip" + (era === activeEra ? " active" : "");
+    b.textContent = era;
+    b.addEventListener("click", () => {
+      activeEra = era;
+      const list = filtered();
+      currentIndex = Math.max(0, list.length - 1);
+      render();
+    });
+    host.appendChild(b);
+  }
+}
+
+function render() {
+  renderFilters();
+  const list = filtered();
+  if (currentIndex >= list.length) currentIndex = Math.max(0, list.length - 1);
+
+  const slider = document.getElementById("slider");
+  slider.min = "0";
+  slider.max = String(Math.max(0, list.length - 1));
+  slider.value = String(currentIndex);
+  slider.disabled = list.length <= 1;
+
+  document.getElementById("prevBtn").disabled = currentIndex <= 0;
+  document.getElementById("nextBtn").disabled = currentIndex >= list.length - 1;
+  document.getElementById("counter").textContent =
+    list.length ? ("Milestone " + (currentIndex + 1) + " of " + list.length) : "No milestones";
+
+  const rail = document.getElementById("rail");
+  rail.innerHTML = "";
+  list.forEach((m, i) => {
+    const item = document.createElement("button");
+    item.type = "button";
+    item.className = "rail-item" + (i === currentIndex ? " active" : "");
+    const d = document.createElement("div");
+    d.className = "rail-date";
+    d.textContent = m.date + " \u00b7 " + m.era;
+    const t = document.createElement("div");
+    t.className = "rail-title";
+    t.textContent = m.title;
+    item.appendChild(d);
+    item.appendChild(t);
+    item.addEventListener("click", () => {
+      currentIndex = i;
+      render();
+    });
+    rail.appendChild(item);
+  });
+
+  const detail = document.getElementById("detail");
+  const m = list[currentIndex];
+  if (!m) {
+    detail.innerHTML = "<p>No milestones in this filter.</p>";
+    return;
+  }
+
+  const cmdText = "git checkout " + m.checkout;
+  detail.innerHTML = "";
+
+  const badge = document.createElement("span");
+  badge.className = "badge";
+  badge.textContent = m.era;
+
+  const h2 = document.createElement("h2");
+  h2.textContent = m.title;
+
+  const date = document.createElement("div");
+  date.className = "detail-date";
+  date.textContent = m.date;
+
+  const summary = document.createElement("p");
+  summary.className = "summary";
+  summary.textContent = m.summary;
+
+  const linksBox = document.createElement("div");
+  linksBox.className = "box";
+  const linksLabel = document.createElement("div");
+  linksLabel.className = "box-label";
+  linksLabel.textContent = "GitHub References";
+  const linksDiv = document.createElement("div");
+  linksDiv.className = "links";
+  for (const lk of m.links) {
+    const a = document.createElement("a");
+    a.href = lk.url;
+    a.target = "_blank";
+    a.rel = "noopener";
+    a.textContent = lk.label;
+    linksDiv.appendChild(a);
+  }
+  linksBox.appendChild(linksLabel);
+  linksBox.appendChild(linksDiv);
+
+  const cmdBox = document.createElement("div");
+  cmdBox.className = "box";
+  const cmdLabel = document.createElement("div");
+  cmdLabel.className = "box-label";
+  cmdLabel.textContent = "Checkout for Demo / Recording";
+  const cmdRow = document.createElement("div");
+  cmdRow.className = "cmd-row";
+  const code = document.createElement("code");
+  code.className = "cmd";
+  code.textContent = cmdText;
+  const copyBtn = document.createElement("button");
+  copyBtn.type = "button";
+  copyBtn.className = "btn";
+  copyBtn.textContent = "Copy";
+  const copied = document.createElement("div");
+  copied.className = "copied";
+  copyBtn.addEventListener("click", async () => {
+    try {
+      await navigator.clipboard.writeText(cmdText);
+      copied.textContent = "Copied: " + cmdText;
+    } catch {
+      copied.textContent = "Select the command above and copy manually.";
+    }
+  });
+  cmdRow.appendChild(code);
+  cmdRow.appendChild(copyBtn);
+  cmdBox.appendChild(cmdLabel);
+  cmdBox.appendChild(cmdRow);
+  cmdBox.appendChild(copied);
+
+  const recBox = document.createElement("div");
+  recBox.className = "box";
+  const recLabel = document.createElement("div");
+  recLabel.className = "box-label";
+  recLabel.textContent = "Screen-Recording Note";
+  const recText = document.createElement("p");
+  recText.className = "notes";
+  recText.textContent = m.recording;
+  recBox.appendChild(recLabel);
+  recBox.appendChild(recText);
+
+  detail.appendChild(badge);
+  detail.appendChild(h2);
+  detail.appendChild(date);
+  detail.appendChild(summary);
+  detail.appendChild(linksBox);
+  detail.appendChild(cmdBox);
+  detail.appendChild(recBox);
+
+  const activeItem = rail.querySelector(".rail-item.active");
+  if (activeItem) activeItem.scrollIntoView({ block: "nearest" });
+}
+
+document.getElementById("slider").addEventListener("input", e => {
+  currentIndex = Number(e.target.value);
+  render();
+});
+document.getElementById("prevBtn").addEventListener("click", () => {
+  if (currentIndex > 0) {
+    currentIndex -= 1;
+    render();
+  }
+});
+document.getElementById("nextBtn").addEventListener("click", () => {
+  const list = filtered();
+  if (currentIndex < list.length - 1) {
+    currentIndex += 1;
+    render();
+  }
+});
+document.addEventListener("keydown", e => {
+  if (e.target.tagName === "INPUT" || e.target.tagName === "TEXTAREA") return;
+  if (e.key === "ArrowLeft") {
+    document.getElementById("prevBtn").click();
+  } else if (e.key === "ArrowRight") {
+    document.getElementById("nextBtn").click();
+  }
+});
+
+render();
+</script>
+</body>
+</html>
