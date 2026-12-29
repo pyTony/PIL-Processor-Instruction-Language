@@ -13,13 +13,16 @@ pub(super) struct Cdrom {
     status:u8, sense:(u8,u8), phase:Phase, limit:usize,
     // Device interrupt latch, distinct from the edge latched by the PIC.
     irq_pending:bool,
+    // Transient media-change flag (derived from sense key 6 on snapshot restore
+    // so PILSTAT1 v1 stays unchanged).
+    unit_attention:bool,
     pos:usize, end:usize, phase_end:usize, buf:[u8;512],
 }
 impl Default for Cdrom {
     fn default()->Self {
         Self{error:1,features:0,reason:1,sector:1,count:0xeb14,head:0xa0,control:0,
             status:0,sense:(0,0),phase:Phase::Idle,limit:0,irq_pending:false,
-            pos:0,end:0,phase_end:0,buf:[0;512]}
+            unit_attention:false,pos:0,end:0,phase_end:0,buf:[0;512]}
     }
 }
 
@@ -54,9 +57,25 @@ impl Cdrom {
                 && (phase==Phase::Disc || end<=buf.len()),
         };
         if !valid{return Err("invalid ATAPI transfer bounds in save-state".into());}
-        Ok(Self{error,features,reason,sector,count,head,control,status,sense,phase,limit,irq_pending,pos,end,phase_end,buf})
+        Ok(Self{error,features,reason,sector,count,head,control,status,sense,phase,limit,irq_pending,unit_attention:sense.0==6,pos,end,phase_end,buf})
     }
-    pub(super) fn io(&mut self,port:u16,input:bool,word:bool,value:u16,cd:&mut Disk,pic:&mut Pair)->u16 {
+    pub(super) fn media_changed(&mut self) {
+        if matches!(self.phase,Phase::Disc) {
+            self.phase=Phase::Idle; self.pos=0; self.end=0; self.phase_end=0;
+            self.status=READY;
+        }
+        self.sense=(6,0x28);
+        self.unit_attention=true;
+    }
+    pub(super) fn media_ejected(&mut self) {
+        if matches!(self.phase,Phase::Disc) {
+            self.phase=Phase::Idle; self.pos=0; self.end=0; self.phase_end=0;
+            self.status=READY;
+        }
+        self.sense=(2,0x3a);
+        self.unit_attention=false;
+    }
+    pub(super) fn io(&mut self,port:u16,input:bool,word:bool,value:u16,cd:Option<&mut Disk>,pic:&mut Pair)->u16 {
         let v=value as u8;
         if port==0x376 && !input {
             let was=self.intrq();
@@ -79,7 +98,7 @@ impl Cdrom {
             if self.phase==Phase::Packet {
                 self.buf[self.pos..self.pos+2].copy_from_slice(&value.to_le_bytes());
                 self.pos+=2;
-                if self.pos==12 { self.packet(cd.data.len()/2048,pic); }
+                if self.pos==12 { self.packet(cd.as_deref().map(|d|d.data.len()/2048),pic); }
             }
             return 0;
         }
@@ -176,6 +195,19 @@ impl Cdrom {
         self.finish(pic);
     }
 
+    fn not_ready(&mut self,pic:&mut Pair) {
+        self.sense=(2,0x3a);
+        self.error=0x20;
+        self.finish(pic);
+    }
+
+    fn attention(&mut self,pic:&mut Pair) {
+        self.unit_attention=false;
+        self.sense=(6,0x28);
+        self.error=0x60;
+        self.finish(pic);
+    }
+
     fn next(&mut self,pic:&mut Pair) {
         if self.pos==self.end { return self.finish(pic); }
         let bytes=(self.end-self.pos).min(self.limit);
@@ -186,17 +218,27 @@ impl Cdrom {
         self.irq(pic);
     }
 
-    fn read(&mut self,cd:&mut Disk,pic:&mut Pair)->u16 {
+    fn read(&mut self,cd:Option<&mut Disk>,pic:&mut Pair)->u16 {
+        let mut cd=cd;
         let bytes=match self.phase {
-            Phase::Disc=>&cd.data[..],Phase::Reply|Phase::Identify=>&self.buf[..],_=>return 0xffff,
+            Phase::Disc=>{
+                let Some(disc)=cd.as_deref() else { self.not_ready(pic); return 0xffff; };
+                &disc.data[..]
+            },
+            Phase::Reply|Phase::Identify=>&self.buf[..],
+            _=>return 0xffff,
         };
         if self.phase_end>bytes.len(){
             self.illegal(0x21,pic);
             return 0xffff;
         }
-        if self.phase==Phase::Disc { cd.bytes_read+=(self.phase_end-self.pos).min(2) as u64; }
         let lo=bytes[self.pos];
         let hi=if self.pos+1<self.phase_end { bytes[self.pos+1] } else { 0 };
+        if self.phase==Phase::Disc {
+            if let Some(disc)=cd.as_deref_mut() {
+                disc.bytes_read+=(self.phase_end-self.pos).min(2) as u64;
+            }
+        }
         self.pos=(self.pos+2).min(self.phase_end);
         if self.pos==self.phase_end {
             if self.phase==Phase::Identify { self.phase=Phase::Idle; self.status=READY; }
@@ -205,20 +247,28 @@ impl Cdrom {
         u16::from_le_bytes([lo,hi])
     }
 
-    fn packet(&mut self,blocks:usize,pic:&mut Pair) {
+    fn packet(&mut self,blocks:Option<usize>,pic:&mut Pair) {
         let c:[u8;12]=self.buf[..12].try_into().unwrap();
         let allocation=usize::from(u16::from_be_bytes([c[7],c[8]]));
         let lba=u32::from_be_bytes([c[2],c[3],c[4],c[5]]) as usize;
         self.buf.fill(0);
         self.pos=0;
         self.phase=Phase::Reply;
+        if c[0]!=0x03 && c[0]!=0x12 && self.unit_attention {
+            return self.attention(pic);
+        }
         let b=&mut self.buf;
         self.end=match c[0] {
-            0x00|0x1e=>0, // TEST UNIT READY, PREVENT/ALLOW (fixed media)
+            0x00=>{
+                if blocks.is_none() { return self.not_ready(pic); }
+                0
+            }
+            0x1e=>0, // PREVENT/ALLOW (fixed media)
             0x1b if c[4]&3!=2=>0, // START STOP without eject
             0x03=>{
                 b[0]=0x70; b[2]=self.sense.0; b[7]=10; b[12]=self.sense.1;
                 self.sense=(0,0);
+                self.unit_attention=false;
                 18.min(c[4] as usize)
             }
             0x12 if c[1]&1==0=>{
@@ -227,11 +277,13 @@ impl Cdrom {
                 36.min(c[4] as usize)
             }
             0x25=>{
+                let Some(blocks)=blocks else { return self.not_ready(pic); };
                 b[..4].copy_from_slice(&(blocks.saturating_sub(1) as u32).to_be_bytes());
                 b[4..8].copy_from_slice(&2048u32.to_be_bytes());
                 8
             }
             0x28|0xa8|0xbe=>{
+                let Some(blocks)=blocks else { return self.not_ready(pic); };
                 let n=match c[0] {
                     0x28=>allocation,
                     0xa8=>u32::from_be_bytes([c[6],c[7],c[8],c[9]]) as usize,
@@ -245,8 +297,13 @@ impl Cdrom {
                 self.pos=lba*2048;
                 (lba+n)*2048
             }
-            0x2b if lba<blocks=>0, // SEEK
+            0x2b=>{
+                let Some(blocks)=blocks else { return self.not_ready(pic); };
+                if lba>=blocks { return self.illegal(0x21,pic); }
+                0 // SEEK
+            }
             0x43=>{
+                let Some(blocks)=blocks else { return self.not_ready(pic); };
                 // One data track, one session and a lead-out at the end of the ISO.
                 let format=if c[2]&15==0 { c[9]>>6 } else { c[2]&15 };
                 if format>1 || !matches!(c[6],0|1|0xaa) { return self.illegal(0x24,pic); }

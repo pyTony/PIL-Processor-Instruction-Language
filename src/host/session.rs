@@ -83,6 +83,27 @@ impl Session{
         }else{p.dos.drive.unmount(letter)?;}
         self.disk_sets.remove(&letter);Ok(format!("{}: unmounted",char::from(letter)))
     }
+    #[cfg(any(windows,all(unix,feature="x11"),test))]
+    pub(crate) fn mount_cdrom(&mut self,path:&Path)->Result<String,String>{
+        let p=self.loaded.as_mut().ok_or("session state lost")?;
+        if !p.booted{return Err("CD-ROM hot-swap is only supported for booted machines".into());}
+        let bytes=std::fs::read(path).map_err(|e|format!("{}: {e}",path.display()))?;
+        let disk=super::disks::Disk::data_cdrom(bytes)?;
+        p.disks.attach(0xe0,disk)?;
+        p.ata.notify_cdrom_changed();
+        self.cdrom_path=Some(path.to_owned());
+        let name=path.file_name().map(|n|n.to_string_lossy().into_owned()).unwrap_or_else(||path.display().to_string());
+        Ok(format!("Mounted CD-ROM: {name}"))
+    }
+    #[cfg(any(windows,all(unix,feature="x11"),test))]
+    pub(crate) fn eject_cdrom(&mut self)->Result<String,String>{
+        let p=self.loaded.as_mut().ok_or("session state lost")?;
+        if !p.booted{return Err("CD-ROM hot-swap is only supported for booted machines".into());}
+        p.disks.cdrom=None;
+        p.ata.notify_cdrom_ejected();
+        self.cdrom_path=None;
+        Ok("Ejected CD-ROM".into())
+    }
     pub fn new(loaded:Loaded)->Self{Self{folder_menu:Default::default(),loaded:Some(loaded),stop:Stop::Budget,steps:0,started:false,exceptions:Vec::new(),recent_exceptions:std::collections::VecDeque::new(),ud_seen:std::collections::HashSet::new(),pf_seen:std::collections::HashSet::new(),ud_pending:Vec::new(),exception_count:0,idle_hint:false,native_video:false,backend:None,disk_sets:BTreeMap::new(),keymap:Default::default(),state_path:None,boot_folder_path:None,cdrom_path:None,restored_state:false,prompt_save_on_close:false}}
     pub(crate) fn set_backend(&mut self,backend:Box<dyn InstructionBackend>){self.backend=Some(backend);}
     /// Install disk one only after the manifest and media have been checked.

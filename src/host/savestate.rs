@@ -313,9 +313,19 @@ pub(crate) fn resume(
                 cow || folder_cow || rec.overlay.is_some(),
             )?,
             (DiskOrigin::File(rel), 4) => {
-                let path = match cd {
-                    Some(path) => path.to_owned(),
-                    None => resolve_rel(rel, state)?,
+                let resolved = match cd {
+                    Some(path) => Some(path.to_owned()),
+                    None => match resolve_rel(rel, state) {
+                        Ok(path) => Some(path),
+                        Err(err) if rec.el_torito.is_none() => {
+                            eprintln!("CD-ROM unavailable ({err}); resuming with empty tray.");
+                            None
+                        }
+                        Err(err) => return Err(err),
+                    },
+                };
+                let Some(path) = resolved else {
+                    continue;
                 };
                 let bytes = fs::read(&path).map_err(|e| e.to_string())?;
                 cdrom_path = Some(path);
@@ -328,6 +338,13 @@ pub(crate) fn resume(
             _ => return Err("unsupported media layout in snapshot".into()),
         };
         machine.disks.attach(drive, disk)?;
+    }
+    if let Some(path) = cd {
+        if !header.disks.iter().any(|r| r.slot == 4) {
+            let bytes = fs::read(path).map_err(|e| e.to_string())?;
+            machine.disks.attach(0xe0, Disk::data_cdrom(bytes)?)?;
+            cdrom_path = Some(path.to_owned());
+        }
     }
     drop(header);
     eprintln!("{}", load_into_machine(&mut machine, state, force)?);

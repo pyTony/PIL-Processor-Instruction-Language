@@ -82,6 +82,9 @@ pub fn setup_boot_with_cdrom<F>(p:&mut Machine<F>,floppy:Option<(u8,Disk)>,fixed
         }
         p.disks.attach(0xe0,cd)?;
     }
+    if p.disks.fixed().is_some() || p.disks.cdrom.is_some() {
+        p.ata.enable_secondary();
+    }
     p.booted=true;
     p.ram.enable_pc_high_pci_reads();
     p.vga.free=true;

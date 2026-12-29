@@ -314,10 +314,15 @@ pub fn load_machine<F, R: Read>(
     // device state is validated. Disk clones share writable backing storage.
     let mut floppies = [None, None];
     let mut overlays = Vec::new();
+    let mut cdrom_action: Option<bool> = None;
     for (slot, drive) in [0u8, 1, 0x80, 0x81, 0xe0].into_iter().enumerate() {
         let disk = p.disks.get(drive);
         let Some(rec) = header.disks.iter().find(|r| r.slot as usize == slot) else {
-            if disk.is_some() {
+            if let Some(attached) = disk {
+                if slot == 4 && attached.el_torito.is_none() {
+                    cdrom_action = Some(true);
+                    continue;
+                }
                 return Err(format!(
                     "unexpected attached {}",
                     DiskRecord::slot_name(slot as u8)
@@ -326,6 +331,20 @@ pub fn load_machine<F, R: Read>(
             continue;
         };
         let name = DiskRecord::slot_name(rec.slot);
+        if slot == 4 && rec.el_torito.is_none() {
+            match disk {
+                None => cdrom_action = Some(false),
+                Some(d) => {
+                    if d.byte_len() != rec.len
+                        || d.sector_size != rec.sector_size
+                        || d.base_fingerprint()? != rec.fingerprint
+                    {
+                        cdrom_action = Some(true);
+                    }
+                }
+            }
+            continue;
+        }
         if let DiskOrigin::Memory(bytes) = &rec.origin {
             if slot > 1
                 || disk.is_some_and(Disk::is_file_backed)
@@ -380,7 +399,7 @@ pub fn load_machine<F, R: Read>(
     let rtc = crate::rtc::Rtc::load_state(&mut r)?;
     let sb = crate::soundblaster::SoundBlaster::load_state(&mut r)?;
     let fdc = crate::fdc::Fdc::load_state(&mut r)?;
-    let ata = crate::ata::Ata::load_state(&mut r)?;
+    let mut ata = crate::ata::Ata::load_state(&mut r)?;
     let com1 = if r.read_bool()? {
         Some(crate::serial::Serial::load_state(&mut r)?)
     } else {
@@ -413,6 +432,17 @@ pub fn load_machine<F, R: Read>(
 
     if !booted || header.has_nic != nic.is_some() {
         return Err("inconsistent save-state header or machine type".into());
+    }
+    if cdrom_action == Some(true)
+        && header.disks.iter().all(|r| r.slot != 4)
+        && !ata.has_secondary()
+    {
+        return Err("unexpected attached CD-ROM (E0h)".into());
+    }
+    match cdrom_action {
+        Some(true) => ata.notify_cdrom_changed(),
+        Some(false) => ata.notify_cdrom_ejected(),
+        None => {}
     }
     for (mut storage, map) in overlays {
         storage
@@ -709,5 +739,89 @@ mod tests {
         assert_eq!(restored, vec![0x77; 512]);
         let untouched = dst.disks.read_sector(0x80, 4).unwrap();
         assert_eq!(untouched, vec![0xaa; 512]);
+    }
+
+    #[test]
+    fn data_cdrom_can_be_inserted_swapped_and_ejected_on_load() {
+        let make_iso = |tag: u8| {
+            let mut iso = vec![0u8; 20 * 2048];
+            iso[16 * 2048 + 1..16 * 2048 + 6].copy_from_slice(b"CD001");
+            iso[19 * 2048] = tag;
+            iso
+        };
+        let send_tur_and_sense = |m: &mut Machine<()>| -> (u8, u8, u8) {
+            crate::ata::Ata::io(m, 0x176, false, false, 0xa0).unwrap();
+            crate::ata::Ata::io(m, 0x174, false, false, 18).unwrap();
+            crate::ata::Ata::io(m, 0x175, false, false, 0).unwrap();
+            crate::ata::Ata::io(m, 0x177, false, false, 0xa0).unwrap();
+            let tur = [0u16; 6];
+            for w in tur {
+                crate::ata::Ata::io(m, 0x170, false, true, w).unwrap();
+            }
+            let st = crate::ata::Ata::io(m, 0x177, true, false, 0).unwrap().unwrap() as u8;
+            crate::ata::Ata::io(m, 0x174, false, false, 18).unwrap();
+            crate::ata::Ata::io(m, 0x175, false, false, 0).unwrap();
+            crate::ata::Ata::io(m, 0x177, false, false, 0xa0).unwrap();
+            let cdb = [0x03, 0, 0, 0, 18, 0, 0, 0, 0, 0, 0, 0];
+            for pair in cdb.chunks_exact(2) {
+                let w = u16::from_le_bytes([pair[0], pair[1]]);
+                crate::ata::Ata::io(m, 0x170, false, true, w).unwrap();
+            }
+            let mut sense = [0u8; 18];
+            for chunk in sense.chunks_exact_mut(2) {
+                let w = crate::ata::Ata::io(m, 0x170, true, true, 0).unwrap().unwrap();
+                chunk.copy_from_slice(&w.to_le_bytes());
+            }
+            (st, sense[2], sense[12])
+        };
+
+        // 1. Save with empty tray (secondary ATAPI enabled).
+        let mut empty_src = dummy_machine();
+        empty_src.ata.enable_secondary();
+        let mut empty_buf = Vec::new();
+        save_machine(&mut empty_src, &[], &mut empty_buf).unwrap();
+
+        // Insert a data CD into the empty-tray snapshot on load.
+        let mut inserted = dummy_machine();
+        inserted
+            .disks
+            .attach(0xe0, Disk::data_cdrom(make_iso(1)).unwrap())
+            .unwrap();
+        load_machine(&mut inserted, &mut empty_buf.as_slice(), false).unwrap();
+        assert_eq!(send_tur_and_sense(&mut inserted), (0x41, 6, 0x28));
+
+        // 2. Save with data CD #1 attached.
+        let cd1 = Disk::data_cdrom(make_iso(1)).unwrap();
+        let rec1 = DiskRecord {
+            slot: 4,
+            origin: DiskOrigin::File("cd1.iso".into()),
+            len: cd1.byte_len(),
+            fingerprint: cd1.base_fingerprint().unwrap(),
+            cylinders: cd1.cylinders,
+            heads: cd1.heads,
+            sectors: cd1.sectors,
+            sector_size: cd1.sector_size,
+            el_torito: None,
+            overlay: None,
+        };
+        let mut cd_src = dummy_machine();
+        cd_src.ata.enable_secondary();
+        cd_src.disks.attach(0xe0, cd1).unwrap();
+        let mut cd_buf = Vec::new();
+        save_machine(&mut cd_src, &[rec1], &mut cd_buf).unwrap();
+
+        // Swap to CD #2 -> UNIT ATTENTION (6, 0x28).
+        let mut swapped = dummy_machine();
+        swapped
+            .disks
+            .attach(0xe0, Disk::data_cdrom(make_iso(2)).unwrap())
+            .unwrap();
+        load_machine(&mut swapped, &mut cd_buf.as_slice(), false).unwrap();
+        assert_eq!(send_tur_and_sense(&mut swapped), (0x41, 6, 0x28));
+
+        // Eject (no CD attached) -> NOT READY (2, 0x3a).
+        let mut ejected = dummy_machine();
+        load_machine(&mut ejected, &mut cd_buf.as_slice(), false).unwrap();
+        assert_eq!(send_tur_and_sense(&mut ejected), (0x41, 2, 0x3a));
     }
 }

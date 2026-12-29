@@ -621,3 +621,68 @@ fn post_reset_restores_disk_irq_vector(){
     assert_eq!(p.ram.load(0x76*4,MemWidth::Dword).unwrap(),expected);
     assert_eq!(p.ram.load(0x77*4,MemWidth::Dword).unwrap(),0xf000_0000|u32::from(vectors::IRQ_SLAVE_OFFSET));
 }
+
+#[test]
+fn empty_tray_atapi_and_hotswap_unit_attention(){
+    let mut fixed=vec![0u8;16*63*512];
+    fixed[510]=0x55;fixed[511]=0xaa;
+    let mut p=boot(&fixed,0x80).unwrap();
+    // Secondary ATAPI drive is present with an empty tray after fixed-disk boot.
+    assert!(p.ata.has_secondary());
+    assert!(p.disks.cdrom.is_none());
+    out(&mut p,0x176,0xa0);
+    out(&mut p,0x177,0xa1);
+    assert_eq!(cd_word(&mut p),0x8580);
+    for _ in 1..256{cd_word(&mut p);}
+    assert_eq!(inp(&mut p,0x177),0x40);
+
+    // INQUIRY succeeds with empty tray.
+    packet(&mut p,36,&[0x12,0,0,0,36,0]);
+    let inq=cd_reply(&mut p,36);
+    assert_eq!(&inq[..2],&[5,0x80]);
+
+    // TEST UNIT READY and READ CAPACITY report NOT READY / MEDIUM NOT PRESENT.
+    packet(&mut p,0,&[0x00,0,0,0,0,0]);
+    assert_eq!((inp(&mut p,0x171),inp(&mut p,0x177)),(0x20,0x41));
+    packet(&mut p,18,&[0x03,0,0,0,18,0]);
+    let sense=cd_reply(&mut p,18);
+    assert_eq!((sense[2],sense[12]),(2,0x3a));
+
+    packet(&mut p,8,&[0x25,0,0,0,0,0]);
+    assert_eq!((inp(&mut p,0x171),inp(&mut p,0x177)),(0x20,0x41));
+    packet(&mut p,18,&[0x03,0,0,0,18,0]);
+    let sense=cd_reply(&mut p,18);
+    assert_eq!((sense[2],sense[12]),(2,0x3a));
+
+    // Hot-insert a disc: INQUIRY must preserve UNIT ATTENTION; next media
+    // command reports CHECK CONDITION (6, 0x28), then commands succeed.
+    let mut iso=bootable_iso();
+    iso[20*2048]=0xc3;
+    p.disks.attach(0xe0,Disk::data_cdrom(iso.clone()).unwrap()).unwrap();
+    p.ata.notify_cdrom_changed();
+
+    packet(&mut p,36,&[0x12,0,0,0,36,0]);
+    assert_eq!(&cd_reply(&mut p,36)[..2],&[5,0x80]);
+
+    packet(&mut p,0,&[0x00,0,0,0,0,0]);
+    assert_eq!((inp(&mut p,0x171),inp(&mut p,0x177)),(0x60,0x41));
+    packet(&mut p,18,&[0x03,0,0,0,18,0]);
+    let sense=cd_reply(&mut p,18);
+    assert_eq!((sense[2],sense[12]),(6,0x28));
+
+    packet(&mut p,0,&[0x00,0,0,0,0,0]);
+    assert_eq!(inp(&mut p,0x177),0x40);
+    packet(&mut p,2048,&[0x28,0,0,0,0,20,0,0,1,0]);
+    let sector=cd_reply(&mut p,2048);
+    assert_eq!(sector[0],0xc3);
+    assert_eq!(sector,&iso[20*2048..21*2048]);
+
+    // Hot-eject returns drive to NOT READY / MEDIUM NOT PRESENT.
+    p.disks.cdrom=None;
+    p.ata.notify_cdrom_ejected();
+    packet(&mut p,0,&[0x00,0,0,0,0,0]);
+    assert_eq!((inp(&mut p,0x171),inp(&mut p,0x177)),(0x20,0x41));
+    packet(&mut p,18,&[0x03,0,0,0,18,0]);
+    let sense=cd_reply(&mut p,18);
+    assert_eq!((sense[2],sense[12]),(2,0x3a));
+}
