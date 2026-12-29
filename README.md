@@ -1,8 +1,34 @@
 # PIL / Dine
 
+| <img src="launcher/icons/PILdos.png" width="72" alt="PIL DOS logo"> | <img src="launcher/icons/PILcpm.png" width="72" alt="PIL CP/M logo"> | <img src="launcher/icons/PILkolibri.png" width="72" alt="PIL KolibriOS logo"> | <img src="launcher/icons/PILlinux.png" width="72" alt="PIL Linux logo"> |
+| :---: | :---: | :---: | :---: |
+| **PIL DOS** | **PIL CP/M** | **PIL KolibriOS** | **PIL Linux** |
+
 **PIL** (Processor Instruction Language) is a portable Rust CPU engine and runtime described by `.pil` ISA definitions (x86 386–686 and Z80). **Dine** is the shared, program-independent library exposing DOS, Linux ELF32, Win32 PE32, and bootable PC services to the `pil` CLI and ahead-of-time compiled native applications.
 
-This `main` branch contains the clean runtime source and essential documentation. Full development history, tests, and design plans live on the [`dev` branch](https://github.com/pyTony/PIL-Processor-Instruction-Language/tree/dev).
+This `main` branch contains the clean runtime source, the self-contained [`launcher/`](launcher/README.md) directory, and essential documentation. Full development history, tests, and design plans live on the [`dev` branch](https://github.com/pyTony/PIL-Processor-Instruction-Language/tree/dev).
+
+## PIL Launcher (start here)
+
+The self-contained [`launcher/`](launcher/README.md) directory holds the graphical launcher, prepared icons (`launcher/icons/`), single desktop shortcut maker, integrated starter-software downloader (**Downloads…**), and cross-platform Windows/Linux installer and updater (**Setup / Install…**).
+
+**Windows:**
+
+```powershell
+launcher\PILlauncher.cmd
+# Optional: create the single "PIL Launcher" desktop shortcut
+python launcher/make_launcher_shortcut.py
+```
+
+**Linux / macOS:**
+
+```sh
+sh launcher/PILlauncher.sh
+# Optional: create the single "PIL Launcher" desktop/menu shortcut
+python3 launcher/make_launcher_shortcut.py
+```
+
+Without Python/Tk, `launcher\PILlauncher.cmd` and `launcher/PILlauncher.sh` fall back to the built-in Rust profile launcher (`pil --launcher`).
 
 ## Build
 
@@ -22,6 +48,21 @@ cargo build --release --locked
 ./target/release/pil --help
 ```
 
+### Lightweight CLI build
+
+From the repository root, run `cargo light` (also `cargo build-light`) to
+build `pil` and `pil-files` in `target/light/` with one build job, the full
+instruction table, and no Dine C exports or development harness.
+
+```sh
+cargo light
+./target/light/pil --help
+```
+
+For a smaller build, use `cargo light --features compact-interpreter` or
+`cargo light --features common-forms`. For a graphical window on Linux or
+Termux:X11, use `cargo light --features x11`.
+
 ## Current functionality
 
 | Area | What works |
@@ -37,6 +78,9 @@ cargo build --release --locked
 ## Quick start
 
 ```powershell
+# Built-in guest profile launcher (no Python)
+.\target\release\pil.exe --launcher
+
 # Interactive DOS setup screen and launcher
 Copy-Item pildos.conf.example pildos.conf
 .\target\release\pil.exe --pildos
@@ -57,6 +101,7 @@ $env:PIL_WIN32_DLL_PATH = "path\to\win95_env\dlls"
 
 ## Documentation
 
+- [PIL Launcher guide](launcher/README.md) — graphical launcher, icons, single desktop shortcut, software catalog downloads, and prerequisite/updater installer.
 - [Usage reference](docs/USAGE.md) — CLI commands, configuration, environment variables, and helper tools.
 - [Python extras](docs/PYTHON_EXTRAS.md) — optional Python tools (native app builder, guest environment installer, software downloader, Tk/web frontends, and shortcut scripts).
 - [Runnable examples](docs/EXAMPLES.md) — self-contained examples without Python for DOS, PC boot, ELF32/PE32, containers, CP/M, and the debugger.

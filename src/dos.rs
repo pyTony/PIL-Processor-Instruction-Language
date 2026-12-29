@@ -757,7 +757,7 @@ pub(crate) fn mouse_state(p:&Loaded)->(u16,u16,bool){
     let view=p.dos.mouse.view();
     (view.max_x,view.max_y,view.visible)
 }
-#[cfg(any(windows,feature="x11",test))]
+#[cfg(any(windows,unix,test))]
 pub(crate) fn desktop_graphics_stamp(p:&Loaded)->(u64,u64,u8,Option<(u16,u16,u16,u16,u64)>){
     let frame_vblank=p.speaker.pit_peek().map(|now|crate::pc::ports::retrace_frame(now,p.vga.crtc()));
     let visible_start=p.vga.visible_start(frame_vblank);
@@ -788,6 +788,79 @@ pub(crate) fn desktop_vga_frame(p:&Loaded)->Option<(usize,usize,Vec<u32>)>{
     let (width,height,mut pixels)=desktop_vga_raw(p)?;
     overlay_mouse_cursor(p,width,height,&mut pixels);
     Some((width,height,pixels))
+}
+/// Native-format VBE linear framebuffer surface with zero CPU pixel conversion.
+/// Returns `None` for planar/RGB888/RGB555 modes or when the DOS software mouse
+/// cursor needs CPU overlay via `desktop_vga_frame`.
+#[cfg(any(windows,unix,test))]
+#[cfg_attr(not(any(windows,all(unix,feature="x11"),test)),allow(dead_code))]
+pub(crate) fn desktop_vbe_surface(p:&Loaded)->Option<crate::dine_surface::Surface>{
+    use crate::dine_surface::{DirtyRegion,PixelFormat,Surface};
+    use pil_pc::vga::PixelFormat as VbeFormat;
+    let vbe=p.vga.vbe.active?;
+    if p.dos.mouse.view().visible{return None;}
+    let (bpp_bytes,format)=match vbe.format{
+        VbeFormat::Indexed8=>{
+            let mut palette=Box::new([[0u8;4];256]);
+            for (i,slot) in palette.iter_mut().enumerate(){
+                let [r,g,b]=p.vga.dac_rgb8(i);
+                *slot=[b,g,r,0];
+            }
+            (1usize,PixelFormat::Indexed8{palette})
+        }
+        VbeFormat::Rgb565=>(2usize,PixelFormat::Rgb565),
+        VbeFormat::Xrgb8888=>(4usize,PixelFormat::Bgrx8888),
+        VbeFormat::Planar4|VbeFormat::Rgb555|VbeFormat::Rgb888=>return None,
+    };
+    let svga=p.ram.svga()?;
+    let vram=svga.bytes();
+    let width=usize::from(vbe.width);
+    let height=usize::from(vbe.height);
+    let vbe_stride=usize::from(vbe.bytes_per_scanline);
+    let sx=usize::from(vbe.display_start_x);
+    let sy=usize::from(vbe.display_start_y);
+    if width==0||height==0{return None;}
+    let row_bytes=width.checked_mul(bpp_bytes)?;
+    let x_off=sx.checked_mul(bpp_bytes)?;
+    if vbe_stride<x_off.checked_add(row_bytes)?{return None;}
+    let start=sy.checked_mul(vbe_stride)?;
+    let span=height.checked_mul(vbe_stride)?;
+    if start.checked_add(span)?>vram.len(){return None;}
+    let stride=(row_bytes+3)&!3;
+    let pixels=if sx==0&&vbe_stride==stride{
+        vram[start..start+height*stride].to_vec()
+    }else{
+        let mut buf=vec![0u8;height.checked_mul(stride)?];
+        for y in 0..height{
+            let src_off=start+y*vbe_stride+x_off;
+            let dst_off=y*stride;
+            buf[dst_off..dst_off+row_bytes].copy_from_slice(&vram[src_off..src_off+row_bytes]);
+        }
+        buf
+    };
+    let dirty=match svga.take_dirty_rows(sy,vbe_stride,height){
+        None=>DirtyRegion::None,
+        Some((0,h)) if h==height=>DirtyRegion::Full,
+        Some((first,count))=>DirtyRegion::Rows{first,count},
+    };
+    let overlay=svga.video_overlay().and_then(|spec|{
+        let format=crate::dine_surface::VideoFormat::from_tag(spec.format)?;
+        let len=pil_cpu::svga_vram::overlay_byte_len(spec.format,usize::from(spec.src_w),usize::from(spec.src_h))?;
+        let end=spec.src_offset.checked_add(len)?;
+        let data=vram.get(spec.src_offset..end)?.to_vec();
+        Some(crate::dine_surface::VideoOverlay{
+            format,
+            src_w:usize::from(spec.src_w),
+            src_h:usize::from(spec.src_h),
+            dst_x:usize::from(spec.dst_x),
+            dst_y:usize::from(spec.dst_y),
+            dst_w:usize::from(spec.dst_w),
+            dst_h:usize::from(spec.dst_h),
+            data,
+            generation:spec.generation,
+        })
+    });
+    Some(Surface{width,height,stride,format,pixels,dirty,overlay})
 }
 #[cfg(any(windows,unix,test))]
 fn desktop_vbe_frame(p:&Loaded,vbe:pil_pc::vga::VbeMode)->Option<(usize,usize,Vec<u32>)>{

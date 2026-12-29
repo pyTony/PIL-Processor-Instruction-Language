@@ -139,6 +139,7 @@ struct Rtl8139State {
     tcr: u32,
     rcr: u32,
     tctr: u32,
+    tctr_start: std::time::Instant,
     mpc: u32,
     cfg9346: u8,
     config0: u8,
@@ -249,7 +250,7 @@ impl Rtl8139 {
         w.write_u16(s.isr)?;
         w.write_u32(s.tcr)?;
         w.write_u32(s.rcr)?;
-        w.write_u32(s.tctr)?;
+        w.write_u32(s.tctr_now())?;
         w.write_u32(s.mpc)?;
         w.write_u8(s.cfg9346)?;
         w.write_u8(s.config0)?;
@@ -336,6 +337,7 @@ impl Rtl8139 {
         let state = Rtl8139State {
             pci_addr, trace: None, pci_command, bar0, bar1, cache_line_size, latency_timer, irq_line,
             mac, mar, tsd, tsad, rbstart, cr, capr, cbr, imr, isr, tcr, rcr, tctr, mpc,
+            tctr_start: std::time::Instant::now(),
             cfg9346, config0, config1, timer_int, msr, config3, config4, mulint,
             bmcr, anar, nwaytr, cscr, pm_regs, config5, eeprom,
             irq_signalled, pic_raised, tx_needs_tick, work_hint: work_hint.clone(),
@@ -485,6 +487,7 @@ impl Rtl8139State {
             tcr: RTL8139D_HWVER, // RTL8139D hardware version ID
             rcr: 0,
             tctr: 0,
+            tctr_start: std::time::Instant::now(),
             mpc: 0,
             cfg9346: 0,
             config0: 0,
@@ -512,6 +515,16 @@ impl Rtl8139State {
         dev
     }
 
+    // Nominal 33 MHz PCI clock, measured using monotonic host time.
+    // Saved state stores a sampled count and resumes from that value.
+    fn tctr_after(&self, elapsed: std::time::Duration) -> u32 {
+        self.tctr.wrapping_add((elapsed.as_nanos() * 33 / 1000) as u32)
+    }
+
+    fn tctr_now(&self) -> u32 {
+        self.tctr_after(self.tctr_start.elapsed())
+    }
+
     fn reset_hardware(&mut self) {
         self.pci_addr = 0;
         self.pci_command = 0x0007;
@@ -527,6 +540,7 @@ impl Rtl8139State {
         self.tcr = RTL8139D_HWVER;
         self.rcr = 0;
         self.tctr = 0;
+        self.tctr_start = std::time::Instant::now();
         self.mpc = 0;
         self.cfg9346 = 0;
         self.config0 = 0;
@@ -842,7 +856,7 @@ impl Rtl8139State {
         }
     }
 
-    fn read_reg_byte(&self, off: u16) -> u8 {
+    fn read_reg_byte(&self, off: u16, tctr_sample: u32) -> u8 {
         match off {
             0x00..=0x05 => self.mac[usize::from(off)],
             0x08..=0x0f => self.mar[usize::from(off - 0x08)],
@@ -868,7 +882,7 @@ impl Rtl8139State {
             0x3f => (self.isr >> 8) as u8,
             0x40..=0x43 => (self.tcr >> ((off - 0x40) * 8)) as u8,
             0x44..=0x47 => (self.rcr >> ((off - 0x44) * 8)) as u8,
-            0x48..=0x4b => (self.tctr >> ((off - 0x48) * 8)) as u8,
+            0x48..=0x4b => (tctr_sample >> ((off - 0x48) * 8)) as u8,
             0x4c..=0x4f => (self.mpc >> ((off - 0x4c) * 8)) as u8,
             0x50 => (self.cfg9346 & !0x01) | u8::from(self.eeprom.do_bit()),
             0x51 => self.config0,
@@ -903,9 +917,18 @@ impl Rtl8139State {
     }
 
     fn read_reg(&self, off: u16, width: u8) -> u32 {
+        // Latch once for the entire I/O or MMIO transaction; byte-by-byte
+        // samples can tear when the low byte rolls over.
+        let sample = if off <= 0x4b && off.saturating_add(u16::from(width)) > 0x48 {
+            self.tctr_now()
+        } else { 0 };
+        self.read_reg_sampled(off, width, sample)
+    }
+
+    fn read_reg_sampled(&self, off: u16, width: u8, sample: u32) -> u32 {
         let mut out = 0u32;
         for i in 0..u16::from(width) {
-            out |= u32::from(self.read_reg_byte(off.wrapping_add(i))) << (i * 8);
+            out |= u32::from(self.read_reg_byte(off.wrapping_add(i), sample)) << (i * 8);
         }
         out
     }
@@ -975,8 +998,9 @@ impl Rtl8139State {
                 self.rcr = (self.rcr & !(0xffu32 << shift)) | (u32::from(byte) << shift);
             }
             0x48..=0x4b => {
-                let shift = (off - 0x48) * 8;
-                self.tctr = (self.tctr & !(0xffu32 << shift)) | (u32::from(byte) << shift);
+                // The data sheet defines a counter restart on write.
+                self.tctr = 0;
+                self.tctr_start = std::time::Instant::now();
             }
             0x4c..=0x4f => self.mpc = 0,
             0x50 => {

@@ -152,11 +152,13 @@ impl Disk{
     pub fn open_fixed(path:&std::path::Path,cow:bool)->Result<Self,String>{
         let backing=FileStorage::fixed(path,cow).map_err(|e|format!("cannot open or lock {}: {e}",path.display()))?;
         let len=backing.len();
-        let cylinders=len/(16*63*512);
-        if cylinders==0||cylinders>16383{
-            return Err(format!("{len} bytes is not a fixed-disk image of 1-16383 cylinders (16 heads, 63 sectors)"));
+        let total_sectors=len/512;
+        let whole_cylinders=len/(16*63*512);
+        if whole_cylinders==0||total_sectors>crate::storage::MAX_LBA28_SECTORS{
+            return Err(format!("{len} bytes is not a fixed-disk image (minimum 1 cylinder, maximum 128 GiB LBA28)"));
         }
-        Ok(Self{data:Vec::new(),cylinders:cylinders as u32,heads:16,sectors:63,
+        let cylinders=whole_cylinders.min(16383) as u32;
+        Ok(Self{data:Vec::new(),cylinders,heads:16,sectors:63,
             sector_size:512,el_torito:None,file:Some(path.to_path_buf()),
             backing:Some(std::sync::Arc::new(std::sync::Mutex::new(backing))),
             file_len:Some(len),bytes_read:0,bytes_written:0})

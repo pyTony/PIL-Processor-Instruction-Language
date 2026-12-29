@@ -162,14 +162,21 @@ fn control(a:&mut Ata,value:u8){
 
 fn interrupt<F>(p:&mut Machine<F>){if p.ata.control&2==0{p.speaker.pic.raise_slave(6);}}
 
+/// Total addressable LBA28 sectors for a fixed disk. Disks larger than the
+/// 16383*16*63 CHS ceiling expose their full LBA28 sector count (up to 128 GiB).
+fn total_sectors(d:&crate::disks::Disk)->u32{
+    let chs=d.cylinders*d.heads*d.sectors;
+    if d.cylinders==16383&&d.total()>chs{d.total().min(0x0fff_ffff)}else{chs}
+}
 /// The selected drive: 0 master, 1 slave.
 fn unit<F>(p:&Machine<F>)->u8{p.ata.head>>4&1}
 /// Heads and sectors per track for CHS addresses, and the image's sectors,
 /// of the selected drive.
 fn layout<F>(p:&Machine<F>)->(u32,u32,u32){
-    let (c,h,s)=p.disks.fixed_unit(unit(p)).map_or((0,1,1),|d|d.geometry());
+    let Some(d)=p.disks.fixed_unit(unit(p)) else{return (1,1,0);};
+    let (_,h,s)=d.geometry();
     let (heads,sectors)=p.ata.geometry[usize::from(unit(p))].unwrap_or((h,s));
-    (heads,sectors,c*h*s)
+    (heads,sectors,total_sectors(d))
 }
 /// The sector the task file addresses, if the disk has it.
 fn target<F>(p:&Machine<F>)->Option<u32>{
@@ -279,7 +286,10 @@ fn data_out<F>(p:&mut Machine<F>,value:u16)->Result<(),String>{
 /// geometry, serial, firmware and model strings (byte pairs swapped), LBA
 /// supported, no READ/WRITE MULTIPLE, current geometry and capacity.
 fn identify<F>(p:&mut Machine<F>){
-    let (c,h,s)=p.disks.fixed_unit(unit(p)).map_or((0,1,1),|d|d.geometry());let total=c*h*s;
+    let (c,h,s,total)=p.disks.fixed_unit(unit(p)).map_or((0,1,1,0),|d|{
+        let (c,h,s)=d.geometry();
+        (c,h,s,total_sectors(d))
+    });
     let (ch,cs)=p.ata.geometry[usize::from(unit(p))].unwrap_or((h,s));
     let mut w=[0u16;256];
     w[0]=0x0040;w[1]=c as u16;w[3]=h as u16;w[4]=(512*s) as u16;w[5]=512;w[6]=s as u16;
@@ -289,7 +299,7 @@ fn identify<F>(p:&mut Machine<F>){
     };
     text(&mut w,10,10,"PIL0001");text(&mut w,23,4,"1.0");text(&mut w,27,20,"PIL AT FIXED DISK");
     w[20]=3;w[21]=1;w[49]=0x0200;w[51]=0x0200;w[53]=1;
-    let current_cyl=(total/(ch*cs).max(1)).min(65535);
+    let current_cyl=if c==16383&&total>c*h*s{(total/(ch*cs).max(1)).min(16383)}else{(total/(ch*cs).max(1)).min(65535)};
     w[54]=current_cyl as u16;w[55]=ch as u16;w[56]=cs as u16;
     let cap=current_cyl*ch*cs;w[57]=cap as u16;w[58]=(cap>>16) as u16;
     w[60]=total as u16;w[61]=(total>>16) as u16;

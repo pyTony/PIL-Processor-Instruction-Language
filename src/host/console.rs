@@ -1,7 +1,7 @@
 //! `pil --dos-console`: a DOS session in this process with its own keyboard
 //! and screen, for every program alike.
 //!
-//! Two front ends share one loop. `--tty` draws the text page in the host
+//! DINE_TEXT=viewer serves the local display without a terminal or window. `--tty` draws the text page in the host
 //! terminal with ANSI sequences and reads keys in raw mode; on Windows a
 //! graphics mode opens the console window too. `--window` is a window (Win32
 //! on Windows; on Linux and Termux:X11 an X11 window, `--features x11`) that
@@ -51,6 +51,7 @@ pub(crate) enum Event{
     Paste,
     HostMenu,
     HostCommand(u16),
+    CloseRequested,
     Quit,
 }
 
@@ -318,6 +319,17 @@ fn serial_mouse_range(p:&Loaded)->(i32,i32){
         _=>(640,200),
     }
 }
+fn serial_mouse_steps(dx:i32,dy:i32,prev_btns:u16,btns:u16,raw_deltas:bool)->[Option<(i32,i32,u16)>;2]{
+    if raw_deltas{
+        return [(btns!=prev_btns).then_some((0,0,btns)),None];
+    }
+    if dx==0&&dy==0&&btns==prev_btns{return [None,None];}
+    if (dx!=0||dy!=0)&&(btns&!prev_btns)!=0{
+        [Some((dx,dy,prev_btns)),Some((0,0,btns))]
+    }else{
+        [Some((dx,dy,btns)),None]
+    }
+}
 fn relative_mouse_active(p:&Loaded)->bool{
     p.booted&&(p.com1.as_ref().is_some_and(crate::pc::serial::Serial::mouse_active)||p.speaker.ps2_mouse_active())
 }
@@ -347,9 +359,9 @@ pub(crate) struct Options{pub(crate) window:bool,pub(crate) mouse:bool,pub(crate
 /// Returns the closing text for the host terminal: when the program ended
 /// or stopped, the last lines it left on the screen (the window or the
 /// terminal's alternate screen is gone by then), then the closing line.
-pub(crate) fn run(session:&mut Session,options:&Options)->Result<String,String>{
+pub(crate) fn run(session:&mut Session,options:&Options,viewer:bool)->Result<String,String>{
     let (tx,rx)=mpsc::channel();
-    let mut front=Front::open(options.window,tx)?;
+    let mut front=Front::open_console(options.window,tx,viewer)?;
     let result=run_on(session,options,&mut front,&rx);
     drop(front);
     let line=result?;
@@ -409,6 +421,7 @@ pub(crate) fn run_on(session:&mut Session,options:&Options,front:&mut Front,rx:&
         }
     }else{None};
     let result=drive(session,front,rx,&mut sound,&mut sb_sound,&mut com1_log);
+    front.defer_close(false);
     // Also save bytes pending after an early error or frontend close.
     if com1_log.is_some(){let _=drain_com1(session,&mut com1_log);}
     #[cfg(windows)]
@@ -575,8 +588,13 @@ impl PerfTime{
         [self.run.saturating_sub(self.file),self.file,self.display,self.throttle,self.wait,other].map(pct)
     }
     fn summary(&self,elapsed:Duration)->String{
-        let [run,file,draw,cap,wait,other]=self.percentages(elapsed);
-        format!("run {run:.0}% file {file:.0}% draw {draw:.0}% cap {cap:.0}% wait {wait:.0}% other {other:.0}%")
+        use std::fmt::Write;
+        let mut detail=String::new();
+        // Keep the title compact. The CSV retains all six unfiltered shares.
+        for (name,pct) in ["run","file","draw","cap","wait","other"].into_iter().zip(self.percentages(elapsed)){
+            if pct>=5.0{write!(detail," {name} {pct:.0}%").unwrap();}
+        }
+        detail
     }
 }
 
@@ -627,8 +645,6 @@ impl PerfSample{
             block_length:average(block_steps,blocks),chain_length:average(blocks,runs)})
     }
 }
-fn perf_percent(value:Option<f64>)->String{value.map_or_else(||"n/a".into(),|v|format!("{v:.1}%"))}
-fn perf_average(value:Option<f64>)->String{value.map_or_else(||"n/a".into(),|v|format!("{v:.1}"))}
 
 /// Drain exactly the same UART transmit queue the console used to discard.
 fn drain_com1(session:&mut Session,log:&mut Option<serial_capture::Log>)->Option<String>{
@@ -673,6 +689,7 @@ fn drive(session:&mut Session,front:&mut Front,rx:&mpsc::Receiver<Event>,sound:&
     let mut paused=false;
     let mut perf:Option<(Instant,PerfSample)>=None;
     let mut perf_log=None::<perf_log::Log>;
+    let mut display=perf_log::Monitor::default();
     let mut timing=PerfTime::default();
     let mut history=StepHistory::default();
     let mut resample=false;
@@ -682,6 +699,7 @@ fn drive(session:&mut Session,front:&mut Front,rx:&mpsc::Receiver<Event>,sound:&
     let mut disk_text=disk_activity(prev_disks,prev_disks);
     let mut last_title=String::new();
     let mut active_note:Option<(Instant,String)>=None;
+    front.defer_close(session.prompt_save_on_close);
     loop{
         // Input first: keys wait while the BIOS ring is full.
         let now=Instant::now();
@@ -690,6 +708,47 @@ fn drive(session:&mut Session,front:&mut Front,rx:&mpsc::Receiver<Event>,sound:&
         for event in events{
             match event{
                 Event::Quit=>{trace_snapshot_at_end(session);return Ok("DOS console closed by the user".into());},
+                Event::CloseRequested=>{
+                    if !session.prompt_save_on_close{
+                        front.close_now();
+                        trace_snapshot_at_end(session);
+                        return Ok("DOS console window closed".into());
+                    }
+                    #[cfg(windows)]
+                    {
+                        let target=session.state_path.clone().unwrap_or_else(||std::path::PathBuf::from("PILstate.pilstate"));
+                        match media_dialog::confirm_close_snapshot(&target,target.exists()){
+                            media_dialog::CloseChoice::Cancel=>{note=Some("Close cancelled".into());},
+                            media_dialog::CloseChoice::DiscardAndClose=>{
+                                front.close_now();
+                                trace_snapshot_at_end(session);
+                                return Ok("DOS console window closed".into());
+                            },
+                            media_dialog::CloseChoice::SaveAndClose=>{
+                                let folder_path=session.boot_folder_path.clone();
+                                let cd_path=session.cdrom_path.clone();
+                                match super::savestate::save_session(session,&target,folder_path.as_deref(),cd_path.as_deref()){
+                                    Ok(msg)=>{
+                                        session.state_path=Some(target);
+                                        front.close_now();
+                                        trace_snapshot_at_end(session);
+                                        return Ok(msg);
+                                    },
+                                    Err(e)=>{
+                                        media_dialog::show_error("Save snapshot failed",&e);
+                                        note=Some(e);
+                                    },
+                                }
+                            },
+                        }
+                    }
+                    #[cfg(not(windows))]
+                    {
+                        front.close_now();
+                        trace_snapshot_at_end(session);
+                        return Ok("DOS console window closed".into());
+                    }
+                },
                 Event::Break=>{if !paused{if let Err(refused)=session.ctrl_break()?{note=Some(refused);}}}, 
                 Event::Key(Key::F(11),Mods{ctrl:true,shift:true,alt:false})|Event::HostCommand(17)=>{
                     host_menu_open=false;
@@ -789,6 +848,7 @@ fn drive(session:&mut Session,front:&mut Front,rx:&mpsc::Receiver<Event>,sound:&
                                     eprintln!("{msg}");
                                     front.title(&format!("{}{} | PIL performance monitor: sampling - {msg}",window_title(booted),disk_activity(sample.disks,sample.disks)));
                                     note=Some(msg);
+                                    display=perf_log::Monitor::default();
                                     perf_log=Some(log);
                                 }
                                 Err(e)=>{
@@ -874,16 +934,15 @@ fn drive(session:&mut Session,front:&mut Front,rx:&mpsc::Receiver<Event>,sound:&
                             let gy=(i64::from(y)*i64::from(mh)).div_euclid(i64::from(height)) as i32;
                             let btns=buttons&7;
                             let (dx,dy,prev_btns)=last_serial_mouse.map_or((0,0,0),|(lx,ly,lb)|(gx-lx,gy-ly,lb));
-                            if raw_deltas{
-                                if btns!=prev_btns{session.serial_mouse(0,0,btns)?;}
-                            }else if dx!=0||dy!=0||btns!=prev_btns{
-                                session.serial_mouse(dx,dy,btns)?;
-                            }
+                            let steps=serial_mouse_steps(dx,dy,prev_btns,btns,raw_deltas);
+                            if steps[0].is_some()&&perf_log.is_some(){display.input(now);}
+                            for (sx,sy,sb) in steps.into_iter().flatten(){session.serial_mouse(sx,sy,sb)?;}
                             last_serial_mouse=Some((gx,gy,btns));
                         }else{
                             let view=session.machine().map(|p|p.dos.mouse.view()).ok_or("session state lost")?;
                             let fx=(i64::from(x)*(i64::from(view.max_x)+1)).div_euclid(i64::from(width)) as i32;
                             let fy=(i64::from(y)*(i64::from(view.max_y)+1)).div_euclid(i64::from(height)) as i32;
+                            if perf_log.is_some(){display.input(now);}
                             if raw_deltas{session.mouse_position(fx,fy,buttons)?;}else{session.mouse_signed(fx,fy,buttons)?;}
                         }
                     }
@@ -893,6 +952,7 @@ fn drive(session:&mut Session,front:&mut Front,rx:&mpsc::Receiver<Event>,sound:&
                         let serial_active=serial_mouse_active(session);
                         let active=serial_active||session.machine().is_some_and(|p|p.dos.mouse.view().active);
                         if active&&!front.selects(active,shift){
+                            if perf_log.is_some(){display.input(now);}
                             if serial_active{
                                 let btns=last_serial_mouse.map_or(0,|(_,_,b)|b);
                                 session.serial_mouse(dx,dy,btns)?;
@@ -931,6 +991,7 @@ fn drive(session:&mut Session,front:&mut Front,rx:&mpsc::Receiver<Event>,sound:&
             if perf.is_some(){
                 perf=PerfSample::read(session).map(|sample|(Instant::now(),sample));
                 timing=PerfTime::default();
+                display=perf_log::Monitor::default();
             }
             history=StepHistory::default();
             resample=false;
@@ -948,6 +1009,7 @@ fn drive(session:&mut Session,front:&mut Front,rx:&mpsc::Receiver<Event>,sound:&
             if !paste_pacer.ready(key,now,guest_steps,guest_idle){break;}
             if matches!(key,PendingKey::Paste{..})&&!session.paste_ready()?{break;}
             if key.send(session)?{
+                if perf_log.is_some(){display.input(now);}
                 pending.pop_front();
                 paste_pacer.sent(key,now,guest_steps);
                 sent_key=true;
@@ -994,11 +1056,12 @@ fn drive(session:&mut Session,front:&mut Front,rx:&mpsc::Receiver<Event>,sound:&
                 if let Some(sample)=PerfSample::read(session){
                     perf=Some((now,sample));
                     let interval=std::mem::take(&mut timing);
+                    let totals=std::mem::take(&mut display.totals);
                     if let Some(rate)=sample.rates(previous,elapsed){
                         let speed=history.steps_per_second(rate.step_delta,elapsed);
                         if let Some(p)=session.machine(){
                             if let Some(log)=perf_log.as_mut(){
-                                let row=perf_log::Interval{elapsed,rate:&rate,speed,percentages:interval.percentages(elapsed),
+                                let row=perf_log::Interval{elapsed,display:totals,rate:&rate,speed,percentages:interval.percentages(elapsed),
                                     disks:(sample.disks,previous.disks),pc:(p.selectors[1],p.cpu.eip)};
                                 if let Err(e)=log.record(now,&row){
                                     let msg=log.message(&format!("CSV write failed ({e}) for"));
@@ -1007,9 +1070,9 @@ fn drive(session:&mut Session,front:&mut Front,rx:&mpsc::Receiver<Event>,sound:&
                                     perf_log=None;
                                 }
                             }
-                            front.title(&format!("{}{} | {:.2} Msteps/s avg | {} | native {} | block/native {} | ins/block {} | blocks/run {} | decode {} | {:04X}:{:08X}",
-                                window_title(p.booted),disk_activity(sample.disks,previous.disks),speed/1_000_000.0,interval.summary(elapsed),perf_percent(rate.native),perf_percent(rate.block_share),
-                                perf_average(rate.block_length),perf_average(rate.chain_length),perf_percent(rate.cache),p.selectors[1],p.cpu.eip));
+                            front.title(&format!("{}{} | {:.2} Msteps/s avg |{} | {:04X}:{:08X}",
+                                window_title(p.booted),disk_activity(sample.disks,previous.disks),
+                                speed/1_000_000.0,interval.summary(elapsed),p.selectors[1],p.cpu.eip));
                         }
                     }else{history=StepHistory::default();}
                 }
@@ -1041,7 +1104,7 @@ fn drive(session:&mut Session,front:&mut Front,rx:&mpsc::Receiver<Event>,sound:&
         let waiting=status=="waiting_input";
         if (waiting&&!halted)||last_present.elapsed()>=FRAME{
             let start=perf.map(|_|Instant::now());
-            front.present(session,current_note)?;
+            front.present_monitored(session,current_note,perf_log.as_ref().map(|_|&mut display))?;
             last_present=Instant::now();
             if let Some(start)=start{timing.display+=last_present.duration_since(start);}
         }
@@ -1069,6 +1132,7 @@ fn drive(session:&mut Session,front:&mut Front,rx:&mpsc::Receiver<Event>,sound:&
             "exit"=>{front.present(session,None)?;trace_snapshot_at_end(session);return Ok(format!("DOS program ended: {detail}"));},
             _=>{
                 if hold_window_on_halt(front.has_window(),session.machine().is_some_and(|p|p.booted),status,&detail){
+                    front.defer_close(false);
                     wait_halted_window(session,front,rx,com1_log,capture.is_some())?;
                 }else{
                     front.present(session,None)?;
@@ -1106,6 +1170,7 @@ fn wait_halted_window(session:&mut Session,front:&mut Front,rx:&mpsc::Receiver<E
         for event in events{
             match event{
                 Event::Quit=>return Ok(()),
+                Event::CloseRequested=>{front.close_now();return Ok(());},
                 Event::Copy|Event::HostCommand(1)=>{
                     match front.copy(session){
                         Ok(msg)=>note=msg,
@@ -1136,9 +1201,14 @@ fn wait_halted_window(session:&mut Session,front:&mut Front,rx:&mpsc::Receiver<E
     Ok(())
 }
 
-/// The host side: a terminal, a window, or both (Windows terminal with
-/// graphics in a window).
+#[cfg(any(unix,windows))]
+#[path="viewer.rs"]
+mod viewer;
+
+/// A terminal, native window or local viewer.
 pub(crate) struct Front{
+    #[cfg(any(unix,windows))]
+    viewer:Option<viewer::Display>,
     tty:Option<tty::Terminal>,
     #[cfg(any(windows,all(unix,feature="x11")))]
     window:Option<WindowFront>,
@@ -1509,21 +1579,29 @@ impl Front{
         {let _=(session,id);None}
     }
     pub(crate) fn open(window:bool,tx:mpsc::Sender<Event>)->Result<Self,String>{
+        Self::open_console(window,tx,false)
+    }
+    fn open_console(window:bool,tx:mpsc::Sender<Event>,viewer:bool)->Result<Self,String>{
+        let window=window&&!viewer;
         #[cfg(not(any(windows,all(unix,feature="x11"))))]
         if window{return Err("the DOS console window needs Windows, or Linux built with --features x11; use --tty".into());}
         #[cfg(all(unix,feature="x11"))]
         if window{crate::dine_x11::check()?;}
-        let tty=if window{None}else{Some(tty::Terminal::open(tx.clone())?)};
+        let tty=if window||viewer{None}else{Some(tty::Terminal::open(tx.clone())?)};
         #[cfg(windows)]
-        let (window,window_tx)=if window{(Some(WindowFront::new(tx)),None)}else{(None,Some(tx))};
+        let (window,window_tx)=if window{(Some(WindowFront::new(tx)),None)}else if !viewer{(None,Some(tx))}else{(None,None)};
         #[cfg(all(unix,feature="x11"))]
         let window=if window{Some(WindowFront::new(tx))}else{None};
         #[cfg(not(any(windows,all(unix,feature="x11"))))]
         let _=tx;
-        Ok(Self{tty,#[cfg(any(windows,all(unix,feature="x11")))]window,#[cfg(windows)]window_tx,held:Vec::new(),previous:None,previous_cursor:None,graphics_note:false,graphics_cache:None,selecting:select::Selecting::default(),grid:(0,0),host_pointer:HostPointer::Show,cpu_khz:None})
+        #[cfg(any(unix,windows))]
+        let viewer=if viewer{Some(viewer::Display::open()?)}else{None};
+        Ok(Self{#[cfg(any(unix,windows))]viewer,tty,#[cfg(any(windows,all(unix,feature="x11")))]window,#[cfg(windows)]window_tx,held:Vec::new(),previous:None,previous_cursor:None,graphics_note:false,graphics_cache:None,selecting:select::Selecting::default(),grid:(0,0),host_pointer:HostPointer::Show,cpu_khz:None})
     }
     pub(crate) fn poll(&mut self,events:&mut Vec<Event>)->Result<(),String>{
         events.splice(0..0,self.held.drain(..));
+        #[cfg(any(unix,windows))]
+        if let Some(v)=self.viewer.as_mut(){v.poll(events);}
         if let Some(t)=self.tty.as_mut(){t.poll(events)?;}
         Ok(())
     }
@@ -1612,8 +1690,22 @@ impl Front{
         if let Some(w)=self.window.as_ref(){return w.closed();}
         false
     }
+    pub(crate) fn defer_close(&self,defer:bool){
+        #[cfg(any(windows,all(unix,feature="x11")))]
+        if let Some(w)=self.window.as_ref(){w.window.defer_close(defer);}
+        let _=defer;
+    }
+    pub(crate) fn close_now(&self){
+        #[cfg(any(windows,all(unix,feature="x11")))]
+        if let Some(w)=self.window.as_ref(){w.window.close_now();}
+    }
     fn present(&mut self,session:&Session,note:Option<String>)->Result<(),String>{
+        self.present_monitored(session,note,None)
+    }
+    fn present_monitored(&mut self,session:&Session,note:Option<String>,_monitor:Option<&mut perf_log::Monitor>)->Result<(),String>{
         let p=session.machine().ok_or("session state lost")?;
+        #[cfg(any(unix,windows))]
+        if let Some(v)=self.viewer.as_mut(){return v.present(session);}
         let graphics=graphics_mode(p);
         #[cfg(windows)]
         {
@@ -1632,7 +1724,7 @@ impl Front{
                 w.window.guest_system_keys(p.booted);
                 w.window.hide_pointer(self.host_pointer.hides(guest_mouse_visible(p)));
                 w.window.confine_pointer(relative_mouse_active(p));
-                w.present(session,selection)?;
+                w.present(session,selection,_monitor)?;
             }
         }
         if let Some(t)=self.tty.as_mut(){
@@ -1675,6 +1767,41 @@ impl Front{
     }
 }
 
+#[cfg(any(windows,unix))]
+fn scan_text(session:&Session,font:&[u8],started:Instant)->Result<(usize,usize,Vec<u32>),String>{
+    let p=session.machine().ok_or("session state lost")?;
+    let cell_width=if p.vga.idle.seq[1]&1!=0{8}else{super::vga_text::CELL_WIDTH};
+    let cell_height=(usize::from(p.vga.crtc()[9]&0x1f)+1).clamp(1,super::vga_text::CELL_HEIGHT);
+    let bright_bg=p.vga.attr[16]&8==0;
+    let pan_x=usize::from(p.vga.attr[0x13]&7);
+    let pan_y=usize::from(p.vga.crtc()[8]&0x1f).min(cell_height.saturating_sub(1));
+    let (cells,fetch_cols,columns,rows,(row,column))=session.screen_with_margin(pan_x>0,pan_y>0)?;
+    let font=visible_text_font(p,font);
+    // The hardware cursor blinks at about 3.75 Hz (16 frames of 60).
+    let on=started.elapsed().as_millis()/267%2==0;
+    let cursor=cursor_shape(p).filter(|_|on).map(|(a,b)|(row,column,a,b));
+    let rgb=p.vga.planar_rgb();
+    let palette:[u32;16]=std::array::from_fn(|i|{
+        let [r,g,b]=rgb[i];
+        (u32::from(r)<<16)|(u32::from(g)<<8)|u32::from(b)
+    });
+    let top=super::vga_text::text_pixels_vga_panned(&cells,fetch_cols,columns,rows,&font,cursor,cell_width,cell_height,bright_bg,&palette,pan_x,pan_y);
+    // Line Compare counts physical CRTC scanlines. Do not truncate
+    // odd split positions when the logical glyph rows are doubled.
+    let c=p.vga.crtc();
+    let lc=u32::from(c[0x18])|((u32::from(c[7])&0x10)<<4)|((u32::from(c[9])&0x40)<<3);
+    let double_scan=c[9]&0x80!=0;
+    let split_y=(lc+1) as usize;
+    let physical_height=top.1*if double_scan{2}else{1};
+    let bottom=if split_y<physical_height{
+        let bot_pan_x=if p.vga.attr[16]&0x20!=0{0}else{pan_x};
+        let (bcells,bfetch,bcols,brows,(brow,bcol))=session.screen_at_origin(0,bot_pan_x>0,false)?;
+        let bcursor=cursor_shape(p).filter(|_|on).map(|(a,b)|(brow,bcol,a,b));
+        Some(super::vga_text::text_pixels_vga_panned(&bcells,bfetch,bcols,brows,&font,bcursor,cell_width,cell_height,bright_bg,&palette,bot_pan_x,0))
+    }else{None};
+    Ok(super::vga_text::compose_text_scanout(top,bottom,double_scan,split_y))
+}
+
 // Programs can upload an alternate CP437 glyph set to VGA plane 2. Preserve
 // the built-in ROM font for untouched glyphs: text font VRAM is initially zero.
 #[cfg(any(windows,unix,test))]
@@ -1699,6 +1826,7 @@ struct WindowFront{
     started:Instant,
     last:Option<(usize,usize,Vec<u32>)>,
     last_graphics_stamp:Option<(u64,u64,u8,Option<(u16,u16,u16,u16,u64)>)>,
+    last_surface_key:Option<(usize,usize,usize,u8)>,
 }
 #[cfg(any(windows,all(unix,feature="x11")))]
 impl WindowFront{
@@ -1712,69 +1840,76 @@ impl WindowFront{
             }
         }).ok();
         let font=super::vga_text::font().unwrap_or_else(|_|vec![0;256*super::vga_text::CELL_HEIGHT]);
-        Self{window:crate::dine_window::Window::interactive("PIL console",input),font,started:Instant::now(),last:None,last_graphics_stamp:None}
+        Self{window:crate::dine_window::Window::interactive("PIL console",input),font,started:Instant::now(),last:None,last_graphics_stamp:None,last_surface_key:None}
     }
     fn closed(&self)->bool{self.window.closed()}
     fn present_text(&mut self,cells:&[u8],cursor:Option<(u32,u32)>){
         let on=self.started.elapsed().as_millis()/267%2==0;
         let frame=text_pixels(cells,80,&self.font,cursor.filter(|_|on).map(|(r,c)|(r,c,13,14)));
         if self.last.as_ref()==Some(&frame){return;}
+        self.last_surface_key=None;
         self.window.present(crate::dine_window::Frame{width:frame.0 as i32,height:frame.1 as i32,pixels:frame.2.clone()});
         self.last=Some(frame);
     }
-    fn present(&mut self,session:&Session,selection:Option<(select::Selection,u32,u32)>)->Result<(),String>{
+    fn submit(&mut self,frame:crate::dine_window::Frame,monitor:Option<&mut perf_log::Monitor>){
+        let Some(m)=monitor else{return self.window.present(frame);};
+        let bytes=std::mem::size_of_val(frame.pixels.as_slice());
+        let start=Instant::now();
+        self.window.present(frame);
+        m.submitted(bytes,start,Instant::now());
+    }
+    fn submit_surface(&mut self,surface:crate::dine_surface::Surface,monitor:Option<&mut perf_log::Monitor>){
+        let Some(m)=monitor else{return self.window.present_surface(surface);};
+        let bytes=surface.byte_len();
+        let start=Instant::now();
+        self.window.present_surface(surface);
+        m.submitted(bytes,start,Instant::now());
+    }
+    fn present(&mut self,session:&Session,selection:Option<(select::Selection,u32,u32)>,mut monitor:Option<&mut perf_log::Monitor>)->Result<(),String>{
         let p=session.machine().ok_or("session state lost")?;
         if graphics_mode(p){
             let stamp=crate::dos::desktop_graphics_stamp(p);
-            if self.last_graphics_stamp.as_ref()==Some(&stamp){return Ok(());}
+            if self.last_graphics_stamp.as_ref()==Some(&stamp){
+                if let Some(m)=monitor{m.totals.skipped+=1;}
+                return Ok(());
+            }
+            let start=monitor.as_ref().map(|_|Instant::now());
+            if let Some(mut surface)=crate::dos::desktop_vbe_surface(p){
+                if let (Some(m),Some(t))=(monitor.as_mut(),start){m.totals.convert+=t.elapsed();}
+                let key=(surface.width,surface.height,surface.stride,surface.format.tag());
+                if self.last_surface_key!=Some(key){
+                    surface.dirty=crate::dine_surface::DirtyRegion::Full;
+                    self.last_surface_key=Some(key);
+                }
+                self.last_graphics_stamp=Some(stamp);
+                self.last=None;
+                self.submit_surface(surface,monitor);
+                return Ok(());
+            }
+            self.last_surface_key=None;
             let Some((width,height,pixels))=desktop_vga_frame(p) else{
                 self.last_graphics_stamp=None;
                 self.last=None;
                 self.window.no_frame();
                 return Ok(());
             };
+            if let (Some(m),Some(t))=(monitor.as_mut(),start){m.totals.convert+=t.elapsed();}
             self.last_graphics_stamp=Some(stamp);
             self.last=None;
-            self.window.present(crate::dine_window::Frame{width:width as i32,height:height as i32,pixels});
+            self.submit(crate::dine_window::Frame{width:width as i32,height:height as i32,pixels},monitor);
             return Ok(());
         }
         self.last_graphics_stamp=None;
-        let frame={
-            let cell_width=if p.vga.idle.seq[1]&1!=0{8}else{super::vga_text::CELL_WIDTH};
-            let cell_height=(usize::from(p.vga.crtc()[9]&0x1f)+1).clamp(1,super::vga_text::CELL_HEIGHT);
-            let bright_bg=p.vga.attr[16]&8==0;
-            let pan_x=usize::from(p.vga.attr[0x13]&7);
-            let pan_y=usize::from(p.vga.crtc()[8]&0x1f).min(cell_height.saturating_sub(1));
-            let (cells,fetch_cols,columns,rows,(row,column))=session.screen_with_margin(pan_x>0,pan_y>0)?;
-            let font=visible_text_font(p,&self.font);
-            // The hardware cursor blinks at about 3.75 Hz (16 frames of 60).
-            let on=self.started.elapsed().as_millis()/267%2==0;
-            let cursor=cursor_shape(p).filter(|_|on).map(|(a,b)|(row,column,a,b));
-            let rgb=p.vga.planar_rgb();
-            let palette:[u32;16]=std::array::from_fn(|i|{
-                let [r,g,b]=rgb[i];
-                (u32::from(r)<<16)|(u32::from(g)<<8)|u32::from(b)
-            });
-            let top=super::vga_text::text_pixels_vga_panned(&cells,fetch_cols,columns,rows,&font,cursor,cell_width,cell_height,bright_bg,&palette,pan_x,pan_y);
-            // Line Compare counts physical CRTC scanlines. Do not truncate
-            // odd split positions when the logical glyph rows are doubled.
-            let c=p.vga.crtc();
-            let lc=u32::from(c[0x18])|((u32::from(c[7])&0x10)<<4)|((u32::from(c[9])&0x40)<<3);
-            let double_scan=c[9]&0x80!=0;
-            let split_y=(lc+1) as usize;
-            let physical_height=top.1*if double_scan{2}else{1};
-            let bottom=if split_y<physical_height{
-                let bot_pan_x=if p.vga.attr[16]&0x20!=0{0}else{pan_x};
-                let (bcells,bfetch,bcols,brows,(brow,bcol))=session.screen_at_origin(0,bot_pan_x>0,false)?;
-                let bcursor=cursor_shape(p).filter(|_|on).map(|(a,b)|(brow,bcol,a,b));
-                Some(super::vga_text::text_pixels_vga_panned(&bcells,bfetch,bcols,brows,&font,bcursor,cell_width,cell_height,bright_bg,&palette,bot_pan_x,0))
-            }else{None};
-            Some(super::vga_text::compose_text_scanout(top,bottom,double_scan,split_y))
-        };
-        let Some(mut frame)=frame else{self.window.no_frame();return Ok(());};
+        self.last_surface_key=None;
+        let start=monitor.as_ref().map(|_|Instant::now());
+        let mut frame=scan_text(session,&self.font,self.started)?;
         if let Some((s,columns,rows))=selection{select::highlight(&mut frame,columns,rows,s);}
-        if self.last.as_ref()==Some(&frame){return Ok(());}
-        self.window.present(crate::dine_window::Frame{width:frame.0 as i32,height:frame.1 as i32,pixels:frame.2.clone()});
+        if let (Some(m),Some(t))=(monitor.as_mut(),start){m.totals.convert+=t.elapsed();}
+        if self.last.as_ref()==Some(&frame){
+            if let Some(m)=monitor{m.totals.skipped+=1;}
+            return Ok(());
+        }
+        self.submit(crate::dine_window::Frame{width:frame.0 as i32,height:frame.1 as i32,pixels:frame.2.clone()},monitor);
         self.last=Some(frame);
         Ok(())
     }
@@ -1810,6 +1945,7 @@ fn window_event(input:crate::dine_window::Input)->Option<Event>{
         Input::Mouse{x,y,width,height,buttons,shift,raw_deltas}=>Some(Event::Mouse{x,y,width,height,buttons,shift,raw_deltas}),
         Input::MouseDelta{dx,dy,shift}=>Some(Event::MouseDelta{dx,dy,shift}),
         Input::Menu{id}=>Some(Event::HostCommand(id)),
+        Input::CloseRequested=>Some(Event::CloseRequested),
         Input::NumLock(on)=>Some(Event::HostNumLock(on)),
         Input::CapsLock(on)=>Some(Event::HostCapsLock(on)),
         Input::Physical{..}|Input::Text{..}|Input::DeadKey|Input::FocusLost=>None,

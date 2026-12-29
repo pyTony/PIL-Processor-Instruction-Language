@@ -18,6 +18,13 @@ pub(super) fn exception_diagnostic(p:&Loaded,vector:u8)->String{
     let stack_words=if p.image.paging&&p.history.enabled(){history::sample_return_stack(p)}else{sample_stack_words(p)};
     let _=write!(out,r#","pre_fault":{{"cs_cache":{},"stack_words":{:?},"stack_sample_available":{},"vm86":{},"history_enabled":{},"history_capacity":{}"#,
         cs_cache_json(p),stack_words,!p.image.paging||!stack_words.is_empty(),p.image.segment_state().v86(),p.history.enabled(),p.history.capacity());
+    // String and stack faults also depend on hidden data-segment caches;
+    // a real-mode selector alone cannot distinguish a flat unreal-mode cache.
+    let caches=p.image.segments.iter().map(|cache|format!(
+        r#"{{"base":{},"limit":{},"access":{}}}"#,
+        cache.base,cache.limit,quote(&format!("{:?}",cache.access))
+    )).collect::<Vec<_>>().join(",");
+    let _=write!(out,r#","segment_caches":[{caches}]"#);
     if p.history.enabled(){
         // The instruction fetch above already establishes the access.
         // Record its backing bus address as well as the visible CS:EIP.

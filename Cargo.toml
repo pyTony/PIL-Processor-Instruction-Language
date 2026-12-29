@@ -25,7 +25,7 @@ name = "dine"
 path = "src/lib.rs"
 crate-type = ["rlib", "cdylib"]
 # The shared implementation owns the unit tests. The binary is a thin caller.
-# tools/verify_dine_library.py also exercises the C ABI on both hosts.
+# tests/integration/verify_dine_library.py also exercises the C ABI on both hosts.
 
 [features]
 default = ["dine-library"]

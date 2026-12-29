@@ -17,6 +17,44 @@ struct Browse{owner:Handle,root:*const c_void,display:*mut u16,title:*const u16,
 extern "system"{fn SHBrowseForFolderW(info:*const Browse)->*mut c_void;fn SHGetPathFromIDListW(id:*const c_void,path:*mut u16)->i32;}
 #[link(name="ole32")]
 extern "system"{fn CoInitializeEx(reserved:*mut c_void,mode:u32)->i32;fn CoUninitialize();fn CoTaskMemFree(memory:*mut c_void);}
+#[link(name="user32")]
+extern "system"{fn MessageBoxW(owner:Handle,text:*const u16,caption:*const u16,kind:u32)->i32;}
+
+pub(super) enum CloseChoice{SaveAndClose,DiscardAndClose,Cancel}
+
+pub(super) fn close_prompt_text(path:&std::path::Path,exists:bool)->String{
+    let name=path.file_name().and_then(|n|n.to_str()).unwrap_or("PILstate.pilstate");
+    if exists{
+        format!("Update snapshot '{name}' before closing?\n\nYes: Update snapshot and close\nNo: Discard changes and close\nCancel: Keep running\n\nTip: Use Menu -> State -> Save state as... to save under a new name.")
+    }else{
+        format!("Save a snapshot to '{name}' before closing?\n\nYes: Save snapshot and close\nNo: Discard changes and close\nCancel: Keep running\n\nTip: Use Menu -> State -> Save state as... to choose a different file.")
+    }
+}
+
+pub(super) fn confirm_close_snapshot(path:&std::path::Path,exists:bool)->CloseChoice{
+    const MB_YESNOCANCEL:u32=0x0000_0003;
+    const MB_ICONQUESTION:u32=0x0000_0020;
+    const MB_SETFOREGROUND:u32=0x0001_0000;
+    const IDYES:i32=6;
+    const IDNO:i32=7;
+    let text:Vec<u16>=close_prompt_text(path,exists).encode_utf16().chain(Some(0)).collect();
+    let caption:Vec<u16>="Close PIL session\0".encode_utf16().collect();
+    // Pass null owner to avoid cross-thread modal deadlock with the dine-vga window thread.
+    match unsafe{MessageBoxW(ptr::null_mut(),text.as_ptr(),caption.as_ptr(),MB_YESNOCANCEL|MB_ICONQUESTION|MB_SETFOREGROUND)}{
+        IDYES=>CloseChoice::SaveAndClose,
+        IDNO=>CloseChoice::DiscardAndClose,
+        _=>CloseChoice::Cancel,
+    }
+}
+
+pub(super) fn show_error(title:&str,message:&str){
+    const MB_OK:u32=0x0000_0000;
+    const MB_ICONERROR:u32=0x0000_0010;
+    const MB_SETFOREGROUND:u32=0x0001_0000;
+    let text:Vec<u16>=message.encode_utf16().chain(Some(0)).collect();
+    let caption:Vec<u16>=title.encode_utf16().chain(Some(0)).collect();
+    unsafe{MessageBoxW(ptr::null_mut(),text.as_ptr(),caption.as_ptr(),MB_OK|MB_ICONERROR|MB_SETFOREGROUND);}
+}
 
 fn path(buffer:&[u16])->PathBuf{
     use std::os::windows::ffi::OsStringExt;
@@ -43,6 +81,7 @@ pub(crate) fn config_file(key:&str)->Result<Option<PathBuf>,String>{
         "load_state"=>"Saved machines\0*.pilstate\0All files\0*.*\0\0",
         "diskset_a"|"diskset_b"=>"Disk lists\0*.lst;*.txt\0All files\0*.*\0\0",
         "cdrom"=>"CD-ROM images\0*.iso\0All files\0*.*\0\0",
+        "boot_hd"=>"Fixed disk images\0*.img;*.ima;*.vmdk\0All files\0*.*\0\0",
         _=>"Disk images\0*.img;*.ima\0All files\0*.*\0\0",
     };
     choose_file(filter,"Select configuration file path",false).map(|selection|selection.map(|(path,_)|path))

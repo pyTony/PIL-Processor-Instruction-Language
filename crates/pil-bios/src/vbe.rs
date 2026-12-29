@@ -333,6 +333,7 @@ fn activate_vbe_mode<F>(
     });
     p.vga.display = Display { mode: BDA_VBE_MODE, columns: cols, rows };
     p.vga.mode_sets = p.vga.mode_sets.wrapping_add(1);
+    pil_pc::pci::sync_dine_layout(p);
     Ok(())
 }
 
@@ -506,6 +507,7 @@ fn scanline_length<F>(p: &mut Machine<F>) -> Result<(), String> {
             }
             vbe.bytes_per_scanline = requested;
             p.vga.vbe.active = Some(vbe);
+            pil_pc::pci::sync_dine_layout(p);
             set_bx(p, requested);
             set_cx(p, pixels_for_scanline(vbe.format, requested));
             set_dx(p, max_lines.min(u16::MAX as usize) as u16);
@@ -556,6 +558,7 @@ fn display_start<F>(p: &mut Machine<F>) -> Result<(), String> {
             vbe.display_start_x = cx;
             vbe.display_start_y = dx;
             p.vga.vbe.active = Some(vbe);
+            pil_pc::pci::sync_dine_layout(p);
             set_ax(p, 0x004f);
         }
         0x01 => {

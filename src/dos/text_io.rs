@@ -66,30 +66,46 @@ pub(crate) fn timed(session:&mut Session,budget:usize)->Result<(std::time::Durat
     Err(format!("DOS timing exceeded its {budget}-step budget before exit or input wait"))
 }
 pub(crate) fn run(session:&mut Session,options:&host_console::Options,plain:bool)->Result<i32,String>{
+    run_mode(session,options,plain,options.window)
+}
+fn write_stdout_line(text:&str){
+    let _=writeln!(io::stdout(),"{text}");
+}
+fn run_mode(session:&mut Session,options:&host_console::Options,plain:bool,explicit_window:bool)->Result<i32,String>{
     let mode=std::env::var("DINE_TEXT").unwrap_or_else(|_|"auto".into());
-    if !matches!(mode.as_str(),"auto"|"terminal"|"headless"){return Err("DINE_TEXT must be auto, terminal or headless".into());}
+    let viewer=cfg!(any(unix,windows))&&mode=="viewer";
+    if viewer&&(plain||explicit_window){
+        return Err("DINE_TEXT=viewer requires the console without --window or --plain".into());
+    }
+    if !viewer&&!matches!(mode.as_str(),"auto"|"terminal"|"headless"){return Err("DINE_TEXT must be auto, terminal, headless or viewer".into());}
     let tty=io::stdin().is_terminal()&&io::stdout().is_terminal();
     if !plain&&mode=="terminal"&&!tty{return Err("DINE_TEXT=terminal requires terminal stdin and stdout".into());}
-    if plain||mode=="headless"||!options.window&&!tty{
+    if plain||mode=="headless"||!viewer&&!options.window&&!tty{
         host_console::configure(session,options)?;
         stream(session,&mut io::stdin().lock(),&mut io::stdout().lock())
     }else{
         // The window or alternate screen has closed: say how the program ended.
-        println!("{}",host_console::run(session,options)?);
+        write_stdout_line(&host_console::run(session,options,viewer)?);
         match session.status().0{"exit"=>Ok(exit_code(session).unwrap_or(0)),"running"|"waiting_input"=>Ok(0),_=>Err(format!("DOS stopped: {}",session.status().1))}
     }
 }
 pub(crate) fn cli(args:&[String],text_alias:bool,log_path:&str)->Result<i32,String>{
-    with_runner(args,text_alias,log_path,|session,options,plain|run(session,options,plain))
+    with_runner_mode(args,text_alias,log_path,|session,options,plain,explicit_window|run_mode(session,options,plain,explicit_window))
 }
 
 /// Setup and the command line use the same profile resolution and machine lifecycle.
 pub(crate) fn with_runner(args:&[String],text_alias:bool,log_path:&str,
     mut run:impl FnMut(&mut Session,&mut host_console::Options,bool)->Result<i32,String>
 )->Result<i32,String>{
+    with_runner_mode(args,text_alias,log_path,|session,options,plain,_|run(session,options,plain))
+}
+fn with_runner_mode(args:&[String],text_alias:bool,log_path:&str,
+    mut run:impl FnMut(&mut Session,&mut host_console::Options,bool,bool)->Result<i32,String>
+)->Result<i32,String>{
     let(mut config,mut mount,mut tail,mut fpu,mut cpu,mut ram_mb,mut program)=(None,None,None,None,None,None,None);
     let mut options=host_console::Options{window:cfg!(windows)&&!text_alias,mouse:false,ansi:false,country:None,utc_offset:None,host_pointer:Default::default(),speaker_volume:host_console::speaker::DEFAULT_VOLUME,rtc_year:None,guest_keymap:None,cpu_khz:None};
     let mut plain=false;
+    let mut explicit_window=false;
     let mut net=false;
     let mut boot:Option<(String,u8)>=None;
     let mut cdrom=None;
@@ -105,7 +121,7 @@ pub(crate) fn with_runner(args:&[String],text_alias:bool,log_path:&str,
     let mut at=0;
     while at<args.len(){
         match args[at].as_str(){
-            "--tty"|"--rust-graphics"=>options.window=false,"--window"=>options.window=true,"--plain"=>{plain=true;options.window=false;},
+            "--tty"|"--rust-graphics"=>{options.window=false;explicit_window=false;},"--window"=>{options.window=true;explicit_window=true;},"--plain"=>{plain=true;options.window=false;explicit_window=false;},
             "--ansi"=>options.ansi=true,"--mouse"=>options.mouse=true,"--net"=>net=true,
             "--host-pointer"=>{
                 let value=args.get(at+1).ok_or("missing DOS console option value")?;
@@ -185,14 +201,15 @@ pub(crate) fn with_runner(args:&[String],text_alias:bool,log_path:&str,
                 cdrom.or(defaults.cdrom.as_deref()).map(std::path::Path::new),
                 cow,net||defaults.net,force_load_state)?;
             session.boot_folder_path=directory;
+            session.prompt_save_on_close=true;
             resumed=true;
-            let result=run(&mut session,&mut options,plain);
+            let result=run(&mut session,&mut options,plain,explicit_window);
             session.log_stop(&mut dos::stoplog::Logger::new(log_path,&state_path.to_string_lossy()));
             result
         })();
         if let Some((fd,_))=folder_disk{
             if cow || !resumed {let _=std::fs::remove_file(&fd.image);}
-            else {println!("--hd-folder {}",fd.finish()?);}
+            else {write_stdout_line(&format!("--hd-folder {}",fd.finish()?));}
         }
         return result;
     }
@@ -225,6 +242,7 @@ pub(crate) fn with_runner(args:&[String],text_alias:bool,log_path:&str,
                 if net{let nic=crate::pc::rtl8139::Rtl8139::new(true);nic.sync_mmio(&mut machine.ram);machine.nic=Some(nic);}
                 let mut session=dos::session::Session::new(machine);
                 session.state_path=Some(dos::savestate::default_state_path(&image));
+                session.prompt_save_on_close=cow;
                 session.boot_folder_path=directory.clone();
                 session.cdrom_path=cdrom.map(std::path::PathBuf::from).or_else(||
                     (drive!=0x80 && session.machine().is_some_and(|m|m.disks.cdrom.is_some())).then(||std::path::PathBuf::from(&image)));
@@ -236,7 +254,7 @@ pub(crate) fn with_runner(args:&[String],text_alias:bool,log_path:&str,
                     let disks=std::iter::once(std::path::PathBuf::from(&image)).chain(floppies.iter().cloned()).collect();
                     session.boot_diskettes(disks)?;
                 }
-                let result=run(&mut session,&mut options,plain);
+                let result=run(&mut session,&mut options,plain,explicit_window);
                 session.log_stop(&mut dos::stoplog::Logger::new(log_path,&image));
                 if let FolderMenu::Restart(next)=session.folder_menu{restart=Some(next);}
                 result
@@ -247,7 +265,7 @@ pub(crate) fn with_runner(args:&[String],text_alias:bool,log_path:&str,
                     std::fs::remove_file(&folder.image).map_err(|e|format!("{}: {e}",folder.image.display()))?;
                     return result;
                 }
-                match folder.finish(){Ok(report)=>println!("--hd-folder {report}"),Err(e)=>{eprintln!("--hd-folder {e}");if result.is_ok(){return Err(e);}}}
+                match folder.finish(){Ok(report)=>write_stdout_line(&format!("--hd-folder {report}")),Err(e)=>{eprintln!("--hd-folder {e}");if result.is_ok(){return Err(e);}}}
             }
             let Some(next)=restart else{return result};
             result?;
@@ -265,7 +283,7 @@ pub(crate) fn with_runner(args:&[String],text_alias:bool,log_path:&str,
     // its mounted drives.
     if let Some(disk)=&hard_disk{session.attach_fixed_disk(crate::pc::disks::Disk::fixed_file(std::path::Path::new(disk))?)?;}
     if net{if let Some(m)=session.machine_mut(){let nic=crate::pc::rtl8139::Rtl8139::new(true);nic.sync_mmio(&mut m.ram);m.nic=Some(nic);}}
-    let result=run(&mut session,&mut options,plain);
+    let result=run(&mut session,&mut options,plain,explicit_window);
     session.log_stop(&mut dos::stoplog::Logger::new(log_path,path));
     result
 }

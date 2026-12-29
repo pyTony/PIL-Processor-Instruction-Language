@@ -8,12 +8,128 @@ pub const BANK_SIZE: usize = 0x10000;
 pub const WINDOW_BASE: usize = 0xa0000;
 pub const LFB_BASE: u32 = 0xe000_0000;
 
+pub const OVERLAY_I420: u8 = 1;
+pub const OVERLAY_YV12: u8 = 2;
+pub const OVERLAY_YUY2: u8 = 3;
+
+/// Transient host-only video overlay descriptor pointing into SVGA VRAM.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct VideoOverlaySpec {
+    pub format: u8,
+    pub src_w: u16,
+    pub src_h: u16,
+    pub src_offset: usize,
+    pub dst_x: u16,
+    pub dst_y: u16,
+    pub dst_w: u16,
+    pub dst_h: u16,
+    pub generation: u64,
+}
+
+/// Byte size required for a packed/planar YUV overlay frame, or `None` if invalid.
+pub fn overlay_byte_len(format: u8, src_w: usize, src_h: usize) -> Option<usize> {
+    if src_w == 0 || src_h == 0 || !src_w.is_multiple_of(2) {
+        return None;
+    }
+    match format {
+        OVERLAY_I420 | OVERLAY_YV12 => {
+            if !src_h.is_multiple_of(2) {
+                return None;
+            }
+            let y = src_w.checked_mul(src_h)?;
+            let uv = (src_w / 2).checked_mul(src_h / 2)?;
+            y.checked_add(uv)?.checked_add(uv)
+        }
+        OVERLAY_YUY2 => src_w.checked_mul(src_h)?.checked_mul(2),
+        _ => None,
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+struct OverlaySlot {
+    spec: Option<VideoOverlaySpec>,
+    next_gen: u64,
+}
+
+impl PartialEq for OverlaySlot {
+    fn eq(&self, _other: &Self) -> bool {
+        true
+    }
+}
+
+impl Eq for OverlaySlot {}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SvgaVram {
     vram: Vec<u8>,
     bank: u16,
     banked: bool,
     lfb: bool,
+    dirty: DirtyRange,
+    overlay: OverlaySlot,
+}
+
+// Host-only dirty byte bounds `[start, end)`. Architectural equality ignores
+// dirty tracking so backend comparisons see only guest-visible VRAM state.
+struct DirtyRange(std::cell::Cell<(usize, usize)>);
+
+impl DirtyRange {
+    const CLEAN: (usize, usize) = (usize::MAX, 0);
+
+    fn full(len: usize) -> Self {
+        if len == 0 {
+            Self(std::cell::Cell::new(Self::CLEAN))
+        } else {
+            Self(std::cell::Cell::new((0, len)))
+        }
+    }
+
+    fn mark(&mut self, offset: usize, len: usize) {
+        if len == 0 {
+            return;
+        }
+        let end = offset.saturating_add(len);
+        if end <= offset {
+            return;
+        }
+        let slot = self.0.get_mut();
+        if slot.0 == usize::MAX {
+            *slot = (offset, end);
+        } else {
+            slot.0 = slot.0.min(offset);
+            slot.1 = slot.1.max(end);
+        }
+    }
+
+    fn get(&self) -> Option<(usize, usize)> {
+        let (start, end) = self.0.get();
+        (start != usize::MAX && end > start).then_some((start, end))
+    }
+
+    fn take(&self) -> Option<(usize, usize)> {
+        let (start, end) = self.0.replace(Self::CLEAN);
+        (start != usize::MAX && end > start).then_some((start, end))
+    }
+}
+
+impl Clone for DirtyRange {
+    fn clone(&self) -> Self {
+        Self(std::cell::Cell::new(self.0.get()))
+    }
+}
+
+impl PartialEq for DirtyRange {
+    fn eq(&self, _other: &Self) -> bool {
+        true
+    }
+}
+
+impl Eq for DirtyRange {}
+
+impl std::fmt::Debug for DirtyRange {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_tuple("DirtyRange").field(&self.get()).finish()
+    }
 }
 
 impl Default for SvgaVram {
@@ -29,15 +145,55 @@ impl SvgaVram {
             bank: 0,
             banked: true,
             lfb: true,
+            dirty: DirtyRange::full(VRAM_BYTES),
+            overlay: OverlaySlot::default(),
         }
     }
 
     pub(crate) fn from_parts(vram: Vec<u8>, bank: u16, banked: bool, lfb: bool) -> Self {
-        Self { vram, bank, banked, lfb }
+        let len = vram.len();
+        Self {
+            vram,
+            bank,
+            banked,
+            lfb,
+            dirty: DirtyRange::full(len),
+            overlay: OverlaySlot::default(),
+        }
     }
 
     pub fn clear(&mut self) {
         self.vram.fill(0);
+        self.dirty.mark(0, self.vram.len());
+        self.overlay.spec = None;
+    }
+
+    pub fn set_video_overlay(&mut self, mut spec: VideoOverlaySpec) -> bool {
+        if spec.dst_w == 0 || spec.dst_h == 0 {
+            return false;
+        }
+        let Some(len) = overlay_byte_len(spec.format, usize::from(spec.src_w), usize::from(spec.src_h)) else {
+            return false;
+        };
+        if spec.src_offset.checked_add(len).is_none_or(|end| end > self.vram.len()) {
+            return false;
+        }
+        self.overlay.next_gen = self.overlay.next_gen.wrapping_add(1).max(1);
+        spec.generation = self.overlay.next_gen;
+        self.overlay.spec = Some(spec);
+        true
+    }
+
+    pub fn clear_video_overlay(&mut self) {
+        self.overlay.spec = None;
+    }
+
+    pub fn video_overlay(&self) -> Option<VideoOverlaySpec> {
+        self.overlay.spec
+    }
+
+    pub fn video_overlay_generation(&self) -> u64 {
+        self.overlay.spec.map_or(0, |s| s.generation)
     }
 
     pub fn bytes(&self) -> &[u8] {
@@ -45,7 +201,71 @@ impl SvgaVram {
     }
 
     pub fn bytes_mut(&mut self) -> &mut [u8] {
+        self.dirty.mark(0, self.vram.len());
         &mut self.vram
+    }
+
+    pub fn mark_dirty(&mut self, offset: usize, len: usize) {
+        if len == 0 || offset >= self.vram.len() {
+            return;
+        }
+        let clamped = len.min(self.vram.len() - offset);
+        self.dirty.mark(offset, clamped);
+    }
+
+    pub fn write_slice_mut(&mut self, offset: usize, len: usize) -> Option<&mut [u8]> {
+        let end = offset.checked_add(len)?;
+        let slice = self.vram.get_mut(offset..end)?;
+        self.dirty.mark(offset, len);
+        Some(slice)
+    }
+
+    pub fn copy_within(&mut self, src: std::ops::Range<usize>, dst: usize) -> bool {
+        if src.start > src.end || src.end > self.vram.len() {
+            return false;
+        }
+        let len = src.end - src.start;
+        if dst.checked_add(len).is_none_or(|end| end > self.vram.len()) {
+            return false;
+        }
+        self.vram.copy_within(src, dst);
+        self.dirty.mark(dst, len);
+        true
+    }
+
+    pub fn dirty_range(&self) -> Option<(usize, usize)> {
+        self.dirty.get()
+    }
+
+    pub fn take_dirty_range(&self) -> Option<(usize, usize)> {
+        self.dirty.take()
+    }
+
+    pub fn dirty_rows_for_range(
+        range: (usize, usize),
+        sy: usize,
+        pitch: usize,
+        height: usize,
+    ) -> Option<(usize, usize)> {
+        if pitch == 0 || height == 0 || range.1 <= range.0 {
+            return None;
+        }
+        let vis_start = sy.checked_mul(pitch)?;
+        let vis_len = height.checked_mul(pitch)?;
+        let vis_end = vis_start.checked_add(vis_len)?;
+        let start = range.0.max(vis_start);
+        let end = range.1.min(vis_end);
+        if end <= start {
+            return None;
+        }
+        let first = (start - vis_start) / pitch;
+        let last = (end - 1 - vis_start) / pitch;
+        Some((first, last - first + 1))
+    }
+
+    pub fn take_dirty_rows(&self, sy: usize, pitch: usize, height: usize) -> Option<(usize, usize)> {
+        let range = self.dirty.take()?;
+        Self::dirty_rows_for_range(range, sy, pitch, height)
     }
 
     pub fn bank(&self) -> u16 {
@@ -103,6 +323,7 @@ impl SvgaVram {
     pub fn write_at(&mut self, offset: usize, value: u8) {
         if let Some(slot) = self.vram.get_mut(offset) {
             *slot = value;
+            self.dirty.mark(offset, 1);
         }
     }
 }

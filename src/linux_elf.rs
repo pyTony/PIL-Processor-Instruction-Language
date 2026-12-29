@@ -13,8 +13,11 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use crate::address::{CpuModel, SegmentAccess, SegmentCache, SegmentRegister, DEBUG_RESET, TR_RESET};
 use crate::fpu::{self, Fpu};
 use crate::guest::{Image, Operation, SYSTEM_RANGES};
+#[cfg(any(feature = "dine-library", test))]
 use crate::memory::CodeStamp;
-use crate::{Cpu, ExecError, MemWidth, Ram};
+#[cfg(any(feature = "dine-library", test))]
+use crate::ExecError;
+use crate::{Cpu, MemWidth, Ram};
 
 const ELF_MAGIC: &[u8; 4] = b"\x7fELF";
 const ELFCLASS32: u8 = 1;
@@ -178,6 +181,7 @@ fn parse_elf32(bytes: &[u8]) -> Result<Elf32, String> {
 }
 
 /// Validate a static i386 ELF32 executable image.
+#[cfg(any(feature = "dine-library", test))]
 pub(crate) fn validate_elf32(bytes: &[u8]) -> Result<(), String> {
     parse_elf32(bytes).map(|_| ())
 }
@@ -245,6 +249,7 @@ enum ResolvedPath {
 
 enum OutputSink {
     Stdio,
+    #[cfg(any(feature = "dine-library", test))]
     Buffer(Vec<u8>),
 }
 
@@ -256,6 +261,7 @@ impl OutputSink {
                 out.write_all(bytes)?;
                 out.flush()
             }
+            #[cfg(any(feature = "dine-library", test))]
             Self::Buffer(buf) => {
                 buf.extend_from_slice(bytes);
                 Ok(())
@@ -264,6 +270,7 @@ impl OutputSink {
     }
 }
 
+#[cfg(any(feature = "dine-library", test))]
 struct CompiledState {
     entry: crate::native_application::PilEntryFn,
     code_mask: Vec<u8>,
@@ -290,10 +297,13 @@ pub(crate) struct LinuxProcess {
     sysroot: Option<PathBuf>,
     exit_code: Option<i32>,
     output: OutputSink,
+    #[cfg(any(feature = "dine-library", test))]
     compiled: Option<CompiledState>,
     steps: u64,
     interpreter_instructions: u64,
+    #[cfg(any(feature = "dine-library", test))]
     compiled_blocks: u64,
+    #[cfg(any(feature = "dine-library", test))]
     compiled_instructions: u64,
 }
 
@@ -468,6 +478,7 @@ impl LinuxProcess {
                 .store(addr, MemWidth::Byte, u32::from(b))
                 .map_err(|_| EFAULT)?;
         }
+        #[cfg(any(feature = "dine-library", test))]
         if let Some(c) = self.compiled.as_mut() {
             let write_start = u64::from(vaddr);
             let write_end = write_start + data.len() as u64;
@@ -561,10 +572,13 @@ impl LinuxProcess {
                 .map(PathBuf::from),
             exit_code: None,
             output: OutputSink::Stdio,
+            #[cfg(any(feature = "dine-library", test))]
             compiled: None,
             steps: 0,
             interpreter_instructions: 0,
+            #[cfg(any(feature = "dine-library", test))]
             compiled_blocks: 0,
+            #[cfg(any(feature = "dine-library", test))]
             compiled_instructions: 0,
         };
         proc.fds.insert(0, Fd::Stdin);
@@ -685,6 +699,7 @@ impl LinuxProcess {
         Ok(sp)
     }
 
+    #[cfg(any(feature = "dine-library", test))]
     pub(crate) fn attach_compiled(
         &mut self,
         entry: crate::native_application::PilEntryFn,
@@ -724,6 +739,7 @@ impl LinuxProcess {
         });
     }
 
+    #[cfg(any(feature = "dine-library", test))]
     fn compiled_eligible(&self) -> bool {
         let machine = self.image.segment_state();
         !self.image.real_mode
@@ -735,6 +751,7 @@ impl LinuxProcess {
             && machine.flag_checkpoint.is_none()
     }
 
+    #[cfg(any(feature = "dine-library", test))]
     fn try_run_compiled(&mut self, budget: usize) -> Option<(usize, Result<(), ExecError>)> {
         if budget == 0 || !self.compiled_eligible() {
             return None;
@@ -856,6 +873,7 @@ impl LinuxProcess {
     pub(crate) fn run_budget(&mut self, max_steps: usize) -> Result<Option<i32>, String> {
         let mut remaining = max_steps;
         while remaining > 0 && self.exit_code.is_none() {
+            #[cfg(any(feature = "dine-library", test))]
             if let Some((done, res)) = self.try_run_compiled(remaining) {
                 res.map_err(|e| format!("Linux guest fault at {:#010x}: {e:?}", self.cpu.eip))?;
                 remaining = remaining.saturating_sub(done);
@@ -1478,6 +1496,7 @@ impl LinuxProcess {
         0
     }
 
+    #[cfg(feature = "dine-library")]
     fn snapshot_json(&self, ok: bool, status: &str, detail: &str) -> String {
         let native_total = self.compiled_instructions;
         format!(
@@ -1489,6 +1508,7 @@ impl LinuxProcess {
         )
     }
 
+    #[cfg(feature = "dine-library")]
     fn serve_protocol(&mut self) -> Result<i32, String> {
         let stdin = io::stdin();
         let mut stdout = io::stdout();
@@ -1556,6 +1576,7 @@ pub(crate) fn prepare_for_compile(bytes: &[u8]) -> Result<(Image, Ram, u32, usiz
 }
 
 /// Run a static i386 ELF32 executable with compiled PIL blocks attached.
+#[cfg(feature = "dine-library")]
 pub(crate) fn run_compiled(
     elf_bytes: &[u8],
     code_mask: Vec<u8>,
