@@ -38,10 +38,14 @@ pub(crate) fn boot_command(image:&str,drive:u8,hard_disk:Option<&str>,folder:Opt
 }
 
 pub(crate) fn boot_with_overlay(image:&str,drive:u8,hard_disk:Option<&str>,folder:Option<&std::path::Path>,cdrom:Option<&str>,cow:bool)->Result<Loaded,String>{
-    let mut fixed:Vec<&std::path::Path>=Vec::new();
-    if drive==0x80{fixed.push(std::path::Path::new(image));}
-    if let Some(disk)=hard_disk{fixed.push(std::path::Path::new(disk));}
-    if let Some(folder)=folder{fixed.push(folder);}
+    boot_with_cow_mode(image,drive,hard_disk,folder,cdrom,cow,false)
+}
+
+pub(crate) fn boot_with_cow_mode(image:&str,drive:u8,hard_disk:Option<&str>,folder:Option<&std::path::Path>,cdrom:Option<&str>,cow:bool,cow_persist:bool)->Result<Loaded,String>{
+    let mut fixed:Vec<(&std::path::Path,bool)>=Vec::new();
+    if drive==0x80{fixed.push((std::path::Path::new(image),false));}
+    if let Some(disk)=hard_disk{fixed.push((std::path::Path::new(disk),false));}
+    if let Some(folder)=folder{fixed.push((folder,true));}
     if fixed.len()>2{return Err("the AT controller takes two fixed disks (the boot disk, --hd-image, --hd-folder)".into());}
     let read=|path:&str|std::fs::read(path).map_err(|e|format!("{path}: {e}"));
     let (floppy,cd,drive)=if drive==0x80{
@@ -58,7 +62,17 @@ pub(crate) fn boot_with_overlay(image:&str,drive:u8,hard_disk:Option<&str>,folde
     let cd=if let Some(path)=cdrom{
         Some(disks::Disk::data_cdrom(read(path)?).map_err(|e|format!("--cdrom {path}: {e}"))?)
     }else{cd};
-    let fixed=fixed.into_iter().map(|path|disks::Disk::open_fixed(path,cow)).collect::<Result<Vec<_>,_>>()?;
+    let fixed=fixed.into_iter().map(|(path,is_folder)|{
+        if cow_persist && !is_folder{
+            let sidecar=disks::Disk::default_cow_path(path);
+            let (disk,report)=disks::Disk::open_fixed_journaled(path,&sidecar)?;
+            let label=path.file_name().map(|n|n.to_string_lossy().into_owned()).unwrap_or_else(||path.display().to_string());
+            eprintln!("{}",report.summary(&label));
+            Ok(disk)
+        }else{
+            disks::Disk::open_fixed(path,cow || is_folder && cow_persist)
+        }
+    }).collect::<Result<Vec<_>,String>>()?;
     start(floppy,fixed,cd,drive)
 }
 fn start(floppy:Option<(u8,disks::Disk)>,fixed:Vec<disks::Disk>,cd:Option<disks::Disk>,drive:u8)->Result<Loaded,String>{

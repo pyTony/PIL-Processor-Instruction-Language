@@ -73,7 +73,9 @@ pub(crate) mod guest_keymap;
 pub use boot::tar_floppy;
 #[cfg(any(test, feature = "development"))]
 pub use boot::{probe as boot_probe,parse_script as boot_script,script_probe as boot_script_probe};
-pub(crate) use boot::{boot_with_overlay,cdrom_arg};
+pub(crate) use boot::{boot_with_cow_mode,cdrom_arg};
+#[cfg(test)]
+pub(crate) use boot::boot_with_overlay;
 #[cfg(any(test, feature = "development"))]
 pub(crate) use boot::boot_command;
 #[cfg(test)]
