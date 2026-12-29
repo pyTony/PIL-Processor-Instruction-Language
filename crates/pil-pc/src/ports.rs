@@ -598,7 +598,25 @@ fn transfer_device<F:Firmware>(p:&mut Machine<F>,first:u8,port:u16,width:u8)->Re
         }
         return Ok(());
     }
-    if width==4{return Err(format!("dword I/O at port {port:04x}h is not modelled in Dine"));}
+    // On a booted PC, a 32-bit probe across wholly unassigned ports reads the
+    // open bus (FFFFFFFFh) and discards writes, matching the byte and word
+    // open-bus policy below. Any overlap with an assigned or special port
+    // still stops explicitly.
+    if width==4{
+        let unassigned=p.booted&&(0..4u16).all(|i|{
+            let q=port.wrapping_add(i);
+            device(q).is_none()
+                && !matches!(q,0x0cf8..=0x0cff|0xe9|0x190|0x279|0xa79)
+                && Some(q)!=p.speaker.pnp_read_port
+                && p.speaker.pci.audio.decode(q).is_none()
+                && !p.nic.as_ref().is_some_and(|n|n.handles_io(q))
+        });
+        if unassigned{
+            if input{p.cpu.regs[0]=u32::MAX;}
+            return Ok(());
+        }
+        return Err(format!("dword I/O at port {port:04x}h is not modelled in Dine"));
+    }
     if matches!(port,0x3c0|0x3c1|0x3c4|0x3c5|0x3ce|0x3cf){
         let word=first&1!=0;
         let value=F::vga_controller_io(p,port,input,p.cpu.regs[0]as u16,word)?;
