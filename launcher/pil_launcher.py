@@ -129,8 +129,8 @@ def library(root=ROOT):
             if disk:
                 args.extend(["--hd-image", boot.rel_path(root, disk)])
             args.extend(["--cpu", "686", "--ram", str(ram)])
-        if cow and "--cow" not in args:
-            args.append("--cow")
+        if cow and "--cow" not in args and "--cow-persist" not in args:
+            args.append("--cow-persist")
         if devices:
             args.extend(["--mouse", "--net"])
         cards.append(Card(name, source, badge, color, tuple(args),
@@ -653,6 +653,19 @@ def main():
             network = "Network enabled" if selected.network else "Offline"
             name = owner.name if owner else selected.path.name
             label(rows, f"{name}    /    {selected.ram >> 20} MiB    /    {network}", accent).pack(fill="x")
+            thumb = snapshots.thumbnail_path(selected.path)
+            if thumb is not None:
+                try:
+                    preview = tk.PhotoImage(file=str(thumb))
+                    factor = max(1, (max(preview.width(), preview.height()) + 239) // 240)
+                    if factor > 1:
+                        preview = preview.subsample(factor)
+                    thumb_label = tk.Label(rows, image=preview, bg=panel,
+                                           highlightbackground=line, highlightthickness=1)
+                    thumb_label.image = preview
+                    thumb_label.pack(pady=(8, 4))
+                except tk.TclError:
+                    pass
             for disk in selected.disks:
                 row = tk.Frame(rows, bg=panel)
                 row.pack(fill="x", pady=(8, 0))
@@ -687,13 +700,17 @@ def main():
 
         def restore():
             try:
-                args = snapshots.command(boot.find_engine(ROOT), selected, paths)
+                args = snapshots.command(boot.find_engine(ROOT), selected, paths, force=force_var.get())
                 name = owner.name if owner else selected.path.name
                 dialog.destroy()
                 start(Card(name, "", "", "", args))
             except (OSError, ValueError, SystemExit) as exc:
                 messagebox.showerror("Resume", str(exc), parent=dialog)
 
+        force_var = tk.BooleanVar(dialog, value=False)
+        tk.Checkbutton(body, text="Ignore disk fingerprint mismatch (--force-load-state)",
+                       variable=force_var, bg=bg, activebackground=bg, selectcolor=panel,
+                       fg=muted, highlightthickness=0).pack(anchor="w", pady=(0, 8))
         label(body, "Only resume trusted snapshots. Disks use copy-on-write.\nSave another snapshot to keep changes.",
               muted, justify="left").pack(fill="x", pady=(0, 12))
         button(body, "Browse…", browse).pack(side="left")
@@ -896,6 +913,27 @@ def main():
                         icons[card.icon] = None
                 if icons[card.icon]:
                     badge.configure(image=icons[card.icon], bg=panel)
+            elif card.source:
+                matching = sorted(
+                    (s for s in states if snapshots.matches(s, card.source)),
+                    key=lambda s: s.path.stat().st_mtime_ns if s.path.exists() else 0,
+                    reverse=True,
+                )
+                thumb = next(
+                    (t for s in matching if (t := snapshots.thumbnail_path(s.path)) is not None),
+                    None,
+                )
+                if thumb is not None:
+                    cache_key = (str(thumb), thumb.stat().st_mtime_ns)
+                    if cache_key not in icons:
+                        try:
+                            photo = tk.PhotoImage(file=str(thumb))
+                            factor = max(1, (max(photo.width(), photo.height()) + 63) // 64)
+                            icons[cache_key] = photo.subsample(factor) if factor > 1 else photo
+                        except tk.TclError:
+                            icons[cache_key] = None
+                    if icons[cache_key]:
+                        badge.configure(image=icons[cache_key], bg=panel)
             label(top, card.name, font=("Arial", 13, "bold")).place(x=78, y=4)
             label(top, card.detail, muted).place(x=78, y=35)
             actions = tk.Frame(box, bg=panel)

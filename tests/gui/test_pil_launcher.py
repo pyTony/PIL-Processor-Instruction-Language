@@ -79,7 +79,7 @@ class LauncherTests(unittest.TestCase):
         self.assertEqual(values["ram"], "128")
         self.assertTrue(values["mouse"] and values["net"])
         values.update(boot="images/new disk.img", cdrom="images/test.iso", mouse=False, net=False,
-                      ram="256", cow=True)
+                      ram="256", disk_mode=launcher.settings.DISK_MODE_COW)
         args, text = launcher.settings.command(card, values, self.root)
         self.assertEqual(args[3:], ("--boot-hd", str(self.images / "new disk.img"),
                                     "--cdrom", str(self.images / "test.iso"), "--cow"))
@@ -215,6 +215,15 @@ class LauncherTests(unittest.TestCase):
         self.assertIn("--net", args)
         self.assertIn("--cow", args)
         self.assertFalse(set(args) & {"--config", "--force-load-state", "--ram", "--cpu"})
+        forced = s.command(self.engine, reopened, paths, force=True)
+        self.assertIn("--force-load-state", forced)
+        ppm = state.with_name(state.name + ".ppm")
+        png = state.with_name(state.name + ".png")
+        self.assertIsNone(s.thumbnail_path(state))
+        png.write_bytes(b"png")
+        self.assertEqual(s.thumbnail_path(state), png)
+        ppm.write_bytes(b"P6\n1 1\n255\n\x00\x00\x00")
+        self.assertEqual(s.thumbnail_path(state), ppm)
         state.write_bytes(state.read_bytes().replace(b"base.img", b"else.img"))
         with self.assertRaisesRegex(ValueError, "changed"):
             s.command(self.engine, reopened, paths)
@@ -224,17 +233,36 @@ class LauncherTests(unittest.TestCase):
         from pil_launcher import snapshots as s
         outside = self.root / "outside.img"
         outside.touch()
+        sibling_dir = self.root / "drive_sibling"
+        sibling_dir.mkdir()
         state = self.images / "test.pilstate"
-        raw = struct.pack("<8sIBQIBBQ", b"PILSTAT1", 1, 0, 1 << 20, 1, 2, 0, 14)
-        state.write_bytes(raw + b"../outside.img" + bytes(35))
+
+        def make_state(slot, kind, rel_bytes):
+            return (struct.pack("<8sIBQIBBQ", b"PILSTAT1", 1, 0, 1 << 20, 1, slot, kind, len(rel_bytes))
+                    + rel_bytes + bytes(35))
+
+        # One-level sibling paths are allowed (matching PR #621).
+        state.write_bytes(make_state(2, 0, b"../outside.img"))
         snapshot = s.read(state)
-        self.assertIsNone(s.assignments(snapshot, self.root, database=self.root / "db")[2])
+        self.assertEqual(s.assignments(snapshot, self.root, database=self.root / "db")[2], outside.resolve())
+
+        state.write_bytes(make_state(3, 1, b"../drive_sibling"))
+        snapshot = s.read(state)
+        self.assertEqual(s.assignments(snapshot, self.root, database=self.root / "db")[3], sibling_dir.resolve())
+
+        # Deeper traversal, backslashes, and nested .. remain rejected.
+        for bad in (b"../../escape.img", b"..\\outside.img", b"sub/../outside.img", b"../"):
+            state.write_bytes(make_state(2, 0, bad))
+            snapshot = s.read(state)
+            self.assertIsNone(s.assignments(snapshot, self.root, database=self.root / "db")[2], bad)
+
+        raw = struct.pack("<8sIBQIBBQ", b"PILSTAT1", 1, 0, 1 << 20, 1, 2, 0, 14)
         state.write_bytes(raw[:-8] + bytes([255]) * 8)
         states, errors = s.discover(self.root)
         self.assertFalse(states)
         self.assertEqual(len(errors), 1)
 
-    def test_vmdk_discovery_and_automatic_cow(self):
+    def test_vmdk_discovery_and_three_way_disk_modes(self):
         vmdk_dir = self.images / "Windows 98"
         vmdk_dir.mkdir()
         (vmdk_dir / "Windows 98.vmdk").touch()
@@ -242,12 +270,30 @@ class LauncherTests(unittest.TestCase):
         self.assertFalse(card.problem)
         self.assertIn("--boot-hd", card.command)
         self.assertIn("images/Windows 98/Windows 98.vmdk", card.command)
-        self.assertIn("--cow", card.command)
-        defaults = launcher.settings.defaults(card, self.root)
+        self.assertIn("--cow-persist", card.command)
+        self.assertNotIn("--cow", card.command)
+        settings = launcher.settings
+        defaults = settings.defaults(card, self.root)
         self.assertEqual(defaults["mode"], "Hard disk")
-        self.assertTrue(defaults["cow"])
-        args, _ = launcher.settings.command(card, {**defaults, "cow": False}, self.root)
-        self.assertIn("--cow", args)
+        self.assertEqual(defaults["disk_mode"], settings.DISK_MODE_PERSIST)
+        with self.assertRaisesRegex(ValueError, "read-only"):
+            settings.command(card, {**defaults, "disk_mode": settings.DISK_MODE_NORMAL}, self.root)
+        cow_args, _ = settings.command(card, {**defaults, "disk_mode": settings.DISK_MODE_COW}, self.root)
+        self.assertIn("--cow", cow_args)
+        self.assertNotIn("--cow-persist", cow_args)
+        persist_args, _ = settings.command(card, {**defaults, "disk_mode": settings.DISK_MODE_PERSIST}, self.root)
+        self.assertIn("--cow-persist", persist_args)
+        self.assertNotIn("--cow", persist_args)
+
+        # Raw disk images default to Normal and honor all 3 choices.
+        raw_img = self.images / "reactos.img"
+        raw_img.touch()
+        raw_card = self.cards()["ReactOS"]
+        raw_defaults = settings.defaults(raw_card, self.root)
+        self.assertEqual(raw_defaults["disk_mode"], settings.DISK_MODE_NORMAL)
+        normal_args, _ = settings.command(raw_card, raw_defaults, self.root)
+        self.assertNotIn("--cow", normal_args)
+        self.assertNotIn("--cow-persist", normal_args)
 
     def test_icons_live_in_contained_launcher_dir_and_catalog_status_works(self):
         root = Path(__file__).resolve().parents[2]

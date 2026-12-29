@@ -120,6 +120,16 @@ def matches(state, source):
             any(d.slot == 2 and d.name and Path(d.name).name == boot.name for d in state.disks))
 
 
+def thumbnail_path(state_path):
+    """Return companion thumbnail (.pilstate.ppm or .pilstate.png) if present."""
+    p = Path(state_path)
+    for ext in (".ppm", ".png"):
+        candidate = p.with_name(p.name + ext)
+        if candidate.is_file():
+            return candidate
+    return None
+
+
 def remember(state, disk, path, database=DATABASE):
     database.parent.mkdir(parents=True, exist_ok=True)
     with sqlite3.connect(database) as db:
@@ -146,14 +156,21 @@ def assignments(state, root, source=None, database=DATABASE):
         candidates = []
         if disk.flag:
             candidates.append(saved.get((disk.slot, str(disk.fingerprint))))
-        if disk.name and not any(c in disk.name for c in ":\\") and ".." not in Path(disk.name).parts:
-            bases = [state.path.parent]
-            if disk.kind == 1:
-                bases.append(root)
-            for base in bases:
-                candidate = (base / disk.name).resolve()
-                if candidate.is_relative_to(base.resolve()):
+        if disk.name and not any(c in disk.name for c in ":\\"):
+            parts = Path(disk.name).parts
+            if parts and parts[0] == ".." and len(parts) > 1 and ".." not in parts[1:]:
+                parent_base = state.path.parent.parent.resolve()
+                candidate = (state.path.parent / disk.name).resolve()
+                if candidate.is_relative_to(parent_base) and candidate != parent_base:
                     candidates.append(candidate)
+            elif ".." not in parts:
+                bases = [state.path.parent]
+                if disk.kind == 1:
+                    bases.append(root)
+                for base in bases:
+                    candidate = (base / disk.name).resolve()
+                    if candidate.is_relative_to(base.resolve()):
+                        candidates.append(candidate)
         if disk.flag and not disk.name:
             key = "d" if disk.kind == 1 else {2: "boot_hd", 4: "cdrom"}.get(disk.slot)
             candidates.append(config.get(key))
@@ -161,12 +178,14 @@ def assignments(state, root, source=None, database=DATABASE):
     return paths
 
 
-def command(engine, state, paths):
+def command(engine, state, paths, *, force=False):
     if read(state.path) != state:
         raise ValueError("Snapshot changed. Refresh the library first.")
     args = [str(engine), "--dos-console", "--window", "--load-state", str(state.path), "--cow", "--mouse"]
     if state.network:
         args.append("--net")
+    if force:
+        args.append("--force-load-state")
     for disk in state.disks:
         if disk.kind == 2:
             continue
