@@ -118,6 +118,7 @@ const
   HEAP_ZERO_MEMORY    = 8;
 
 type
+  PU32      = ^LongWord;
   THandle   = LongWord;
   THWnd     = LongWord;
   THDC      = LongWord;
@@ -371,9 +372,25 @@ end;
 
 procedure CopyBytes(dst, src: PByte; count: LongInt);
 var
-  i: LongInt;
+  d4, s4: PU32;
+  n4, i: LongInt;
 begin
-  i := 0;
+  if count <= 0 then Exit;
+  n4 := count shr 2;
+  if n4 > 0 then
+  begin
+    d4 := PU32(dst);
+    s4 := PU32(src);
+    i := 0;
+    while i < n4 do
+    begin
+      d4[i] := s4[i];
+      i := i + 1;
+    end;
+    i := n4 shl 2;
+  end
+  else
+    i := 0;
   while i < count do
   begin
     dst[i] := src[i];
@@ -898,6 +915,7 @@ var
   dy: SmallInt;
   kind, fmt: Byte;
   shouldPost: Boolean;
+  swapPtr: PByte;
   metaLen: LongInt;
   tmp: array[0..META_MAX] of Byte;
   w, h: LongInt;
@@ -1029,11 +1047,13 @@ begin
       sh := ReadU16LE(@tmp[10]);
       fmt := tmp[12];
       yuvLen := len - 14;
-      if gOvSupported and (gOvRecvBuf <> nil) and (yuvLen > 0) then
+      if gOvSupported and (gOvRecvBuf <> nil) and (gOvBuf <> nil) and (yuvLen > 0) then
       begin
         if not RecvAll(s, gOvRecvBuf, LongInt(yuvLen)) then Break;
         EnterCriticalSection(gOvCS);
-        CopyBytes(gOvBuf, gOvRecvBuf, LongInt(yuvLen));
+        swapPtr := gOvBuf;
+        gOvBuf := gOvRecvBuf;
+        gOvRecvBuf := swapPtr;
         gOvDstX := dx;
         gOvDstY := dy_u;
         gOvDstW := dw;
