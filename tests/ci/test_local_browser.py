@@ -21,6 +21,30 @@ class LocalBrowserTests(unittest.TestCase):
         self.assertEqual(encoded, b"Hello ? ")
         self.assertEqual(len(encoded), 8)
 
+    def test_video_overlay_geometry_helpers(self):
+        self.assertEqual(host_browser.clamp_video_rect([-10, 20, 200, 150], 320, 240), (0, 20, 190, 150))
+        self.assertEqual(host_browser.clamp_video_rect([300, 200, 100, 100], 320, 240), None)
+        self.assertEqual(host_browser.clamp_video_rect(None, 320, 240), None)
+        sw, sh = host_browser.compute_overlay_src_size(640, 360)
+        self.assertEqual((sw % 2, sh % 2), (0, 0))
+        self.assertLessEqual(sw, host_browser.OVERLAY_MAX_W)
+        self.assertLessEqual(sh, host_browser.OVERLAY_MAX_H)
+        self.assertEqual((sw, sh), (320, 180))
+        self.assertTrue(host_browser.tile_covered_by_rect(64, 64, 64, 64, (0, 0, 200, 200)))
+        self.assertFalse(host_browser.tile_covered_by_rect(192, 64, 64, 64, (0, 0, 200, 200)))
+
+    def test_image_to_i420_solid_frame(self):
+        if host_browser.Image is None:
+            self.skipTest("Pillow not installed")
+        img = host_browser.Image.new("RGB", (64, 48), (128, 128, 128))
+        yuv = host_browser.image_to_i420(img, 32, 24)
+        self.assertEqual(len(yuv), 32 * 24 + 16 * 12 * 2)
+        y_end = 32 * 24
+        u_end = y_end + 16 * 12
+        self.assertTrue(all(120 <= b <= 136 for b in yuv[:y_end]))
+        self.assertTrue(all(124 <= b <= 132 for b in yuv[y_end:u_end]))
+        self.assertTrue(all(124 <= b <= 132 for b in yuv[u_end:]))
+
 
 if __name__ == "__main__":
     unittest.main()

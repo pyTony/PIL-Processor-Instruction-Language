@@ -64,7 +64,7 @@ All frames use a little-endian 8-byte header (`uint32 opcode`, `uint32 length`):
 
 | Direction | Opcode | Name | Payload |
 | --- | --- | --- | --- |
-| Client -> Host | 1 | `HELLO` | `u16 w, u16 h, u16 bpp, u16 reserved` |
+| Client -> Host | 1 | `HELLO` | `u16 w, u16 h, u16 bpp, u16 flags` (bit 0 = Stage 3 YUV overlay supported) |
 | Client -> Host | 2 | `RESIZE` | `u16 w, u16 h` |
 | Client -> Host | 3 | `NAV` | UTF-8 URL or search query |
 | Client -> Host | 4 | `ACTION` | `u8` (1=Back, 2=Forward, 3=Reload, 4=Stop, 5=ScrollUp, 6=ScrollDown) |
@@ -74,7 +74,14 @@ All frames use a little-endian 8-byte header (`uint32 opcode`, `uint32 length`):
 | Host -> Client | 11 | `TILE` | `u16 x, u16 y, u16 w, u16 h` + top-down 24-bit BGR pixels |
 | Host -> Client | 12 | `FILL` | `u16 x, u16 y, u16 w, u16 h, u8 b, u8 g, u8 r, u8 pad` |
 | Host -> Client | 13 | `COMMIT` | empty (invalidate and blit frame) |
-| Host -> Client | 14 | `META` | `u8 kind` (1=URL, 2=Title, 3=Status) + UTF-8 text |
+| Host -> Client | 14 | `META` | `u8 kind` (1=URL, 2=Title, 3=Status) + UTF-8/CP1252 text |
+| Host -> Client | 15 | `OVERLAY` | `u16 dst_x, dst_y, dst_w, dst_h, src_w, src_h, u8 fmt, u8 rsv` + raw `I420` bytes |
+| Host -> Client | 16 | `OVERLAY_CLEAR` | empty (clears active Stage 3 video overlay) |
+
+When running on `DINE.DRV` with Dine ABI 1.4 (`features & 0x20`), `PILBROW.EXE`
+sets `HELLO` flag bit 0 and uploads playing `<video>` frames straight into the
+host-composited YUV overlay via `ExtEscape` selectors `0x5049..=0x504C`. Adjust
+the active video rate on the host with `--video-fps` (default `18`).
 
 Note: PIL's user-mode NAT intentionally blocks guest connections to `10.0.2.x`,
 so the guest connects to the host's LAN IPv4 address (zero changes to PIL).
