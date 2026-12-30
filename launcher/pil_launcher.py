@@ -615,7 +615,7 @@ def main():
         body = tk.Frame(dialog, bg=bg)
         body.pack(padx=22, pady=20)
         label(body, "Saved machines", font=("Arial", 15, "bold")).pack(fill="x", pady=(0, 12))
-        picker = ttk.Combobox(body, state="readonly", width=64)
+        picker = ttk.Combobox(body, state="readonly", width=72)
         picker.pack(fill="x")
         rows = tk.Frame(body, bg=bg)
         rows.pack(fill="x", pady=12)
@@ -653,6 +653,9 @@ def main():
             network = "Network enabled" if selected.network else "Offline"
             name = owner.name if owner else selected.path.name
             label(rows, f"{name}    /    {selected.ram >> 20} MiB    /    {network}", accent).pack(fill="x")
+            saved = snapshots.format_saved_time(selected.mtime)
+            if saved:
+                label(rows, f"Saved: {saved}", muted).pack(fill="x", pady=(2, 0))
             thumb = snapshots.thumbnail_path(selected.path)
             if thumb is not None:
                 try:
@@ -683,7 +686,7 @@ def main():
                 resume.configure(state="normal")
 
         def select(index):
-            picker.configure(values=[boot.rel_path(ROOT, s.path) for s in choices])
+            picker.configure(values=[snapshots.picker_label(s, boot.rel_path(ROOT, s.path)) for s in choices])
             if choices:
                 picker.current(index)
             show()

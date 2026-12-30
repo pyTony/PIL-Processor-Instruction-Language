@@ -1,9 +1,11 @@
 """Read only PILSTAT1 media metadata. PIL validates and restores machine state."""
 from dataclasses import dataclass
+from datetime import datetime
 import os
 from pathlib import Path
 import sqlite3
 import struct
+import time
 
 SLOTS = ("Floppy A", "Floppy B", "HD0", "HD1", "CD-ROM")
 DATABASE = Path(os.environ.get("LOCALAPPDATA") or Path.home() / ".config") / "PIL" / "media.sqlite"
@@ -33,6 +35,35 @@ class Snapshot:
     disks: tuple
     network: bool
     ram: int
+    mtime: float = 0.0
+
+
+def format_age(seconds):
+    seconds = max(0.0, seconds)
+    if seconds < 60:
+        return "just now"
+    if seconds < 3600:
+        return f"{int(seconds // 60)}m ago"
+    if seconds < 86400:
+        return f"{int(seconds // 3600)}h ago"
+    if seconds < 7 * 86400:
+        return f"{int(seconds // 86400)}d ago"
+    return f"{int(seconds // (7 * 86400))}w ago"
+
+
+def format_saved_time(mtime, now=None):
+    if mtime <= 0:
+        return ""
+    stamp = datetime.fromtimestamp(mtime).strftime("%Y-%m-%d %H:%M")
+    now_ts = time.time() if now is None else now
+    if now_ts < mtime:
+        return stamp
+    return f"{stamp} ({format_age(now_ts - mtime)})"
+
+
+def picker_label(state, rel_path, now=None):
+    saved = format_saved_time(state.mtime, now)
+    return f"{rel_path}  —  {saved}" if saved else rel_path
 
 
 def read(path):
@@ -84,7 +115,7 @@ def read(path):
             disks[slot] = Disk(slot, kind, name, size, fingerprint)
         if not stream.read(1):
             raise ValueError("Missing machine state")
-        return Snapshot(path.resolve(), tuple(disks.values()), network, ram)
+        return Snapshot(path.resolve(), tuple(disks.values()), network, ram, path.stat().st_mtime)
 
 
 def discover(root):
@@ -97,6 +128,7 @@ def discover(root):
             states.append(read(path))
         except (ValueError, OSError) as exc:
             errors.append(f"{path.name} — {exc}")
+    states.sort(key=lambda s: (-s.mtime, str(s.path)))
     return states, errors
 
 
