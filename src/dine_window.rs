@@ -149,17 +149,24 @@ impl MouseButtonGate{
 // genuine Ctrl+Alt remain physical keys.
 #[cfg(any(windows,test))]
 #[derive(Clone,Copy,Default)]
-struct AltGrFilter{fake_ctrl:bool,right_alt:bool}
+struct AltGrFilter{fake_ctrl:bool,right_alt:bool,real_ctrl:bool}
 #[cfg(any(windows,test))]
 impl AltGrFilter{
     fn skip(&mut self,vk:u16,extended:bool,down:bool,paired:bool,booted:bool)->bool{
         if matches!(vk,0x11|0xa2)&&!extended{
-            if down&&(paired||self.fake_ctrl){
-                self.fake_ctrl=true;
-                if !booted{self.right_alt=true;}
-                return true;
+            if down{
+                if self.real_ctrl{return false;}
+                if paired||self.fake_ctrl{
+                    self.fake_ctrl=true;
+                    if !booted{self.right_alt=true;}
+                    return true;
+                }
+                self.real_ctrl=true;
+                return false;
             }
-            if !down&&self.fake_ctrl{self.fake_ctrl=false;return true;}
+            if self.real_ctrl{self.real_ctrl=false;return false;}
+            if self.fake_ctrl{self.fake_ctrl=false;return true;}
+            return false;
         }
         if !booted&&matches!(vk,0x12|0xa5)&&extended&&self.right_alt{
             if !down{self.right_alt=false;}
@@ -361,14 +368,21 @@ mod windows {
     }
     unsafe fn altgr_pair(hwnd:Handle,vk:u16,extended:bool,down:bool)->bool{
         if !matches!(vk,0x11|0xa2)||extended||!down{return false;}
-        // Inspect, but never remove, the next keyboard message. Windows
-        // puts synthetic left Ctrl and extended right Alt at the same time.
+        // Inspect, but never remove, the next key-down message. Windows
+        // puts synthetic left Ctrl and extended right Alt at the same time;
+        // check WM_KEYDOWN and WM_SYSKEYDOWN separately so queued WM_CHAR
+        // or WM_KEYUP messages from earlier keys cannot hide the pair.
         let time=GetMessageTime() as u32;
-        let mut next=std::mem::MaybeUninit::<Msg>::uninit();
-        if PeekMessageW(next.as_mut_ptr(),hwnd,WM_KEYDOWN,WM_SYSKEYUP,0)==0{return false;}
-        let next=next.assume_init_ref();
-        next.time==time&&matches!(next.message,WM_KEYDOWN|WM_SYSKEYDOWN)
-            &&matches!(next.wparam,0x12|0xa5)&&next.lparam&(1<<24)!=0
+        for filter in [WM_KEYDOWN,WM_SYSKEYDOWN]{
+            let mut next=std::mem::MaybeUninit::<Msg>::uninit();
+            if PeekMessageW(next.as_mut_ptr(),hwnd,filter,filter,0)!=0{
+                let next=next.assume_init_ref();
+                if next.time==time&&matches!(next.wparam,0x12|0xa5)&&next.lparam&(1<<24)!=0{
+                    return true;
+                }
+            }
+        }
+        false
     }
 
     #[repr(C)]
@@ -1446,6 +1460,28 @@ mod tests {
         assert!(!f.skip(0x12,true,true,false,true));
         assert!(!f.skip(0x12,true,false,false,true));
         assert!(!f.skip(0x11,false,false,false,true));
+    }
+
+    #[test]
+    fn altgr_filter_never_swallows_release_after_unsuppressed_ctrl_down(){
+        use super::AltGrFilter;
+        for booted in [true,false]{
+            let mut f=AltGrFilter::default();
+            // Unsuppressed LCtrl down (e.g. pair hidden behind queued WM_CHAR/WM_KEYUP).
+            assert!(!f.skip(0x11,false,true,false,booted));
+            assert!(f.real_ctrl&&!f.fake_ctrl);
+            // Subsequent paired AltGr repeat must not flip fake_ctrl on.
+            assert!(!f.skip(0x11,false,true,true,booted));
+            assert!(f.real_ctrl&&!f.fake_ctrl);
+            // The matching LCtrl release must reach the guest.
+            assert!(!f.skip(0x11,false,false,false,booted));
+            assert!(!f.real_ctrl&&!f.fake_ctrl);
+            // Subsequent clean paired AltGr press/release is still filtered normally.
+            assert!(f.skip(0x11,false,true,true,booted));
+            assert!(f.fake_ctrl&&!f.real_ctrl);
+            assert!(f.skip(0x11,false,false,false,booted));
+            assert!(!f.fake_ctrl&&!f.real_ctrl);
+        }
     }
 
     #[test]
