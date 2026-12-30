@@ -28,7 +28,10 @@ import urllib.parse
 import urllib.request
 from typing import Any
 
-from PIL import Image
+try:
+    from PIL import Image
+except ImportError:  # pragma: no cover - optional for stdlib unit tests
+    Image = None  # type: ignore[assignment]
 
 # Binary protocol opcodes (little-endian '<II' header: opcode, payload_len)
 OP_HELLO = 1      # C->H: u16 w, u16 h, u16 bpp, u16 reserved
@@ -113,6 +116,12 @@ def local_ipv4_addresses() -> list[str]:
         except OSError:
             pass
     return ips
+
+
+def encode_ansi_title(title: str, limit: int = 200) -> bytes:
+    """Encode a page title as Windows-1252 for Win95 SetWindowTextA."""
+    cleaned = title.replace("\u00ad", "")
+    return cleaned.encode("cp1252", errors="replace")[:limit]
 
 
 def normalize_url(text: str) -> str:
@@ -741,7 +750,7 @@ def serve_client(conn: socket.socket, addr: tuple[str, int], browser_path: str, 
                         send_packet(conn, send_lock, OP_META, b"\x01" + url.encode("utf-8", errors="replace")[:512])
                     if title and title != last_title:
                         last_title = title
-                        send_packet(conn, send_lock, OP_META, b"\x02" + title.encode("utf-8", errors="replace")[:200])
+                        send_packet(conn, send_lock, OP_META, b"\x02" + encode_ansi_title(title, 200))
                 except Exception:
                     pass
 
@@ -774,6 +783,8 @@ def main() -> int:
     parser.add_argument("--fps", type=float, default=8.0, help="Maximum active capture rate (default: 8)")
     args = parser.parse_args()
 
+    if Image is None:
+        raise RuntimeError("Pillow is required: pip install pillow")
     browser_path = find_browser(args.chrome)
     server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
