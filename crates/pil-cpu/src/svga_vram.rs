@@ -65,23 +65,79 @@ pub struct SvgaVram {
     bank: u16,
     banked: bool,
     lfb: bool,
-    dirty: DirtyRange,
+    dirty: DirtyTrack,
     overlay: OverlaySlot,
 }
 
-// Host-only dirty byte bounds `[start, end)`. Architectural equality ignores
-// dirty tracking so backend comparisons see only guest-visible VRAM state.
-struct DirtyRange(std::cell::Cell<(usize, usize)>);
+const DIRTY_PAGE_SHIFT: usize = 12;
+const DIRTY_PAGE_SIZE: usize = 1 << DIRTY_PAGE_SHIFT;
+const DIRTY_PAGES: usize = VRAM_BYTES / DIRTY_PAGE_SIZE;
+const DIRTY_WORDS: usize = DIRTY_PAGES / 64;
 
-impl DirtyRange {
-    const CLEAN: (usize, usize) = (usize::MAX, 0);
+#[derive(Clone, Copy)]
+struct DirtyState {
+    start: usize,
+    end: usize,
+    pages: [u64; DIRTY_WORDS],
+}
 
-    fn full(len: usize) -> Self {
-        if len == 0 {
-            Self(std::cell::Cell::new(Self::CLEAN))
-        } else {
-            Self(std::cell::Cell::new((0, len)))
+impl DirtyState {
+    const CLEAN: Self = Self {
+        start: usize::MAX,
+        end: 0,
+        pages: [0; DIRTY_WORDS],
+    };
+}
+
+fn set_page_bits(pages: &mut [u64; DIRTY_WORDS], first: usize, last: usize) {
+    if first >= DIRTY_PAGES {
+        return;
+    }
+    let last = last.min(DIRTY_PAGES - 1);
+    if first > last {
+        return;
+    }
+    let w0 = first / 64;
+    let w1 = last / 64;
+    let lo = u64::MAX << (first & 63);
+    let hi = u64::MAX >> (63 - (last & 63));
+    if w0 == w1 {
+        pages[w0] |= lo & hi;
+    } else {
+        pages[w0] |= lo;
+        for word in &mut pages[(w0 + 1)..w1] {
+            *word = u64::MAX;
         }
+        pages[w1] |= hi;
+    }
+}
+
+fn masked_word(word: u64, w: usize, w0: usize, w1: usize, first: usize, last: usize) -> u64 {
+    let mut mask = u64::MAX;
+    if w == w0 {
+        mask &= u64::MAX << (first & 63);
+    }
+    if w == w1 {
+        mask &= u64::MAX >> (63 - (last & 63));
+    }
+    word & mask
+}
+
+// Host-only dirty byte bounds `[start, end)` plus a 4 KiB page bitmap for
+// ignoring off-screen VRAM writes (e.g. video overlays at 0x300000) and
+// separating disjoint dirty row bands. Architectural equality ignores dirty
+// tracking so backend comparisons see only guest-visible VRAM state.
+struct DirtyTrack(std::cell::Cell<DirtyState>);
+
+impl DirtyTrack {
+    fn full(len: usize) -> Self {
+        let mut state = DirtyState::CLEAN;
+        if len > 0 {
+            state.start = 0;
+            state.end = len;
+            set_page_bits(&mut state.pages, 0, (len - 1) >> DIRTY_PAGE_SHIFT);
+        }
+        Self(std::cell::Cell::new(state))
     }
 
     fn mark(&mut self, offset: usize, len: usize) {
@@ -93,42 +149,52 @@ impl DirtyRange {
             return;
         }
         let slot = self.0.get_mut();
-        if slot.0 == usize::MAX {
-            *slot = (offset, end);
+        if slot.start == usize::MAX {
+            slot.start = offset;
+            slot.end = end;
         } else {
-            slot.0 = slot.0.min(offset);
-            slot.1 = slot.1.max(end);
+            slot.start = slot.start.min(offset);
+            slot.end = slot.end.max(end);
+        }
+        if offset < VRAM_BYTES {
+            let first = offset >> DIRTY_PAGE_SHIFT;
+            let last = (end.min(VRAM_BYTES) - 1) >> DIRTY_PAGE_SHIFT;
+            set_page_bits(&mut slot.pages, first, last);
         }
     }
 
     fn get(&self) -> Option<(usize, usize)> {
-        let (start, end) = self.0.get();
-        (start != usize::MAX && end > start).then_some((start, end))
+        let state = self.0.get();
+        (state.start != usize::MAX && state.end > state.start).then_some((state.start, state.end))
     }
 
     fn take(&self) -> Option<(usize, usize)> {
-        let (start, end) = self.0.replace(Self::CLEAN);
-        (start != usize::MAX && end > start).then_some((start, end))
+        let state = self.take_state();
+        (state.start != usize::MAX && state.end > state.start).then_some((state.start, state.end))
+    }
+
+    fn take_state(&self) -> DirtyState {
+        self.0.replace(DirtyState::CLEAN)
     }
 }
 
-impl Clone for DirtyRange {
+impl Clone for DirtyTrack {
     fn clone(&self) -> Self {
         Self(std::cell::Cell::new(self.0.get()))
     }
 }
 
-impl PartialEq for DirtyRange {
+impl PartialEq for DirtyTrack {
     fn eq(&self, _other: &Self) -> bool {
         true
     }
 }
 
-impl Eq for DirtyRange {}
+impl Eq for DirtyTrack {}
 
-impl std::fmt::Debug for DirtyRange {
+impl std::fmt::Debug for DirtyTrack {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_tuple("DirtyRange").field(&self.get()).finish()
+        f.debug_tuple("DirtyTrack").field(&self.get()).finish()
     }
 }
 
@@ -145,7 +211,7 @@ impl SvgaVram {
             bank: 0,
             banked: true,
             lfb: true,
-            dirty: DirtyRange::full(VRAM_BYTES),
+            dirty: DirtyTrack::full(VRAM_BYTES),
             overlay: OverlaySlot::default(),
         }
     }
@@ -157,7 +223,7 @@ impl SvgaVram {
             bank,
             banked,
             lfb,
-            dirty: DirtyRange::full(len),
+            dirty: DirtyTrack::full(len),
             overlay: OverlaySlot::default(),
         }
     }
@@ -264,8 +330,94 @@ impl SvgaVram {
     }
 
     pub fn take_dirty_rows(&self, sy: usize, pitch: usize, height: usize) -> Option<(usize, usize)> {
-        let range = self.dirty.take()?;
-        Self::dirty_rows_for_range(range, sy, pitch, height)
+        let state = self.dirty.take_state();
+        if pitch == 0 || height == 0 || state.start == usize::MAX || state.end <= state.start {
+            return None;
+        }
+        let vis_start = sy.checked_mul(pitch)?;
+        let vis_len = height.checked_mul(pitch)?;
+        let vis_end = vis_start.checked_add(vis_len)?;
+        if vis_end > VRAM_BYTES {
+            return Self::dirty_rows_for_range((state.start, state.end), sy, pitch, height);
+        }
+        let first_vis_page = vis_start >> DIRTY_PAGE_SHIFT;
+        let last_vis_page = (vis_end - 1) >> DIRTY_PAGE_SHIFT;
+        let w0 = first_vis_page / 64;
+        let w1 = last_vis_page / 64;
+        let mut lo_page = None;
+        let mut hi_page = None;
+        for w in w0..=w1 {
+            let bits = masked_word(state.pages[w], w, w0, w1, first_vis_page, last_vis_page);
+            if bits != 0 {
+                if lo_page.is_none() {
+                    lo_page = Some(w * 64 + bits.trailing_zeros() as usize);
+                }
+                hi_page = Some(w * 64 + (63 - bits.leading_zeros() as usize));
+            }
+        }
+        let (lo_page, hi_page) = (lo_page?, hi_page?);
+        let start = (lo_page << DIRTY_PAGE_SHIFT).max(vis_start).max(state.start);
+        let end = ((hi_page + 1) << DIRTY_PAGE_SHIFT).min(vis_end).min(state.end);
+        Self::dirty_rows_for_range((start, end), sy, pitch, height)
+    }
+
+    pub fn take_dirty_row_spans(&self, sy: usize, pitch: usize, height: usize) -> Vec<(usize, usize)> {
+        let state = self.dirty.take_state();
+        if pitch == 0 || height == 0 || state.start == usize::MAX || state.end <= state.start {
+            return Vec::new();
+        }
+        let (Some(vis_start), Some(vis_len)) = (sy.checked_mul(pitch), height.checked_mul(pitch)) else {
+            return Vec::new();
+        };
+        let Some(vis_end) = vis_start.checked_add(vis_len) else {
+            return Vec::new();
+        };
+        if vis_end > VRAM_BYTES {
+            return Self::dirty_rows_for_range((state.start, state.end), sy, pitch, height)
+                .into_iter()
+                .collect();
+        }
+        let first_vis_page = vis_start >> DIRTY_PAGE_SHIFT;
+        let last_vis_page = (vis_end - 1) >> DIRTY_PAGE_SHIFT;
+        let w0 = first_vis_page / 64;
+        let w1 = last_vis_page / 64;
+        let mut spans: Vec<(usize, usize)> = Vec::new();
+        let mut active: Option<(usize, usize)> = None;
+        let push_run = |spans: &mut Vec<(usize, usize)>, run_start: usize, run_end: usize| {
+            let start = (run_start << DIRTY_PAGE_SHIFT).max(vis_start).max(state.start);
+            let end = ((run_end + 1) << DIRTY_PAGE_SHIFT).min(vis_end).min(state.end);
+            if let Some((r0, rc)) = Self::dirty_rows_for_range((start, end), sy, pitch, height) {
+                if let Some(last) = spans.last_mut() {
+                    if r0 <= last.0 + last.1 {
+                        last.1 = (r0 + rc).max(last.0 + last.1) - last.0;
+                        return;
+                    }
+                }
+                spans.push((r0, rc));
+            }
+        };
+        for w in w0..=w1 {
+            let mut bits = masked_word(state.pages[w], w, w0, w1, first_vis_page, last_vis_page);
+            while bits != 0 {
+                let bit = bits.trailing_zeros() as usize;
+                let page = w * 64 + bit;
+                bits &= bits - 1;
+                match active {
+                    Some((run_start, run_end)) if page == run_end + 1 => {
+                        active = Some((run_start, page));
+                    }
+                    Some((run_start, run_end)) => {
+                        push_run(&mut spans, run_start, run_end);
+                        active = Some((page, page));
+                    }
+                    None => active = Some((page, page)),
+                }
+            }
+        }
+        if let Some((run_start, run_end)) = active {
+            push_run(&mut spans, run_start, run_end);
+        }
+        spans
     }
 
     pub fn bank(&self) -> u16 {
@@ -408,5 +560,32 @@ mod tests {
         a.clear();
         assert!(a.video_overlay().is_none());
         assert_eq!(a.video_overlay_generation(), 0);
+    }
+
+    #[test]
+    fn offscreen_overlay_write_does_not_expand_visible_dirty_rows() {
+        let mut vram = SvgaVram::new();
+        let _ = vram.take_dirty_range();
+        // 1024x768x32: pitch = 4096 (one 4 KiB page per row). Visible VRAM is 0..3 MiB.
+        vram.write_slice_mut(20 * 4096, 16).unwrap().fill(0x11);
+        vram.write_slice_mut(0x30_0000, 90 * 1024).unwrap().fill(0x22);
+        assert_eq!(vram.take_dirty_rows(0, 4096, 768), Some((20, 1)));
+
+        // Overlay-only write past visible VRAM yields no dirty visible rows.
+        vram.write_slice_mut(0x30_0000, 90 * 1024).unwrap().fill(0x33);
+        assert_eq!(vram.take_dirty_rows(0, 4096, 768), None);
+    }
+
+    #[test]
+    fn take_dirty_row_spans_separates_disjoint_bands_and_coalesces_adjacent() {
+        let mut vram = SvgaVram::new();
+        let _ = vram.take_dirty_range();
+        vram.write_slice_mut(5 * 4096, 16).unwrap().fill(0xaa);
+        vram.write_slice_mut(750 * 4096, 16).unwrap().fill(0xbb);
+        assert_eq!(vram.take_dirty_row_spans(0, 4096, 768), vec![(5, 1), (750, 1)]);
+
+        vram.write_slice_mut(10 * 4096, 16).unwrap().fill(0xcc);
+        vram.write_slice_mut(11 * 4096, 16).unwrap().fill(0xdd);
+        assert_eq!(vram.take_dirty_row_spans(0, 4096, 768), vec![(10, 2)]);
     }
 }
