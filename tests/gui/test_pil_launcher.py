@@ -374,3 +374,73 @@ class LauncherTests(unittest.TestCase):
             self.assertIsNotNone(item["path"], f"missing main doc for {item['title']}")
             self.assertTrue(item["path"].is_relative_to(main_root))
             self.assertNotIn("delivery", item["path"].parts)
+
+    def test_snapshot_failure_classification_drive_stripping_and_removal(self):
+        import sqlite3
+        from pil_launcher import snapshots as s
+
+        state = self.images / "broken.pilstate"
+        state.write_bytes(b"PILSTAT1")
+        thumb = state.with_name(state.name + ".ppm")
+        thumb.write_bytes(b"P6\n1 1\n255\n\x00\x00\x00")
+        db = self.root / "media.sqlite"
+        with sqlite3.connect(db) as conn:
+            conn.execute("CREATE TABLE media (state TEXT, slot INTEGER, identity TEXT, path TEXT, PRIMARY KEY(state, slot))")
+            conn.execute("INSERT INTO media VALUES (?,?,?,?)", (str(state.resolve()), 3, "1", "shared_dir"))
+        conn.close()
+
+        cmd = (
+            str(self.engine), "--dos-console", "--window",
+            "--load-state", str(state), "--cow",
+            "--hd-folder", str(self.root / "shared_dir"),
+            "--cdrom", str(self.images / "sample.iso"),
+        )
+        self.assertEqual(s.snapshot_path_from_command(cmd), state)
+        self.assertIsNone(s.snapshot_path_from_command((str(self.engine), "--dos-console")))
+
+        empty_dir = self.root / "empty_dir"
+        no_folder = s.command_without_folder_drive(cmd, empty_dir)
+        self.assertEqual(no_folder[no_folder.index("--hd-folder") + 1], str(empty_dir))
+        self.assertIn("--cdrom", no_folder)
+        self.assertIsNone(s.command_without_folder_drive((str(self.engine), "--load-state", str(state)), empty_dir))
+
+        no_cd = s.command_without_cdrom(cmd)
+        self.assertNotIn("--cdrom", no_cd)
+        self.assertNotIn(str(self.images / "sample.iso"), no_cd)
+        self.assertIn("--hd-folder", no_cd)
+        self.assertIsNone(s.command_without_cdrom((str(self.engine), "--load-state", str(state))))
+
+        folder_err = s.classify_resume_failure(
+            cmd,
+            "shared_dir: contents no longer fit the snapshot's 429-cylinder (211.1 MiB) disk geometry",
+        )
+        self.assertEqual(
+            folder_err,
+            {"can_force": False, "can_drop_folder": True, "can_drop_cdrom": False, "can_remove_snapshot": True},
+        )
+
+        disk_err = s.classify_resume_failure(cmd, "HD0 (80h) contents changed since save")
+        self.assertTrue(disk_err["can_force"])
+        self.assertTrue(disk_err["can_remove_snapshot"])
+
+        cd_err = s.classify_resume_failure(cmd, "CD-ROM image sample.iso could not be read")
+        self.assertTrue(cd_err["can_drop_cdrom"])
+        self.assertTrue(cd_err["can_remove_snapshot"])
+
+        plain_err = s.classify_resume_failure((str(self.engine), "--dos-console"), "disk error")
+        self.assertFalse(any(plain_err.values()))
+
+        not_snap = self.images / "keep.img"
+        not_snap.write_bytes(b"data")
+        with self.assertRaises(ValueError):
+            s.remove_snapshot(not_snap, database=db)
+        self.assertTrue(not_snap.is_file())
+
+        removed = s.remove_snapshot(state, database=db)
+        self.assertEqual(set(removed), {state.resolve(), thumb.resolve()})
+        self.assertFalse(state.exists())
+        self.assertFalse(thumb.exists())
+        with sqlite3.connect(db) as conn:
+            rows = conn.execute("SELECT * FROM media WHERE state=?", (str(state.resolve()),)).fetchall()
+        conn.close()
+        self.assertEqual(rows, [])

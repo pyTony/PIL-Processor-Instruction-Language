@@ -640,10 +640,12 @@ def main():
             for widget in rows.winfo_children():
                 widget.destroy()
             resume.configure(state="disabled")
+            remove_btn.configure(state="disabled")
             if picker.current() < 0:
                 label(rows, "No snapshots found. Browse for a trusted .pilstate file.", muted).pack()
                 return
             selected = choices[picker.current()]
+            remove_btn.configure(state="normal")
             owner = next((c for c in cards if c.source and snapshots.matches(selected, c.source)), None)
             try:
                 paths = snapshots.assignments(selected, ROOT, owner.source if owner else None)
@@ -710,6 +712,27 @@ def main():
             except (OSError, ValueError, SystemExit) as exc:
                 messagebox.showerror("Resume", str(exc), parent=dialog)
 
+        def remove_selected():
+            if selected is None:
+                return
+            idx = picker.current()
+            if not messagebox.askyesno(
+                "Remove snapshot",
+                f"Delete snapshot '{selected.path.name}' (and its thumbnail, if any)?\n\n"
+                "This cannot be undone.",
+                default="no",
+                parent=dialog,
+            ):
+                return
+            try:
+                snapshots.remove_snapshot(selected.path)
+            except (OSError, sqlite3.Error, ValueError) as exc:
+                messagebox.showerror("Remove snapshot", str(exc), parent=dialog)
+                return
+            choices.pop(idx)
+            refresh()
+            select(min(idx, len(choices) - 1) if choices else 0)
+
         force_var = tk.BooleanVar(dialog, value=False)
         tk.Checkbutton(body, text="Ignore disk fingerprint mismatch (--force-load-state)",
                        variable=force_var, bg=bg, activebackground=bg, selectcolor=panel,
@@ -717,6 +740,8 @@ def main():
         label(body, "Only resume trusted snapshots. Disks use copy-on-write.\nSave another snapshot to keep changes.",
               muted, justify="left").pack(fill="x", pady=(0, 12))
         button(body, "Browse…", browse).pack(side="left")
+        remove_btn = button(body, "Remove…", remove_selected)
+        remove_btn.pack(side="left", padx=(8, 0))
         resume = button(body, "Resume", restore)
         resume.pack(side="right")
         button(body, "Cancel", dialog.destroy).pack(side="right", padx=8)
@@ -839,21 +864,22 @@ def main():
         submit.pack(side="right")
         button(actions, "Cancel", dialog.destroy).pack(side="right", padx=8)
 
-    def start(card, profile=""):
+    def start(card, profile="", extra_temps=()):
         log = None
-        temp = None
+        temps = list(extra_temps)
         try:
             if profile:
                 temp = tempfile.TemporaryDirectory(prefix="pil-launch-")
                 path = Path(temp.name) / "session.conf"
                 path.write_text(profile, encoding="utf-8")
                 card = replace(card, command=card.command + ("--config", str(path)))
+                temps.append(temp)
             if profile or "--load-state" in card.command:
                 log = tempfile.TemporaryFile()
-            running[card.name] = launch(card, log), log, card, temp
+            running[card.name] = launch(card, log), log, card, temps
         except (OSError, SystemExit, ValueError) as exc:
-            if temp:
-                temp.cleanup()
+            for t in temps:
+                t.cleanup()
             if log:
                 log.close()
             messagebox.showerror(card.name, str(exc), parent=app)
@@ -861,26 +887,99 @@ def main():
         draw()
         return True
 
+    def resume_failed_dialog(name, detail, card):
+        opts = snapshots.classify_resume_failure(card.command, detail)
+        snap_path = snapshots.snapshot_path_from_command(card.command)
+        dialog = tk.Toplevel(app, bg=bg)
+        dialog.title(f"{name} — Snapshot failed to load")
+        dialog.transient(app)
+        dialog.grab_set()
+        dialog.resizable(False, False)
+        body = tk.Frame(dialog, bg=bg)
+        body.pack(padx=22, pady=20)
+        label(body, "Could not resume snapshot", font=("Arial", 14, "bold")).pack(fill="x", pady=(0, 10))
+        box = tk.Frame(body, bg=panel, highlightbackground=line, highlightthickness=1)
+        box.pack(fill="x", pady=(0, 10))
+        label(box, detail or "Snapshot process exited with an error.", muted,
+              wraplength=520, justify="left").pack(anchor="w", padx=12, pady=10)
+        hints = []
+        if opts["can_force"]:
+            hints.append("retry once with the changed disk in copy-on-write mode")
+        if opts["can_drop_folder"]:
+            hints.append("start without the shared folder (uses a temporary empty D: drive)")
+        if opts["can_drop_cdrom"]:
+            hints.append("start without the CD-ROM image")
+        if opts["can_remove_snapshot"]:
+            hints.append("remove the broken snapshot image")
+        if hints:
+            suggestion = "You can " + ", or ".join(hints) + "."
+        else:
+            suggestion = "Check the disk media and try again, or start fresh from the launcher."
+        label(body, suggestion, accent, wraplength=540, justify="left").pack(fill="x", pady=(0, 14))
+
+        def retry_force():
+            dialog.destroy()
+            start(replace(card, command=card.command + ("--force-load-state",)))
+
+        def start_without_folder():
+            empty_dir = tempfile.TemporaryDirectory(prefix="pil-empty-folder-")
+            cmd = snapshots.command_without_folder_drive(card.command, Path(empty_dir.name))
+            dialog.destroy()
+            if cmd is None or not start(replace(card, command=cmd), extra_temps=(empty_dir,)):
+                empty_dir.cleanup()
+
+        def start_without_cdrom():
+            cmd = snapshots.command_without_cdrom(card.command)
+            dialog.destroy()
+            if cmd is not None:
+                start(replace(card, command=cmd))
+
+        def remove_broken():
+            if snap_path is None:
+                return
+            if not messagebox.askyesno(
+                "Remove snapshot",
+                f"Delete snapshot '{snap_path.name}' (and its thumbnail, if any)?\n\n"
+                "This cannot be undone.",
+                default="no",
+                parent=dialog,
+            ):
+                return
+            try:
+                snapshots.remove_snapshot(snap_path)
+            except (OSError, sqlite3.Error, ValueError) as exc:
+                messagebox.showerror("Remove snapshot", str(exc), parent=dialog)
+                return
+            dialog.destroy()
+            refresh()
+
+        actions = tk.Frame(body, bg=bg)
+        actions.pack(fill="x")
+        if opts["can_remove_snapshot"] and snap_path is not None:
+            button(actions, "Remove snapshot…", remove_broken).pack(side="left")
+        button(actions, "Close", dialog.destroy).pack(side="right")
+        if opts["can_force"]:
+            button(actions, "Retry with changed disk", retry_force).pack(side="right", padx=(0, 8))
+        if opts["can_drop_folder"]:
+            button(actions, "Start without shared folder", start_without_folder).pack(side="right", padx=(0, 8))
+        if opts["can_drop_cdrom"]:
+            button(actions, "Start without CD-ROM", start_without_cdrom).pack(side="right", padx=(0, 8))
+
     def poll():
-        for name, (process, log, card, temp) in list(running.items()):
+        for name, (process, log, card, temps) in list(running.items()):
             code = process.poll()
             if code is not None:
                 del running[name]
-                if temp:
-                    temp.cleanup()
+                for t in temps:
+                    t.cleanup()
                 refresh()
                 detail = ""
                 if log:
                     log.seek(max(0, log.seek(0, 2) - 1800))
                     detail = log.read().decode("utf-8", "replace").strip()
                     log.close()
-                if (code and "contents changed since save" in detail and "--cow" in card.command
-                        and "--force-load-state" not in card.command):
-                    if messagebox.askyesno(name, detail + "\n\nThe saved machine may have stale filesystem data. "
-                                            "Retry once with these changed disks in copy-on-write mode? "
-                                            "This may cause guest errors. Keep the original snapshot.",
-                                            default="no", parent=app):
-                        start(replace(card, command=card.command + ("--force-load-state",)))
+                if code and "--load-state" in card.command:
+                    resume_failed_dialog(name, detail, card)
                 elif code:
                     messagebox.showerror(name, detail or f"Exited with code {code}. Check the media and configuration.", parent=app)
         app.after(800, poll)
