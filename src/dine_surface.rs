@@ -1,6 +1,11 @@
-//! Native-format scanout surfaces shared between the display producers and
-//! host presenters (GDI, X11 and the planned OpenGL 2D/video/3D backend).
-//! Keeps zero dependency on CPU/PC/DOS internals.
+//! Native-format scanout surfaces, lock-minimal frame mailbox, and recycled
+//! pixel-buffer pool shared between display producers and host presenters
+//! (GDI, X11, and OpenGL 2D/video/3D). Keeps zero dependency on CPU/PC/DOS
+//! internals.
+
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Condvar, Mutex};
+use std::time::Duration;
 
 #[cfg_attr(not(any(windows, all(unix, feature = "x11"), test)), allow(dead_code))]
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -198,6 +203,22 @@ impl Surface {
         self.pixels.len()
     }
 
+    /// Number of rows marked dirty in this surface, clamped to `self.height`.
+    #[cfg_attr(not(any(windows, all(unix, feature = "x11"), test)), allow(dead_code))]
+    pub(crate) fn dirty_row_count(&self) -> usize {
+        match self.dirty {
+            DirtyRegion::None => 0,
+            DirtyRegion::Full => self.height,
+            DirtyRegion::Rows { first, count } => {
+                if first >= self.height {
+                    0
+                } else {
+                    count.min(self.height - first)
+                }
+            }
+        }
+    }
+
     /// Convert any native surface into packed `0x00RRGGBB` pixels matching
     /// `desktop_vbe_frame` bit-for-bit. Used by fallback paths and tests.
     #[cfg_attr(not(any(windows, all(unix, feature = "x11"), test)), allow(dead_code))]
@@ -259,6 +280,434 @@ impl Surface {
                 out[dy * self.width + dx] = u32::from(r) << 16 | u32::from(g) << 8 | u32::from(b);
             }
         }
+    }
+}
+
+/// Identifies a surface layout and VRAM viewport origin so recycled buffers
+/// can perform dirty-row-only snapshots safely across frames.
+#[cfg_attr(not(any(windows, all(unix, feature = "x11"), test)), allow(dead_code))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct SurfaceKey {
+    pub(crate) width: usize,
+    pub(crate) height: usize,
+    pub(crate) stride: usize,
+    pub(crate) format_tag: u8,
+    pub(crate) origin_x: usize,
+    pub(crate) origin_y: usize,
+    pub(crate) source_stride: usize,
+}
+
+/// Frame carried through the non-blocking producer->presenter mailbox.
+#[cfg_attr(not(any(windows, all(unix, feature = "x11"), test)), allow(dead_code))]
+pub(crate) enum MailboxFrame {
+    Rgb32 {
+        width: i32,
+        height: i32,
+        pixels: Vec<u32>,
+        dirty: bool,
+    },
+    Surface {
+        surface: Surface,
+        key: Option<SurfaceKey>,
+        seq: u64,
+    },
+}
+
+impl MailboxFrame {
+    #[cfg_attr(not(any(windows, all(unix, feature = "x11"), test)), allow(dead_code))]
+    pub(crate) fn dims(&self) -> (i32, i32) {
+        match self {
+            Self::Rgb32 { width, height, .. } => (*width, *height),
+            Self::Surface { surface, .. } => (surface.width as i32, surface.height as i32),
+        }
+    }
+
+    #[cfg_attr(not(any(windows, all(unix, feature = "x11"), test)), allow(dead_code))]
+    pub(crate) fn clear_dirty(&mut self) {
+        match self {
+            Self::Rgb32 { dirty, .. } => *dirty = false,
+            Self::Surface { surface, .. } => surface.dirty = DirtyRegion::None,
+        }
+    }
+
+    /// Preserve any un-uploaded dirty span from `prev` when `self` replaces it.
+    #[cfg_attr(not(any(windows, all(unix, feature = "x11"), test)), allow(dead_code))]
+    pub(crate) fn merge_dirty_from(&mut self, prev: &Self) {
+        match (prev, self) {
+            (
+                Self::Surface { surface: a, .. },
+                Self::Surface { surface: b, .. },
+            ) => {
+                if a.width == b.width
+                    && a.height == b.height
+                    && a.stride == b.stride
+                    && a.format.tag() == b.format.tag()
+                {
+                    b.dirty = a.dirty.merge(b.dirty);
+                } else {
+                    b.dirty = DirtyRegion::Full;
+                }
+            }
+            (Self::Rgb32 { .. }, Self::Surface { surface: b, .. }) => {
+                b.dirty = DirtyRegion::Full;
+            }
+            (_, Self::Rgb32 { dirty, .. }) => {
+                *dirty = true;
+            }
+        }
+    }
+}
+
+/// Presenter-thread timing and frame-drop counters for one reporting interval.
+#[cfg_attr(not(any(windows, all(unix, feature = "x11"), test)), allow(dead_code))]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct PresentSnapshot {
+    pub(crate) presented_frames: u64,
+    pub(crate) dropped_frames: u64,
+    pub(crate) present_time: Duration,
+}
+
+#[cfg_attr(not(any(windows, all(unix, feature = "x11"), test)), allow(dead_code))]
+#[derive(Default)]
+struct PresentStats {
+    presented_frames: AtomicU64,
+    dropped_frames: AtomicU64,
+    present_ns: AtomicU64,
+}
+
+impl PresentStats {
+    #[cfg_attr(not(any(windows, all(unix, feature = "x11"), test)), allow(dead_code))]
+    fn record_present(&self, elapsed: Duration) {
+        self.presented_frames.fetch_add(1, Ordering::Relaxed);
+        let ns = elapsed.as_nanos().min(u128::from(u64::MAX)) as u64;
+        self.present_ns.fetch_add(ns, Ordering::Relaxed);
+    }
+
+    #[cfg_attr(not(any(windows, all(unix, feature = "x11"), test)), allow(dead_code))]
+    fn record_drop(&self) {
+        self.dropped_frames.fetch_add(1, Ordering::Relaxed);
+    }
+
+    #[cfg_attr(not(any(windows, all(unix, feature = "x11"), test)), allow(dead_code))]
+    fn take(&self) -> PresentSnapshot {
+        PresentSnapshot {
+            presented_frames: self.presented_frames.swap(0, Ordering::AcqRel),
+            dropped_frames: self.dropped_frames.swap(0, Ordering::AcqRel),
+            present_time: Duration::from_nanos(self.present_ns.swap(0, Ordering::AcqRel)),
+        }
+    }
+}
+
+/// Recycled pixel buffer paired with the row range that must be refreshed from
+/// guest VRAM to bring the buffer up to date with the current frame.
+#[cfg_attr(not(any(windows, all(unix, feature = "x11"), test)), allow(dead_code))]
+#[derive(Debug)]
+pub(crate) struct RecycledSurfaceBuffer {
+    pub(crate) pixels: Vec<u8>,
+    pub(crate) copy_dirty: DirtyRegion,
+}
+
+#[cfg_attr(not(any(windows, all(unix, feature = "x11"), test)), allow(dead_code))]
+struct RecycledBytes {
+    pixels: Vec<u8>,
+    key: Option<SurfaceKey>,
+    seq: u64,
+}
+
+const MAX_RECYCLED_BUFFERS: usize = 2;
+const MAX_RECYCLED_BYTES: usize = 16 * 1024 * 1024;
+const HISTORY_LEN: usize = 8;
+
+#[cfg_attr(not(any(windows, all(unix, feature = "x11"), test)), allow(dead_code))]
+struct MailboxInner {
+    pending: Option<MailboxFrame>,
+    recycled_bytes: Vec<RecycledBytes>,
+    recycled_rgb: Vec<Vec<u32>>,
+    seq: u64,
+    history: [Option<(u64, Option<SurfaceKey>, DirtyRegion)>; HISTORY_LEN],
+    redraw: bool,
+    clear_borders: bool,
+    stop: bool,
+}
+
+impl MailboxInner {
+    fn new() -> Self {
+        Self {
+            pending: None,
+            recycled_bytes: Vec::with_capacity(MAX_RECYCLED_BUFFERS),
+            recycled_rgb: Vec::with_capacity(MAX_RECYCLED_BUFFERS),
+            seq: 0,
+            history: [None; HISTORY_LEN],
+            redraw: false,
+            clear_borders: false,
+            stop: false,
+        }
+    }
+
+    fn recycle_into(&mut self, frame: MailboxFrame, drop_bytes: &mut Vec<Vec<u8>>, drop_rgb: &mut Vec<Vec<u32>>) {
+        match frame {
+            MailboxFrame::Surface { surface, key, seq } => {
+                let pixels = surface.pixels;
+                if pixels.capacity() == 0 || pixels.capacity() > MAX_RECYCLED_BYTES {
+                    drop_bytes.push(pixels);
+                    return;
+                }
+                if self.recycled_bytes.len() >= MAX_RECYCLED_BUFFERS {
+                    // Evict the oldest entry so the freshest snapshot stays pooled.
+                    let evicted = self.recycled_bytes.remove(0);
+                    drop_bytes.push(evicted.pixels);
+                }
+                self.recycled_bytes.push(RecycledBytes { pixels, key, seq });
+            }
+            MailboxFrame::Rgb32 { pixels, .. } => {
+                if pixels.capacity() == 0 || pixels.capacity() * 4 > MAX_RECYCLED_BYTES {
+                    drop_rgb.push(pixels);
+                    return;
+                }
+                if self.recycled_rgb.len() >= MAX_RECYCLED_BUFFERS {
+                    drop_rgb.push(self.recycled_rgb.remove(0));
+                }
+                self.recycled_rgb.push(pixels);
+            }
+        }
+    }
+
+    fn compute_copy_dirty(
+        &self,
+        entry_key: Option<SurfaceKey>,
+        entry_seq: u64,
+        entry_len: usize,
+        key: SurfaceKey,
+        new_dirty: DirtyRegion,
+        total_bytes: usize,
+        force_full: bool,
+    ) -> DirtyRegion {
+        if force_full || entry_key != Some(key) || entry_len != total_bytes || entry_seq == 0 {
+            return DirtyRegion::Full;
+        }
+        if self.seq < entry_seq || self.seq - entry_seq > HISTORY_LEN as u64 {
+            return DirtyRegion::Full;
+        }
+        let mut copy = new_dirty;
+        for s in (entry_seq + 1)..=self.seq {
+            match self.history[(s as usize) & (HISTORY_LEN - 1)] {
+                Some((hist_seq, Some(hist_key), hist_dirty))
+                    if hist_seq == s && hist_key == key =>
+                {
+                    copy = copy.merge(hist_dirty);
+                    if copy == DirtyRegion::Full {
+                        return DirtyRegion::Full;
+                    }
+                }
+                _ => return DirtyRegion::Full,
+            }
+        }
+        copy
+    }
+}
+
+/// Non-blocking single-slot frame mailbox with drop-frame overwrite semantics,
+/// dirty-region merging, and recycled pixel buffers. Lock hold time is limited
+/// to pointer moves; VRAM snapshots and GPU/GDI/X11 presentation run lock-free.
+#[cfg_attr(not(any(windows, all(unix, feature = "x11"), test)), allow(dead_code))]
+pub(crate) struct FrameMailbox {
+    inner: Mutex<MailboxInner>,
+    wake: Condvar,
+    dims: AtomicU64,
+    stats: PresentStats,
+}
+
+impl FrameMailbox {
+    #[cfg_attr(not(any(windows, all(unix, feature = "x11"), test)), allow(dead_code))]
+    pub(crate) fn new() -> Self {
+        Self {
+            inner: Mutex::new(MailboxInner::new()),
+            wake: Condvar::new(),
+            dims: AtomicU64::new(0),
+            stats: PresentStats::default(),
+        }
+    }
+
+    #[cfg_attr(not(any(windows, all(unix, feature = "x11"), test)), allow(dead_code))]
+    pub(crate) fn dims(&self) -> Option<(i32, i32)> {
+        let packed = self.dims.load(Ordering::Acquire);
+        if packed == 0 {
+            return None;
+        }
+        Some(((packed >> 32) as u32 as i32, (packed & 0xffff_ffff) as u32 as i32))
+    }
+
+    /// Borrow a recycled surface buffer (if any) and report which rows must be
+    /// copied from guest VRAM to bring it up to date.
+    #[cfg_attr(not(any(windows, all(unix, feature = "x11"), test)), allow(dead_code))]
+    pub(crate) fn take_surface_buffer(
+        &self,
+        key: SurfaceKey,
+        new_dirty: DirtyRegion,
+        total_bytes: usize,
+        force_full: bool,
+    ) -> RecycledSurfaceBuffer {
+        let Ok(mut inner) = self.inner.lock() else {
+            return RecycledSurfaceBuffer {
+                pixels: Vec::new(),
+                copy_dirty: DirtyRegion::Full,
+            };
+        };
+        let picked = inner
+            .recycled_bytes
+            .iter()
+            .rposition(|b| b.key == Some(key) && b.pixels.len() == total_bytes)
+            .or_else(|| inner.recycled_bytes.len().checked_sub(1));
+        let Some(idx) = picked else {
+            return RecycledSurfaceBuffer {
+                pixels: Vec::new(),
+                copy_dirty: DirtyRegion::Full,
+            };
+        };
+        let entry = inner.recycled_bytes.remove(idx);
+        let copy_dirty = inner.compute_copy_dirty(
+            entry.key,
+            entry.seq,
+            entry.pixels.len(),
+            key,
+            new_dirty,
+            total_bytes,
+            force_full,
+        );
+        RecycledSurfaceBuffer {
+            pixels: entry.pixels,
+            copy_dirty,
+        }
+    }
+
+    /// Borrow a recycled RGB32 pixel buffer if one is available.
+    #[cfg_attr(not(any(windows, all(unix, feature = "x11"), test)), allow(dead_code))]
+    pub(crate) fn take_rgb_buffer(&self) -> Vec<u32> {
+        self.inner
+            .lock()
+            .ok()
+            .and_then(|mut inner| inner.recycled_rgb.pop())
+            .unwrap_or_default()
+    }
+
+    /// Submit a new frame without waiting on the presenter. If an unpresented
+    /// frame is still pending, it is dropped, its dirty region is merged into
+    /// `incoming`, and its pixel buffer is returned to the pool.
+    #[cfg_attr(not(any(windows, all(unix, feature = "x11"), test)), allow(dead_code))]
+    pub(crate) fn submit(&self, mut incoming: MailboxFrame) {
+        let (w, h) = incoming.dims();
+        if w > 0 && h > 0 {
+            let packed = (u64::from(w as u32) << 32) | u64::from(h as u32);
+            self.dims.store(packed, Ordering::Release);
+        }
+        let mut drop_bytes = Vec::new();
+        let mut drop_rgb = Vec::new();
+        if let Ok(mut inner) = self.inner.lock() {
+            let seq = inner.seq.wrapping_add(1).max(1);
+            inner.seq = seq;
+            let (hist_key, hist_dirty) = match &mut incoming {
+                MailboxFrame::Surface { surface, key, seq: slot_seq } => {
+                    *slot_seq = seq;
+                    (*key, surface.dirty)
+                }
+                MailboxFrame::Rgb32 { .. } => (None, DirtyRegion::Full),
+            };
+            inner.history[(seq as usize) & (HISTORY_LEN - 1)] = Some((seq, hist_key, hist_dirty));
+            if let Some(old) = inner.pending.take() {
+                self.stats.record_drop();
+                incoming.merge_dirty_from(&old);
+                inner.recycle_into(old, &mut drop_bytes, &mut drop_rgb);
+            }
+            inner.pending = Some(incoming);
+        }
+        // Any evicted buffers are freed outside the lock.
+        drop(drop_bytes);
+        drop(drop_rgb);
+        self.wake.notify_one();
+    }
+
+    /// Non-blocking poll of the pending frame (used by Win32 `WM_PAINT`).
+    #[cfg_attr(not(any(windows, all(unix, feature = "x11"), test)), allow(dead_code))]
+    pub(crate) fn take_pending(&self) -> Option<MailboxFrame> {
+        self.inner.lock().ok().and_then(|mut inner| inner.pending.take())
+    }
+
+    /// Replace the presenter-owned active frame with `incoming`, merging any
+    /// un-cleared dirty region from the previous active frame and recycling the
+    /// displaced buffer back to the pool.
+    #[cfg_attr(not(any(windows, all(unix, feature = "x11"), test)), allow(dead_code))]
+    pub(crate) fn swap_active(&self, active: &mut Option<MailboxFrame>, mut incoming: MailboxFrame) {
+        if let Some(prev) = active.as_ref() {
+            incoming.merge_dirty_from(prev);
+        }
+        if let Some(old) = active.replace(incoming) {
+            self.recycle_frame(old);
+        }
+    }
+
+    /// Return a retired frame's pixel buffer to the pool; frees overflow outside
+    /// the mutex.
+    #[cfg_attr(not(any(windows, all(unix, feature = "x11"), test)), allow(dead_code))]
+    pub(crate) fn recycle_frame(&self, frame: MailboxFrame) {
+        let mut drop_bytes = Vec::new();
+        let mut drop_rgb = Vec::new();
+        if let Ok(mut inner) = self.inner.lock() {
+            inner.recycle_into(frame, &mut drop_bytes, &mut drop_rgb);
+        }
+        drop(drop_bytes);
+        drop(drop_rgb);
+    }
+
+    /// Request a presenter redraw (e.g. Expose, resize, menu or scaling change).
+    #[cfg_attr(not(any(all(unix, feature = "x11"), test)), allow(dead_code))]
+    pub(crate) fn request_redraw(&self, clear_borders: bool) {
+        if let Ok(mut inner) = self.inner.lock() {
+            inner.redraw = true;
+            inner.clear_borders |= clear_borders;
+        }
+        self.wake.notify_one();
+    }
+
+    /// Wait until a new frame, redraw request, or stop signal arrives.
+    /// Returns `None` once `stop()` has been called.
+    #[cfg_attr(not(any(all(unix, feature = "x11"), test)), allow(dead_code))]
+    pub(crate) fn wait_work(&self) -> Option<(Option<MailboxFrame>, bool)> {
+        let Ok(mut inner) = self.inner.lock() else {
+            return None;
+        };
+        while !inner.stop && inner.pending.is_none() && !inner.redraw {
+            let Ok(next) = self.wake.wait(inner) else {
+                return None;
+            };
+            inner = next;
+        }
+        if inner.stop {
+            return None;
+        }
+        let frame = inner.pending.take();
+        let clear_borders = inner.clear_borders;
+        inner.redraw = false;
+        inner.clear_borders = false;
+        Some((frame, clear_borders))
+    }
+
+    /// Signal the presenter thread to exit.
+    #[cfg_attr(not(any(all(unix, feature = "x11"), test)), allow(dead_code))]
+    pub(crate) fn stop(&self) {
+        if let Ok(mut inner) = self.inner.lock() {
+            inner.stop = true;
+        }
+        self.wake.notify_all();
+    }
+
+    #[cfg_attr(not(any(windows, all(unix, feature = "x11"), test)), allow(dead_code))]
+    pub(crate) fn record_present(&self, elapsed: Duration) {
+        self.stats.record_present(elapsed);
+    }
+
+    #[cfg_attr(not(any(windows, all(unix, feature = "x11"), test)), allow(dead_code))]
+    pub(crate) fn take_stats(&self) -> PresentSnapshot {
+        self.stats.take()
     }
 }
 
@@ -398,5 +847,167 @@ mod tests {
             assert_eq!(rgb[2 * 4 + 2], expected);
             assert_eq!(rgb[3 * 4 + 3], 0);
         }
+    }
+
+    #[test]
+    fn dirty_row_count_handles_all_regions_and_clamping() {
+        let make = |dirty| Surface {
+            width: 4,
+            height: 10,
+            stride: 16,
+            format: PixelFormat::Bgrx8888,
+            pixels: vec![0; 160],
+            dirty,
+            overlay: None,
+        };
+        assert_eq!(make(DirtyRegion::None).dirty_row_count(), 0);
+        assert_eq!(make(DirtyRegion::Full).dirty_row_count(), 10);
+        assert_eq!(make(DirtyRegion::Rows { first: 2, count: 4 }).dirty_row_count(), 4);
+        assert_eq!(make(DirtyRegion::Rows { first: 8, count: 5 }).dirty_row_count(), 2);
+        assert_eq!(make(DirtyRegion::Rows { first: 10, count: 3 }).dirty_row_count(), 0);
+    }
+
+    #[test]
+    fn mailbox_merges_dropped_dirty_regions_and_recycles_buffers() {
+        let mb = FrameMailbox::new();
+        let key = SurfaceKey {
+            width: 4,
+            height: 10,
+            stride: 16,
+            format_tag: PixelFormat::Bgrx8888.tag(),
+            origin_x: 0,
+            origin_y: 0,
+            source_stride: 16,
+        };
+        let make = |pixels: Vec<u8>, dirty| MailboxFrame::Surface {
+            surface: Surface {
+                width: 4,
+                height: 10,
+                stride: 16,
+                format: PixelFormat::Bgrx8888,
+                pixels,
+                dirty,
+                overlay: None,
+            },
+            key: Some(key),
+            seq: 0,
+        };
+
+        // Submit frame 1, then overwrite with frame 2 before presenter takes it.
+        mb.submit(make(vec![1; 160], DirtyRegion::Rows { first: 2, count: 2 }));
+        assert_eq!(mb.dims(), Some((4, 10)));
+        mb.submit(make(vec![2; 160], DirtyRegion::Rows { first: 6, count: 2 }));
+
+        // Dropping frame 1 should have incremented dropped_frames, merged dirty
+        // rows [2..8), and pooled frame 1's buffer.
+        let stats = mb.take_stats();
+        assert_eq!(stats.dropped_frames, 1);
+
+        let mut active = None;
+        let pending = mb.take_pending().unwrap();
+        mb.swap_active(&mut active, pending);
+        match active.as_ref().unwrap() {
+            MailboxFrame::Surface { surface, .. } => {
+                assert_eq!(surface.dirty, DirtyRegion::Rows { first: 2, count: 6 });
+            }
+            _ => panic!("expected surface"),
+        }
+        active.as_mut().unwrap().clear_dirty();
+
+        // Borrowing a recycled buffer for frame 3 should reuse frame 1's Vec
+        // and only require copying frame 2's dirty rows [6..8) merged with
+        // frame 3's dirty rows [7..9) -> [6..9).
+        let recycled = mb.take_surface_buffer(
+            key,
+            DirtyRegion::Rows { first: 7, count: 2 },
+            160,
+            false,
+        );
+        assert!(recycled.pixels.capacity() >= 160);
+        assert_eq!(recycled.copy_dirty, DirtyRegion::Rows { first: 6, count: 3 });
+
+        // Different key or force_full requires a full copy even if buffer is recycled.
+        mb.swap_active(&mut active, make(vec![3; 160], DirtyRegion::Rows { first: 0, count: 1 }));
+        let mut other_key = key;
+        other_key.origin_y = 1;
+        let rec_other = mb.take_surface_buffer(other_key, DirtyRegion::None, 160, false);
+        assert_eq!(rec_other.copy_dirty, DirtyRegion::Full);
+    }
+
+    #[test]
+    fn mailbox_intervening_rgb32_invalidates_surface_copy_history() {
+        let mb = FrameMailbox::new();
+        let key = SurfaceKey {
+            width: 2,
+            height: 4,
+            stride: 8,
+            format_tag: PixelFormat::Bgrx8888.tag(),
+            origin_x: 0,
+            origin_y: 0,
+            source_stride: 8,
+        };
+        mb.submit(MailboxFrame::Surface {
+            surface: Surface {
+                width: 2,
+                height: 4,
+                stride: 8,
+                format: PixelFormat::Bgrx8888,
+                pixels: vec![0; 32],
+                dirty: DirtyRegion::Full,
+                overlay: None,
+            },
+            key: Some(key),
+            seq: 0,
+        });
+        let first = mb.take_pending().unwrap();
+        mb.recycle_frame(first);
+        mb.submit(MailboxFrame::Rgb32 {
+            width: 2,
+            height: 4,
+            pixels: vec![0; 8],
+            dirty: true,
+        });
+        let rec = mb.take_surface_buffer(key, DirtyRegion::Rows { first: 1, count: 1 }, 32, false);
+        assert_eq!(rec.copy_dirty, DirtyRegion::Full);
+    }
+
+    #[test]
+    fn mailbox_async_presenter_drops_without_blocking_producer() {
+        use std::sync::Arc;
+        use std::thread;
+        let mb = Arc::new(FrameMailbox::new());
+        let rx = Arc::clone(&mb);
+        let worker = thread::spawn(move || {
+            let mut active = None;
+            while let Some((incoming, _clear)) = rx.wait_work() {
+                if let Some(frame) = incoming {
+                    rx.swap_active(&mut active, frame);
+                }
+                if active.is_some() {
+                    let start = std::time::Instant::now();
+                    thread::sleep(Duration::from_millis(2));
+                    rx.record_present(start.elapsed());
+                }
+            }
+        });
+        for i in 0..50u32 {
+            let mut pixels = mb.take_rgb_buffer();
+            pixels.clear();
+            pixels.resize(16, i);
+            mb.submit(MailboxFrame::Rgb32 {
+                width: 4,
+                height: 4,
+                pixels,
+                dirty: true,
+            });
+        }
+        thread::sleep(Duration::from_millis(10));
+        mb.stop();
+        worker.join().unwrap();
+        let stats = mb.take_stats();
+        assert!(stats.presented_frames >= 1);
+        assert!(stats.dropped_frames >= 1);
+        assert!(stats.presented_frames + stats.dropped_frames <= 50);
+        assert!(stats.present_time > Duration::ZERO);
     }
 }

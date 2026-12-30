@@ -41,3 +41,12 @@ class PlotTest(unittest.TestCase):
             self.assertIn("Window frames/s", labels)
             self.assertIn("Conversion", labels)
             self.assertIn("Input to frame", labels)
+
+            extra_async = extra + ",presented_frames,dropped_frames,present_ms,dirty_rows,total_rows,dirty_pct"
+            log.write_text(header.rstrip() + "," + extra_async + "\n" +
+                           row.rstrip() + ",20,4,1,7,9,18,2,6.5,240,960,25.00\n")
+            subprocess.run(cmd, cwd=folder, check=True, capture_output=True)
+            chart = ET.parse(log.with_suffix(".svg"))
+            labels = " ".join(chart.getroot().itertext())
+            self.assertIn("Present", labels)
+            self.assertIn("Dirty rows", labels)

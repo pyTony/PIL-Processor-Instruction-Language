@@ -6,11 +6,12 @@
 //! pure Rust X11 client (x11rb), no libX11.
 //!
 //! One thread reads X events and sends `Input` (keys through
-//! `dine_x11_keys`); the caller's thread draws, scaled in whole numbers
-//! (`dine_window::view`), under a lock shared with the event thread.
+//! `dine_x11_keys`), and a dedicated presenter thread renders frames from a
+//! non-blocking mailbox (`FrameMailbox`) so the CPU emulation thread never
+//! stalls on OpenGL swaps or software X11 blits.
 use crate::dine_gl::{parse_video_backend, GlPresenter, VideoBackend};
-use crate::dine_surface::{DirtyRegion, Surface};
-use crate::dine_window::{border_rects, AutoSize, current_view as view, free_scaling, merge_surface_dirty, Frame, Input, MenuGroups};
+use crate::dine_surface::{DirtyRegion, FrameMailbox, MailboxFrame, PresentSnapshot, RecycledSurfaceBuffer, Surface, SurfaceKey};
+use crate::dine_window::{border_rects, AutoSize, current_view as view, free_scaling, Frame, Input, MenuGroups};
 use crate::dine_x11_keys::{self as keys,Keymap};
 use crate::dine_x11_menu::{Action as MenuAction,PopupMenu,Rect};
 use std::ffi::{c_char, c_int, c_ulong, c_void, CString};
@@ -40,43 +41,6 @@ fn debug_log(message: &str) {
         .append(true)
         .open(std::path::Path::new(&path))
         .and_then(|mut f| f.write_all(line.as_bytes()));
-}
-
-enum StoredFrame {
-    Rgb32 { frame: Frame, dirty: bool },
-    Surface(Surface),
-}
-
-impl StoredFrame {
-    fn dims(&self) -> (i32, i32) {
-        match self {
-            Self::Rgb32 { frame, .. } => (frame.width, frame.height),
-            Self::Surface(s) => (s.width as i32, s.height as i32),
-        }
-    }
-
-    fn clear_dirty(&mut self) {
-        match self {
-            Self::Rgb32 { dirty, .. } => *dirty = false,
-            Self::Surface(s) => s.dirty = DirtyRegion::None,
-        }
-    }
-}
-
-fn replace_frame(slot: &mut Option<StoredFrame>, mut incoming: StoredFrame) {
-    match (slot.as_ref(), &mut incoming) {
-        (Some(StoredFrame::Surface(prev)), StoredFrame::Surface(next)) => {
-            next.dirty = merge_surface_dirty(
-                (prev.width, prev.height, prev.stride, prev.format.tag(), prev.dirty),
-                (next.width, next.height, next.stride, next.format.tag(), next.dirty),
-            );
-        }
-        (Some(StoredFrame::Rgb32 { .. }), StoredFrame::Surface(next)) => {
-            next.dirty = DirtyRegion::Full;
-        }
-        _ => {}
-    }
-    *slot = Some(incoming);
 }
 
 /// Optional dynamic GLX loader (zero new crates, zero link-time libX11/libGL deps).
@@ -300,10 +264,11 @@ mod glx {
         glx_make_current: FnGlxMakeCurrent,
         glx_swap_buffers: FnGlxSwapBuffers,
         presenter: GlPresenter,
+        bound: bool,
     }
 
-    // Safety: every access is serialized by Shared's draw mutex and the GLX
-    // context is unbound before unlocking so any thread may acquire it next.
+    // Safety: created unbound on the opening thread, then moved exclusively to
+    // the dedicated X11 presenter thread which binds, uses, and drops it.
     unsafe impl Send for GlxState {}
 
     impl GlxState {
@@ -370,6 +335,7 @@ mod glx {
                     glx_make_current: probe.glx_make_current,
                     glx_swap_buffers: probe.glx_swap_buffers,
                     presenter,
+                    bound: false,
                 };
                 // Transfer ownership out of Probe so its Drop does not close handles.
                 probe.dpy = ptr::null_mut();
@@ -381,7 +347,7 @@ mod glx {
 
         pub(super) fn present(
             &mut self,
-            stored: &mut StoredFrame,
+            stored: &mut MailboxFrame,
             cw: i32,
             ch: i32,
             vx: i32,
@@ -391,17 +357,20 @@ mod glx {
             free: bool,
         ) -> bool {
             unsafe {
-                if (self.glx_make_current)(self.dpy, self.win, self.ctx) == 0 {
-                    return false;
+                if !self.bound {
+                    if (self.glx_make_current)(self.dpy, self.win, self.ctx) == 0 {
+                        return false;
+                    }
+                    self.bound = true;
                 }
                 let ok = match stored {
-                    StoredFrame::Rgb32 { frame, dirty } => {
+                    MailboxFrame::Rgb32 { width, height, pixels, dirty } => {
                         self.presenter.present_rgb32(
-                            frame.width, frame.height, &frame.pixels, *dirty,
+                            *width, *height, pixels, *dirty,
                             cw, ch, vx, vy, vw, vh, free,
                         )
                     }
-                    StoredFrame::Surface(surface) => {
+                    MailboxFrame::Surface { surface, .. } => {
                         self.presenter.present_surface(surface, cw, ch, vx, vy, vw, vh, free)
                     }
                 };
@@ -409,7 +378,6 @@ mod glx {
                     (self.glx_swap_buffers)(self.dpy, self.win);
                     stored.clear_dirty();
                 }
-                let _ = (self.glx_make_current)(self.dpy, 0, ptr::null_mut());
                 ok
             }
         }
@@ -424,9 +392,10 @@ mod glx {
     impl Drop for GlxState {
         fn drop(&mut self) {
             unsafe {
-                if (self.glx_make_current)(self.dpy, self.win, self.ctx) != 0 {
+                if self.bound || (self.glx_make_current)(self.dpy, self.win, self.ctx) != 0 {
                     self.presenter.destroy();
                     let _ = (self.glx_make_current)(self.dpy, 0, ptr::null_mut());
+                    self.bound = false;
                 }
                 (self.glx_destroy_context)(self.dpy, self.ctx);
                 let _ = (self.x_close_display)(self.dpy);
@@ -496,8 +465,7 @@ struct Shared{
     wake:x::Atom,
     net_wm_name:x::Atom,
     utf8:x::Atom,
-    frame:Mutex<Option<StoredFrame>>,
-    glx:Mutex<Option<glx::GlxState>>,
+    mailbox:Arc<FrameMailbox>,
     glx_reported:AtomicBool,
     room:(i32,i32),
     auto_size:Mutex<AutoSize>,
@@ -507,7 +475,6 @@ struct Shared{
     last_pointer:Mutex<(i32,i32)>,
     menu:Mutex<Option<PopupMenu>>,
     font:Vec<u8>,
-    draw:Mutex<()>,
     closed:AtomicBool,
     stop:AtomicBool,
     hidden:AtomicBool,
@@ -527,8 +494,7 @@ impl Shared{
     /// The picture's place in the window, from the current frame.
     fn picture(&self)->(i32,i32,i32,i32){
         let (cw,ch)=self.client.lock().map_or((0,0),|c|*c);
-        let size=self.frame.lock().ok().and_then(|f|f.as_ref().map(|f|f.dims()));
-        match size{Some((fw,fh))=>view(cw,ch,fw,fh),None=>(0,0,cw,ch)}
+        match self.mailbox.dims(){Some((fw,fh))=>view(cw,ch,fw,fh),None=>(0,0,cw,ch)}
     }
     fn apply_cursor(&self){
         let menu_open=self.menu.lock().ok().is_some_and(|m|m.is_some());
@@ -559,17 +525,18 @@ impl Shared{
         }
         true
     }
-    /// Draw the current frame: OpenGL (GLX) when available, otherwise software
-    /// nearest-neighbour whole-number scaling via x11rb `put_image`, clearing
-    /// borders whenever the picture rectangle shrinks or moves, plus any open popup menu.
-    fn draw(&self){self.draw_inner(false);}
-    fn draw_inner(&self,clear_borders:bool){
-        let Ok(_busy)=self.draw.lock() else{return;};
+    /// Draw the presenter-owned active frame: OpenGL (GLX) when available,
+    /// otherwise software nearest-neighbour scaling via x11rb `put_image`,
+    /// clearing borders whenever the picture rectangle shrinks or moves, plus
+    /// any open popup menu. Runs exclusively on the `dine-x11-present` thread.
+    fn draw_frame(&self,active:&mut Option<MailboxFrame>,glx:&mut Option<glx::GlxState>,clear_borders:bool){
+        if self.closed.load(Ordering::Acquire){return;}
         let (cw,ch)=self.client.lock().map_or((0,0),|c|*c);
         let menu=self.menu.lock().ok().and_then(|m|m.clone());
-        let Ok(mut frame_slot)=self.frame.lock() else{return;};
         let mut presented_gl=false;
-        if let Some(stored)=frame_slot.as_mut(){
+        let present_start=Instant::now();
+        let mut did_present=false;
+        if let Some(stored)=active.as_mut(){
             let (fw,fh)=stored.dims();
             if fw>0&&fh>0{
                 let (vx,vy,vw,vh)=view(cw,ch,fw,fh);
@@ -578,14 +545,13 @@ impl Shared{
                     view_changed=*prev!=Some((vx,vy,vw,vh));
                     *prev=Some((vx,vy,vw,vh));
                 }
-                if let Ok(mut glx_slot)=self.glx.lock(){
-                    if let Some(glx)=glx_slot.as_mut(){
-                        if glx.present(stored,cw,ch,vx,vy,vw,vh,free_scaling()){
-                            if menu.is_some(){glx.sync();}
-                            presented_gl=true;
-                            if !self.glx_reported.swap(true,Ordering::AcqRel){
-                                debug_log(&format!("first OpenGL (GLX) frame; client={cw}x{ch}; scanout={fw}x{fh}"));
-                            }
+                if let Some(glx_state)=glx.as_mut(){
+                    if glx_state.present(stored,cw,ch,vx,vy,vw,vh,free_scaling()){
+                        if menu.is_some(){glx_state.sync();}
+                        presented_gl=true;
+                        did_present=true;
+                        if !self.glx_reported.swap(true,Ordering::AcqRel){
+                            debug_log(&format!("first OpenGL (GLX) frame; client={cw}x{ch}; scanout={fw}x{fh}"));
                         }
                     }
                 }
@@ -598,8 +564,8 @@ impl Shared{
                     if vw>0&&vh>0{
                         let converted;
                         let pixels:&[u32]=match stored{
-                            StoredFrame::Rgb32{frame,..}=>&frame.pixels,
-                            StoredFrame::Surface(surface)=>{
+                            MailboxFrame::Rgb32{pixels,..}=>pixels,
+                            MailboxFrame::Surface{surface,..}=>{
                                 converted=surface.to_rgb32();
                                 &converted
                             }
@@ -626,18 +592,21 @@ impl Shared{
                                 y+=band as i32;
                             }
                             stored.clear_dirty();
+                            did_present=true;
                         }
                     }
                 }
             }
         }
-        drop(frame_slot);
         if let Some(menu)=menu{
             for (rect,pixels) in menu.render_panels(&self.font){
                 if !self.put_rgb(rect,&pixels){return;}
             }
         }
         let _=self.conn.flush();
+        if did_present{
+            self.mailbox.record_present(present_start.elapsed());
+        }
     }
     fn set_title(&self,text:&str){
         let _=self.conn.change_property8(x::PropMode::REPLACE,self.win,x::AtomEnum::WM_NAME,x::AtomEnum::STRING,text.as_bytes());
@@ -656,7 +625,7 @@ fn atom(conn:&RustConnection,name:&str)->Result<x::Atom,String>{
 
 /// Create and map the window, sized to a whole number of times the first
 /// picture.
-fn open(title:&str,frame_w:i32,frame_h:i32)->Result<Arc<Shared>,String>{
+fn open(title:&str,frame_w:i32,frame_h:i32,mailbox:Arc<FrameMailbox>)->Result<(Arc<Shared>,Option<glx::GlxState>),String>{
     let (conn,screen_number)=connect()?;
     let setup=conn.setup();
     let screen=setup.roots.get(screen_number).ok_or("the X server has no such screen")?;
@@ -730,15 +699,42 @@ fn open(title:&str,frame_w:i32,frame_h:i32)->Result<Arc<Shared>,String>{
     let max_bytes=conn.maximum_request_bytes().min(1<<20);
     let font=crate::bios::rom_font::font().unwrap_or_else(|_|vec![0;256*crate::bios::rom_font::CELL_HEIGHT]);
     let shared=Arc::new(Shared{conn,win,colormap,gc,blank,format,max_bytes,wake,net_wm_name,utf8,
-        room,auto_size:Mutex::new(size),frame:Mutex::new(None),glx:Mutex::new(glx),glx_reported:AtomicBool::new(false),
+        room,auto_size:Mutex::new(size),mailbox,glx_reported:AtomicBool::new(false),
         client:Mutex::new((width,height)),last_view:Mutex::new(None),
-        last_pointer:Mutex::new((24,24)),menu:Mutex::new(None),font,draw:Mutex::new(()),
+        last_pointer:Mutex::new((24,24)),menu:Mutex::new(None),font,
         closed:AtomicBool::new(false),stop:AtomicBool::new(false),hidden:AtomicBool::new(false),keymap:Mutex::new(Keymap::default())});
     shared.set_title(title);
     shared.load_keymap();
     shared.conn.map_window(win).map_err(|e|e.to_string())?;
     shared.conn.flush().map_err(|e|e.to_string())?;
-    Ok(shared)
+    Ok((shared,glx))
+}
+
+/// Dedicated X11 presenter thread: owns the active frame and GLX context so
+/// guest CPU execution and X11 input handling never stall on blits or swaps.
+fn presenter_loop(shared:Arc<Shared>,mut glx:Option<glx::GlxState>){
+    let mut active:Option<MailboxFrame>=None;
+    while let Some((incoming,clear_borders))=shared.mailbox.wait_work(){
+        if let Some(next)=incoming{
+            let dims=next.dims();
+            if let (Ok(mut size),Ok(client))=(shared.auto_size.lock(),shared.client.lock()){
+                if size.changed(dims,*client){
+                    let setting=std::env::var("DINE_WINDOW_SCALE").ok();
+                    let next_size=AutoSize::new(dims,shared.room,setting.as_deref());
+                    let config=x::ConfigureWindowAux::new()
+                        .width(next_size.client.0 as u32)
+                        .height(next_size.client.1 as u32);
+                    if shared.conn.configure_window(shared.win,&config).is_ok(){*size=next_size;}
+                }
+            }
+            shared.mailbox.swap_active(&mut active,next);
+        }
+        shared.draw_frame(&mut active,&mut glx,clear_borders);
+    }
+    if let Some(old)=active.take(){
+        shared.mailbox.recycle_frame(old);
+    }
+    drop(glx);
 }
 
 /// X events to console input, until the window is closed or dropped.
@@ -747,7 +743,7 @@ fn events(shared:&Arc<Shared>,input:&Mutex<Option<mpsc::Sender<Input>>>){
     let close_menu=|id:u16|{
         if let Ok(mut m)=shared.menu.lock(){*m=None;}
         shared.apply_cursor();
-        shared.draw_inner(true);
+        shared.mailbox.request_redraw(true);
         send(Input::Menu{id});
     };
     let mut buttons:u16=0;
@@ -763,7 +759,7 @@ fn events(shared:&Arc<Shared>,input:&Mutex<Option<mpsc::Sender<Input>>>){
         match event{
             XEvent::Expose(e)=>{
                 if !focused{focused=true;shared.focus();}
-                if e.count==0{shared.draw_inner(true);}
+                if e.count==0{shared.mailbox.request_redraw(true);}
             },
             XEvent::ConfigureNotify(e)=>{
                 let size=(i32::from(e.width),i32::from(e.height));
@@ -772,7 +768,7 @@ fn events(shared:&Arc<Shared>,input:&Mutex<Option<mpsc::Sender<Input>>>){
                     if let Ok(mut prev)=shared.last_view.lock(){*prev=None;}
                     if let Ok(mut m)=shared.menu.lock(){if let Some(menu)=m.as_mut(){menu.resize(size);}}
                     let _=shared.conn.clear_area(false,shared.win,0,0,0,0);
-                    shared.draw_inner(true);
+                    shared.mailbox.request_redraw(true);
                 }
             },
             XEvent::MappingNotify(_)=>shared.load_keymap(),
@@ -782,7 +778,7 @@ fn events(shared:&Arc<Shared>,input:&Mutex<Option<mpsc::Sender<Input>>>){
                 if let Some(action)=action{
                     match action{
                         MenuAction::Stay=>{},
-                        MenuAction::Redraw=>shared.draw_inner(false),
+                        MenuAction::Redraw=>shared.mailbox.request_redraw(false),
                         MenuAction::Choose(id)=>close_menu(id),
                         MenuAction::Cancel=>close_menu(0),
                     }
@@ -823,7 +819,7 @@ fn events(shared:&Arc<Shared>,input:&Mutex<Option<mpsc::Sender<Input>>>){
                 if let Some(action)=action{
                     match action{
                         MenuAction::Stay=>{},
-                        MenuAction::Redraw=>shared.draw_inner(false),
+                        MenuAction::Redraw=>shared.mailbox.request_redraw(false),
                         MenuAction::Choose(id)=>close_menu(id),
                         MenuAction::Cancel=>close_menu(0),
                     }
@@ -840,7 +836,7 @@ fn events(shared:&Arc<Shared>,input:&Mutex<Option<mpsc::Sender<Input>>>){
                 let action=shared.menu.lock().ok().and_then(|mut g|g.as_mut().map(|menu|menu.pointer_move(i32::from(m.event_x),i32::from(m.event_y))));
                 if let Some(action)=action{
                     match action{
-                        MenuAction::Redraw=>shared.draw_inner(false),
+                        MenuAction::Redraw=>shared.mailbox.request_redraw(false),
                         MenuAction::Stay|MenuAction::Choose(_)|MenuAction::Cancel=>{},
                     }
                     continue;
@@ -876,8 +872,10 @@ fn event_kind(b:&x::ButtonPressEvent)->Kind{
 pub(crate) struct Window{
     title:Mutex<String>,
     input:Arc<Mutex<Option<mpsc::Sender<Input>>>>,
+    mailbox:Arc<FrameMailbox>,
     shared:Option<Arc<Shared>>,
     worker:Option<thread::JoinHandle<()>>,
+    presenter:Option<thread::JoinHandle<()>>,
     failed:bool,
 }
 
@@ -885,7 +883,15 @@ impl Window{
     /// A window that takes keyboard and mouse input and sends it to `input`;
     /// it opens at the first picture.
     pub(crate) fn interactive(title:&str,input:mpsc::Sender<Input>)->Self{
-        Self{title:Mutex::new(title.into()),input:Arc::new(Mutex::new(Some(input))),shared:None,worker:None,failed:false}
+        Self{
+            title:Mutex::new(title.into()),
+            input:Arc::new(Mutex::new(Some(input))),
+            mailbox:Arc::new(FrameMailbox::new()),
+            shared:None,
+            worker:None,
+            presenter:None,
+            failed:false,
+        }
     }
     pub(crate) fn no_frame(&mut self){}
     pub(crate) fn defer_close(&self,_defer:bool){}
@@ -902,7 +908,7 @@ impl Window{
     /// Display a host popup over the window; IDs belong to the caller.
     pub(crate) fn set_scaling(&self,free:bool){
         crate::dine_window::set_free_scaling(free);
-        if let Some(s)=self.shared.as_ref(){s.draw_inner(true);}
+        if let Some(s)=self.shared.as_ref(){s.mailbox.request_redraw(true);}
     }
     pub(crate) fn popup(&self,groups:MenuGroups){
         if let Ok(g)=self.input.lock(){if let Some(tx)=g.as_ref(){let _=tx.send(Input::FocusLost);}}
@@ -918,59 +924,79 @@ impl Window{
         };
         if let Ok(mut slot)=s.menu.lock(){*slot=Some(menu);}
         s.apply_cursor();
-        s.draw_inner(true);
+        s.mailbox.request_redraw(true);
     }
     pub(crate) fn title(&self,text:&str){
         if let Ok(mut slot)=self.title.lock(){*slot=text.into();}
         if let Some(s)=self.shared.as_ref(){s.set_title(text);}
     }
+    pub(crate) fn take_surface_buffer(&self,key:SurfaceKey,dirty:DirtyRegion,total_bytes:usize,force_full:bool)->RecycledSurfaceBuffer{
+        self.mailbox.take_surface_buffer(key,dirty,total_bytes,force_full)
+    }
+    pub(crate) fn take_rgb_buffer(&self)->Vec<u32>{
+        self.mailbox.take_rgb_buffer()
+    }
+    pub(crate) fn take_present_stats(&self)->PresentSnapshot{
+        self.mailbox.take_stats()
+    }
     pub(crate) fn present(&mut self,frame:Frame){
-        self.present_stored(StoredFrame::Rgb32{frame,dirty:true});
+        self.present_stored(MailboxFrame::Rgb32{width:frame.width,height:frame.height,pixels:frame.pixels,dirty:true});
     }
+    pub(crate) fn present_surface_keyed(&mut self,surface:Surface,key:Option<SurfaceKey>){
+        self.present_stored(MailboxFrame::Surface{surface,key,seq:0});
+    }
+    #[allow(dead_code)]
     pub(crate) fn present_surface(&mut self,surface:Surface){
-        self.present_stored(StoredFrame::Surface(surface));
+        self.present_surface_keyed(surface,None);
     }
-    fn present_stored(&mut self,stored:StoredFrame){
+    fn present_stored(&mut self,stored:MailboxFrame){
         if self.failed{return;}
         let dims=stored.dims();
         if self.shared.is_none(){
             let title=self.title.lock().map_or_else(|_|"PIL console".into(),|t|t.clone());
-            match open(&title,dims.0,dims.1){
-                Ok(shared)=>{
-                    let (s,input)=(shared.clone(),self.input.clone());
-                    match thread::Builder::new().name("dine-x11".into()).spawn(move||events(&s,&input)){
-                        Ok(worker)=>self.worker=Some(worker),
+            match open(&title,dims.0,dims.1,Arc::clone(&self.mailbox)){
+                Ok((shared,glx))=>{
+                    let (s_ev,input)=(Arc::clone(&shared),Arc::clone(&self.input));
+                    let ev_worker=match thread::Builder::new().name("dine-x11".into()).spawn(move||events(&s_ev,&input)){
+                        Ok(worker)=>worker,
                         Err(e)=>{eprintln!("Dine window: cannot start the X event thread: {e}");self.failed=true;return;},
-                    }
+                    };
+                    let s_pr=Arc::clone(&shared);
+                    let pr_worker=match thread::Builder::new().name("dine-x11-present".into()).spawn(move||presenter_loop(s_pr,glx)){
+                        Ok(worker)=>worker,
+                        Err(e)=>{
+                            eprintln!("Dine window: cannot start the X presenter thread: {e}");
+                            shared.stop.store(true,Ordering::Release);
+                            let wake=x::ClientMessageEvent::new(32,shared.win,shared.wake,[0u32;5]);
+                            let _=shared.conn.send_event(false,shared.win,x::EventMask::NO_EVENT,wake);
+                            let _=shared.conn.flush();
+                            let _=ev_worker.join();
+                            self.failed=true;
+                            return;
+                        }
+                    };
+                    self.worker=Some(ev_worker);
+                    self.presenter=Some(pr_worker);
                     self.shared=Some(shared);
                 },
                 Err(e)=>{eprintln!("Dine window: {e}");self.failed=true;return;},
             }
         }
-        let Some(s)=self.shared.as_ref() else{return;};
-        if let (Ok(mut size),Ok(client))=(s.auto_size.lock(),s.client.lock()){
-            if size.changed(dims,*client){
-                let setting=std::env::var("DINE_WINDOW_SCALE").ok();
-                let next=AutoSize::new(dims,s.room,setting.as_deref());
-                let config=x::ConfigureWindowAux::new().width(next.client.0 as u32).height(next.client.1 as u32);
-                if s.conn.configure_window(s.win,&config).is_ok(){*size=next;}
-            }
-        }
-        if let Ok(mut slot)=s.frame.lock(){replace_frame(&mut slot,stored);}
-        s.draw();
+        self.mailbox.submit(stored);
     }
 }
 
 impl Drop for Window{
     fn drop(&mut self){
+        self.mailbox.stop();
         let Some(s)=self.shared.take() else{return;};
         s.stop.store(true,Ordering::Release);
         // Wake the event thread, which is waiting for the next X event.
         let wake=x::ClientMessageEvent::new(32,s.win,s.wake,[0u32;5]);
         let _=s.conn.send_event(false,s.win,x::EventMask::NO_EVENT,wake);
         let _=s.conn.flush();
+        if let Some(presenter)=self.presenter.take(){let _=presenter.join();}
         if let Some(worker)=self.worker.take(){let _=worker.join();}
-        if let Ok(mut glx)=s.glx.lock(){*glx=None;}
         let _=s.conn.destroy_window(s.win);
         if let Some(cmap)=s.colormap{let _=s.conn.free_colormap(cmap);}
         let _=s.conn.flush();
@@ -1074,27 +1100,32 @@ mod tests{
 
     #[test]
     fn stored_frame_merges_surface_dirty_regions_and_clears_dirty(){
-        let mk=|dirty|StoredFrame::Surface(Surface{
-            width:4,height:4,stride:16,
-            format:crate::dine_surface::PixelFormat::Bgrx8888,
-            pixels:vec![0;64],dirty,overlay:None,
-        });
-        let mut slot=None;
-        replace_frame(&mut slot,mk(DirtyRegion::Rows{first:1,count:1}));
-        replace_frame(&mut slot,mk(DirtyRegion::Rows{first:3,count:1}));
-        match slot.as_ref().unwrap(){
-            StoredFrame::Surface(s)=>assert_eq!(s.dirty,DirtyRegion::Rows{first:1,count:3}),
+        let mk=|dirty|MailboxFrame::Surface{
+            surface:Surface{
+                width:4,height:4,stride:16,
+                format:crate::dine_surface::PixelFormat::Bgrx8888,
+                pixels:vec![0;64],dirty,overlay:None,
+            },
+            key:None,
+            seq:0,
+        };
+        let mb=FrameMailbox::new();
+        let mut active=None;
+        mb.swap_active(&mut active,mk(DirtyRegion::Rows{first:1,count:1}));
+        mb.swap_active(&mut active,mk(DirtyRegion::Rows{first:3,count:1}));
+        match active.as_ref().unwrap(){
+            MailboxFrame::Surface{surface,..}=>assert_eq!(surface.dirty,DirtyRegion::Rows{first:1,count:3}),
             _=>panic!("expected surface"),
         }
-        slot.as_mut().unwrap().clear_dirty();
-        match slot.as_ref().unwrap(){
-            StoredFrame::Surface(s)=>assert_eq!(s.dirty,DirtyRegion::None),
+        active.as_mut().unwrap().clear_dirty();
+        match active.as_ref().unwrap(){
+            MailboxFrame::Surface{surface,..}=>assert_eq!(surface.dirty,DirtyRegion::None),
             _=>panic!("expected surface"),
         }
-        replace_frame(&mut slot,StoredFrame::Rgb32{frame:Frame{width:4,height:4,pixels:vec![0;16]},dirty:true});
-        replace_frame(&mut slot,mk(DirtyRegion::Rows{first:1,count:1}));
-        match slot.as_ref().unwrap(){
-            StoredFrame::Surface(s)=>assert_eq!(s.dirty,DirtyRegion::Full),
+        mb.swap_active(&mut active,MailboxFrame::Rgb32{width:4,height:4,pixels:vec![0;16],dirty:true});
+        mb.swap_active(&mut active,mk(DirtyRegion::Rows{first:1,count:1}));
+        match active.as_ref().unwrap(){
+            MailboxFrame::Surface{surface,..}=>assert_eq!(surface.dirty,DirtyRegion::Full),
             _=>panic!("expected surface"),
         }
     }
