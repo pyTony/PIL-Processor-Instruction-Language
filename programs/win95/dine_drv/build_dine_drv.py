@@ -109,6 +109,8 @@ NE_RELOC_IMPORTNAME = 0x02    # Imported by module index + imported-names offset
 # Dine ABI 1.3 and VBE constants
 VBE_LFB_BASE = 0xE0000000
 VBE_LFB_SIZE = 0x00400000
+# Largest visible mode is 1024x768x32 = 3 MiB; reserve top 1 MiB for overlays.
+DINE_OVERLAY_VRAM_MIN = 0x00300000
 DINE_PCI_VENDOR = 0xFFFE
 DINE_PCI_DEVICE = 0x5049
 DINE_MAGIC = 0x454E4944  # "DINE"
@@ -1061,6 +1063,10 @@ def emit_code(accel: bool) -> tuple[bytes, dict[int, int], list[tuple[int, int, 
         a.emit(0x66, 0xA1); a.w(DG_IMG_SIZE)
         a.emit(0x66, 0x05); a.d(0x00000FFF)
         a.emit(0x66, 0x25); a.d(0xFFFFF000)
+        a.emit(0x66, 0x3D); a.d(DINE_OVERLAY_VRAM_MIN)
+        a.rel8(0x73, "ctl_qov_base_ok")
+        a.emit(0x66, 0xB8); a.d(DINE_OVERLAY_VRAM_MIN)
+        a.label("ctl_qov_base_ok")
         a.emit(0x66, 0x26, 0x89, 0x45, 0x04)
         a.emit(0x66, 0xA1); a.w(DG_FEATURES)
         a.emit(0x66, 0x26, 0x89, 0x45, 0x08)
@@ -1077,10 +1083,13 @@ def emit_code(accel: bool) -> tuple[bytes, dict[int, int], list[tuple[int, int, 
         a.emit(0x85, 0xC0)
         a.rel16(b"\x0F\x84", "ctl_up_fail")
         a.emit(0x8E, 0xC0)                # mov es, ax (LFB selector)
+        a.emit(0x66, 0x8B, 0x1E); a.w(DG_IMG_SIZE)  # mov ebx, [DG_IMG_SIZE] (visible end)
         a.emit(0xC5, 0x76, 0x0A)          # lds si, [bp+10] (lpInData)
         a.emit(0x8C, 0xD8, 0x09, 0xF0)    # mov ax, ds; or ax, si
         a.rel8(0x74, "ctl_up_fail")
         a.emit(0x66, 0x8B, 0x3C)          # mov edi, [si+0] (vram_offset)
+        a.emit(0x66, 0x39, 0xDF)          # cmp edi, ebx (must be >= DG_IMG_SIZE)
+        a.rel8(0x72, "ctl_up_fail")
         a.emit(0x66, 0x81, 0xFF); a.d(VBE_LFB_SIZE)
         a.rel8(0x77, "ctl_up_fail")
         a.emit(0x66, 0x0F, 0xB7, 0x4C, 0x04)  # movzx ecx, word [si+4] (byte_len)

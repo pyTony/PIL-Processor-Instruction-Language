@@ -252,3 +252,6 @@ class DineDrvTests(unittest.TestCase):
             s1_accel,
         )
         self.assertIn(b"\xCA\x0E\x00", s1_accel)                     # Control retf 14
+        # Overlay base reserves the off-screen top 1 MiB (0x00300000) and upload rejects < DG_IMG_SIZE.
+        self.assertIn(struct.pack("<I", drv.DINE_OVERLAY_VRAM_MIN), s1_accel)
+        self.assertIn(b"\x66\x39\xDF", s1_accel)                     # cmp edi, ebx
