@@ -1,7 +1,10 @@
 """Unit tests for the PIL local browser host bridge helpers."""
 from pathlib import Path
 import sys
+import tempfile
 import unittest
+import urllib.error
+import urllib.request
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "programs" / "local_browser"))
@@ -90,6 +93,53 @@ class LocalBrowserTests(unittest.TestCase):
         )
         self.assertIn("--mute-audio", muted)
         self.assertIn("--disable-gpu", muted)
+
+    def test_select_overlay_video_filters_muted_previews_and_offscreen(self):
+        self.assertIsNone(host_browser.select_overlay_video((10, 20, 320, 180, True), 800, 600))
+        self.assertEqual(
+            host_browser.select_overlay_video((10, 20, 320, 180, False), 800, 600),
+            (10, 20, 320, 180),
+        )
+        self.assertEqual(
+            host_browser.select_overlay_video((10, 20, 640, 360, True), 800, 600),
+            (10, 20, 640, 360),
+        )
+        self.assertIsNone(host_browser.select_overlay_video((0, 700, 640, 360, False), 800, 600))
+
+    def test_parse_byte_range(self):
+        self.assertEqual(host_browser.parse_byte_range("bytes=0-9", 100), (0, 9))
+        self.assertEqual(host_browser.parse_byte_range("bytes=90-", 100), (90, 99))
+        self.assertEqual(host_browser.parse_byte_range("bytes=-15", 100), (85, 99))
+        self.assertIsNone(host_browser.parse_byte_range("bytes=100-110", 100))
+        self.assertIsNone(host_browser.parse_byte_range("bytes=50-20", 100))
+        self.assertIsNone(host_browser.parse_byte_range("invalid", 100))
+        self.assertIsNone(host_browser.parse_byte_range(None, 100))
+
+    def test_local_media_server_supports_full_and_range_requests(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            sample = Path(tmpdir) / "clip.bin"
+            sample.write_bytes(b"0123456789abcdef")
+            server, url = host_browser.start_local_media_server(tmpdir)
+            try:
+                with urllib.request.urlopen(url + "clip.bin", timeout=5) as resp:
+                    self.assertEqual(resp.status, 200)
+                    self.assertEqual(resp.headers.get("Accept-Ranges"), "bytes")
+                    self.assertEqual(resp.read(), b"0123456789abcdef")
+
+                req = urllib.request.Request(url + "clip.bin", headers={"Range": "bytes=4-9"})
+                with urllib.request.urlopen(req, timeout=5) as resp:
+                    self.assertEqual(resp.status, 206)
+                    self.assertEqual(resp.headers.get("Content-Range"), "bytes 4-9/16")
+                    self.assertEqual(resp.read(), b"456789")
+
+                bad = urllib.request.Request(url + "clip.bin", headers={"Range": "bytes=50-60"})
+                with self.assertRaises(urllib.error.HTTPError) as ctx:
+                    urllib.request.urlopen(bad, timeout=5)
+                self.assertEqual(ctx.exception.code, 416)
+                ctx.exception.close()
+            finally:
+                server.shutdown()
+                server.server_close()
 
 
 if __name__ == "__main__":

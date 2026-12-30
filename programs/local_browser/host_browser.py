@@ -12,7 +12,9 @@ from __future__ import annotations
 
 import argparse
 import base64
+import functools
 import hashlib
+import http.server
 import io
 import json
 import math
@@ -55,6 +57,10 @@ OVERLAY_FMT_I420 = 1
 OVERLAY_MAX_W = 416
 OVERLAY_MAX_H = 312
 OVERLAY_MAX_BYTES = 262144  # Matches pilbrow.pas OV_BUF_MAX (256 KiB).
+OVERLAY_MIN_W = 160
+OVERLAY_MIN_H = 120
+OVERLAY_MUTED_MIN_W = 400
+OVERLAY_MUTED_MIN_H = 225
 OVERLAY_HDR_FMT = "<HHHHHHBB"  # 14 bytes
 
 TILE_SIZE = 64
@@ -154,6 +160,32 @@ def clamp_video_rect(
     return (x0, y0, cw, ch)
 
 
+def select_overlay_video(
+    info: tuple[int, int, int, int] | tuple[int, int, int, int, bool] | list[Any] | None,
+    vp_w: int,
+    vp_h: int,
+) -> tuple[int, int, int, int] | None:
+    """Filter and clamp a candidate video rect for Stage 3 overlay playback.
+
+    Rejects off-screen clips, tiny elements, and small muted hover-previews
+    in video feeds so browsing and scrolling stay responsive.
+    """
+    if info is None or len(info) not in (4, 5):
+        return None
+    x, y, w, h = (int(v) for v in info[:4])
+    muted = bool(info[4]) if len(info) == 5 else False
+    if w < OVERLAY_MIN_W or h < OVERLAY_MIN_H:
+        return None
+    if muted and (w < OVERLAY_MUTED_MIN_W or h < OVERLAY_MUTED_MIN_H):
+        return None
+    clamped = clamp_video_rect((x, y, w, h), vp_w, vp_h)
+    if clamped is None:
+        return None
+    if clamped[2] < OVERLAY_MIN_W or clamped[3] < OVERLAY_MIN_H:
+        return None
+    return clamped
+
+
 def compute_overlay_src_size(
     dst_w: int,
     dst_h: int,
@@ -208,6 +240,129 @@ def image_to_i420(img: Any, src_w: int, src_h: int) -> bytes:
     u_small = u_plane.resize(uv_size, Image.Resampling.BILINEAR).point(_UV_LIMITED_LUT)
     v_small = v_plane.resize(uv_size, Image.Resampling.BILINEAR).point(_UV_LIMITED_LUT)
     return y_lim.tobytes() + u_small.tobytes() + v_small.tobytes()
+
+
+def parse_byte_range(header: str | None, file_size: int) -> tuple[int, int] | None:
+    """Parse a single HTTP Range header (`bytes=...`) against `file_size`."""
+    if not header or file_size <= 0:
+        return None
+    text = header.strip()
+    if not text.lower().startswith("bytes="):
+        return None
+    spec = text[6:].strip()
+    if not spec or "," in spec or "-" not in spec:
+        return None
+    start_s, end_s = spec.split("-", 1)
+    start_s = start_s.strip()
+    end_s = end_s.strip()
+    try:
+        if not start_s:
+            if not end_s:
+                return None
+            suffix = int(end_s)
+            if suffix <= 0:
+                return None
+            start = max(0, file_size - suffix)
+            end = file_size - 1
+        else:
+            start = int(start_s)
+            end = int(end_s) if end_s else file_size - 1
+            if start < 0 or start >= file_size or end < start:
+                return None
+            end = min(end, file_size - 1)
+    except ValueError:
+        return None
+    return (start, end)
+
+
+class RangeHTTPRequestHandler(http.server.SimpleHTTPRequestHandler):
+    """Static file handler supporting HTTP byte-range seeking on 127.0.0.1."""
+
+    _range_remaining: int | None = None
+
+    def log_message(self, format: str, *args: Any) -> None:
+        pass
+
+    def send_head(self) -> Any:
+        path = self.translate_path(self.path)
+        if os.path.isdir(path) or not os.path.isfile(path):
+            self._range_remaining = None
+            return super().send_head()
+        ctype = self.guess_type(path)
+        try:
+            f = open(path, "rb")
+        except OSError:
+            self.send_error(404, "File not found")
+            return None
+        try:
+            fs = os.fstat(f.fileno())
+            file_size = fs.st_size
+            range_hdr = self.headers.get("Range")
+            if range_hdr is not None:
+                parsed = parse_byte_range(range_hdr, file_size)
+                if parsed is None:
+                    f.close()
+                    self.send_response(416, "Requested Range Not Satisfiable")
+                    self.send_header("Content-Range", f"bytes */{file_size}")
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+                    self._range_remaining = None
+                    return None
+                start, end = parsed
+                length = end - start + 1
+                self.send_response(206, "Partial Content")
+                self.send_header("Content-Type", ctype)
+                self.send_header("Accept-Ranges", "bytes")
+                self.send_header("Content-Range", f"bytes {start}-{end}/{file_size}")
+                self.send_header("Content-Length", str(length))
+                self.send_header("Last-Modified", self.date_time_string(fs.st_mtime))
+                self.end_headers()
+                f.seek(start)
+                self._range_remaining = length
+                return f
+            self.send_response(200)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Accept-Ranges", "bytes")
+            self.send_header("Content-Length", str(file_size))
+            self.send_header("Last-Modified", self.date_time_string(fs.st_mtime))
+            self.end_headers()
+            self._range_remaining = None
+            return f
+        except Exception:
+            f.close()
+            raise
+
+    def copyfile(self, source: Any, outputfile: Any) -> None:
+        remaining = self._range_remaining
+        if remaining is None:
+            try:
+                super().copyfile(source, outputfile)
+            except (BrokenPipeError, ConnectionResetError):
+                pass
+            return
+        try:
+            while remaining > 0:
+                chunk = source.read(min(65536, remaining))
+                if not chunk:
+                    break
+                outputfile.write(chunk)
+                remaining -= len(chunk)
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+
+
+def start_local_media_server(directory: str) -> tuple[http.server.ThreadingHTTPServer, str]:
+    """Start a localhost-only HTTP server with byte-range seeking for `directory`."""
+    abs_dir = os.path.abspath(directory)
+    if not os.path.isdir(abs_dir):
+        raise FileNotFoundError(f"Directory not found: {directory}")
+    handler = functools.partial(RangeHTTPRequestHandler, directory=abs_dir)
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    server.daemon_threads = True
+    port = server.server_address[1]
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    return server, f"http://127.0.0.1:{port}/"
 
 
 def normalize_url(text: str) -> str:
@@ -501,18 +656,20 @@ class CdpBrowser:
         url, title, _ = self.get_meta_and_video()
         return url, title
 
-    def get_meta_and_video(self) -> tuple[str, str, tuple[int, int, int, int] | None]:
+    def get_meta_and_video(self) -> tuple[str, str, tuple[int, int, int, int, bool] | None]:
         expr = (
             "(() => {"
             " let best = null, bestArea = 0;"
             " for (const v of document.querySelectorAll('video')) {"
             "  if (v.paused || v.ended || v.readyState < 2) continue;"
             "  const r = v.getBoundingClientRect();"
-            "  if (r.width < 64 || r.height < 48) continue;"
+            "  if (r.width < 160 || r.height < 120) continue;"
+            "  if (r.bottom <= 0 || r.right <= 0 || r.top >= window.innerHeight || r.left >= window.innerWidth) continue;"
+            "  if (v.muted && (r.width < 400 || r.height < 225)) continue;"
             "  const a = r.width * r.height;"
             "  if (a > bestArea) {"
             "   bestArea = a;"
-            "   best = [Math.round(r.left), Math.round(r.top), Math.round(r.width), Math.round(r.height)];"
+            "   best = [Math.round(r.left), Math.round(r.top), Math.round(r.width), Math.round(r.height), Boolean(v.muted)];"
             "  }"
             " }"
             " return JSON.stringify([location.href || '', document.title || '', best]);"
@@ -523,12 +680,14 @@ class CdpBrowser:
         if isinstance(val, str):
             try:
                 url, title, vrect = json.loads(val)
-                if isinstance(vrect, list) and len(vrect) == 4:
-                    rect: tuple[int, int, int, int] | None = (
+                if isinstance(vrect, list) and len(vrect) in (4, 5):
+                    muted = bool(vrect[4]) if len(vrect) == 5 else False
+                    rect: tuple[int, int, int, int, bool] | None = (
                         int(vrect[0]),
                         int(vrect[1]),
                         int(vrect[2]),
                         int(vrect[3]),
+                        muted,
                     )
                 else:
                     rect = None
@@ -769,12 +928,15 @@ def serve_client(
     browser_holder: list[CdpBrowser | None] = [None]
     pending_resize: list[tuple[int, int] | None] = [None]
     force_full = [True]
+    clear_overlay = [False]
 
-    def bump_activity(seconds: float = 2.5, full: bool = False) -> None:
+    def bump_activity(seconds: float = 2.5, full: bool = False, clear_ov: bool = False) -> None:
         with state_lock:
             active_until[0] = max(active_until[0], time.monotonic() + seconds)
             if full:
                 force_full[0] = True
+            if clear_ov:
+                clear_overlay[0] = True
 
     def reader() -> None:
         try:
@@ -806,7 +968,7 @@ def serve_client(
                     url = payload.decode("utf-8", errors="replace").strip("\x00 ")
                     print(f"[browser] navigate -> {url}", flush=True)
                     browser.navigate(url)
-                    bump_activity(5.0)
+                    bump_activity(5.0, full=True, clear_ov=True)
                 elif op == OP_ACTION and length >= 1:
                     act = payload[0]
                     if act == 1:
@@ -827,11 +989,13 @@ def serve_client(
                             w, h = viewport
                         step = min(240, max(120, h // 2))
                         browser.mouse(3, 0, w // 2, h // 2, -step)
-                    bump_activity(3.5)
+                    bump_activity(3.5, full=True, clear_ov=True)
                 elif op == OP_MOUSE and length >= 8:
                     kind, btn, x, y, delta = struct.unpack("<BBhhh", payload[:8])
                     browser.mouse(kind, btn, x, y, delta)
-                    if kind != 0:
+                    if kind == 3:
+                        bump_activity(2.5, full=True, clear_ov=True)
+                    elif kind != 0:
                         bump_activity(2.5, full=True)
                 elif op == OP_KEY and length >= 5:
                     kind, vk, ch = struct.unpack("<BHH", payload[:5])
@@ -887,6 +1051,13 @@ def serve_client(
                     viewport[0], viewport[1] = w, h
                 want_full = force_full[0] or prev_buf is None
                 force_full[0] = False
+                do_clear = clear_overlay[0]
+                clear_overlay[0] = False
+            if do_clear and active_video is not None:
+                send_packet(conn, send_lock, OP_OVERLAY_CLEAR)
+                active_video = None
+                want_full = True
+                last_meta_poll = 0.0
             if resize is not None:
                 browser.set_viewport(w, h)
                 prev_buf = None
@@ -984,7 +1155,7 @@ def serve_client(
                         last_title = title
                         send_packet(conn, send_lock, OP_META, b"\x02" + encode_ansi_title(title, 200))
                     if use_overlay:
-                        clamped = clamp_video_rect(raw_video, w, h)
+                        clamped = select_overlay_video(raw_video, w, h)
                         if clamped is None and active_video is not None:
                             send_packet(conn, send_lock, OP_OVERLAY_CLEAR)
                         active_video = clamped
@@ -1018,7 +1189,16 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="Host headless Chrome bridge for PIL local guest browser.")
     parser.add_argument("--bind", default="0.0.0.0", help="Listen address (default: 0.0.0.0)")
     parser.add_argument("--port", type=int, default=8765, help="Listen TCP port (default: 8765)")
-    parser.add_argument("--url", default="https://example.com", help="Initial URL to open")
+    parser.add_argument(
+        "--url",
+        default=None,
+        help="Initial URL to open (default: https://example.com, or the --serve-dir URL)",
+    )
+    parser.add_argument(
+        "--serve-dir",
+        default=None,
+        help="Serve a local directory over 127.0.0.1 HTTP with byte-range seeking for local video files",
+    )
     parser.add_argument("--chrome", default=None, help="Explicit path to Chrome/Edge executable")
     parser.add_argument("--fps", type=float, default=8.0, help="Maximum active capture rate (default: 8)")
     parser.add_argument("--video-fps", type=float, default=18.0, help="Maximum video overlay capture rate (default: 18)")
@@ -1045,6 +1225,13 @@ def main() -> int:
     if Image is None:
         raise RuntimeError("Pillow is required: pip install pillow")
     browser_path = find_browser(args.chrome)
+    media_server: http.server.ThreadingHTTPServer | None = None
+    initial_url = args.url or "https://example.com"
+    if args.serve_dir:
+        media_server, media_url = start_local_media_server(args.serve_dir)
+        print(f"[browser] serving local files at {media_url}", flush=True)
+        if not args.url:
+            initial_url = media_url
     server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     server.bind((args.bind, args.port))
@@ -1069,7 +1256,7 @@ def main() -> int:
                     conn,
                     addr,
                     browser_path,
-                    args.url,
+                    initial_url,
                     args.fps,
                     args.video_fps,
                     args.mute_audio,
@@ -1084,6 +1271,9 @@ def main() -> int:
         print("\n[browser] stopping.", flush=True)
     finally:
         server.close()
+        if media_server is not None:
+            media_server.shutdown()
+            media_server.server_close()
     return 0
 
 
