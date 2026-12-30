@@ -212,3 +212,43 @@ class DineDrvTests(unittest.TestCase):
         s1_accel = accel[accel_info["segments"][0][0]:accel_info["segments"][0][0] + accel_info["segments"][0][1]]
         for white in (0x00FFFFFF, 0x0000FFFF, 0x000000FF):
             self.assertIn(b"\x66\xB8" + struct.pack("<I", white), s1_accel)
+
+    def test_stage3_video_overlay_control_escapes(self):
+        base = drv.build_ne_driver(1024, 768, 8, accel=False)
+        accel = drv.build_ne_driver(1024, 768, 8, accel=True)
+        base_info = drv.check_ne(base)
+        accel_info = drv.check_ne(accel)
+        self.assertEqual(accel_info["resident_names"][3], "CONTROL")
+        self.assertEqual(base_info["resident_names"][3], "CONTROL")
+        s1_base = base[base_info["segments"][0][0]:base_info["segments"][0][0] + base_info["segments"][0][1]]
+        s1_accel = accel[accel_info["segments"][0][0]:accel_info["segments"][0][0] + accel_info["segments"][0][1]]
+        # Both import DIBENG.3 for fallback; only accelerated build carries the overlay escape handler.
+        self.assertIn(drv.DIB_CONTROL, {r[3] for r in base_info["relocs"] if r[1] == drv.NE_RELOC_IMPORTORD and r[2] == "DIBENG"})
+        self.assertIn(drv.DIB_CONTROL, {r[3] for r in accel_info["relocs"] if r[1] == drv.NE_RELOC_IMPORTORD and r[2] == "DIBENG"})
+        self.assertNotIn(b"\xF3\x67\x66\xA5", s1_base)
+        self.assertIn(b"\xF3\x67\x66\xA5", s1_accel)                 # rep a32 movsd VRAM upload
+        self.assertIn(b"\x3D" + struct.pack("<H", drv.ESC_QUERYESCSUPPORT), s1_accel)
+        for esc in (
+            drv.DINE_ESC_QUERY_OVERLAY,
+            drv.DINE_ESC_UPLOAD_VRAM,
+            drv.DINE_ESC_SET_OVERLAY,
+            drv.DINE_ESC_CLEAR_OVERLAY,
+        ):
+            self.assertIn(b"\x3D" + struct.pack("<H", esc), s1_accel)
+        for mmio_off in (
+            drv.DINE_MMIO_OV_SRC_OFF,
+            drv.DINE_MMIO_OV_SRC_WH,
+            drv.DINE_MMIO_OV_DST_XY,
+            drv.DINE_MMIO_OV_DST_WH,
+            drv.DINE_MMIO_OV_FORMAT,
+        ):
+            self.assertIn(b"\x66\x26\xA3" + struct.pack("<H", mmio_off), s1_accel)
+        self.assertIn(
+            b"\x66\x26\xC7\x06" + struct.pack("<H", drv.DINE_MMIO_DOORBELL) + struct.pack("<I", drv.DINE_OP_SET_OVERLAY),
+            s1_accel,
+        )
+        self.assertIn(
+            b"\x66\x26\xC7\x06" + struct.pack("<H", drv.DINE_MMIO_DOORBELL) + struct.pack("<I", drv.DINE_OP_CLEAR_OVERLAY),
+            s1_accel,
+        )
+        self.assertIn(b"\xCA\x0E\x00", s1_accel)                     # Control retf 14
