@@ -324,10 +324,51 @@ class SimpleWebSocket:
             pass
 
 
+def build_browser_args(
+    browser_path: str,
+    width: int,
+    height: int,
+    debug_port: int,
+    user_data: str,
+    start_url: str,
+    mute_audio: bool = False,
+) -> list[str]:
+    """Build Chromium command-line flags for headless CDP browsing."""
+    args = [
+        browser_path,
+        "--headless=new",
+        "--disable-gpu",
+        "--disable-dev-shm-usage",
+        "--no-first-run",
+        "--no-default-browser-check",
+        "--disable-background-networking",
+        "--disable-sync",
+        "--disable-extensions",
+    ]
+    if mute_audio:
+        args.append("--mute-audio")
+    args.extend(
+        [
+            f"--window-size={width},{height}",
+            f"--remote-debugging-port={debug_port}",
+            f"--user-data-dir={user_data}",
+            start_url,
+        ]
+    )
+    return args
+
+
 class CdpBrowser:
     """Controls a single headless Chromium page via CDP over WebSocket."""
 
-    def __init__(self, browser_path: str, width: int, height: int, initial_url: str) -> None:
+    def __init__(
+        self,
+        browser_path: str,
+        width: int,
+        height: int,
+        initial_url: str,
+        mute_audio: bool = False,
+    ) -> None:
         self.user_data = tempfile.mkdtemp(prefix="pil_local_browser_")
         self.proc: subprocess.Popen[bytes] | None = None
         self.ws: SimpleWebSocket | None = None
@@ -341,22 +382,15 @@ class CdpBrowser:
             debug_port = s.getsockname()[1]
 
         start_url = normalize_url(initial_url) if initial_url else "about:blank"
-        args = [
+        args = build_browser_args(
             browser_path,
-            "--headless=new",
-            "--disable-gpu",
-            "--disable-dev-shm-usage",
-            "--no-first-run",
-            "--no-default-browser-check",
-            "--disable-background-networking",
-            "--disable-sync",
-            "--disable-extensions",
-            "--mute-audio",
-            f"--window-size={width},{height}",
-            f"--remote-debugging-port={debug_port}",
-            f"--user-data-dir={self.user_data}",
+            width,
+            height,
+            debug_port,
+            self.user_data,
             start_url,
-        ]
+            mute_audio=mute_audio,
+        )
         self.proc = subprocess.Popen(
             args,
             stdout=subprocess.DEVNULL,
@@ -690,6 +724,7 @@ def serve_client(
     initial_url: str,
     max_fps: float,
     video_fps: float = 18.0,
+    mute_audio: bool = False,
 ) -> None:
     print(f"[browser] client connected from {addr[0]}:{addr[1]}", flush=True)
     conn.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
@@ -792,7 +827,7 @@ def serve_client(
             w, h = viewport
         print(f"[browser] launching headless browser {w}x{h} -> {initial_url}", flush=True)
         send_packet(conn, send_lock, OP_META, b"\x03Starting host browser...")
-        browser = CdpBrowser(browser_path, w, h, initial_url)
+        browser = CdpBrowser(browser_path, w, h, initial_url, mute_audio=mute_audio)
         browser_holder[0] = browser
 
         prev_buf: bytes | None = None
@@ -954,6 +989,7 @@ def main() -> int:
     parser.add_argument("--chrome", default=None, help="Explicit path to Chrome/Edge executable")
     parser.add_argument("--fps", type=float, default=8.0, help="Maximum active capture rate (default: 8)")
     parser.add_argument("--video-fps", type=float, default=18.0, help="Maximum video overlay capture rate (default: 18)")
+    parser.add_argument("--mute-audio", action="store_true", help="Mute headless browser audio (unmuted by default)")
     args = parser.parse_args()
 
     if Image is None:
@@ -979,7 +1015,7 @@ def main() -> int:
                 continue
             t = threading.Thread(
                 target=serve_client,
-                args=(conn, addr, browser_path, args.url, args.fps, args.video_fps),
+                args=(conn, addr, browser_path, args.url, args.fps, args.video_fps, args.mute_audio),
                 daemon=True,
             )
             t.start()

@@ -45,6 +45,28 @@ class LocalBrowserTests(unittest.TestCase):
         self.assertTrue(all(124 <= b <= 132 for b in yuv[y_end:u_end]))
         self.assertTrue(all(124 <= b <= 132 for b in yuv[u_end:]))
 
+    def test_build_browser_args_audio_flag(self):
+        unmuted = host_browser.build_browser_args(
+            "chrome", 800, 600, 9222, "profile_dir", "https://example.com"
+        )
+        self.assertNotIn("--mute-audio", unmuted)
+        self.assertIn("--headless=new", unmuted)
+        self.assertIn("--window-size=800,600", unmuted)
+        self.assertIn("--remote-debugging-port=9222", unmuted)
+        self.assertIn("--user-data-dir=profile_dir", unmuted)
+        self.assertEqual(unmuted[-1], "https://example.com")
+
+        muted = host_browser.build_browser_args(
+            "chrome",
+            800,
+            600,
+            9222,
+            "profile_dir",
+            "https://example.com",
+            mute_audio=True,
+        )
+        self.assertIn("--mute-audio", muted)
+
 
 if __name__ == "__main__":
     unittest.main()
