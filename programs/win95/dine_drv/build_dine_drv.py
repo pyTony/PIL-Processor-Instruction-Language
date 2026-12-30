@@ -45,7 +45,6 @@ BPPS = (8, 16, 32)
 # Pass-through Windows 95/98 display driver exports mapped to exact DIBENG ordinals.
 DIBENG_THUNKS: list[tuple[int, str, int]] = [
     (2, "COLORINFO", 2),
-    (3, "CONTROL", 3),
     (6, "ENUMDFONTS", 6),
     (7, "ENUMOBJ", 7),
     (8, "OUTPUT", 8),
@@ -71,6 +70,7 @@ DIBENG_THUNKS: list[tuple[int, str, int]] = [
 # Exported symbol names for resident name table.
 EXPORT_NAMES: dict[int, str] = {
     1: "BITBLT",
+    3: "CONTROL",
     4: "DISABLE",
     5: "ENABLE",
     13: "DEVICEMODE",
@@ -120,11 +120,27 @@ DINE_MMIO_WH = 0x34
 DINE_MMIO_SRC_XY = 0x38
 DINE_MMIO_COLOR = 0x3C
 DINE_MMIO_DOORBELL = 0x40
+DINE_MMIO_OV_SRC_OFF = 0x44
+DINE_MMIO_OV_SRC_WH = 0x48
+DINE_MMIO_OV_DST_XY = 0x4C
+DINE_MMIO_OV_DST_WH = 0x50
+DINE_MMIO_OV_FORMAT = 0x54
 DINE_OP_FILL_RECT = 1
 DINE_OP_COPY_RECT = 2
+DINE_OP_SET_OVERLAY = 3
+DINE_OP_CLEAR_OVERLAY = 4
+DINE_FEAT_OVERLAY = 0x20
+
+# Display Control (ExtEscape) selectors for Stage 3 video overlay.
+ESC_QUERYESCSUPPORT = 0x0008
+DINE_ESC_QUERY_OVERLAY = 0x5049
+DINE_ESC_UPLOAD_VRAM = 0x504A
+DINE_ESC_SET_OVERLAY = 0x504B
+DINE_ESC_CLEAR_OVERLAY = 0x504C
 
 # DIBENG ordinals (verified against Windows 95 DIBENG.DLL)
 DIB_BITBLT = 1
+DIB_CONTROL = 3
 DIB_DISABLE = 4
 DIB_ENABLE = 5
 DIB_SETCURSOREXT = 102
@@ -972,11 +988,177 @@ def emit_code(accel: bool) -> tuple[bytes, dict[int, int], list[tuple[int, int, 
     a.rel8(0x75, "dis_chain")
     a.emit(0xC7, 0x06); a.w(DG_PDEV_OFF); a.w(0)
     a.emit(0xC7, 0x06); a.w(DG_PDEV_SEG); a.w(0)
+    if accel:
+        a.emit(0x83, 0x3E); a.w(DG_MMIO_SEL); a.emit(0x00)
+        a.rel8(0x74, "dis_ov_done")
+        a.emit(0x06, 0x66, 0x50)          # push es, eax
+        a.emit(0x8E, 0x06); a.w(DG_MMIO_SEL)
+        a.emit(0x66, 0x26, 0xC7, 0x06); a.w(DINE_MMIO_DOORBELL); a.d(DINE_OP_CLEAR_OVERLAY)
+        a.emit(0x66, 0x58, 0x07)          # pop eax, es
+        a.label("dis_ov_done")
     a.emit(0xB8, 0x03, 0x00)              # mov ax, 0x0003
     a.emit(0xCD, 0x10)                    # int 0x10
     a.label("dis_chain")
     a.emit(0x58, 0x1F, 0x5D)              # pop ax, ds, bp
     a.jmp_far_ord(2, DIB_DISABLE)
+
+    # 10b) Control (ordinal 3, Pascal 14-byte args -> retf 14):
+    #      Control(lpPDevice=[bp+16], wFunction=[bp+14], lpInData=[bp+10], lpOutData=[bp+6])
+    #      --passthrough: pure JMP FAR DIBENG.3.
+    #      default (accel): handles Stage 3 video overlay escapes 0x5049..=0x504C
+    #      and QUERYESCSUPPORT (8) for them; chains everything else to DIBENG.3.
+    exports[3] = a.tell()
+    a.label("Control")
+    if accel:
+        a.emit(0x55)                      # push bp
+        a.emit(0x89, 0xE5)                # mov bp, sp
+        a.emit(0x1E)                      # push ds
+        a.load_dgroup_ds()
+        a.emit(0x83, 0x3E); a.w(DG_ACCEL); a.emit(0x00)
+        a.rel16(b"\x0F\x84", "ctl_chain")
+        a.emit(0x83, 0x3E); a.w(DG_MMIO_SEL); a.emit(0x00)
+        a.rel16(b"\x0F\x84", "ctl_chain")
+        a.emit(0xF6, 0x06); a.w(DG_FEATURES); a.emit(DINE_FEAT_OVERLAY)
+        a.rel16(b"\x0F\x84", "ctl_chain")
+
+        a.emit(0x8B, 0x46, 0x0E)          # mov ax, [bp+14] (wFunction)
+        a.emit(0x3D); a.w(ESC_QUERYESCSUPPORT)
+        a.rel16(b"\x0F\x84", "ctl_query_support")
+        a.emit(0x3D); a.w(DINE_ESC_QUERY_OVERLAY)
+        a.rel16(b"\x0F\x84", "ctl_query_ov")
+        a.emit(0x3D); a.w(DINE_ESC_UPLOAD_VRAM)
+        a.rel16(b"\x0F\x84", "ctl_upload")
+        a.emit(0x3D); a.w(DINE_ESC_SET_OVERLAY)
+        a.rel16(b"\x0F\x84", "ctl_set_ov")
+        a.emit(0x3D); a.w(DINE_ESC_CLEAR_OVERLAY)
+        a.rel16(b"\x0F\x84", "ctl_clear_ov")
+        a.rel16(b"\xE9", "ctl_chain")
+
+        # QUERYESCSUPPORT (0x0008): return 1 for 0x5049..=0x504C, else chain.
+        a.label("ctl_query_support")
+        a.emit(0x06, 0x57)                # push es, di
+        a.emit(0xC4, 0x7E, 0x0A)          # les di, [bp+10] (lpInData)
+        a.emit(0x8C, 0xC0, 0x09, 0xF8)    # mov ax, es; or ax, di
+        a.rel8(0x74, "ctl_qs_chain")
+        a.emit(0x26, 0x8B, 0x05)          # mov ax, es:[di]
+        a.emit(0x3D); a.w(DINE_ESC_QUERY_OVERLAY)
+        a.rel8(0x72, "ctl_qs_chain")
+        a.emit(0x3D); a.w(DINE_ESC_CLEAR_OVERLAY)
+        a.rel8(0x77, "ctl_qs_chain")
+        a.emit(0x5F, 0x07)                # pop di, es
+        a.rel16(b"\xE9", "ctl_ok")
+        a.label("ctl_qs_chain")
+        a.emit(0x5F, 0x07)                # pop di, es
+        a.rel16(b"\xE9", "ctl_chain")
+
+        # DINE_ESC_QUERY_OVERLAY (0x5049): write { vram_size, free_off, features }.
+        a.label("ctl_query_ov")
+        a.emit(0x06, 0x57, 0x66, 0x50)    # push es, di, eax
+        a.emit(0xC4, 0x7E, 0x06)          # les di, [bp+6] (lpOutData)
+        a.emit(0x8C, 0xC0, 0x09, 0xF8)    # mov ax, es; or ax, di
+        a.rel8(0x74, "ctl_qov_done")
+        a.emit(0x66, 0x26, 0xC7, 0x05); a.d(VBE_LFB_SIZE)
+        a.emit(0x66, 0xA1); a.w(DG_IMG_SIZE)
+        a.emit(0x66, 0x05); a.d(0x00000FFF)
+        a.emit(0x66, 0x25); a.d(0xFFFFF000)
+        a.emit(0x66, 0x26, 0x89, 0x45, 0x04)
+        a.emit(0x66, 0xA1); a.w(DG_FEATURES)
+        a.emit(0x66, 0x26, 0x89, 0x45, 0x08)
+        a.label("ctl_qov_done")
+        a.emit(0x66, 0x58, 0x5F, 0x07)    # pop eax, di, es
+        a.rel16(b"\xE9", "ctl_ok")
+
+        # DINE_ESC_UPLOAD_VRAM (0x504A):
+        #   lpInData = { u32 vram_offset, u16 byte_len, u16 reserved, u8 data[byte_len] }
+        a.label("ctl_upload")
+        a.emit(0x06, 0x1E, 0x66, 0x56, 0x66, 0x57)              # push es, ds, esi, edi
+        a.emit(0x66, 0x50, 0x66, 0x53, 0x66, 0x51, 0x66, 0x52)  # push eax, ebx, ecx, edx
+        a.emit(0xA1); a.w(DG_LFB_SEL)
+        a.emit(0x85, 0xC0)
+        a.rel16(b"\x0F\x84", "ctl_up_fail")
+        a.emit(0x8E, 0xC0)                # mov es, ax (LFB selector)
+        a.emit(0xC5, 0x76, 0x0A)          # lds si, [bp+10] (lpInData)
+        a.emit(0x8C, 0xD8, 0x09, 0xF0)    # mov ax, ds; or ax, si
+        a.rel8(0x74, "ctl_up_fail")
+        a.emit(0x66, 0x8B, 0x3C)          # mov edi, [si+0] (vram_offset)
+        a.emit(0x66, 0x81, 0xFF); a.d(VBE_LFB_SIZE)
+        a.rel8(0x77, "ctl_up_fail")
+        a.emit(0x66, 0x0F, 0xB7, 0x4C, 0x04)  # movzx ecx, word [si+4] (byte_len)
+        a.emit(0x66, 0xB8); a.d(VBE_LFB_SIZE)
+        a.emit(0x66, 0x29, 0xF8)          # sub eax, edi
+        a.emit(0x66, 0x39, 0xC1)          # cmp ecx, eax
+        a.rel8(0x77, "ctl_up_fail")
+        a.emit(0x66, 0x0F, 0xB7, 0xF6)    # movzx esi, si
+        a.emit(0x66, 0x83, 0xC6, 0x08)    # add esi, 8
+        a.emit(0x66, 0x89, 0xF0)          # mov eax, esi
+        a.emit(0x66, 0x01, 0xC8)          # add eax, ecx
+        a.emit(0x66, 0x3D); a.d(0x00010000)
+        a.rel8(0x77, "ctl_up_fail")
+        a.emit(0xFC)                      # cld
+        a.emit(0x66, 0x89, 0xCA)          # mov edx, ecx
+        a.emit(0x66, 0xC1, 0xE9, 0x02)    # shr ecx, 2
+        a.emit(0xF3, 0x67, 0x66, 0xA5)    # rep a32 movsd
+        a.emit(0x66, 0x89, 0xD1)          # mov ecx, edx
+        a.emit(0x66, 0x83, 0xE1, 0x03)    # and ecx, 3
+        a.emit(0xF3, 0x67, 0xA4)          # rep a32 movsb
+        a.emit(0x66, 0x5A, 0x66, 0x59, 0x66, 0x5B, 0x66, 0x58)  # pop edx, ecx, ebx, eax
+        a.emit(0x66, 0x5F, 0x66, 0x5E, 0x1F, 0x07)              # pop edi, esi, ds, es
+        a.rel16(b"\xE9", "ctl_ok")
+        a.label("ctl_up_fail")
+        a.emit(0x66, 0x5A, 0x66, 0x59, 0x66, 0x5B, 0x66, 0x58)
+        a.emit(0x66, 0x5F, 0x66, 0x5E, 0x1F, 0x07)
+        a.rel16(b"\xE9", "ctl_fail")
+
+        # DINE_ESC_SET_OVERLAY (0x504B):
+        #   lpInData = { u32 src_off, u16 src_w, u16 src_h, u16 dst_x, u16 dst_y, u16 dst_w, u16 dst_h, u32 format }
+        a.label("ctl_set_ov")
+        a.emit(0x06, 0x1E, 0x56, 0x66, 0x50)  # push es, ds, si, eax
+        a.emit(0x8E, 0x06); a.w(DG_MMIO_SEL)
+        a.emit(0xC5, 0x76, 0x0A)          # lds si, [bp+10] (lpInData)
+        a.emit(0x8C, 0xD8, 0x09, 0xF0)    # mov ax, ds; or ax, si
+        a.rel8(0x74, "ctl_set_ov_fail")
+        for src_off, dst_off in (
+            (0, DINE_MMIO_OV_SRC_OFF),
+            (4, DINE_MMIO_OV_SRC_WH),
+            (8, DINE_MMIO_OV_DST_XY),
+            (12, DINE_MMIO_OV_DST_WH),
+            (16, DINE_MMIO_OV_FORMAT),
+        ):
+            if src_off == 0:
+                a.emit(0x66, 0x8B, 0x04)
+            else:
+                a.emit(0x66, 0x8B, 0x44, src_off)
+            a.emit(0x66, 0x26, 0xA3); a.w(dst_off)
+        a.emit(0x66, 0x26, 0xC7, 0x06); a.w(DINE_MMIO_DOORBELL); a.d(DINE_OP_SET_OVERLAY)
+        a.emit(0x66, 0x26, 0xA1); a.w(DINE_MMIO_STATUS)
+        a.emit(0x66, 0x83, 0xF8, 0x01)    # STATUS_OK == 1
+        a.emit(0x66, 0x58, 0x5E, 0x1F, 0x07)  # pop eax, si, ds, es (preserves ZF)
+        a.rel8(0x74, "ctl_ok")
+        a.rel8(0xEB, "ctl_fail")
+        a.label("ctl_set_ov_fail")
+        a.emit(0x66, 0x58, 0x5E, 0x1F, 0x07)
+        a.rel8(0xEB, "ctl_fail")
+
+        # DINE_ESC_CLEAR_OVERLAY (0x504C).
+        a.label("ctl_clear_ov")
+        a.emit(0x06, 0x66, 0x50)          # push es, eax
+        a.emit(0x8E, 0x06); a.w(DG_MMIO_SEL)
+        a.emit(0x66, 0x26, 0xC7, 0x06); a.w(DINE_MMIO_DOORBELL); a.d(DINE_OP_CLEAR_OVERLAY)
+        a.emit(0x66, 0x58, 0x07)          # pop eax, es
+
+        a.label("ctl_ok")
+        a.emit(0xB8, 0x01, 0x00)          # return 1
+        a.emit(0x1F, 0x5D)                # pop ds, bp
+        a.emit(0xCA, 0x0E, 0x00)          # retf 14
+
+        a.label("ctl_fail")
+        a.emit(0x31, 0xC0)                # return 0
+        a.emit(0x1F, 0x5D)                # pop ds, bp
+        a.emit(0xCA, 0x0E, 0x00)          # retf 14
+
+        a.label("ctl_chain")
+        a.emit(0x1F, 0x5D)                # pop ds, bp
+    a.jmp_far_ord(2, DIB_CONTROL)
 
     # 11) BitBlt (ordinal 1):
     #     --passthrough: pure JMP FAR DIBENG.1.
