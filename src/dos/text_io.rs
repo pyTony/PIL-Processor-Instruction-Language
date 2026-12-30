@@ -187,8 +187,8 @@ fn with_runner_mode(args:&[String],text_alias:bool,log_path:&str,
     if let Some(state_path)=load_state{
         if cow_persist{return Err("--cow-persist cannot be combined with --load-state (snapshots carry their own COW overlay)".into());}
         dos::savestate::validate_load_state_flags(cpu.is_some(),fpu.is_some(),ram_mb.is_some())?;
-        if program.is_some() || mount.is_some() || tail.is_some() || !floppies.is_empty() || options.rtc_year.is_some() {
-            return Err("--load-state cannot be combined with a program, --mount, --args, --floppy or --rtc-year".into());
+        if program.is_some() || mount.is_some() || tail.is_some() || options.rtc_year.is_some() {
+            return Err("--load-state cannot be combined with a program, --mount, --args or --rtc-year".into());
         }
         let hd0=match boot.as_ref(){
             Some((image,0x80))=>Some(image.as_str()),
@@ -197,23 +197,27 @@ fn with_runner_mode(args:&[String],text_alias:bool,log_path:&str,
         };
         let explicit_dir=folder.map(std::path::PathBuf::from).or(defaults.drive_d);
         if explicit_dir.is_some() && hard_disk.is_some(){return Err("select either --hd-image or --hd-folder for HD1".into());}
-        let auto_folder=if explicit_dir.is_none() && hard_disk.is_none(){
-            dos::savestate::saved_folder_dir(&state_path)?
-        }else{
-            None
-        };
+        let need_auto_dir=explicit_dir.is_none() && hard_disk.is_none();
+        let saved_folder=dos::savestate::saved_folder_info(&state_path,need_auto_dir)?;
+        let auto_folder=saved_folder.as_ref().and_then(|i| i.dir.clone());
+        let saved_cylinders=saved_folder.as_ref().map(|i| i.cylinders as usize);
         let folder_cow=cow || auto_folder.is_some();
         if let Some(dir)=&auto_folder{
             eprintln!("{} uses copy-on-write. Changes are discarded on exit unless saved in a snapshot.",dir.display());
         }
         let directory=explicit_dir.or(auto_folder);
-        let folder_disk=directory.as_deref().map(dos::FolderDisk::create).transpose()?;
+        let folder_disk=directory
+            .as_deref()
+            .map(|dir| dos::FolderDisk::create_with_cylinders(dir,saved_cylinders))
+            .transpose()?;
+        if let Some((_,notes))=&folder_disk{for note in notes{eprintln!("--hd-folder: {note}");}}
         let mut resumed=false;
         let result=(||{
             let mut session=dos::savestate::resume(
                 &state_path,hd0.map(std::path::Path::new),hard_disk.as_deref().map(std::path::Path::new),
                 folder_disk.as_ref().map(|f| f.0.image.as_path()),
                 cdrom.or(defaults.cdrom.as_deref()).map(std::path::Path::new),
+                &floppies,
                 cow,folder_cow,net||defaults.net,force_load_state)?;
             session.boot_folder_path=directory;
             session.prompt_save_on_close=true;

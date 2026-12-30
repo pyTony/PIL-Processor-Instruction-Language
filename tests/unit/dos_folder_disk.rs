@@ -273,3 +273,25 @@ fn vfat_slots_handle_exact_lengths_and_split_utf16(){
         assert_eq!(visible_name(&slots.concat(),alias),name);
     }
 }
+
+#[test]
+fn build_with_cylinders_keeps_exact_snapshot_geometry_and_rejects_overflow(){
+    let dir=scratch("exact-cyls");
+    std::fs::write(dir.join("small.txt"),b"hello").unwrap();
+    let expected_bytes=70*CYLINDER*SECTOR;
+    let first=build_with_cylinders(&dir,Some(70)).unwrap();
+    assert_eq!(first.image.len(),expected_bytes);
+
+    std::fs::write(dir.join("added.bin"),vec![0x5au8;2*1024*1024]).unwrap();
+    let second=build_with_cylinders(&dir,Some(70)).unwrap();
+    assert_eq!(second.image.len(),expected_bytes);
+    assert_eq!(
+        write_back(&second.image,&second.snapshot).unwrap(),
+        "0 changed and 0 new files copied back, 0 new directories"
+    );
+
+    std::fs::write(dir.join("too_big.bin"),vec![0x33u8;3*1024*1024]).unwrap();
+    let err=build_with_cylinders(&dir,Some(5)).unwrap_err();
+    assert!(err.contains("no longer fit the snapshot's 5-cylinder"),"{err}");
+    std::fs::remove_dir_all(dir).unwrap();
+}

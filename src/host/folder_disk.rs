@@ -137,6 +137,12 @@ fn layout(sectors:usize,root_entries:usize)->Option<(usize,usize,usize)>{
 /// Build the disk image of `dir`: at least 65 cylinders, with 16 MiB free beyond
 /// the folder's contents, in whole cylinders (up to 1024).
 pub(crate) fn build(dir:&Path)->Result<Built,String>{
+    build_with_cylinders(dir,None)
+}
+
+/// Build the disk image of `dir`, optionally pinning the exact cylinder count
+/// to match a snapshot's saved geometry.
+pub(crate) fn build_with_cylinders(dir:&Path,exact_cylinders:Option<usize>)->Result<Built,String>{
     let meta=std::fs::metadata(dir).map_err(|e|format!("{}: {e}",dir.display()))?;
     if !meta.is_dir(){return Err(format!("{}: not a directory",dir.display()));}
     let mut notes=Vec::new();let(mut count,mut total)=(0,0);
@@ -145,6 +151,22 @@ pub(crate) fn build(dir:&Path)->Result<Built,String>{
     // Keep the original root capacity for short entries and round up to
     // whole sectors. Even 511 maximal names fit the 16-bit BPB field.
     let root_entries=(ROOT_ENTRIES+long_slots(&root)).next_multiple_of(SECTOR/32);
+    if let Some(cyls)=exact_cylinders{
+        if !(1..=1024).contains(&cyls){
+            return Err(format!("{}: invalid snapshot disk geometry ({cyls} cylinders)",dir.display()));
+        }
+        let part=cyls*CYLINDER-START;
+        if let Some((spc,fat,count))=layout(part,root_entries){
+            if needed(&root,spc*SECTOR)<=count{
+                return Ok(write(dir,&root,root_entries,cyls,part,spc,fat,notes));
+            }
+        }
+        return Err(format!(
+            "{}: contents no longer fit the snapshot's {cyls}-cylinder ({:.1} MiB) disk geometry; remove files from the folder or boot fresh without --load-state",
+            dir.display(),
+            (cyls*CYLINDER*SECTOR) as f64/(1024.0*1024.0),
+        ));
+    }
     // 65 cylinders (32 MiB less a little) keep the partition below 65536
     // sectors: a 16-bit sector count (type 04h), as early FAT16 readers expect.
     let want=(65*CYLINDER*SECTOR).max(content(&root)+content(&root)/8+(16<<20));
@@ -272,7 +294,12 @@ pub(crate) struct FolderDisk{pub(crate) image:PathBuf,dir:PathBuf,snapshot:Snaps
 impl FolderDisk{
     /// Build the disk of `dir` into a new temporary image file.
     pub(crate) fn create(dir:&Path)->Result<(Self,Vec<String>),String>{
-        let built=build(dir)?;
+        Self::create_with_cylinders(dir,None)
+    }
+    /// Build the disk of `dir` into a new temporary image file, optionally
+    /// pinning the exact cylinder count to match a snapshot's saved geometry.
+    pub(crate) fn create_with_cylinders(dir:&Path,exact_cylinders:Option<usize>)->Result<(Self,Vec<String>),String>{
+        let built=build_with_cylinders(dir,exact_cylinders)?;
         let stamp=std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0,|d|d.as_nanos());
         let image=std::env::temp_dir().join(format!("pil-folder-{}-{stamp}.img",std::process::id()));
         use std::io::Write;
