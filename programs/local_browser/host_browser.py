@@ -52,8 +52,8 @@ OP_OVERLAY_CLEAR = 16  # H->C: empty
 
 HELLO_FLAG_OVERLAY = 0x0001
 OVERLAY_FMT_I420 = 1
-OVERLAY_MAX_W = 480
-OVERLAY_MAX_H = 360
+OVERLAY_MAX_W = 416
+OVERLAY_MAX_H = 312
 OVERLAY_MAX_BYTES = 262144  # Matches pilbrow.pas OV_BUF_MAX (256 KiB).
 OVERLAY_HDR_FMT = "<HHHHHHBB"  # 14 bytes
 
@@ -351,19 +351,22 @@ def build_browser_args(
     user_data: str,
     start_url: str,
     mute_audio: bool = False,
+    disable_gpu: bool = False,
 ) -> list[str]:
     """Build Chromium command-line flags for headless CDP browsing."""
     args = [
         browser_path,
         "--headless=new",
-        "--disable-gpu",
         "--disable-dev-shm-usage",
         "--no-first-run",
         "--no-default-browser-check",
         "--disable-background-networking",
         "--disable-sync",
         "--disable-extensions",
+        "--autoplay-policy=no-user-gesture-required",
     ]
+    if disable_gpu:
+        args.append("--disable-gpu")
     if mute_audio:
         args.append("--mute-audio")
     args.extend(
@@ -387,6 +390,7 @@ class CdpBrowser:
         height: int,
         initial_url: str,
         mute_audio: bool = False,
+        disable_gpu: bool = False,
     ) -> None:
         self.user_data = tempfile.mkdtemp(prefix="pil_local_browser_")
         self.proc: subprocess.Popen[bytes] | None = None
@@ -409,6 +413,7 @@ class CdpBrowser:
             self.user_data,
             start_url,
             mute_audio=mute_audio,
+            disable_gpu=disable_gpu,
         )
         self.proc = subprocess.Popen(
             args,
@@ -746,9 +751,14 @@ def serve_client(
     mute_audio: bool = False,
     overlay_max_w: int = OVERLAY_MAX_W,
     overlay_max_h: int = OVERLAY_MAX_H,
+    disable_gpu: bool = False,
 ) -> None:
     print(f"[browser] client connected from {addr[0]}:{addr[1]}", flush=True)
     conn.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+    try:
+        conn.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 262144)
+    except OSError:
+        pass
     send_lock = threading.Lock()
     state_lock = threading.Lock()
     stop_event = threading.Event()
@@ -848,7 +858,9 @@ def serve_client(
             w, h = viewport
         print(f"[browser] launching headless browser {w}x{h} -> {initial_url}", flush=True)
         send_packet(conn, send_lock, OP_META, b"\x03Starting host browser...")
-        browser = CdpBrowser(browser_path, w, h, initial_url, mute_audio=mute_audio)
+        browser = CdpBrowser(
+            browser_path, w, h, initial_url, mute_audio=mute_audio, disable_gpu=disable_gpu
+        )
         browser_holder[0] = browser
 
         prev_buf: bytes | None = None
@@ -884,7 +896,7 @@ def serve_client(
                     send_packet(conn, send_lock, OP_OVERLAY_CLEAR)
                     active_video = None
 
-            if use_overlay and active_video is not None and not want_full and (t0 - last_full_capture) < 0.5:
+            if use_overlay and active_video is not None and not want_full and (t0 - last_full_capture) < 2.0:
                 vx, vy, vw, vh = active_video
                 src_w, src_h = compute_overlay_src_size(vw, vh, overlay_max_w, overlay_max_h)
                 try:
@@ -1014,15 +1026,20 @@ def main() -> int:
         "--overlay-max-w",
         type=int,
         default=OVERLAY_MAX_W,
-        help="Maximum video overlay width before guest scaling (default: 480)",
+        help="Maximum video overlay width before guest scaling (default: 416)",
     )
     parser.add_argument(
         "--overlay-max-h",
         type=int,
         default=OVERLAY_MAX_H,
-        help="Maximum video overlay height before guest scaling (default: 360)",
+        help="Maximum video overlay height before guest scaling (default: 312)",
     )
     parser.add_argument("--mute-audio", action="store_true", help="Mute headless browser audio (unmuted by default)")
+    parser.add_argument(
+        "--disable-gpu",
+        action="store_true",
+        help="Disable Chromium GPU acceleration (software rendering fallback)",
+    )
     args = parser.parse_args()
 
     if Image is None:
@@ -1058,6 +1075,7 @@ def main() -> int:
                     args.mute_audio,
                     args.overlay_max_w,
                     args.overlay_max_h,
+                    args.disable_gpu,
                 ),
                 daemon=True,
             )

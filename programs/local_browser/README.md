@@ -83,8 +83,10 @@ sets `HELLO` flag bit 0 and uploads playing `<video>` frames straight into the
 host-composited YUV overlay via `ExtEscape` selectors `0x5049..=0x504C`. Adjust
 the active video rate on the host with `--video-fps` (default `18`) and the
 overlay source resolution cap with `--overlay-max-w` / `--overlay-max-h`
-(default `480x360`, bounded to `PILBROW.EXE`'s 256 KiB overlay buffer). Headless
+(default `416x312`, bounded to `PILBROW.EXE`'s 256 KiB overlay buffer). Headless
 browser audio plays on the host by default; pass `--mute-audio` to silence it.
+GPU acceleration is enabled by default for smoother playback; pass
+`--disable-gpu` to fall back to software rendering.
 
 Note: PIL's user-mode NAT intentionally blocks guest connections to `10.0.2.x`,
 so the guest connects to the host's LAN IPv4 address (zero changes to PIL).

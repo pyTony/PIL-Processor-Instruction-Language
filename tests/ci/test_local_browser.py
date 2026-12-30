@@ -29,7 +29,7 @@ class LocalBrowserTests(unittest.TestCase):
         self.assertEqual((sw % 2, sh % 2), (0, 0))
         self.assertLessEqual(sw, host_browser.OVERLAY_MAX_W)
         self.assertLessEqual(sh, host_browser.OVERLAY_MAX_H)
-        self.assertEqual((sw, sh), (480, 270))
+        self.assertEqual((sw, sh), (416, 234))
         bw, bh = host_browser.compute_overlay_src_size(1280, 720, max_w=800, max_h=600)
         self.assertEqual((bw % 2, bh % 2), (0, 0))
         self.assertLessEqual((bw * bh * 3) // 2, host_browser.OVERLAY_MAX_BYTES)
@@ -70,6 +70,8 @@ class LocalBrowserTests(unittest.TestCase):
             "chrome", 800, 600, 9222, "profile_dir", "https://example.com"
         )
         self.assertNotIn("--mute-audio", unmuted)
+        self.assertNotIn("--disable-gpu", unmuted)
+        self.assertIn("--autoplay-policy=no-user-gesture-required", unmuted)
         self.assertIn("--headless=new", unmuted)
         self.assertIn("--window-size=800,600", unmuted)
         self.assertIn("--remote-debugging-port=9222", unmuted)
@@ -84,8 +86,10 @@ class LocalBrowserTests(unittest.TestCase):
             "profile_dir",
             "https://example.com",
             mute_audio=True,
+            disable_gpu=True,
         )
         self.assertIn("--mute-audio", muted)
+        self.assertIn("--disable-gpu", muted)
 
 
 if __name__ == "__main__":
