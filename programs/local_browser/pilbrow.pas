@@ -23,11 +23,24 @@ const
   OP_MOUSE  = 5;
   OP_KEY    = 6;
 
-  OP_SCROLL = 10;
-  OP_TILE   = 11;
-  OP_FILL   = 12;
-  OP_COMMIT = 13;
-  OP_META   = 14;
+  OP_SCROLL        = 10;
+  OP_TILE          = 11;
+  OP_FILL          = 12;
+  OP_COMMIT        = 13;
+  OP_META          = 14;
+  OP_OVERLAY       = 15;
+  OP_OVERLAY_CLEAR = 16;
+
+  HELLO_FLAG_OVERLAY = 1;
+
+  DINE_ESC_QUERY_OVERLAY = $5049;
+  DINE_ESC_UPLOAD_VRAM   = $504A;
+  DINE_ESC_SET_OVERLAY   = $504B;
+  DINE_ESC_CLEAR_OVERLAY = $504C;
+  DINE_FEAT_OVERLAY      = $20;
+  OV_CHUNK_MAX           = 32752;
+  OV_BUF_MAX             = 262144;
+  OV_MIN_VRAM            = 131072;
 
   TOOLBAR_H = 28;
   TILE_MAX  = 64 * 64 * 3;
@@ -43,7 +56,9 @@ const
 
   WM_CREATE       = $0001;
   WM_DESTROY      = $0002;
+  WM_MOVE         = $0003;
   WM_SIZE         = $0005;
+  WM_ACTIVATE     = $0006;
   WM_SETFOCUS     = $0007;
   WM_PAINT        = $000F;
   WM_ERASEBKGND   = $0014;
@@ -61,6 +76,10 @@ const
   WM_APP_FRAME    = $8001;
   WM_APP_META     = $8002;
   WM_APP_STATUS   = $8003;
+  WM_APP_OVERLAY  = $8004;
+
+  SM_CXSCREEN     = 0;
+  SM_CYSCREEN     = 1;
 
   WS_OVERLAPPEDWINDOW = $00CF0000;
   WS_CHILD            = $40000000;
@@ -199,6 +218,23 @@ type
     pad: array[0..7] of Byte;
   end;
 
+  TDineOvQuery = packed record
+    vramSize: LongWord;
+    freeOff: LongWord;
+    features: LongWord;
+  end;
+
+  TDineOvDesc = packed record
+    srcOff: LongWord;
+    srcW: Word;
+    srcH: Word;
+    dstX: Word;
+    dstY: Word;
+    dstW: Word;
+    dstH: Word;
+    fmt: LongWord;
+  end;
+
 { kernel32.dll }
 procedure ExitProcess(code: LongWord); stdcall; external 'kernel32.dll' name 'ExitProcess';
 function GetModuleHandleA(name: PChar): THModule; stdcall; external 'kernel32.dll' name 'GetModuleHandleA';
@@ -242,6 +278,10 @@ function LoadCursorA(inst: THModule; name: PChar): THCursor; stdcall; external '
 function SetFocus(hwnd: THWnd): THWnd; stdcall; external 'user32.dll' name 'SetFocus';
 function SetWindowLongA(hwnd: THWnd; idx: LongInt; val: LongInt): LongInt; stdcall; external 'user32.dll' name 'SetWindowLongA';
 function CallWindowProcA(prev: TWndProc; hwnd: THWnd; msg: LongWord; wp: TWParam; lp: TLParam): TLResult; stdcall; external 'user32.dll' name 'CallWindowProcA';
+function ClientToScreen(hwnd: THWnd; var pt: TPoint): TBool; stdcall; external 'user32.dll' name 'ClientToScreen';
+function IsIconic(hwnd: THWnd): TBool; stdcall; external 'user32.dll' name 'IsIconic';
+function GetForegroundWindow: THWnd; stdcall; external 'user32.dll' name 'GetForegroundWindow';
+function GetSystemMetrics(idx: LongInt): LongInt; stdcall; external 'user32.dll' name 'GetSystemMetrics';
 
 { gdi32.dll }
 function CreateCompatibleDC(hdc: THDC): THDC; stdcall; external 'gdi32.dll' name 'CreateCompatibleDC';
@@ -251,6 +291,7 @@ function DeleteObject(obj: THandle): TBool; stdcall; external 'gdi32.dll' name '
 function BitBlt(dst: THDC; x, y, w, h: LongInt; src: THDC; sx, sy: LongInt; rop: LongWord): TBool; stdcall; external 'gdi32.dll' name 'BitBlt';
 function CreateDIBSection(hdc: THDC; var bi: TBitmapInfo; usage: LongWord; var bits: Pointer; section: THandle; offset: LongWord): THBitmap; stdcall; external 'gdi32.dll' name 'CreateDIBSection';
 function GetStockObject(idx: LongInt): THandle; stdcall; external 'gdi32.dll' name 'GetStockObject';
+function ExtEscape(hdc: THDC; nEscape, cbInput: LongInt; lpszInData: Pointer; cbOutput: LongInt; lpszOutData: Pointer): LongInt; stdcall; external 'gdi32.dll' name 'ExtEscape';
 
 { wsock32.dll }
 function WSAStartup(ver: Word; var data: TWSAData): LongInt; stdcall; external 'wsock32.dll' name 'WSAStartup';
@@ -273,6 +314,7 @@ var
 
   gCS: TCriticalSection;
   gSendCS: TCriticalSection;
+  gOvCS: TCriticalSection;
   gMemDC: THDC = 0;
   gBmp: THBitmap = 0;
   gOldBmp: THandle = 0;
@@ -280,6 +322,25 @@ var
   gCanW: LongInt = 0;
   gCanH: LongInt = 0;
   gStride: LongInt = 0;
+
+  gOvSupported: Boolean = False;
+  gOvActive: Boolean = False;
+  gOvVramBase: LongWord = 0;
+  gOvVramAvail: LongWord = 0;
+  gOvBuf: PByte = nil;
+  gOvRecvBuf: PByte = nil;
+  gOvDstX: Word = 0;
+  gOvDstY: Word = 0;
+  gOvDstW: Word = 0;
+  gOvDstH: Word = 0;
+  gOvSrcW: Word = 0;
+  gOvSrcH: Word = 0;
+  gOvFmt: Byte = 0;
+  gOvLen: LongWord = 0;
+  gOvHasFrame: Boolean = False;
+  gOvNeedsUpload: Boolean = False;
+  gOvPosted: LongInt = 0;
+  gUpBuf: array[0..8 + OV_CHUNK_MAX - 1] of Byte;
 
   gSock: TSocket = INVALID_SOCKET;
   gThread: THandle = 0;
@@ -452,12 +513,160 @@ end;
 procedure SendHello(w, h: LongInt);
 var
   p: array[0..7] of Byte;
+  flags: Word;
 begin
+  flags := 0;
+  if gOvSupported then
+    flags := HELLO_FLAG_OVERLAY;
   WriteU16LE(@p[0], Word(w));
   WriteU16LE(@p[2], Word(h));
   WriteU16LE(@p[4], 24);
-  WriteU16LE(@p[6], 0);
+  WriteU16LE(@p[6], flags);
   SendPacket(OP_HELLO, @p[0], 8);
+end;
+
+procedure ProbeDineOverlay(hwnd: THWnd);
+var
+  hdc: THDC;
+  q: TDineOvQuery;
+  res: LongInt;
+begin
+  gOvSupported := False;
+  gOvVramBase := 0;
+  gOvVramAvail := 0;
+  hdc := GetDC(hwnd);
+  if hdc = 0 then Exit;
+  ZeroBytes(@q, SizeOf(q));
+  res := ExtEscape(hdc, DINE_ESC_QUERY_OVERLAY, 0, nil, SizeOf(q), @q);
+  ReleaseDC(hwnd, hdc);
+  if (res > 0) and ((q.features and DINE_FEAT_OVERLAY) <> 0) and
+     (q.vramSize > q.freeOff) and (q.vramSize - q.freeOff >= OV_MIN_VRAM) then
+  begin
+    if gOvBuf = nil then
+      gOvBuf := PByte(HeapAlloc(GetProcessHeap, HEAP_ZERO_MEMORY, OV_BUF_MAX));
+    if gOvRecvBuf = nil then
+      gOvRecvBuf := PByte(HeapAlloc(GetProcessHeap, HEAP_ZERO_MEMORY, OV_BUF_MAX));
+    if (gOvBuf <> nil) and (gOvRecvBuf <> nil) then
+    begin
+      gOvVramBase := q.freeOff;
+      gOvVramAvail := q.vramSize - q.freeOff;
+      gOvSupported := True;
+    end;
+  end;
+end;
+
+procedure ClearDineOverlay;
+var
+  hdc: THDC;
+begin
+  if not gOvActive then Exit;
+  hdc := GetDC(gMain);
+  if hdc <> 0 then
+  begin
+    ExtEscape(hdc, DINE_ESC_CLEAR_OVERLAY, 0, nil, 0, nil);
+    ReleaseDC(gMain, hdc);
+  end;
+  gOvActive := False;
+end;
+
+procedure PresentOverlay(reupload: Boolean);
+var
+  hdc: THDC;
+  pt: TPoint;
+  scrW, scrH: LongInt;
+  hasFrame, doUpload: Boolean;
+  dx, dy, dw, dh, sw, sh: Word;
+  fmt: Byte;
+  yuvLen, off, chunk: LongWord;
+  desc: TDineOvDesc;
+  res: LongInt;
+begin
+  if not gOvSupported then Exit;
+  if (IsIconic(gMain) <> 0) or (GetForegroundWindow <> gMain) then
+  begin
+    ClearDineOverlay;
+    Exit;
+  end;
+
+  EnterCriticalSection(gOvCS);
+  hasFrame := gOvHasFrame;
+  dx := gOvDstX;
+  dy := gOvDstY;
+  dw := gOvDstW;
+  dh := gOvDstH;
+  sw := gOvSrcW;
+  sh := gOvSrcH;
+  fmt := gOvFmt;
+  yuvLen := gOvLen;
+  doUpload := reupload or gOvNeedsUpload;
+  gOvPosted := 0;
+  LeaveCriticalSection(gOvCS);
+
+  if (not hasFrame) or (yuvLen = 0) or (yuvLen > gOvVramAvail) or (dw = 0) or (dh = 0) then
+  begin
+    ClearDineOverlay;
+    Exit;
+  end;
+
+  pt.x := LongInt(dx);
+  pt.y := LongInt(dy) + TOOLBAR_H;
+  ClientToScreen(gMain, pt);
+  scrW := GetSystemMetrics(SM_CXSCREEN);
+  scrH := GetSystemMetrics(SM_CYSCREEN);
+  if (pt.x < 0) or (pt.y < 0) or (pt.x + LongInt(dw) > scrW) or (pt.y + LongInt(dh) > scrH) then
+  begin
+    ClearDineOverlay;
+    Exit;
+  end;
+
+  hdc := GetDC(gMain);
+  if hdc = 0 then Exit;
+
+  if doUpload then
+  begin
+    off := 0;
+    while off < yuvLen do
+    begin
+      chunk := yuvLen - off;
+      if chunk > OV_CHUNK_MAX then chunk := OV_CHUNK_MAX;
+      EnterCriticalSection(gOvCS);
+      if (not gOvHasFrame) or (off + chunk > gOvLen) then
+      begin
+        LeaveCriticalSection(gOvCS);
+        ReleaseDC(gMain, hdc);
+        ClearDineOverlay;
+        Exit;
+      end;
+      WriteU32LE(@gUpBuf[0], gOvVramBase + off);
+      WriteU16LE(@gUpBuf[4], Word(chunk));
+      WriteU16LE(@gUpBuf[6], 0);
+      CopyBytes(@gUpBuf[8], gOvBuf + off, LongInt(chunk));
+      LeaveCriticalSection(gOvCS);
+      res := ExtEscape(hdc, DINE_ESC_UPLOAD_VRAM, LongInt(8 + chunk), @gUpBuf[0], 0, nil);
+      if res <= 0 then
+      begin
+        ReleaseDC(gMain, hdc);
+        ClearDineOverlay;
+        Exit;
+      end;
+      off := off + chunk;
+    end;
+    EnterCriticalSection(gOvCS);
+    gOvNeedsUpload := False;
+    LeaveCriticalSection(gOvCS);
+  end;
+
+  desc.srcOff := gOvVramBase;
+  desc.srcW := sw;
+  desc.srcH := sh;
+  desc.dstX := Word(pt.x);
+  desc.dstY := Word(pt.y);
+  desc.dstW := dw;
+  desc.dstH := dh;
+  desc.fmt := LongWord(fmt);
+  res := ExtEscape(hdc, DINE_ESC_SET_OVERLAY, SizeOf(desc), @desc, 0, nil);
+  ReleaseDC(gMain, hdc);
+  gOvActive := (res > 0);
 end;
 
 procedure SendResize(w, h: LongInt);
@@ -682,10 +891,12 @@ var
   sa: TSockAddrIn;
   nodelay: LongInt;
   hdr: array[0..7] of Byte;
-  op, len: LongWord;
+  op, len, yuvLen: LongWord;
   tx, ty, tw, th: LongInt;
+  dx, dy_u, dw, dh, sw, sh: Word;
   dy: SmallInt;
-  kind: Byte;
+  kind, fmt: Byte;
+  shouldPost: Boolean;
   metaLen: LongInt;
   tmp: array[0..META_MAX] of Byte;
   w, h: LongInt;
@@ -806,6 +1017,64 @@ begin
         PostMessageA(gMain, WM_APP_META, 3, 0);
       end;
     end
+    else if (op = OP_OVERLAY) and (len >= 14) and (len - 14 <= OV_BUF_MAX) then
+    begin
+      if not RecvAll(s, @tmp[0], 14) then Break;
+      dx := ReadU16LE(@tmp[0]);
+      dy_u := ReadU16LE(@tmp[2]);
+      dw := ReadU16LE(@tmp[4]);
+      dh := ReadU16LE(@tmp[6]);
+      sw := ReadU16LE(@tmp[8]);
+      sh := ReadU16LE(@tmp[10]);
+      fmt := tmp[12];
+      yuvLen := len - 14;
+      if gOvSupported and (gOvRecvBuf <> nil) and (yuvLen > 0) then
+      begin
+        if not RecvAll(s, gOvRecvBuf, LongInt(yuvLen)) then Break;
+        EnterCriticalSection(gOvCS);
+        CopyBytes(gOvBuf, gOvRecvBuf, LongInt(yuvLen));
+        gOvDstX := dx;
+        gOvDstY := dy_u;
+        gOvDstW := dw;
+        gOvDstH := dh;
+        gOvSrcW := sw;
+        gOvSrcH := sh;
+        gOvFmt := fmt;
+        gOvLen := yuvLen;
+        gOvHasFrame := True;
+        gOvNeedsUpload := True;
+        shouldPost := (gOvPosted = 0);
+        if shouldPost then gOvPosted := 1;
+        LeaveCriticalSection(gOvCS);
+        if shouldPost then
+          PostMessageA(gMain, WM_APP_OVERLAY, 0, 0);
+      end
+      else
+      begin
+        while yuvLen > 0 do
+        begin
+          if yuvLen > TILE_MAX then
+          begin
+            if not RecvAll(s, @gTileBuf[0], TILE_MAX) then Break;
+            yuvLen := yuvLen - TILE_MAX;
+          end
+          else
+          begin
+            if not RecvAll(s, @gTileBuf[0], LongInt(yuvLen)) then Break;
+            yuvLen := 0;
+          end;
+        end;
+      end;
+    end
+    else if (op = OP_OVERLAY_CLEAR) and (len = 0) then
+    begin
+      EnterCriticalSection(gOvCS);
+      gOvHasFrame := False;
+      gOvLen := 0;
+      gOvNeedsUpload := False;
+      LeaveCriticalSection(gOvCS);
+      PostMessageA(gMain, WM_APP_OVERLAY, 1, 0);
+    end
     else
     begin
       { Drain unknown packet safely }
@@ -831,6 +1100,11 @@ begin
     if gSock = s then gSock := INVALID_SOCKET;
     LeaveCriticalSection(gSendCS);
     ws_closesocket(s);
+    EnterCriticalSection(gOvCS);
+    gOvHasFrame := False;
+    gOvLen := 0;
+    LeaveCriticalSection(gOvCS);
+    PostMessageA(gMain, WM_APP_OVERLAY, 1, 0);
     CopyStrA(@gMetaStatus[0], 'PIL Browser - disconnected', META_MAX);
     PostMessageA(gMain, WM_APP_META, 3, 0);
   end;
@@ -1041,8 +1315,19 @@ begin
       LayoutControls(cw, ch);
       RecreateCanvas(cw, ch - TOOLBAR_H);
       gMain := hwnd;
+      ProbeDineOverlay(hwnd);
       StartConnection;
     end;
+
+    WM_MOVE:
+      if gOvActive then
+        PresentOverlay(False);
+
+    WM_ACTIVATE:
+      if (wp and $FFFF) = 0 then
+        ClearDineOverlay
+      else if gOvHasFrame then
+        PresentOverlay(False);
 
     WM_SIZE:
     begin
@@ -1051,6 +1336,7 @@ begin
       LayoutControls(cw, ch);
       if (cw > 0) and (ch > TOOLBAR_H) then
       begin
+        ClearDineOverlay;
         RecreateCanvas(cw, ch - TOOLBAR_H);
         SendResize(gCanW, gCanH);
       end;
@@ -1135,6 +1421,12 @@ begin
     WM_APP_FRAME:
       InvalidateRect(hwnd, nil, 0);
 
+    WM_APP_OVERLAY:
+      if wp = 0 then
+        PresentOverlay(False)
+      else
+        ClearDineOverlay;
+
     WM_APP_META:
     begin
       if wp = 1 then
@@ -1157,6 +1449,7 @@ begin
 
     WM_DESTROY:
     begin
+      ClearDineOverlay;
       CloseConnection;
       EnterCriticalSection(gCS);
       if gMemDC <> 0 then
@@ -1183,6 +1476,7 @@ var
 begin
   InitializeCriticalSection(gCS);
   InitializeCriticalSection(gSendCS);
+  InitializeCriticalSection(gOvCS);
   WSAStartup($0101, wsa);
   gInst := GetModuleHandleA(nil);
   LoadConfigOrArgs;
@@ -1217,6 +1511,9 @@ begin
 
   CloseConnection;
   WSACleanup;
+  if gOvBuf <> nil then HeapFree(GetProcessHeap, 0, gOvBuf);
+  if gOvRecvBuf <> nil then HeapFree(GetProcessHeap, 0, gOvRecvBuf);
+  DeleteCriticalSection(gOvCS);
   DeleteCriticalSection(gSendCS);
   DeleteCriticalSection(gCS);
   ExitProcess(0);

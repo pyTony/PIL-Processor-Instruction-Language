@@ -46,6 +46,14 @@ OP_TILE = 11      # H->C: u16 x, u16 y, u16 w, u16 h + raw top-down BGR bytes
 OP_FILL = 12      # H->C: u16 x, u16 y, u16 w, u16 h, u8 b, u8 g, u8 r, u8 pad
 OP_COMMIT = 13    # H->C: empty
 OP_META = 14      # H->C: u8 kind (1=url, 2=title, 3=status) + text bytes
+OP_OVERLAY = 15   # H->C: u16 dx,dy,dw,dh,sw,sh, u8 fmt,rsv + raw I420 bytes
+OP_OVERLAY_CLEAR = 16  # H->C: empty
+
+HELLO_FLAG_OVERLAY = 0x0001
+OVERLAY_FMT_I420 = 1
+OVERLAY_MAX_W = 320
+OVERLAY_MAX_H = 240
+OVERLAY_HDR_FMT = "<HHHHHHBB"  # 14 bytes
 
 TILE_SIZE = 64
 
@@ -122,6 +130,65 @@ def encode_ansi_title(title: str, limit: int = 200) -> bytes:
     """Encode a page title as Windows-1252 for Win95 SetWindowTextA."""
     cleaned = title.replace("\u00ad", "")
     return cleaned.encode("cp1252", errors="replace")[:limit]
+
+
+def clamp_video_rect(
+    rect: tuple[int, int, int, int] | list[int] | None,
+    vp_w: int,
+    vp_h: int,
+) -> tuple[int, int, int, int] | None:
+    """Clamp a video rectangle to the viewport; return None if too small."""
+    if rect is None or len(rect) != 4:
+        return None
+    x, y, w, h = (int(v) for v in rect)
+    x0 = max(0, x)
+    y0 = max(0, y)
+    x1 = min(int(vp_w), x + w)
+    y1 = min(int(vp_h), y + h)
+    cw = x1 - x0
+    ch = y1 - y0
+    if cw < 64 or ch < 48:
+        return None
+    return (x0, y0, cw, ch)
+
+
+def compute_overlay_src_size(
+    dst_w: int,
+    dst_h: int,
+    max_w: int = OVERLAY_MAX_W,
+    max_h: int = OVERLAY_MAX_H,
+) -> tuple[int, int]:
+    """Scale (dst_w, dst_h) down to fit (max_w, max_h) with even dimensions."""
+    dw = max(2, int(dst_w))
+    dh = max(2, int(dst_h))
+    scale = min(1.0, max_w / dw, max_h / dh)
+    sw = max(2, int(dw * scale) & ~1)
+    sh = max(2, int(dh * scale) & ~1)
+    return (sw, sh)
+
+
+def tile_covered_by_rect(
+    tx: int,
+    ty: int,
+    tw: int,
+    th: int,
+    rect: tuple[int, int, int, int],
+) -> bool:
+    """Return True when a tile lies completely inside an active video rect."""
+    rx, ry, rw, rh = rect
+    return tx >= rx and ty >= ry and (tx + tw) <= (rx + rw) and (ty + th) <= (ry + rh)
+
+
+def image_to_i420(img: Any, src_w: int, src_h: int) -> bytes:
+    """Convert a PIL image to tightly packed planar I420 (Y, U, V)."""
+    if img.size != (src_w, src_h):
+        img = img.resize((src_w, src_h), Image.Resampling.BILINEAR)
+    ycbcr = img.convert("YCbCr")
+    y_plane, u_plane, v_plane = ycbcr.split()
+    uv_size = (src_w // 2, src_h // 2)
+    u_small = u_plane.resize(uv_size, Image.Resampling.BILINEAR)
+    v_small = v_plane.resize(uv_size, Image.Resampling.BILINEAR)
+    return y_plane.tobytes() + u_small.tobytes() + v_small.tobytes()
 
 
 def normalize_url(text: str) -> str:
@@ -373,18 +440,64 @@ class CdpBrowser:
         self.call("Page.stopLoading")
 
     def get_meta(self) -> tuple[str, str]:
-        res = self.call(
-            "Runtime.evaluate",
-            {"expression": "JSON.stringify([location.href || '', document.title || ''])", "returnByValue": True},
+        url, title, _ = self.get_meta_and_video()
+        return url, title
+
+    def get_meta_and_video(self) -> tuple[str, str, tuple[int, int, int, int] | None]:
+        expr = (
+            "(() => {"
+            " let best = null, bestArea = 0;"
+            " for (const v of document.querySelectorAll('video')) {"
+            "  if (v.paused || v.ended || v.readyState < 2) continue;"
+            "  const r = v.getBoundingClientRect();"
+            "  if (r.width < 64 || r.height < 48) continue;"
+            "  const a = r.width * r.height;"
+            "  if (a > bestArea) {"
+            "   bestArea = a;"
+            "   best = [Math.round(r.left), Math.round(r.top), Math.round(r.width), Math.round(r.height)];"
+            "  }"
+            " }"
+            " return JSON.stringify([location.href || '', document.title || '', best]);"
+            "})()"
         )
+        res = self.call("Runtime.evaluate", {"expression": expr, "returnByValue": True})
         val = res.get("result", {}).get("value")
         if isinstance(val, str):
             try:
-                url, title = json.loads(val)
-                return str(url), str(title)
-            except ValueError:
+                url, title, vrect = json.loads(val)
+                if isinstance(vrect, list) and len(vrect) == 4:
+                    rect: tuple[int, int, int, int] | None = (
+                        int(vrect[0]),
+                        int(vrect[1]),
+                        int(vrect[2]),
+                        int(vrect[3]),
+                    )
+                else:
+                    rect = None
+                return str(url), str(title), rect
+            except (ValueError, TypeError):
                 pass
-        return "", ""
+        return "", "", None
+
+    def capture_video_i420(self, vx: int, vy: int, vw: int, vh: int, src_w: int, src_h: int) -> bytes:
+        res = self.call(
+            "Page.captureScreenshot",
+            {
+                "format": "jpeg",
+                "quality": 75,
+                "fromSurface": True,
+                "clip": {
+                    "x": vx,
+                    "y": vy,
+                    "width": vw,
+                    "height": vh,
+                    "scale": max(0.05, src_w / max(1, vw)),
+                },
+            },
+        )
+        data = base64.b64decode(res["data"])
+        img = Image.open(io.BytesIO(data))
+        return image_to_i420(img, src_w, src_h)
 
     def mouse(self, kind: int, btn: int, x: int, y: int, delta: int) -> None:
         button_map = {1: "left", 2: "right", 3: "middle"}
@@ -570,7 +683,14 @@ def is_uniform_tile(tile: bytes) -> tuple[int, int, int] | None:
     return None
 
 
-def serve_client(conn: socket.socket, addr: tuple[str, int], browser_path: str, initial_url: str, max_fps: float) -> None:
+def serve_client(
+    conn: socket.socket,
+    addr: tuple[str, int],
+    browser_path: str,
+    initial_url: str,
+    max_fps: float,
+    video_fps: float = 18.0,
+) -> None:
     print(f"[browser] client connected from {addr[0]}:{addr[1]}", flush=True)
     conn.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
     send_lock = threading.Lock()
@@ -578,13 +698,17 @@ def serve_client(conn: socket.socket, addr: tuple[str, int], browser_path: str, 
     stop_event = threading.Event()
     active_until = [time.monotonic() + 4.0]
     viewport = [800, 520]
+    overlay_enabled = [False]
     hello_event = threading.Event()
     browser_holder: list[CdpBrowser | None] = [None]
     pending_resize: list[tuple[int, int] | None] = [None]
+    force_full = [True]
 
-    def bump_activity(seconds: float = 2.5) -> None:
+    def bump_activity(seconds: float = 2.5, full: bool = False) -> None:
         with state_lock:
             active_until[0] = max(active_until[0], time.monotonic() + seconds)
+            if full:
+                force_full[0] = True
 
     def reader() -> None:
         try:
@@ -594,12 +718,13 @@ def serve_client(conn: socket.socket, addr: tuple[str, int], browser_path: str, 
                     raise ValueError(f"packet too large: {length}")
                 payload = recv_exact(conn, length) if length else b""
                 if op == OP_HELLO and length >= 8:
-                    w, h, _bpp, _rsv = struct.unpack("<HHHH", payload[:8])
+                    w, h, _bpp, flags = struct.unpack("<HHHH", payload[:8])
                     with state_lock:
                         viewport[0] = max(160, min(1600, w))
                         viewport[1] = max(120, min(1200, h))
+                        overlay_enabled[0] = bool(flags & HELLO_FLAG_OVERLAY)
                     hello_event.set()
-                    bump_activity(5.0)
+                    bump_activity(5.0, full=True)
                     continue
                 browser = browser_holder[0]
                 if browser is None:
@@ -641,11 +766,11 @@ def serve_client(conn: socket.socket, addr: tuple[str, int], browser_path: str, 
                     kind, btn, x, y, delta = struct.unpack("<BBhhh", payload[:8])
                     browser.mouse(kind, btn, x, y, delta)
                     if kind != 0:
-                        bump_activity(2.5)
+                        bump_activity(2.5, full=True)
                 elif op == OP_KEY and length >= 5:
                     kind, vk, ch = struct.unpack("<BHH", payload[:5])
                     browser.key(kind, vk, ch)
-                    bump_activity(2.5)
+                    bump_activity(2.5, full=True)
         except Exception as exc:
             if not stop_event.is_set():
                 print(f"[browser] reader ended: {exc}", flush=True)
@@ -675,7 +800,14 @@ def serve_client(conn: socket.socket, addr: tuple[str, int], browser_path: str, 
         last_url = ""
         last_title = ""
         last_meta_poll = 0.0
+        last_full_capture = 0.0
+        active_video: tuple[int, int, int, int] | None = None
         min_frame_dt = 1.0 / max(1.0, max_fps)
+        min_video_dt = 1.0 / max(1.0, video_fps)
+        with state_lock:
+            use_overlay = overlay_enabled[0]
+        if use_overlay:
+            print("[browser] client supports Dine Stage 3 YUV video overlay", flush=True)
 
         while not stop_event.is_set():
             t0 = time.monotonic()
@@ -685,81 +817,121 @@ def serve_client(conn: socket.socket, addr: tuple[str, int], browser_path: str, 
                     pending_resize[0] = None
                     w, h = resize
                     viewport[0], viewport[1] = w, h
+                want_full = force_full[0] or prev_buf is None
+                force_full[0] = False
             if resize is not None:
                 browser.set_viewport(w, h)
                 prev_buf = None
                 prev_rows = []
+                want_full = True
+                if active_video is not None:
+                    send_packet(conn, send_lock, OP_OVERLAY_CLEAR)
+                    active_video = None
 
-            try:
-                curr_buf = browser.capture_bgr(w, h)
-            except Exception as exc:
-                if stop_event.is_set():
-                    break
-                print(f"[browser] capture warning: {exc}", flush=True)
-                time.sleep(0.2)
-                continue
+            if use_overlay and active_video is not None and not want_full and (t0 - last_full_capture) < 0.5:
+                vx, vy, vw, vh = active_video
+                src_w, src_h = compute_overlay_src_size(vw, vh)
+                try:
+                    yuv = browser.capture_video_i420(vx, vy, vw, vh, src_w, src_h)
+                    hdr = struct.pack(
+                        OVERLAY_HDR_FMT,
+                        vx,
+                        vy,
+                        vw,
+                        vh,
+                        src_w,
+                        src_h,
+                        OVERLAY_FMT_I420,
+                        0,
+                    )
+                    send_packet(conn, send_lock, OP_OVERLAY, hdr + yuv)
+                except Exception as exc:
+                    if stop_event.is_set():
+                        break
+                    print(f"[browser] overlay capture warning: {exc}", flush=True)
+            else:
+                try:
+                    curr_buf = browser.capture_bgr(w, h)
+                except Exception as exc:
+                    if stop_event.is_set():
+                        break
+                    print(f"[browser] capture warning: {exc}", flush=True)
+                    time.sleep(0.2)
+                    continue
 
-            if len(curr_buf) != w * h * 3:
-                time.sleep(0.1)
-                continue
+                if len(curr_buf) != w * h * 3:
+                    time.sleep(0.1)
+                    continue
 
-            curr_rows = row_hashes(curr_buf, w, h)
-            dirty = False
-            if prev_buf is not None and len(prev_buf) == len(curr_buf):
-                dy = detect_vertical_scroll(prev_rows, curr_rows, h)
-                if dy != 0:
-                    send_packet(conn, send_lock, OP_SCROLL, struct.pack("<hH", dy, 0))
-                    prev_buf = shift_buffer_vertical(prev_buf, w, h, dy)
-                    dirty = True
+                last_full_capture = time.monotonic()
+                curr_rows = row_hashes(curr_buf, w, h)
+                dirty = False
+                if prev_buf is not None and len(prev_buf) == len(curr_buf):
+                    dy = detect_vertical_scroll(prev_rows, curr_rows, h)
+                    if dy != 0:
+                        send_packet(conn, send_lock, OP_SCROLL, struct.pack("<hH", dy, 0))
+                        prev_buf = shift_buffer_vertical(prev_buf, w, h, dy)
+                        dirty = True
 
-            stride = w * 3
-            tiles_sent = 0
-            for ty in range(0, h, TILE_SIZE):
-                th = min(TILE_SIZE, h - ty)
-                for tx in range(0, w, TILE_SIZE):
-                    tw = min(TILE_SIZE, w - tx)
-                    curr_tile = extract_tile(curr_buf, stride, tx, ty, tw, th)
-                    if prev_buf is not None:
-                        prev_tile = extract_tile(prev_buf, stride, tx, ty, tw, th)
-                        if curr_tile == prev_tile:
+                skip_rect = active_video if (use_overlay and prev_buf is not None) else None
+                stride = w * 3
+                tiles_sent = 0
+                for ty in range(0, h, TILE_SIZE):
+                    th = min(TILE_SIZE, h - ty)
+                    for tx in range(0, w, TILE_SIZE):
+                        tw = min(TILE_SIZE, w - tx)
+                        if skip_rect is not None and tile_covered_by_rect(tx, ty, tw, th, skip_rect):
                             continue
-                    solid = is_uniform_tile(curr_tile)
-                    if solid is not None:
-                        b, g, r = solid
-                        send_packet(conn, send_lock, OP_FILL, struct.pack("<HHHHBBBB", tx, ty, tw, th, b, g, r, 0))
-                    else:
-                        hdr = struct.pack("<HHHH", tx, ty, tw, th)
-                        send_packet(conn, send_lock, OP_TILE, hdr + curr_tile)
-                    tiles_sent += 1
-                    dirty = True
+                        curr_tile = extract_tile(curr_buf, stride, tx, ty, tw, th)
+                        if prev_buf is not None:
+                            prev_tile = extract_tile(prev_buf, stride, tx, ty, tw, th)
+                            if curr_tile == prev_tile:
+                                continue
+                        solid = is_uniform_tile(curr_tile)
+                        if solid is not None:
+                            b, g, r = solid
+                            send_packet(conn, send_lock, OP_FILL, struct.pack("<HHHHBBBB", tx, ty, tw, th, b, g, r, 0))
+                        else:
+                            hdr = struct.pack("<HHHH", tx, ty, tw, th)
+                            send_packet(conn, send_lock, OP_TILE, hdr + curr_tile)
+                        tiles_sent += 1
+                        dirty = True
 
-            if dirty:
-                send_packet(conn, send_lock, OP_COMMIT)
-                prev_buf = curr_buf
-                prev_rows = curr_rows
-                if tiles_sent > 0:
-                    bump_activity(0.8)
+                if dirty:
+                    send_packet(conn, send_lock, OP_COMMIT)
+                    prev_buf = curr_buf
+                    prev_rows = curr_rows
+                    if tiles_sent > 0:
+                        bump_activity(0.8)
 
             now = time.monotonic()
-            if now - last_meta_poll >= 0.6:
+            if now - last_meta_poll >= (0.35 if use_overlay else 0.6):
                 last_meta_poll = now
                 try:
-                    url, title = browser.get_meta()
+                    url, title, raw_video = browser.get_meta_and_video()
                     if url and url != last_url:
                         last_url = url
                         send_packet(conn, send_lock, OP_META, b"\x01" + url.encode("utf-8", errors="replace")[:512])
                     if title and title != last_title:
                         last_title = title
                         send_packet(conn, send_lock, OP_META, b"\x02" + encode_ansi_title(title, 200))
+                    if use_overlay:
+                        clamped = clamp_video_rect(raw_video, w, h)
+                        if clamped is None and active_video is not None:
+                            send_packet(conn, send_lock, OP_OVERLAY_CLEAR)
+                        active_video = clamped
                 except Exception:
                     pass
 
             with state_lock:
                 is_active = time.monotonic() < active_until[0]
-            target_dt = min_frame_dt if is_active else 0.5
+            if use_overlay and active_video is not None:
+                target_dt = min_video_dt
+            else:
+                target_dt = min_frame_dt if is_active else 0.5
             elapsed = time.monotonic() - t0
             sleep_s = target_dt - elapsed
-            if sleep_s > 0.01:
+            if sleep_s > 0.005:
                 stop_event.wait(sleep_s)
     except Exception as exc:
         print(f"[browser] session error: {exc}", flush=True)
@@ -781,6 +953,7 @@ def main() -> int:
     parser.add_argument("--url", default="https://example.com", help="Initial URL to open")
     parser.add_argument("--chrome", default=None, help="Explicit path to Chrome/Edge executable")
     parser.add_argument("--fps", type=float, default=8.0, help="Maximum active capture rate (default: 8)")
+    parser.add_argument("--video-fps", type=float, default=18.0, help="Maximum video overlay capture rate (default: 18)")
     args = parser.parse_args()
 
     if Image is None:
@@ -806,7 +979,7 @@ def main() -> int:
                 continue
             t = threading.Thread(
                 target=serve_client,
-                args=(conn, addr, browser_path, args.url, args.fps),
+                args=(conn, addr, browser_path, args.url, args.fps, args.video_fps),
                 daemon=True,
             )
             t.start()
