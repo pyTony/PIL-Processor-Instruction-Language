@@ -81,7 +81,9 @@ All frames use a little-endian 8-byte header (`uint32 opcode`, `uint32 length`):
 When running on `DINE.DRV` with Dine ABI 1.4 (`features & 0x20`), `PILBROW.EXE`
 sets `HELLO` flag bit 0 and uploads playing `<video>` frames straight into the
 host-composited YUV overlay via `ExtEscape` selectors `0x5049..=0x504C`. Adjust
-the active video rate on the host with `--video-fps` (default `18`). Headless
+the active video rate on the host with `--video-fps` (default `18`) and the
+overlay source resolution cap with `--overlay-max-w` / `--overlay-max-h`
+(default `480x360`, bounded to `PILBROW.EXE`'s 256 KiB overlay buffer). Headless
 browser audio plays on the host by default; pass `--mute-audio` to silence it.
 
 Note: PIL's user-mode NAT intentionally blocks guest connections to `10.0.2.x`,

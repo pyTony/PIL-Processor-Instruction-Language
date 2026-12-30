@@ -29,7 +29,10 @@ class LocalBrowserTests(unittest.TestCase):
         self.assertEqual((sw % 2, sh % 2), (0, 0))
         self.assertLessEqual(sw, host_browser.OVERLAY_MAX_W)
         self.assertLessEqual(sh, host_browser.OVERLAY_MAX_H)
-        self.assertEqual((sw, sh), (320, 180))
+        self.assertEqual((sw, sh), (480, 270))
+        bw, bh = host_browser.compute_overlay_src_size(1280, 720, max_w=800, max_h=600)
+        self.assertEqual((bw % 2, bh % 2), (0, 0))
+        self.assertLessEqual((bw * bh * 3) // 2, host_browser.OVERLAY_MAX_BYTES)
         self.assertTrue(host_browser.tile_covered_by_rect(64, 64, 64, 64, (0, 0, 200, 200)))
         self.assertFalse(host_browser.tile_covered_by_rect(192, 64, 64, 64, (0, 0, 200, 200)))
 
@@ -44,6 +47,23 @@ class LocalBrowserTests(unittest.TestCase):
         self.assertTrue(all(120 <= b <= 136 for b in yuv[:y_end]))
         self.assertTrue(all(124 <= b <= 132 for b in yuv[y_end:u_end]))
         self.assertTrue(all(124 <= b <= 132 for b in yuv[u_end:]))
+
+    def test_image_to_i420_bt601_limited_range(self):
+        if host_browser.Image is None:
+            self.skipTest("Pillow not installed")
+        cases = [
+            ((0, 0, 0), (16, 16), (128, 128), (128, 128)),
+            ((255, 255, 255), (235, 235), (128, 128), (128, 128)),
+            ((255, 0, 0), (79, 83), (88, 92), (238, 242)),
+        ]
+        for rgb, y_rng, u_rng, v_rng in cases:
+            img = host_browser.Image.new("RGB", (16, 16), rgb)
+            yuv = host_browser.image_to_i420(img, 16, 16)
+            y_end = 16 * 16
+            u_end = y_end + 8 * 8
+            self.assertTrue(y_rng[0] <= yuv[0] <= y_rng[1], f"{rgb}: Y={yuv[0]}")
+            self.assertTrue(u_rng[0] <= yuv[y_end] <= u_rng[1], f"{rgb}: U={yuv[y_end]}")
+            self.assertTrue(v_rng[0] <= yuv[u_end] <= v_rng[1], f"{rgb}: V={yuv[u_end]}")
 
     def test_build_browser_args_audio_flag(self):
         unmuted = host_browser.build_browser_args(
