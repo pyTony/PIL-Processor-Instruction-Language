@@ -7,16 +7,20 @@
 //! All fields on `Dine2dMmio` are transient host state: they are never
 //! serialized into save-states and are ignored by architectural equality.
 
-use super::svga_vram::SvgaVram;
+use super::svga_vram::{SvgaVram, VideoOverlaySpec};
 
 pub const DINE_MMIO_BASE: u32 = 0xe100_0000;
 pub const DINE_MMIO_SIZE: u32 = 0x1000;
 pub const DINE_ABI_1_3: u32 = (1 << 16) | 3;
 pub const DINE_FEATURES_1_3: u32 = 0x1f;
+pub const DINE_ABI_1_4: u32 = (1 << 16) | 4;
+pub const DINE_FEATURES_1_4: u32 = 0x3f;
 pub const DINE_MAGIC: u32 = u32::from_le_bytes(*b"DINE");
 
 pub const OP_FILL_RECT: u32 = 1;
 pub const OP_COPY_RECT: u32 = 2;
+pub const OP_SET_OVERLAY: u32 = 3;
+pub const OP_CLEAR_OVERLAY: u32 = 4;
 
 pub const STATUS_IDLE: u32 = 0;
 pub const STATUS_OK: u32 = 1;
@@ -163,6 +167,11 @@ pub struct Dine2dMmio {
     wh: u32,
     src_xy: u32,
     color: u32,
+    ov_src_off: u32,
+    ov_src_wh: u32,
+    ov_dst_xy: u32,
+    ov_dst_wh: u32,
+    ov_format: u32,
 }
 
 impl PartialEq for Dine2dMmio {
@@ -195,13 +204,18 @@ impl Dine2dMmio {
         self.wh = 0;
         self.src_xy = 0;
         self.color = 0;
+        self.ov_src_off = 0;
+        self.ov_src_wh = 0;
+        self.ov_dst_xy = 0;
+        self.ov_dst_wh = 0;
+        self.ov_format = 0;
     }
 
     pub fn read_dword(&self, offset: u32) -> u32 {
         match offset & !3 {
             0x00 => DINE_MAGIC,
-            0x04 => DINE_ABI_1_3,
-            0x08 => DINE_FEATURES_1_3,
+            0x04 => DINE_ABI_1_4,
+            0x08 => DINE_FEATURES_1_4,
             0x0c => self.status,
             0x10 => {
                 u32::from(self.layout.mode)
@@ -221,6 +235,11 @@ impl Dine2dMmio {
             0x34 => self.wh,
             0x38 => self.src_xy,
             0x3c => self.color,
+            0x44 => self.ov_src_off,
+            0x48 => self.ov_src_wh,
+            0x4c => self.ov_dst_xy,
+            0x50 => self.ov_dst_wh,
+            0x54 => self.ov_format,
             _ => 0,
         }
     }
@@ -260,17 +279,76 @@ impl Dine2dMmio {
                 self.color = value;
                 false
             }
+            0x44 => {
+                self.ov_src_off = value;
+                false
+            }
+            0x48 => {
+                self.ov_src_wh = value;
+                false
+            }
+            0x4c => {
+                self.ov_dst_xy = value;
+                false
+            }
+            0x50 => {
+                self.ov_dst_wh = value;
+                false
+            }
+            0x54 => {
+                self.ov_format = value;
+                false
+            }
             0x40 => {
                 let dst_xy = std::mem::take(&mut self.dst_xy);
                 let wh = std::mem::take(&mut self.wh);
                 let src_xy = std::mem::take(&mut self.src_xy);
                 let color = std::mem::take(&mut self.color);
+                let ov_src_off = std::mem::take(&mut self.ov_src_off);
+                let ov_src_wh = std::mem::take(&mut self.ov_src_wh);
+                let ov_dst_xy = std::mem::take(&mut self.ov_dst_xy);
+                let ov_dst_wh = std::mem::take(&mut self.ov_dst_wh);
+                let ov_format = std::mem::take(&mut self.ov_format);
                 let (dx, dy) = ((dst_xy & 0xffff) as usize, (dst_xy >> 16) as usize);
                 let (w, h) = ((wh & 0xffff) as usize, (wh >> 16) as usize);
                 let (sx, sy) = ((src_xy & 0xffff) as usize, (src_xy >> 16) as usize);
                 let ok = match value {
                     OP_FILL_RECT => fill_rect(svga, &self.layout, dx, dy, w, h, color),
                     OP_COPY_RECT => copy_rect(svga, &self.layout, dx, dy, sx, sy, w, h),
+                    OP_SET_OVERLAY => {
+                        let src_w = (ov_src_wh & 0xffff) as u16;
+                        let src_h = (ov_src_wh >> 16) as u16;
+                        let dst_x = (ov_dst_xy & 0xffff) as u16;
+                        let dst_y = (ov_dst_xy >> 16) as u16;
+                        let dst_w = (ov_dst_wh & 0xffff) as u16;
+                        let dst_h = (ov_dst_wh >> 16) as u16;
+                        let dst_ok = self.layout.active
+                            && ov_format <= u32::from(u8::MAX)
+                            && dst_w > 0
+                            && dst_h > 0
+                            && usize::from(dst_x)
+                                .checked_add(usize::from(dst_w))
+                                .is_some_and(|e| e <= usize::from(self.layout.width))
+                            && usize::from(dst_y)
+                                .checked_add(usize::from(dst_h))
+                                .is_some_and(|e| e <= usize::from(self.layout.height));
+                        dst_ok
+                            && svga.set_video_overlay(VideoOverlaySpec {
+                                format: ov_format as u8,
+                                src_w,
+                                src_h,
+                                src_offset: ov_src_off as usize,
+                                dst_x,
+                                dst_y,
+                                dst_w,
+                                dst_h,
+                                generation: 0,
+                            })
+                    }
+                    OP_CLEAR_OVERLAY => {
+                        svga.clear_video_overlay();
+                        true
+                    }
                     _ => false,
                 };
                 self.status = if ok { STATUS_OK } else { STATUS_REJECTED };
@@ -385,8 +463,8 @@ mod tests {
         let mut svga = SvgaVram::new();
         let mut mmio = Dine2dMmio::new(layout(4, 16, 12, 64, 0, 0));
         assert_eq!(mmio.read(0x00, 4), DINE_MAGIC);
-        assert_eq!(mmio.read(0x04, 4), DINE_ABI_1_3);
-        assert_eq!(mmio.read(0x08, 4), DINE_FEATURES_1_3);
+        assert_eq!(mmio.read(0x04, 4), DINE_ABI_1_4);
+        assert_eq!(mmio.read(0x08, 4), DINE_FEATURES_1_4);
         assert_eq!(mmio.read(0x0c, 4), STATUS_IDLE);
         assert_eq!(mmio.read(0x20, 4), 7);
         assert_eq!(mmio.read(0x14, 4), (12 << 16) | 16);
@@ -416,6 +494,69 @@ mod tests {
 
         // Unknown opcode rejected.
         assert!(!mmio.write(0x40, 4, 99, &mut svga));
+        assert_eq!(mmio.read(0x0c, 4), STATUS_REJECTED);
+    }
+
+    #[test]
+    fn mmio_video_overlay_validates_sets_and_clears() {
+        use super::super::svga_vram::{OVERLAY_I420, OVERLAY_YV12, OVERLAY_YUY2};
+        let mut svga = SvgaVram::new();
+        let mut mmio = Dine2dMmio::new(layout(4, 320, 240, 320 * 4, 0, 0));
+
+        // All three supported formats (I420, YV12, YUY2) succeed and clear staged regs.
+        for (idx, fmt) in [OVERLAY_I420, OVERLAY_YV12, OVERLAY_YUY2].into_iter().enumerate() {
+            let off = 0x0020_0000u32 + (idx as u32) * 0x1000;
+            assert!(!mmio.write(0x44, 4, off, &mut svga));
+            assert!(!mmio.write(0x48, 4, (8 << 16) | 16, &mut svga));
+            assert!(!mmio.write(0x4c, 4, (20 << 16) | 10, &mut svga));
+            assert!(!mmio.write(0x50, 4, (120 << 16) | 160, &mut svga));
+            assert!(!mmio.write(0x54, 4, u32::from(fmt), &mut svga));
+            assert!(mmio.write(0x40, 4, OP_SET_OVERLAY, &mut svga));
+            assert_eq!(mmio.read(0x0c, 4), STATUS_OK);
+            for reg in (0x44..=0x54).step_by(4) {
+                assert_eq!(mmio.read(reg, 4), 0);
+            }
+            let spec = svga.video_overlay().expect("overlay active");
+            assert_eq!(spec.format, fmt);
+            assert_eq!((spec.src_offset, spec.src_w, spec.src_h), (off as usize, 16, 8));
+            assert_eq!((spec.dst_x, spec.dst_y, spec.dst_w, spec.dst_h), (10, 20, 160, 120));
+        }
+
+        // Destination past visible screen edge rejected.
+        mmio.write(0x44, 4, 0x0020_0000, &mut svga);
+        mmio.write(0x48, 4, (8 << 16) | 16, &mut svga);
+        mmio.write(0x4c, 4, (200 << 16) | 300, &mut svga);
+        mmio.write(0x50, 4, (100 << 16) | 40, &mut svga);
+        mmio.write(0x54, 4, u32::from(OVERLAY_I420), &mut svga);
+        assert!(!mmio.write(0x40, 4, OP_SET_OVERLAY, &mut svga));
+        assert_eq!(mmio.read(0x0c, 4), STATUS_REJECTED);
+
+        // Out-of-bounds VRAM offset and invalid format rejected.
+        for (off, fmt) in [(0x003f_fff0u32, u32::from(OVERLAY_I420)), (0x0020_0000u32, 99u32), (0x0020_0000u32, 0x100u32)] {
+            mmio.write(0x44, 4, off, &mut svga);
+            mmio.write(0x48, 4, (8 << 16) | 16, &mut svga);
+            mmio.write(0x4c, 4, 0, &mut svga);
+            mmio.write(0x50, 4, (8 << 16) | 16, &mut svga);
+            mmio.write(0x54, 4, fmt, &mut svga);
+            assert!(!mmio.write(0x40, 4, OP_SET_OVERLAY, &mut svga));
+            assert_eq!(mmio.read(0x0c, 4), STATUS_REJECTED);
+        }
+
+        // OP_CLEAR_OVERLAY clears the active slot and returns true to bump video_gen.
+        assert!(mmio.write(0x40, 4, OP_CLEAR_OVERLAY, &mut svga));
+        assert_eq!(mmio.read(0x0c, 4), STATUS_OK);
+        assert!(svga.video_overlay().is_none());
+
+        // Inactive layout rejects OP_SET_OVERLAY.
+        let mut inactive = layout(4, 320, 240, 320 * 4, 0, 0);
+        inactive.active = false;
+        mmio.set_layout(inactive);
+        mmio.write(0x44, 4, 0x0020_0000, &mut svga);
+        mmio.write(0x48, 4, (8 << 16) | 16, &mut svga);
+        mmio.write(0x4c, 4, 0, &mut svga);
+        mmio.write(0x50, 4, (8 << 16) | 16, &mut svga);
+        mmio.write(0x54, 4, u32::from(OVERLAY_I420), &mut svga);
+        assert!(!mmio.write(0x40, 4, OP_SET_OVERLAY, &mut svga));
         assert_eq!(mmio.read(0x0c, 4), STATUS_REJECTED);
     }
 }

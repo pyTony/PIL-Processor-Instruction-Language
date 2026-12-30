@@ -117,10 +117,23 @@ is enabled and an SVGA mode is configured):
 | `34h` | RW | `wh`: width (lo16), height (hi16) |
 | `38h` | RW | `src_xy`: source X (lo16), Y (hi16) |
 | `3Ch` | RW | `color`: 8/16/32-bpp pixel value |
-| `40h` | WO | Doorbell (`1` = `FILL_RECT`, `2` = `COPY_RECT`); consumes staged args |
+| `40h` | WO | Doorbell (`1` = `FILL_RECT`, `2` = `COPY_RECT`, `3` = `SET_OVERLAY`, `4` = `CLEAR_OVERLAY`); consumes staged args |
+| `44h` | RW | `OV_SRC_OFF` (byte offset of YUV frame inside SVGA VRAM) |
+| `48h` | RW | `OV_SRC_WH` (`(src_h << 16) \| src_w`, even dimensions) |
+| `4Ch` | RW | `OV_DST_XY` (`(dst_y << 16) \| dst_x`, visible screen coords) |
+| `50h` | RW | `OV_DST_WH` (`(dst_h << 16) \| dst_w`, non-zero) |
+| `54h` | RW | `OV_FORMAT` (`1` = `I420`, `2` = `YV12`, `3` = `YUY2`) |
 
-No extra PCI BARs or save-state fields are added; transient registers clear on
-reset and state restore while saved VRAM retains completed pixels.
+Dine ABI **1.4** (`0x0001_0004`, feature mask `0x3F`) adds bit 5 (`0x20`) for
+the hardware-composited YUV video overlay described in the
+[GPU display plan](GPU_DISPLAY_PLAN.md). `OP_SET_OVERLAY` validates active mode,
+destination bounds within visible width/height, format tag, and VRAM source
+bounds before latching the transient overlay slot. `OP_CLEAR_OVERLAY` removes
+it immediately and bumps the display generation counter.
+
+No extra PCI BARs or save-state fields are added; transient registers and any
+active overlay slot clear on reset and state restore while saved VRAM retains
+completed pixels.
 
 ### Verify with a disposable boot image
 

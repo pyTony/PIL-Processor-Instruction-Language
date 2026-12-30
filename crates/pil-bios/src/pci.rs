@@ -192,8 +192,8 @@ mod tests {
             (0x34, 0x40),
             (0x40, 0x0040_0009),
             (0x44, u32::from_le_bytes(*b"DINE")),
-            (0x48, 0x0001_0003),
-            (0x4c, 0x1f),
+            (0x48, 0x0001_0004),
+            (0x4c, 0x3f),
             (0x7c, pil_cpu::dine_2d::DINE_MMIO_BASE),
         ] {
             p.cpu.regs[7] = reg;
@@ -401,6 +401,62 @@ mod tests {
             assert_eq!(p.ram.load(DINE_MMIO_BASE + 0x30, MemWidth::Dword).unwrap(), 0);
             assert_eq!(&p.ram.svga().unwrap().bytes()[copy_off..copy_off + bpp], &le[..bpp]);
         }
+    }
+
+    #[test]
+    fn dine_video_overlay_mmio_sets_validates_and_clears_overlay() {
+        use pil_cpu::dine_2d::{DINE_MMIO_BASE, OP_CLEAR_OVERLAY, OP_SET_OVERLAY, STATUS_OK, STATUS_REJECTED};
+        use pil_cpu::svga_vram::OVERLAY_I420;
+        let mut p = pc();
+        p.cpu.regs[0] = 0x4f02;
+        p.cpu.regs[3] = 0x4121;
+        crate::dispatch(&mut p, 0x10).unwrap();
+
+        let src_off = 0x0020_0000u32;
+        let gen_before = p.ram.video_generation();
+        p.ram.store(DINE_MMIO_BASE + 0x44, MemWidth::Dword, src_off).unwrap();
+        p.ram.store(DINE_MMIO_BASE + 0x48, MemWidth::Dword, (8 << 16) | 16).unwrap();
+        p.ram.store(DINE_MMIO_BASE + 0x4c, MemWidth::Dword, (40 << 16) | 20).unwrap();
+        p.ram.store(DINE_MMIO_BASE + 0x50, MemWidth::Dword, (120 << 16) | 160).unwrap();
+        p.ram.store(DINE_MMIO_BASE + 0x54, MemWidth::Dword, u32::from(OVERLAY_I420)).unwrap();
+        p.ram.store(DINE_MMIO_BASE + 0x40, MemWidth::Dword, OP_SET_OVERLAY).unwrap();
+        assert_eq!(p.ram.load(DINE_MMIO_BASE + 0x0c, MemWidth::Dword).unwrap(), STATUS_OK);
+        assert_ne!(p.ram.video_generation(), gen_before);
+        let ov = p.ram.svga().unwrap().video_overlay().expect("overlay set");
+        assert_eq!((ov.format, ov.src_offset, ov.src_w, ov.src_h), (OVERLAY_I420, src_off as usize, 16, 8));
+        assert_eq!((ov.dst_x, ov.dst_y, ov.dst_w, ov.dst_h), (20, 40, 160, 120));
+
+        // Out-of-bounds destination rejected without dropping active overlay.
+        p.ram.store(DINE_MMIO_BASE + 0x44, MemWidth::Dword, src_off).unwrap();
+        p.ram.store(DINE_MMIO_BASE + 0x48, MemWidth::Dword, (8 << 16) | 16).unwrap();
+        p.ram.store(DINE_MMIO_BASE + 0x4c, MemWidth::Dword, (400 << 16) | 600).unwrap();
+        p.ram.store(DINE_MMIO_BASE + 0x50, MemWidth::Dword, (120 << 16) | 160).unwrap();
+        p.ram.store(DINE_MMIO_BASE + 0x54, MemWidth::Dword, u32::from(OVERLAY_I420)).unwrap();
+        p.ram.store(DINE_MMIO_BASE + 0x40, MemWidth::Dword, OP_SET_OVERLAY).unwrap();
+        assert_eq!(p.ram.load(DINE_MMIO_BASE + 0x0c, MemWidth::Dword).unwrap(), STATUS_REJECTED);
+        assert!(p.ram.svga().unwrap().video_overlay().is_some());
+
+        // Clear overlay bumps video_gen and removes the slot.
+        let gen_clear = p.ram.video_generation();
+        p.ram.store(DINE_MMIO_BASE + 0x40, MemWidth::Dword, OP_CLEAR_OVERLAY).unwrap();
+        assert_eq!(p.ram.load(DINE_MMIO_BASE + 0x0c, MemWidth::Dword).unwrap(), STATUS_OK);
+        assert_ne!(p.ram.video_generation(), gen_clear);
+        assert!(p.ram.svga().unwrap().video_overlay().is_none());
+
+        // Re-set overlay, then verify savestate restore clears transient MMIO and overlay state.
+        p.ram.store(DINE_MMIO_BASE + 0x44, MemWidth::Dword, src_off).unwrap();
+        p.ram.store(DINE_MMIO_BASE + 0x48, MemWidth::Dword, (8 << 16) | 16).unwrap();
+        p.ram.store(DINE_MMIO_BASE + 0x4c, MemWidth::Dword, (10 << 16) | 10).unwrap();
+        p.ram.store(DINE_MMIO_BASE + 0x50, MemWidth::Dword, (16 << 16) | 32).unwrap();
+        p.ram.store(DINE_MMIO_BASE + 0x54, MemWidth::Dword, u32::from(OVERLAY_I420)).unwrap();
+        p.ram.store(DINE_MMIO_BASE + 0x40, MemWidth::Dword, OP_SET_OVERLAY).unwrap();
+        p.disks = Default::default();
+        let mut state = Vec::new();
+        pil_pc::savestate::save_machine(&mut p, &[], &mut state).unwrap();
+        pil_pc::savestate::load_machine(&mut p, &mut state.as_slice(), false).unwrap();
+        assert_eq!(p.ram.load(DINE_MMIO_BASE + 0x0c, MemWidth::Dword).unwrap(), 0);
+        assert_eq!(p.ram.load(DINE_MMIO_BASE + 0x44, MemWidth::Dword).unwrap(), 0);
+        assert!(p.ram.svga().unwrap().video_overlay().is_none());
     }
 
     #[test]

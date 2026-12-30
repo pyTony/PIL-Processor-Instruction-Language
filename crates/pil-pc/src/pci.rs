@@ -2,15 +2,15 @@
 //! The synthetic VGA ID avoids binding drivers for hardware we do not emulate.
 use crate::Machine;
 use pil_cpu::{
-    dine_2d::{self, DineDisplayLayout, DINE_ABI_1_3, DINE_FEATURES_1_3, DINE_MMIO_BASE},
+    dine_2d::{self, DineDisplayLayout, DINE_ABI_1_4, DINE_FEATURES_1_4, DINE_MMIO_BASE},
     svga_vram::{LFB_BASE, VRAM_BYTES},
 };
 const VGA_ID: u32 = 0x5049_fffe;
 // Vendor capability on the synthetic VGA function. No new
 // device, BAR, interrupt, host access or mutable save-state fields.
 const DINE_CAP: u32 = 0x40;
-const DINE_ABI: u32 = DINE_ABI_1_3; // major.minor (1.3)
-const DINE_FEATURES: u32 = DINE_FEATURES_1_3; // query, indexed/multi-bpp fill, copy, MMIO
+const DINE_ABI: u32 = DINE_ABI_1_4; // major.minor (1.4)
+const DINE_FEATURES: u32 = DINE_FEATURES_1_4; // query, indexed/multi-bpp fill, copy, MMIO, video overlay
 
 /// Build the transient Dine ABI 1.3 display layout from current VGA/VBE state.
 pub fn dine_layout(vga: &crate::vga::Vga) -> DineDisplayLayout {
