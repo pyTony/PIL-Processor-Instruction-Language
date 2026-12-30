@@ -26,7 +26,12 @@ def plot(path):
     panels = PANELS.copy()
     if "window_fps" in rows[0] and any(float(r["window_fps"] or 0) for r in rows):
         panels.append(("Window frames/s", [("Submitted", "window_fps")]))
-        panels.append(("Window time · ms/interval", [("Conversion", "convert_ms"), ("Submission", "submit_ms")]))
+        time_fields = [("Conversion", "convert_ms"), ("Submission", "submit_ms")]
+        if "present_ms" in rows[0]:
+            time_fields.append(("Present", "present_ms"))
+        panels.append(("Window time · ms/interval", time_fields))
+        if "dirty_pct" in rows[0] and any(r["dirty_pct"] for r in rows):
+            panels.append(("Dirty rows · %", [("Dirty", "dirty_pct")]))
         if any(r["input_mean_ms"] for r in rows):
             panels.append(("Input to frame · ms", [("Mean", "input_mean_ms"), ("Maximum", "input_max_ms")]))
     height = 835 + (len(panels) - len(PANELS)) * 248

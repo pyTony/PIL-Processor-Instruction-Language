@@ -425,9 +425,12 @@ zero window counts. Previous CSV files still work.
 | --- | --- |
 | `window_frames`, `window_fps` | Frames submitted to the window worker and submissions per second |
 | `skipped_frames` | Unchanged graphics stamps or identical rendered text frames |
-| `frame_bytes` | Total submitted RGB buffer bytes, four bytes per pixel |
-| `convert_ms`, `submit_ms` | Total milliseconds preparing frames and calling the window backend |
+| `frame_bytes` | Total submitted framebuffer bytes (native surface bytes or 4 bytes/pixel RGB) |
+| `convert_ms`, `submit_ms` | Total milliseconds preparing frames and queuing them into the window mailbox on the CPU thread |
 | `input_samples`, `input_mean_ms`, `input_max_ms` | Count, mean and maximum delay from the earliest forwarded key or mouse event in a burst to the next frame submission |
+| `presented_frames`, `dropped_frames` | Frames actually blitted/swapped by the presenter thread and unpresented frames dropped on overwrite |
+| `present_ms` | Total milliseconds spent converting, uploading, and blitting on the presenter thread |
+| `dirty_rows`, `total_rows`, `dirty_pct` | Submitted dirty rows, total rows, and dirty-row percentage across submitted frames |
 
 An unchanged text screen still takes conversion time. These timings are
 parts of `draw_pct`, not additional time. The window worker may combine

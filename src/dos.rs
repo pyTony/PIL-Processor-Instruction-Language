@@ -875,7 +875,27 @@ pub(crate) fn desktop_vga_frame(p:&Loaded)->Option<(usize,usize,Vec<u32>)>{
 #[cfg(any(windows,unix,test))]
 #[cfg_attr(not(any(windows,all(unix,feature="x11"),test)),allow(dead_code))]
 pub(crate) fn desktop_vbe_surface(p:&Loaded)->Option<crate::dine_surface::Surface>{
-    use crate::dine_surface::{DirtyRegion,PixelFormat,Surface};
+    desktop_vbe_surface_with_pool(p,false,|_,_,_,_|crate::dine_surface::RecycledSurfaceBuffer{
+        pixels:Vec::new(),
+        copy_dirty:crate::dine_surface::DirtyRegion::Full,
+    }).map(|(surface,_)|surface)
+}
+/// Same as `desktop_vbe_surface`, but reuses a recycled pixel buffer from the
+/// presenter mailbox and copies only the dirty row span needed to bring that
+/// buffer up to date with guest VRAM.
+#[cfg(any(windows,unix,test))]
+#[cfg_attr(not(any(windows,all(unix,feature="x11"),test)),allow(dead_code))]
+pub(crate) fn desktop_vbe_surface_with_pool(
+    p:&Loaded,
+    force_full:bool,
+    take_buffer:impl FnOnce(
+        crate::dine_surface::SurfaceKey,
+        crate::dine_surface::DirtyRegion,
+        usize,
+        bool,
+    )->crate::dine_surface::RecycledSurfaceBuffer,
+)->Option<(crate::dine_surface::Surface,crate::dine_surface::SurfaceKey)>{
+    use crate::dine_surface::{DirtyRegion,PixelFormat,Surface,SurfaceKey};
     use pil_pc::vga::PixelFormat as VbeFormat;
     let vbe=p.vga.vbe.active?;
     if p.dos.mouse.view().visible{return None;}
@@ -907,22 +927,62 @@ pub(crate) fn desktop_vbe_surface(p:&Loaded)->Option<crate::dine_surface::Surfac
     let span=height.checked_mul(vbe_stride)?;
     if start.checked_add(span)?>vram.len(){return None;}
     let stride=(row_bytes+3)&!3;
-    let pixels=if sx==0&&vbe_stride==stride{
-        vram[start..start+height*stride].to_vec()
-    }else{
-        let mut buf=vec![0u8;height.checked_mul(stride)?];
-        for y in 0..height{
-            let src_off=start+y*vbe_stride+x_off;
-            let dst_off=y*stride;
-            buf[dst_off..dst_off+row_bytes].copy_from_slice(&vram[src_off..src_off+row_bytes]);
-        }
-        buf
+    let total_bytes=height.checked_mul(stride)?;
+    let key=SurfaceKey{
+        width,
+        height,
+        stride,
+        format_tag:format.tag(),
+        origin_x:sx,
+        origin_y:sy,
+        source_stride:vbe_stride,
     };
-    let dirty=match svga.take_dirty_rows(sy,vbe_stride,height){
+    let raw_dirty=match svga.take_dirty_rows(sy,vbe_stride,height){
         None=>DirtyRegion::None,
         Some((0,h)) if h==height=>DirtyRegion::Full,
         Some((first,count))=>DirtyRegion::Rows{first,count},
     };
+    let dirty=if force_full{DirtyRegion::Full}else{raw_dirty};
+    let recycled=take_buffer(key,dirty,total_bytes,force_full);
+    let mut pixels=recycled.pixels;
+    let copy_dirty=if pixels.len()!=total_bytes{DirtyRegion::Full}else{recycled.copy_dirty};
+    match copy_dirty{
+        DirtyRegion::None=>{}
+        DirtyRegion::Full=>{
+            if sx==0&&vbe_stride==stride{
+                pixels.clear();
+                pixels.extend_from_slice(&vram[start..start+total_bytes]);
+            }else{
+                pixels.resize(total_bytes,0);
+                for y in 0..height{
+                    let src_off=start+y*vbe_stride+x_off;
+                    let dst_off=y*stride;
+                    pixels[dst_off..dst_off+row_bytes].copy_from_slice(&vram[src_off..src_off+row_bytes]);
+                    if stride>row_bytes{
+                        pixels[dst_off+row_bytes..dst_off+stride].fill(0);
+                    }
+                }
+            }
+        }
+        DirtyRegion::Rows{first,count}=>{
+            if first<height&&count>0{
+                let rows=count.min(height-first);
+                if sx==0&&vbe_stride==stride{
+                    let byte_off=first*stride;
+                    let byte_len=rows*stride;
+                    pixels[byte_off..byte_off+byte_len]
+                        .copy_from_slice(&vram[start+byte_off..start+byte_off+byte_len]);
+                }else{
+                    for y in first..first+rows{
+                        let src_off=start+y*vbe_stride+x_off;
+                        let dst_off=y*stride;
+                        pixels[dst_off..dst_off+row_bytes]
+                            .copy_from_slice(&vram[src_off..src_off+row_bytes]);
+                    }
+                }
+            }
+        }
+    }
     let overlay=svga.video_overlay().and_then(|spec|{
         let format=crate::dine_surface::VideoFormat::from_tag(spec.format)?;
         let len=pil_cpu::svga_vram::overlay_byte_len(spec.format,usize::from(spec.src_w),usize::from(spec.src_h))?;
@@ -940,7 +1000,7 @@ pub(crate) fn desktop_vbe_surface(p:&Loaded)->Option<crate::dine_surface::Surfac
             generation:spec.generation,
         })
     });
-    Some(Surface{width,height,stride,format,pixels,dirty,overlay})
+    Some((Surface{width,height,stride,format,pixels,dirty,overlay},key))
 }
 #[cfg(test)]
 mod desktop_vbe_surface_tests {
@@ -1032,6 +1092,34 @@ mod desktop_vbe_surface_tests {
         assert_eq!(rgb[2*8+2],0x00ff_ffff);
         assert_eq!(rgb[5*8+5],0x00ff_ffff);
         assert_eq!(rgb[6*8+6],0);
+    }
+
+    #[test]
+    fn desktop_vbe_surface_with_pool_reuses_buffer_and_copies_only_dirty_rows(){
+        use crate::dine_surface::{FrameMailbox,MailboxFrame};
+        let mut p=setup_vbe(VbeFormat::Xrgb8888,32,4,6,16,0,0);
+        for y in 0..6usize{
+            for x in 0..4usize{
+                let px=0xff00_0000u32|((y as u32+1)*0x20)<<16|((x as u32+1)*0x30)<<8|0x11;
+                p.ram.svga_mut().unwrap().write_slice_mut(y*16+x*4,4).unwrap().copy_from_slice(&px.to_le_bytes());
+            }
+        }
+        let mb=FrameMailbox::new();
+        let (s1,k1)=desktop_vbe_surface_with_pool(&p,true,|k,d,len,ff|mb.take_surface_buffer(k,d,len,ff)).unwrap();
+        let orig_ptr=s1.pixels.as_ptr();
+        mb.submit(MailboxFrame::Surface{surface:s1,key:Some(k1),seq:0});
+        // Presenter takes frame 1 and recycles it once frame 2 arrives, or recycles directly.
+        let taken1=mb.take_pending().unwrap();
+        mb.recycle_frame(taken1);
+
+        // Mutate only row 3 in VRAM; recycled snapshot should reuse orig_ptr and match full frame.
+        let new_px:u32=0x00aa_bbcc;
+        p.ram.svga_mut().unwrap().write_slice_mut(3*16+8,4).unwrap().copy_from_slice(&new_px.to_le_bytes());
+        let (s2,k2)=desktop_vbe_surface_with_pool(&p,false,|k,d,len,ff|mb.take_surface_buffer(k,d,len,ff)).unwrap();
+        assert_eq!(k1,k2);
+        assert_eq!(s2.pixels.as_ptr(),orig_ptr);
+        assert_eq!(s2.dirty,DirtyRegion::Rows{first:3,count:1});
+        assert_eq!(s2.to_rgb32(),desktop_vga_frame(&p).unwrap().2);
     }
 }
 #[cfg(any(windows,unix,test))]

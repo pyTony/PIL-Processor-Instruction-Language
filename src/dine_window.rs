@@ -189,6 +189,7 @@ fn capture_system_key(vk:u32,down:bool,alt:bool,ctrl:bool,active:bool,owned:u16)
 }
 
 #[cfg(any(windows,all(unix,feature="x11"),test))]
+#[cfg_attr(not(test),allow(dead_code))]
 pub(crate) fn merge_surface_dirty(
     prev:(usize,usize,usize,u8,crate::dine_surface::DirtyRegion),
     next:(usize,usize,usize,u8,crate::dine_surface::DirtyRegion),
@@ -267,40 +268,9 @@ mod windows {
     const SPI_GETWORKAREA:u32=0x0030;
     const ERROR_CLASS_ALREADY_EXISTS:u32=1410;
 
-    enum StoredFrame{
-        Rgb32{frame:Frame,dirty:bool},
-        Surface(crate::dine_surface::Surface),
-    }
-    impl StoredFrame{
-        fn dims(&self)->(i32,i32){
-            match self{
-                Self::Rgb32{frame,..}=>(frame.width,frame.height),
-                Self::Surface(s)=>(s.width as i32,s.height as i32),
-            }
-        }
-        fn clear_dirty(&mut self){
-            match self{
-                Self::Rgb32{dirty,..}=>*dirty=false,
-                Self::Surface(s)=>s.dirty=crate::dine_surface::DirtyRegion::None,
-            }
-        }
-    }
-    fn replace_frame(slot:&mut Option<StoredFrame>,mut incoming:StoredFrame){
-        match (slot.as_ref(),&mut incoming){
-            (Some(StoredFrame::Surface(prev)),StoredFrame::Surface(next))=>{
-                next.dirty=super::merge_surface_dirty(
-                    (prev.width,prev.height,prev.stride,prev.format.tag(),prev.dirty),
-                    (next.width,next.height,next.stride,next.format.tag(),next.dirty),
-                );
-            }
-            (Some(StoredFrame::Rgb32{..}),StoredFrame::Surface(next))=>{
-                next.dirty=crate::dine_surface::DirtyRegion::Full;
-            }
-            _=>{}
-        }
-        *slot=Some(incoming);
-    }
-    static FRAME:OnceLock<Mutex<Option<StoredFrame>>>=OnceLock::new();
+    use crate::dine_surface::{DirtyRegion,FrameMailbox,MailboxFrame,PresentSnapshot,RecycledSurfaceBuffer,SurfaceKey};
+    static MAILBOX:OnceLock<FrameMailbox>=OnceLock::new();
+    fn mailbox()->&'static FrameMailbox{MAILBOX.get_or_init(FrameMailbox::new)}
     static MOUSE_EVENTS:OnceLock<Mutex<VecDeque<(u16,u16,u16)>>>=OnceLock::new();
     static MOUSE_MAX_X:AtomicU16=AtomicU16::new(639);
     static MOUSE_MAX_Y:AtomicU16=AtomicU16::new(199);
@@ -328,6 +298,7 @@ mod windows {
         static ALTGR:std::cell::Cell<AltGrFilter>=std::cell::Cell::new(AltGrFilter::default());
         static MOUSE_GATE:std::cell::Cell<super::MouseButtonGate>=std::cell::Cell::new(super::MouseButtonGate::default());
         static WGL:std::cell::RefCell<Option<WglState>>=const{std::cell::RefCell::new(None)};
+        static ACTIVE_FRAME:std::cell::RefCell<Option<MailboxFrame>>=const{std::cell::RefCell::new(None)};
     }
     /// Set for a window that takes keyboard and mouse input (the DOS console).
     static INPUT:OnceLock<Mutex<Option<mpsc::Sender<Input>>>>=OnceLock::new();
@@ -687,8 +658,7 @@ mod windows {
 
     /// The picture's place in the client area, from the current frame.
     fn frame_view(client:&Rect)->Option<(i32,i32,i32,i32)>{
-        let guard=FRAME.get()?.lock().ok()?;
-        let (fw,fh)=guard.as_ref()?.dims();
+        let (fw,fh)=frame_size()?;
         Some(view(client.right-client.left,client.bottom-client.top,fw,fh))
     }
 
@@ -832,79 +802,85 @@ mod windows {
                     let mut rect=Rect::default();
                     GetClientRect(hwnd,&mut rect);
                     let (cw,ch)=(rect.right-rect.left,rect.bottom-rect.top);
-                    if let Some(state)=FRAME.get(){
-                        if let Ok(mut guard)=state.lock(){
-                            if let Some(stored)=guard.as_mut(){
-                                let (fw,fh)=stored.dims();
-                                let (x,y,w,h)=view(cw,ch,fw,fh);
-                                let gl_dc=WGL.with(|cell|{
-                                    let mut slot=cell.borrow_mut();
-                                    let wgl=slot.as_mut()?;
-                                    let free=super::free_scaling();
-                                    let ok=match stored{
-                                        StoredFrame::Rgb32{frame,dirty}=>wgl.presenter.present_rgb32(
-                                            frame.width,frame.height,&frame.pixels,*dirty,cw,ch,x,y,w,h,free
-                                        ),
-                                        StoredFrame::Surface(surface)=>wgl.presenter.present_surface(
-                                            surface,cw,ch,x,y,w,h,free
-                                        ),
-                                    };
-                                    if ok{
-                                        stored.clear_dirty();
-                                        Some(wgl.dc)
-                                    }else{
-                                        None
+                    let mb=mailbox();
+                    let incoming=mb.take_pending();
+                    ACTIVE_FRAME.with(|cell|{
+                        let mut active=cell.borrow_mut();
+                        if let Some(next)=incoming{
+                            mb.swap_active(&mut active,next);
+                        }
+                        let Some(stored)=active.as_mut() else{return;};
+                        let present_start=std::time::Instant::now();
+                        let (fw,fh)=stored.dims();
+                        let (x,y,w,h)=view(cw,ch,fw,fh);
+                        let gl_dc=WGL.with(|cell|{
+                            let mut slot=cell.borrow_mut();
+                            let wgl=slot.as_mut()?;
+                            let free=super::free_scaling();
+                            let ok=match stored{
+                                MailboxFrame::Rgb32{width,height,pixels,dirty}=>wgl.presenter.present_rgb32(
+                                    *width,*height,pixels,*dirty,cw,ch,x,y,w,h,free
+                                ),
+                                MailboxFrame::Surface{surface,..}=>wgl.presenter.present_surface(
+                                    surface,cw,ch,x,y,w,h,free
+                                ),
+                            };
+                            if ok{
+                                stored.clear_dirty();
+                                Some(wgl.dc)
+                            }else{
+                                None
+                            }
+                        });
+                        if let Some(swap_dc)=gl_dc{
+                            SwapBuffers(swap_dc);
+                            if !PAINT_REPORTED.swap(true,Ordering::AcqRel){
+                                debug_log(&format!("WM_PAINT first OpenGL (WGL); client={cw}x{ch}; scanout={fw}x{fh}"));
+                            }
+                        }else{
+                            // Black borders around a picture that does not fill the window.
+                            PatBlt(dc,0,0,cw,y,BLACKNESS);
+                            PatBlt(dc,0,y+h,cw,ch-y-h,BLACKNESS);
+                            PatBlt(dc,0,y,x,h,BLACKNESS);
+                            PatBlt(dc,x+w,y,cw-x-w,h,BLACKNESS);
+                            let header=|bits:u16,used:u32|BitmapInfoHeader{
+                                size:std::mem::size_of::<BitmapInfoHeader>() as u32,
+                                width:fw,height:-fh,
+                                planes:1,bits,compression:0,image_size:0,
+                                xppm:0,yppm:0,used,important:used,
+                            };
+                            let drawn=match stored{
+                                MailboxFrame::Rgb32{pixels,..}=>{
+                                    let info=BitmapInfo{header:header(32,0),colors:[0]};
+                                    StretchDIBits(dc,x,y,w,h,0,0,fw,fh,
+                                        pixels.as_ptr().cast(),&info,DIB_RGB_COLORS,SRCCOPY)
+                                }
+                                MailboxFrame::Surface{surface,..}=>match &surface.format{
+                                    crate::dine_surface::PixelFormat::Bgrx8888=>{
+                                        let info=BitmapInfo{header:header(32,0),colors:[0]};
+                                        StretchDIBits(dc,x,y,w,h,0,0,fw,fh,
+                                            surface.pixels.as_ptr().cast(),&info,DIB_RGB_COLORS,SRCCOPY)
                                     }
-                                });
-                                if let Some(swap_dc)=gl_dc{
-                                    SwapBuffers(swap_dc);
-                                    if !PAINT_REPORTED.swap(true,Ordering::AcqRel){
-                                        debug_log(&format!("WM_PAINT first OpenGL (WGL); client={cw}x{ch}; scanout={fw}x{fh}"));
+                                    crate::dine_surface::PixelFormat::Indexed8{palette}=>{
+                                        let info=BitmapInfo256{header:header(8,256),colors:**palette};
+                                        StretchDIBits(dc,x,y,w,h,0,0,fw,fh,
+                                            surface.pixels.as_ptr().cast(),(&info as *const BitmapInfo256).cast(),DIB_RGB_COLORS,SRCCOPY)
                                     }
-                                }else{
-                                    // Black borders around a picture that does not fill the window.
-                                    PatBlt(dc,0,0,cw,y,BLACKNESS);
-                                    PatBlt(dc,0,y+h,cw,ch-y-h,BLACKNESS);
-                                    PatBlt(dc,0,y,x,h,BLACKNESS);
-                                    PatBlt(dc,x+w,y,cw-x-w,h,BLACKNESS);
-                                    let header=|bits:u16,used:u32|BitmapInfoHeader{
-                                        size:std::mem::size_of::<BitmapInfoHeader>() as u32,
-                                        width:fw,height:-fh,
-                                        planes:1,bits,compression:0,image_size:0,
-                                        xppm:0,yppm:0,used,important:used,
-                                    };
-                                    let drawn=match stored{
-                                        StoredFrame::Rgb32{frame,..}=>{
-                                            let info=BitmapInfo{header:header(32,0),colors:[0]};
-                                            StretchDIBits(dc,x,y,w,h,0,0,fw,fh,
-                                                frame.pixels.as_ptr().cast(),&info,DIB_RGB_COLORS,SRCCOPY)
-                                        }
-                                        StoredFrame::Surface(surface)=>match &surface.format{
-                                            crate::dine_surface::PixelFormat::Bgrx8888=>{
-                                                let info=BitmapInfo{header:header(32,0),colors:[0]};
-                                                StretchDIBits(dc,x,y,w,h,0,0,fw,fh,
-                                                    surface.pixels.as_ptr().cast(),&info,DIB_RGB_COLORS,SRCCOPY)
-                                            }
-                                            crate::dine_surface::PixelFormat::Indexed8{palette}=>{
-                                                let info=BitmapInfo256{header:header(8,256),colors:**palette};
-                                                StretchDIBits(dc,x,y,w,h,0,0,fw,fh,
-                                                    surface.pixels.as_ptr().cast(),(&info as *const BitmapInfo256).cast(),DIB_RGB_COLORS,SRCCOPY)
-                                            }
-                                            crate::dine_surface::PixelFormat::Rgb565=>{
-                                                let rgb=surface.to_rgb32();
-                                                let info=BitmapInfo{header:header(32,0),colors:[0]};
-                                                StretchDIBits(dc,x,y,w,h,0,0,fw,fh,
-                                                    rgb.as_ptr().cast(),&info,DIB_RGB_COLORS,SRCCOPY)
-                                            }
-                                        }
-                                    };
-                                    if !PAINT_REPORTED.swap(true,Ordering::AcqRel) {
-                                        debug_log(&format!("WM_PAINT first GDI result={drawn}; client={cw}x{ch}; scanout={fw}x{fh}"));
+                                    crate::dine_surface::PixelFormat::Rgb565=>{
+                                        let rgb=surface.to_rgb32();
+                                        let info=BitmapInfo{header:header(32,0),colors:[0]};
+                                        StretchDIBits(dc,x,y,w,h,0,0,fw,fh,
+                                            rgb.as_ptr().cast(),&info,DIB_RGB_COLORS,SRCCOPY)
                                     }
                                 }
+                            };
+                            stored.clear_dirty();
+                            if !PAINT_REPORTED.swap(true,Ordering::AcqRel) {
+                                debug_log(&format!("WM_PAINT first GDI result={drawn}; client={cw}x{ch}; scanout={fw}x{fh}"));
                             }
                         }
-                    }
+                        mb.record_present(present_start.elapsed());
+                    });
                     EndPaint(hwnd,&paint);
                 }
                 0
@@ -1097,7 +1073,7 @@ mod windows {
     }
 
     fn frame_size()->Option<(i32,i32)>{
-        FRAME.get()?.lock().ok()?.as_ref().map(StoredFrame::dims)
+        MAILBOX.get()?.dims()
     }
 
     // Only the window worker opts into physical pixels. A process embedding
@@ -1251,6 +1227,9 @@ mod windows {
                 DispatchMessageW(message);
             }
             if !hook.is_null(){UnhookWindowsHookEx(hook);}
+            if let Some(old)=ACTIVE_FRAME.with(|cell|cell.borrow_mut().take()){
+                mailbox().recycle_frame(old);
+            }
             teardown_wgl(ptr::null_mut());
             GUEST_SYSTEM_KEYS.store(false,Ordering::Release);
             CAPTURED_SYSTEM_KEYS.store(0,Ordering::Release);
@@ -1363,9 +1342,8 @@ mod windows {
             let Some(queue)=MOUSE_EVENTS.get() else {return Vec::new();};
             queue.lock().map_or_else(|_|Vec::new(),|mut guard|guard.drain(..).collect())
         }
-        fn store_and_show(&mut self,stored:StoredFrame){
-            let state=FRAME.get_or_init(||Mutex::new(None));
-            if let Ok(mut guard)=state.lock(){replace_frame(&mut guard,stored);}
+        fn store_and_show(&mut self,stored:MailboxFrame){
+            mailbox().submit(stored);
             if self.worker.is_none(){
                 debug_log("spawning Win32 video worker");
                 let(tx,rx)=mpsc::channel();
@@ -1379,19 +1357,32 @@ mod windows {
                 unsafe{InvalidateRect(hwnd as Handle,ptr::null(),0);}
             }
         }
+        pub(crate) fn take_surface_buffer(&self,key:SurfaceKey,dirty:DirtyRegion,total_bytes:usize,force_full:bool)->RecycledSurfaceBuffer{
+            mailbox().take_surface_buffer(key,dirty,total_bytes,force_full)
+        }
+        pub(crate) fn take_rgb_buffer(&self)->Vec<u32>{
+            mailbox().take_rgb_buffer()
+        }
+        pub(crate) fn take_present_stats(&self)->PresentSnapshot{
+            mailbox().take_stats()
+        }
         pub(crate) fn present(&mut self,frame:Frame){
             if self.last_had_frame!=Some(true) {
                 debug_log(&format!("scanout ready: {}x{} RGB pixels",frame.width,frame.height));
                 self.last_had_frame=Some(true);
             }
-            self.store_and_show(StoredFrame::Rgb32{frame,dirty:true});
+            self.store_and_show(MailboxFrame::Rgb32{width:frame.width,height:frame.height,pixels:frame.pixels,dirty:true});
         }
-        pub(crate) fn present_surface(&mut self,surface:crate::dine_surface::Surface){
+        pub(crate) fn present_surface_keyed(&mut self,surface:crate::dine_surface::Surface,key:Option<SurfaceKey>){
             if self.last_had_frame!=Some(true) {
                 debug_log(&format!("scanout ready: {}x{} native surface (fmt={})",surface.width,surface.height,surface.format.tag()));
                 self.last_had_frame=Some(true);
             }
-            self.store_and_show(StoredFrame::Surface(surface));
+            self.store_and_show(MailboxFrame::Surface{surface,key,seq:0});
+        }
+        #[allow(dead_code)]
+        pub(crate) fn present_surface(&mut self,surface:crate::dine_surface::Surface){
+            self.present_surface_keyed(surface,None);
         }
     }
 

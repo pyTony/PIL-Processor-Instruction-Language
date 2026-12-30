@@ -951,6 +951,7 @@ fn drive(session:&mut Session,front:&mut Front,rx:&mpsc::Receiver<Event>,sound:&
                                     front.title(&format!("{}{} | PIL performance monitor: sampling - {msg}",window_title(booted),disk_activity(sample.disks,sample.disks)));
                                     note=Some(msg);
                                     display=perf_log::Monitor::default();
+                                    let _=front.take_present_stats();
                                     perf_log=Some(log);
                                 }
                                 Err(e)=>{
@@ -1094,6 +1095,7 @@ fn drive(session:&mut Session,front:&mut Front,rx:&mpsc::Receiver<Event>,sound:&
                 perf=PerfSample::read(session).map(|sample|(Instant::now(),sample));
                 timing=PerfTime::default();
                 display=perf_log::Monitor::default();
+                let _=front.take_present_stats();
             }
             history=StepHistory::default();
             resample=false;
@@ -1158,6 +1160,7 @@ fn drive(session:&mut Session,front:&mut Front,rx:&mpsc::Receiver<Event>,sound:&
                 if let Some(sample)=PerfSample::read(session){
                     perf=Some((now,sample));
                     let interval=std::mem::take(&mut timing);
+                    display.merge_present(front.take_present_stats());
                     let totals=std::mem::take(&mut display.totals);
                     if let Some(rate)=sample.rates(previous,elapsed){
                         let speed=history.steps_per_second(rate.step_delta,elapsed);
@@ -1828,6 +1831,11 @@ impl Front{
         #[cfg(any(windows,all(unix,feature="x11")))]
         if let Some(w)=self.window.as_ref(){w.window.close_now();}
     }
+    fn take_present_stats(&self)->crate::dine_surface::PresentSnapshot{
+        #[cfg(any(windows,all(unix,feature="x11")))]
+        if let Some(w)=self.window.as_ref(){return w.window.take_present_stats();}
+        crate::dine_surface::PresentSnapshot::default()
+    }
     fn present(&mut self,session:&Session,note:Option<String>)->Result<(),String>{
         self.present_monitored(session,note,None)
     }
@@ -1955,7 +1963,7 @@ struct WindowFront{
     started:Instant,
     last:Option<(usize,usize,Vec<u32>)>,
     last_graphics_stamp:Option<(u64,u64,u8,Option<(u16,u16,u16,u16,u64)>)>,
-    last_surface_key:Option<(usize,usize,usize,u8)>,
+    last_surface_key:Option<crate::dine_surface::SurfaceKey>,
 }
 #[cfg(any(windows,all(unix,feature="x11")))]
 impl WindowFront{
@@ -1977,22 +1985,28 @@ impl WindowFront{
         let frame=text_pixels(cells,80,&self.font,cursor.filter(|_|on).map(|(r,c)|(r,c,13,14)));
         if self.last.as_ref()==Some(&frame){return;}
         self.last_surface_key=None;
-        self.window.present(crate::dine_window::Frame{width:frame.0 as i32,height:frame.1 as i32,pixels:frame.2.clone()});
+        let mut pixels=self.window.take_rgb_buffer();
+        pixels.clear();
+        pixels.extend_from_slice(&frame.2);
+        self.window.present(crate::dine_window::Frame{width:frame.0 as i32,height:frame.1 as i32,pixels});
         self.last=Some(frame);
     }
     fn submit(&mut self,frame:crate::dine_window::Frame,monitor:Option<&mut perf_log::Monitor>){
         let Some(m)=monitor else{return self.window.present(frame);};
         let bytes=std::mem::size_of_val(frame.pixels.as_slice());
+        let rows=frame.height.max(0) as usize;
         let start=Instant::now();
         self.window.present(frame);
-        m.submitted(bytes,start,Instant::now());
+        m.submitted_rows(bytes,rows,rows,start,Instant::now());
     }
-    fn submit_surface(&mut self,surface:crate::dine_surface::Surface,monitor:Option<&mut perf_log::Monitor>){
-        let Some(m)=monitor else{return self.window.present_surface(surface);};
+    fn submit_surface(&mut self,surface:crate::dine_surface::Surface,key:Option<crate::dine_surface::SurfaceKey>,monitor:Option<&mut perf_log::Monitor>){
+        let Some(m)=monitor else{return self.window.present_surface_keyed(surface,key);};
         let bytes=surface.byte_len();
+        let dirty_rows=surface.dirty_row_count();
+        let total_rows=surface.height;
         let start=Instant::now();
-        self.window.present_surface(surface);
-        m.submitted(bytes,start,Instant::now());
+        self.window.present_surface_keyed(surface,key);
+        m.submitted_rows(bytes,dirty_rows,total_rows,start,Instant::now());
     }
     fn present(&mut self,session:&Session,selection:Option<(select::Selection,u32,u32)>,mut monitor:Option<&mut perf_log::Monitor>)->Result<(),String>{
         let p=session.machine().ok_or("session state lost")?;
@@ -2003,16 +2017,19 @@ impl WindowFront{
                 return Ok(());
             }
             let start=monitor.as_ref().map(|_|Instant::now());
-            if let Some(mut surface)=crate::dos::desktop_vbe_surface(p){
+            let prev_key=self.last_surface_key;
+            if let Some((mut surface,key))=crate::dos::desktop_vbe_surface_with_pool(p,prev_key.is_none(),|key,dirty,total_bytes,force_full|{
+                let need_full=force_full||prev_key!=Some(key);
+                self.window.take_surface_buffer(key,dirty,total_bytes,need_full)
+            }){
                 if let (Some(m),Some(t))=(monitor.as_mut(),start){m.totals.convert+=t.elapsed();}
-                let key=(surface.width,surface.height,surface.stride,surface.format.tag());
                 if self.last_surface_key!=Some(key){
                     surface.dirty=crate::dine_surface::DirtyRegion::Full;
                     self.last_surface_key=Some(key);
                 }
                 self.last_graphics_stamp=Some(stamp);
                 self.last=None;
-                self.submit_surface(surface,monitor);
+                self.submit_surface(surface,Some(key),monitor);
                 return Ok(());
             }
             self.last_surface_key=None;
@@ -2038,7 +2055,10 @@ impl WindowFront{
             if let Some(m)=monitor{m.totals.skipped+=1;}
             return Ok(());
         }
-        self.submit(crate::dine_window::Frame{width:frame.0 as i32,height:frame.1 as i32,pixels:frame.2.clone()},monitor);
+        let mut pixels=self.window.take_rgb_buffer();
+        pixels.clear();
+        pixels.extend_from_slice(&frame.2);
+        self.submit(crate::dine_window::Frame{width:frame.0 as i32,height:frame.1 as i32,pixels},monitor);
         self.last=Some(frame);
         Ok(())
     }
