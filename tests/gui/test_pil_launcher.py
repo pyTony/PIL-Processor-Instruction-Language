@@ -262,6 +262,45 @@ class LauncherTests(unittest.TestCase):
         self.assertFalse(states)
         self.assertEqual(len(errors), 1)
 
+    def test_snapshot_discovery_sorts_newest_first_and_formats_saved_time(self):
+        import os
+        import struct
+        import time
+        from pil_launcher import snapshots as s
+
+        def write_min(path, mtime):
+            rel = b"base.img"
+            data = (struct.pack("<8sIBQIBBQ", b"PILSTAT1", 1, 0, 1 << 20, 1, 2, 0, len(rel))
+                    + rel + bytes(35))
+            path.write_bytes(data)
+            os.utime(path, (mtime, mtime))
+
+        now = time.time()
+        old_state = self.images / "alpha-old.pilstate"
+        new_state = self.images / "zeta-new.pilstate"
+        write_min(old_state, now - 7200)
+        write_min(new_state, now - 180)
+
+        states, errors = s.discover(self.root)
+        self.assertEqual(errors, [])
+        self.assertEqual([st.path.name for st in states], ["zeta-new.pilstate", "alpha-old.pilstate"])
+
+        ref = 1_800_000_000.0
+        self.assertEqual(s.format_saved_time(0.0, ref), "")
+        self.assertEqual(s.format_saved_time(-5.0, ref), "")
+        self.assertIn("(just now)", s.format_saved_time(ref - 20, ref))
+        self.assertIn("(3m ago)", s.format_saved_time(ref - 180, ref))
+        self.assertIn("(2h ago)", s.format_saved_time(ref - 7200, ref))
+        self.assertIn("(3d ago)", s.format_saved_time(ref - 3 * 86400, ref))
+        self.assertIn("(2w ago)", s.format_saved_time(ref - 14 * 86400, ref))
+        future = s.format_saved_time(ref + 600, ref)
+        self.assertTrue(future and "(" not in future, future)
+
+        label = s.picker_label(s.Snapshot(new_state, (), False, 1 << 20, ref - 180),
+                               "images/zeta-new.pilstate", ref)
+        self.assertTrue(label.startswith("images/zeta-new.pilstate  —  "), label)
+        self.assertTrue(label.endswith("(3m ago)"), label)
+
     def test_vmdk_discovery_and_three_way_disk_modes(self):
         vmdk_dir = self.images / "Windows 98"
         vmdk_dir.mkdir()
