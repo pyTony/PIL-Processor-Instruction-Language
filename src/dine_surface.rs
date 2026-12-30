@@ -557,7 +557,7 @@ impl FrameMailbox {
             .recycled_bytes
             .iter()
             .rposition(|b| b.key == Some(key) && b.pixels.len() == total_bytes)
-            .or_else(|| (!inner.recycled_bytes.is_empty()).then_some(inner.recycled_bytes.len() - 1));
+            .or_else(|| inner.recycled_bytes.len().checked_sub(1));
         let Some(idx) = picked else {
             return RecycledSurfaceBuffer {
                 pixels: Vec::new(),
@@ -659,7 +659,7 @@ impl FrameMailbox {
     }
 
     /// Request a presenter redraw (e.g. Expose, resize, menu or scaling change).
-    #[cfg_attr(not(any(windows, all(unix, feature = "x11"), test)), allow(dead_code))]
+    #[cfg_attr(not(any(all(unix, feature = "x11"), test)), allow(dead_code))]
     pub(crate) fn request_redraw(&self, clear_borders: bool) {
         if let Ok(mut inner) = self.inner.lock() {
             inner.redraw = true;
@@ -670,7 +670,7 @@ impl FrameMailbox {
 
     /// Wait until a new frame, redraw request, or stop signal arrives.
     /// Returns `None` once `stop()` has been called.
-    #[cfg_attr(not(any(windows, all(unix, feature = "x11"), test)), allow(dead_code))]
+    #[cfg_attr(not(any(all(unix, feature = "x11"), test)), allow(dead_code))]
     pub(crate) fn wait_work(&self) -> Option<(Option<MailboxFrame>, bool)> {
         let Ok(mut inner) = self.inner.lock() else {
             return None;
@@ -692,7 +692,7 @@ impl FrameMailbox {
     }
 
     /// Signal the presenter thread to exit.
-    #[cfg_attr(not(any(windows, all(unix, feature = "x11"), test)), allow(dead_code))]
+    #[cfg_attr(not(any(all(unix, feature = "x11"), test)), allow(dead_code))]
     pub(crate) fn stop(&self) {
         if let Ok(mut inner) = self.inner.lock() {
             inner.stop = true;
