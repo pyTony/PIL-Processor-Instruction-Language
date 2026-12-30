@@ -144,7 +144,17 @@ writable. Add `--cow` for disposable writes. Supply the original
 
 Media checks sample the image and cannot detect every change. Only use
 `--force-load-state` to bypass a known fingerprint mismatch. Size checks
-still apply. Host network access requires `--net` or an enabled network
+still apply; when a backing fixed disk has changed, `--force-load-state`
+clears any stale snapshot copy-on-write overlay sectors instead of
+applying them over the modified image.
+
+Folder-backed disks (`--hd-folder`) are rebuilt to match the snapshot's
+saved cylinder count on resume and automatically refresh when host folder
+files change (clearing stale snapshot overlay sectors; guest caches such
+as Windows VCACHE may still require a guest reboot or refresh if files
+were already cached). Removable `--floppy` images can also be passed with
+`--load-state` to insert or swap drive `A:` with hardware media-change
+signalling. Host network access requires `--net` or an enabled network
 setting in the current configuration. Live host connections do not resume.
 
 ## Disposable hard disk sessions

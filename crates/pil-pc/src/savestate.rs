@@ -302,11 +302,25 @@ pub fn save_machine<F, W: Write>(
     Ok(())
 }
 
+#[derive(Debug, Clone)]
+pub struct RestoreOutcome {
+    pub header: SaveStateHeader,
+    pub notes: Vec<String>,
+}
+
 pub fn load_machine<F, R: Read>(
     p: &mut Machine<F>,
     reader: &mut R,
     force_disk: bool,
 ) -> Result<SaveStateHeader, String> {
+    load_machine_with_report(p, reader, force_disk).map(|outcome| outcome.header)
+}
+
+pub fn load_machine_with_report<F, R: Read>(
+    p: &mut Machine<F>,
+    reader: &mut R,
+    force_disk: bool,
+) -> Result<RestoreOutcome, String> {
     let mut r = Reader::new(reader);
     let header = read_header(&mut r)?;
 
@@ -314,6 +328,7 @@ pub fn load_machine<F, R: Read>(
     // device state is validated. Disk clones share writable backing storage.
     let mut floppies = [None, None];
     let mut overlays = Vec::new();
+    let mut notes = Vec::new();
     let mut cdrom_action: Option<bool> = None;
     for (slot, drive) in [0u8, 1, 0x80, 0x81, 0xe0].into_iter().enumerate() {
         let disk = p.disks.get(drive);
@@ -360,26 +375,47 @@ pub fn load_machine<F, R: Read>(
         if disk.byte_len() != rec.len || disk.sector_size != rec.sector_size {
             return Err(format!("{name} size or sector size mismatch"));
         }
-        if !force_disk && disk.base_fingerprint()? != rec.fingerprint {
+        let base_changed = disk.base_fingerprint()? != rec.fingerprint;
+        let is_folder = matches!(rec.origin, DiskOrigin::Folder(_));
+        if base_changed && !force_disk && !is_folder {
             return Err(format!(
                 "{name} contents changed since save (use --force-load-state to override)"
             ));
         }
+        let dropped_overlay = if base_changed {
+            rec.overlay.as_ref().map_or(0, Vec::len)
+        } else {
+            0
+        };
         if disk.is_file_backed() {
             let mut storage = disk.lock_storage()?;
             if storage.overlay_mut().is_some() {
-                let map = rec
-                    .overlay
-                    .iter()
-                    .flatten()
-                    .map(|(n, bytes)| (*n, Box::new(*bytes)))
-                    .collect();
+                let map = if base_changed {
+                    std::collections::BTreeMap::new()
+                } else {
+                    rec.overlay
+                        .iter()
+                        .flatten()
+                        .map(|(n, bytes)| (*n, Box::new(*bytes)))
+                        .collect()
+                };
                 overlays.push((storage, map));
-            } else if rec.overlay.is_some() {
+            } else if rec.overlay.is_some() && !base_changed {
                 return Err(format!("{name} requires --cow"));
             }
-        } else if rec.overlay.is_some() {
+        } else if rec.overlay.is_some() && !base_changed {
             return Err(format!("{name} cannot accept a COW overlay"));
+        }
+        if base_changed {
+            if is_folder {
+                notes.push(format!(
+                    "{name}: refreshed from updated folder ({dropped_overlay} stale overlay sector(s) cleared; reboot guest if drive contents were cached)"
+                ));
+            } else {
+                notes.push(format!(
+                    "{name}: backing image changed since save ({dropped_overlay} stale overlay sector(s) cleared)"
+                ));
+            }
         }
     }
 
@@ -440,8 +476,14 @@ pub fn load_machine<F, R: Read>(
         return Err("unexpected attached CD-ROM (E0h)".into());
     }
     match cdrom_action {
-        Some(true) => ata.notify_cdrom_changed(),
-        Some(false) => ata.notify_cdrom_ejected(),
+        Some(true) => {
+            ata.notify_cdrom_changed();
+            notes.push("CD-ROM (E0h): media changed since save (ATAPI unit attention signalled)".into());
+        }
+        Some(false) => {
+            ata.notify_cdrom_ejected();
+            notes.push("CD-ROM (E0h): tray empty on resume (ATAPI media ejected signalled)".into());
+        }
         None => {}
     }
     for (mut storage, map) in overlays {
@@ -492,7 +534,7 @@ pub fn load_machine<F, R: Read>(
     p.transitions = crate::history::TransitionRing::default();
     p.ram.reset_dine_2d();
     crate::pci::sync_dine_layout(p);
-    Ok(header)
+    Ok(RestoreOutcome { header, notes })
 }
 
 #[cfg(test)]
@@ -823,5 +865,140 @@ mod tests {
         let mut ejected = dummy_machine();
         load_machine(&mut ejected, &mut cd_buf.as_slice(), false).unwrap();
         assert_eq!(send_tur_and_sense(&mut ejected), (0x41, 2, 0x3a));
+    }
+
+    #[test]
+    fn forced_load_clears_stale_overlay_when_base_changes() {
+        use std::io::{Seek, SeekFrom, Write};
+        let path = std::env::temp_dir().join(format!(
+            "pil-force-clear-overlay-{}-{:?}.img",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        struct Cleanup(std::path::PathBuf);
+        impl Drop for Cleanup {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_file(&self.0);
+            }
+        }
+        let _cleanup = Cleanup(path.clone());
+        std::fs::write(&path, vec![0x11; 512 * 16 * 63]).unwrap();
+
+        let mut src = dummy_machine();
+        let mut disk = Disk::open_fixed(&path, true).unwrap();
+        disk.write(1, &[0xaa; 512]).unwrap();
+        let rec = DiskRecord {
+            slot: 2,
+            origin: DiskOrigin::File("base.img".into()),
+            len: disk.byte_len(),
+            fingerprint: disk.base_fingerprint().unwrap(),
+            cylinders: disk.cylinders,
+            heads: disk.heads,
+            sectors: disk.sectors,
+            sector_size: disk.sector_size,
+            el_torito: None,
+            overlay: disk.overlay_entries(),
+        };
+        src.disks.attach(0x80, disk).unwrap();
+        let mut buf = Vec::new();
+        save_machine(&mut src, &[rec], &mut buf).unwrap();
+        drop(src);
+
+        // Modify base image sectors 0 and 1 so fingerprint changes.
+        let mut f = std::fs::OpenOptions::new().write(true).open(&path).unwrap();
+        f.write_all(&[0x33; 512]).unwrap();
+        f.seek(SeekFrom::Start(512)).unwrap();
+        f.write_all(&[0x77; 512]).unwrap();
+        drop(f);
+
+        let mut dst = dummy_machine();
+        dst.disks
+            .attach(0x80, Disk::open_fixed(&path, true).unwrap())
+            .unwrap();
+        assert!(load_machine_with_report(&mut dst, &mut buf.as_slice(), false).is_err());
+
+        let outcome = load_machine_with_report(&mut dst, &mut buf.as_slice(), true).unwrap();
+        assert!(
+            outcome
+                .notes
+                .iter()
+                .any(|n| n.contains("1 stale overlay sector(s) cleared")),
+            "{:?}",
+            outcome.notes
+        );
+        assert_eq!(dst.disks.read_sector(0x80, 1).unwrap(), vec![0x77; 512]);
+        assert!(dst
+            .disks
+            .get(0x80)
+            .unwrap()
+            .overlay_entries()
+            .unwrap()
+            .is_empty());
+    }
+
+    #[test]
+    fn folder_disk_refreshes_automatically_and_clears_stale_overlay() {
+        use std::io::{Seek, SeekFrom, Write};
+        let path = std::env::temp_dir().join(format!(
+            "pil-folder-refresh-overlay-{}-{:?}.img",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        struct Cleanup(std::path::PathBuf);
+        impl Drop for Cleanup {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_file(&self.0);
+            }
+        }
+        let _cleanup = Cleanup(path.clone());
+        std::fs::write(&path, vec![0x22; 512 * 16 * 63]).unwrap();
+
+        let mut src = dummy_machine();
+        let mut disk = Disk::open_fixed(&path, true).unwrap();
+        disk.write(1, &[0xbb; 512]).unwrap();
+        let rec = DiskRecord {
+            slot: 2,
+            origin: DiskOrigin::Folder("shared".into()),
+            len: disk.byte_len(),
+            fingerprint: disk.base_fingerprint().unwrap(),
+            cylinders: disk.cylinders,
+            heads: disk.heads,
+            sectors: disk.sectors,
+            sector_size: disk.sector_size,
+            el_torito: None,
+            overlay: disk.overlay_entries(),
+        };
+        src.disks.attach(0x80, disk).unwrap();
+        let mut buf = Vec::new();
+        save_machine(&mut src, &[rec], &mut buf).unwrap();
+        drop(src);
+
+        let mut f = std::fs::OpenOptions::new().write(true).open(&path).unwrap();
+        f.seek(SeekFrom::Start(512)).unwrap();
+        f.write_all(&[0x55; 512]).unwrap();
+        drop(f);
+
+        let mut dst = dummy_machine();
+        dst.disks
+            .attach(0x80, Disk::open_fixed(&path, true).unwrap())
+            .unwrap();
+        let outcome = load_machine_with_report(&mut dst, &mut buf.as_slice(), false).unwrap();
+        assert!(
+            outcome
+                .notes
+                .iter()
+                .any(|n| n.contains("refreshed from updated folder")
+                    && n.contains("1 stale overlay sector(s) cleared")),
+            "{:?}",
+            outcome.notes
+        );
+        assert_eq!(dst.disks.read_sector(0x80, 1).unwrap(), vec![0x55; 512]);
+        assert!(dst
+            .disks
+            .get(0x80)
+            .unwrap()
+            .overlay_entries()
+            .unwrap()
+            .is_empty());
     }
 }

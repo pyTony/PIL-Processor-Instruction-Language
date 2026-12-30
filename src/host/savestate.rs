@@ -99,17 +99,36 @@ fn resolve_rel(saved: &str, state_file: &Path) -> Result<PathBuf, String> {
     resolve_rel_path(saved, state_file, false)
 }
 
-pub(crate) fn saved_folder_dir(state: &Path) -> Result<Option<PathBuf>, String> {
+#[derive(Debug, Clone)]
+pub(crate) struct SavedFolderInfo {
+    pub(crate) dir: Option<PathBuf>,
+    pub(crate) cylinders: u32,
+}
+
+pub(crate) fn saved_folder_info(
+    state: &Path,
+    resolve_dir: bool,
+) -> Result<Option<SavedFolderInfo>, String> {
     let header = peek_file(state)?;
     for rec in &header.disks {
         if let DiskOrigin::Folder(rel) = &rec.origin {
-            if rel.is_empty() {
-                return Ok(None);
-            }
-            return Ok(Some(resolve_rel_path(rel, state, true)?));
+            let dir = if resolve_dir && !rel.is_empty() {
+                Some(resolve_rel_path(rel, state, true)?)
+            } else {
+                None
+            };
+            return Ok(Some(SavedFolderInfo {
+                dir,
+                cylinders: rec.cylinders,
+            }));
         }
     }
     Ok(None)
+}
+
+#[cfg(test)]
+pub(crate) fn saved_folder_dir(state: &Path) -> Result<Option<PathBuf>, String> {
+    Ok(saved_folder_info(state, true)?.and_then(|i| i.dir))
 }
 
 pub(crate) fn peek_file(path: &Path) -> Result<SaveStateHeader, String> {
@@ -314,7 +333,10 @@ pub(crate) fn load_into_machine(
     let started = Instant::now();
     let file = File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
     let mut reader = BufReader::with_capacity(256 * 1024, file);
-    crate::pc::savestate::load_machine(machine, &mut reader, force)?;
+    let outcome = crate::pc::savestate::load_machine_with_report(machine, &mut reader, force)?;
+    for note in &outcome.notes {
+        eprintln!("  storage: {note}");
+    }
     let ms = started.elapsed().as_millis();
     let name = path
         .file_name()
@@ -331,6 +353,7 @@ pub(crate) fn resume(
     hd1: Option<&Path>,
     folder_image: Option<&Path>,
     cd: Option<&Path>,
+    floppies: &[PathBuf],
     cow: bool,
     folder_cow: bool,
     net: bool,
@@ -418,10 +441,24 @@ pub(crate) fn resume(
     }
     drop(header);
     eprintln!("{}", load_into_machine(&mut machine, state, force)?);
+    if let Some(first) = floppies.first() {
+        let had_floppy = machine.disks.has_floppy(0);
+        let bytes = fs::read(first).map_err(|e| format!("{}: {e}", first.display()))?;
+        let disk = Disk::floppy(bytes)?;
+        crate::bios::disk::set_floppy(&mut machine, 0, Some(disk))?;
+        let verb = if had_floppy { "swapped to" } else { "inserted" };
+        eprintln!(
+            "  storage: Floppy A: {verb} {} (media change signalled)",
+            first.display()
+        );
+    }
     let mut session = Session::new(machine);
     session.restored_state = true;
     session.state_path = Some(state.to_owned());
     session.cdrom_path = cdrom_path;
+    if floppies.len() > 1 {
+        session.boot_diskettes(floppies.to_vec())?;
+    }
     Ok(session)
 }
 
@@ -476,7 +513,7 @@ mod tests {
         session.run(8).unwrap();
         save_session(&mut session, &path, None, None).unwrap();
         let mut restored =
-            resume(&path, None, None, None, None, false, false, false, false).unwrap();
+            resume(&path, None, None, None, None, &[], false, false, false, false).unwrap();
         fs::remove_file(path).unwrap();
         assert_eq!(
             restored.machine().unwrap().cpu,
@@ -539,7 +576,7 @@ mod tests {
         drop(session);
 
         let mut automatic =
-            resume(&state_path, None, None, None, None, false, false, false, false).unwrap();
+            resume(&state_path, None, None, None, None, &[], false, false, false, false).unwrap();
         assert_eq!(automatic.machine().unwrap().cpu.regs[0], ax_saved);
         assert!(automatic
             .machine()
@@ -608,7 +645,7 @@ mod tests {
         drop(folder_session);
         assert!(saved_folder_dir(&state_path).unwrap().is_none());
         assert!(
-            resume(&state_path, None, None, None, None, false, false, false, false).is_err()
+            resume(&state_path, None, None, None, None, &[], false, false, false, false).is_err()
         );
         let folder = resume(
             &state_path,
@@ -616,6 +653,7 @@ mod tests {
             None,
             Some(&img_path),
             None,
+            &[],
             false,
             false,
             false,
@@ -760,7 +798,7 @@ mod tests {
 
         // Without --net: hardware is restored, host network I/O remains off.
         let offline =
-            resume(&nic_state, None, None, None, None, false, false, false, false).unwrap();
+            resume(&nic_state, None, None, None, None, &[], false, false, false, false).unwrap();
         assert!(!offline
             .machine()
             .unwrap()
@@ -772,7 +810,7 @@ mod tests {
 
         // With --net: host network I/O is enabled.
         let online =
-            resume(&nic_state, None, None, None, None, false, false, true, false).unwrap();
+            resume(&nic_state, None, None, None, None, &[], false, false, true, false).unwrap();
         assert!(online
             .machine()
             .unwrap()
@@ -796,7 +834,7 @@ mod tests {
         save_session(&mut plain_session, &plain_state, None, None).unwrap();
         drop(plain_session);
         assert!(
-            resume(&plain_state, None, None, None, None, false, false, true, false).is_err()
+            resume(&plain_state, None, None, None, None, &[], false, false, true, false).is_err()
         );
     }
 
@@ -819,5 +857,167 @@ mod tests {
 
         assert!(encode_thumbnail_ppm(0, 10, &[], 240, 180).is_none());
         assert!(encode_thumbnail_ppm(10, 10, &[0; 5], 240, 180).is_none());
+    }
+
+    #[test]
+    fn resume_refreshes_modified_folder_with_matching_geometry_and_clears_stale_overlay() {
+        let root = temp_path("folder-refresh-e2e");
+        let shared = root.join("shared");
+        struct Cleanup(PathBuf);
+        impl Drop for Cleanup {
+            fn drop(&mut self) {
+                let _ = fs::remove_dir_all(&self.0);
+            }
+        }
+        let _cleanup = Cleanup(root.clone());
+        fs::create_dir_all(&shared).unwrap();
+        let img_path = root.join("disk.img");
+        let state_path = root.join("vm.pilstate");
+        fs::write(&img_path, minimal_mbr_image()).unwrap();
+        fs::write(shared.join("old.txt"), b"v1").unwrap();
+
+        let (initial_folder, _) = super::super::FolderDisk::create(&shared).unwrap();
+        let initial_image = initial_folder.image.clone();
+        let mut machine = super::super::boot_with_overlay(
+            img_path.to_str().unwrap(),
+            0x80,
+            None,
+            Some(&initial_image),
+            None,
+            true,
+        )
+        .unwrap();
+        machine
+            .disks
+            .write_sector(0x81, 100, &[0xcc; 512])
+            .unwrap();
+        let mut session = Session::new(machine);
+        save_session(&mut session, &state_path, Some(&shared), None).unwrap();
+        drop(session);
+        let _ = fs::remove_file(&initial_image);
+
+        fs::write(shared.join("old.txt"), b"v2").unwrap();
+        fs::write(shared.join("added.bin"), vec![0x5au8; 64 * 1024]).unwrap();
+
+        let info = saved_folder_info(&state_path, true).unwrap().unwrap();
+        assert_eq!(info.dir, Some(shared.canonicalize().unwrap()));
+        assert!(info.cylinders >= 65);
+
+        let (rebuilt, _) = super::super::FolderDisk::create_with_cylinders(
+            &shared,
+            Some(info.cylinders as usize),
+        )
+        .unwrap();
+        let rebuilt_image = rebuilt.image.clone();
+        let restored = resume(
+            &state_path,
+            None,
+            None,
+            Some(&rebuilt_image),
+            None,
+            &[],
+            true,
+            true,
+            false,
+            false,
+        )
+        .unwrap();
+        let hd1 = restored.machine().unwrap().disks.get(0x81).unwrap();
+        assert!(hd1.overlay_entries().unwrap().is_empty());
+        assert_eq!(hd1.cylinders, info.cylinders);
+
+        let bytes = fs::read(&rebuilt_image).unwrap();
+        let tree = crate::containers::fat_tree_with_limits(&bytes, 1024 * 1024, 1024 * 1024).unwrap();
+        let old_entry = tree.dirs[0]
+            .iter()
+            .find(|e| e.name == *b"OLD     TXT")
+            .unwrap();
+        let crate::containers::FatNode::File(old_idx) = old_entry.node else {
+            panic!("OLD.TXT missing");
+        };
+        assert_eq!(&tree.files[old_idx][..], b"v2");
+        let added_entry = tree.dirs[0]
+            .iter()
+            .find(|e| e.name == *b"ADDED   BIN")
+            .unwrap();
+        let crate::containers::FatNode::File(added_idx) = added_entry.node else {
+            panic!("ADDED.BIN missing");
+        };
+        assert_eq!(tree.files[added_idx].len(), 64 * 1024);
+
+        drop(restored);
+        let _ = fs::remove_file(&rebuilt_image);
+    }
+
+    #[test]
+    fn resume_allows_hot_swapping_floppy_with_media_change() {
+        let root = temp_path("floppy-hotswap");
+        struct Cleanup(PathBuf);
+        impl Drop for Cleanup {
+            fn drop(&mut self) {
+                let _ = fs::remove_dir_all(&self.0);
+            }
+        }
+        let _cleanup = Cleanup(root.clone());
+        fs::create_dir_all(&root).unwrap();
+        let img_path = root.join("disk.img");
+        let state_path = root.join("vm.pilstate");
+        let floppy1 = root.join("floppy1.img");
+        let floppy2 = root.join("floppy2.img");
+        fs::write(&img_path, minimal_mbr_image()).unwrap();
+        let mut f1 = vec![0u8; 1_474_560];
+        f1[..5].copy_from_slice(b"DISK1");
+        let mut f2 = vec![0u8; 1_474_560];
+        f2[..5].copy_from_slice(b"DISK2");
+        fs::write(&floppy1, &f1).unwrap();
+        fs::write(&floppy2, &f2).unwrap();
+
+        let machine = super::super::boot_with_overlay(
+            img_path.to_str().unwrap(),
+            0x80,
+            None,
+            None,
+            None,
+            false,
+        )
+        .unwrap();
+        let mut session = Session::new(machine);
+        save_session(&mut session, &state_path, None, None).unwrap();
+        drop(session);
+
+        let floppies = [floppy1, floppy2];
+        let mut restored = resume(
+            &state_path,
+            None,
+            None,
+            None,
+            None,
+            &floppies,
+            false,
+            false,
+            false,
+            false,
+        )
+        .unwrap();
+        let m = restored.machine().unwrap();
+        assert!(m.disks.has_floppy(0));
+        assert!(m.disks.changed(0));
+        assert_eq!(&m.disks.read_sector(0, 0).unwrap()[..5], b"DISK1");
+        let eq = m
+            .ram
+            .load(0x410, pil_cpu::MemWidth::Word)
+            .unwrap();
+        assert_eq!(eq & 1, 1);
+
+        restored.disk(b'A', Some("2")).unwrap();
+        assert_eq!(
+            &restored
+                .machine()
+                .unwrap()
+                .disks
+                .read_sector(0, 0)
+                .unwrap()[..5],
+            b"DISK2"
+        );
     }
 }
