@@ -15,6 +15,7 @@ import base64
 import hashlib
 import io
 import json
+import math
 import os
 import shutil
 import socket
@@ -51,8 +52,9 @@ OP_OVERLAY_CLEAR = 16  # H->C: empty
 
 HELLO_FLAG_OVERLAY = 0x0001
 OVERLAY_FMT_I420 = 1
-OVERLAY_MAX_W = 320
-OVERLAY_MAX_H = 240
+OVERLAY_MAX_W = 480
+OVERLAY_MAX_H = 360
+OVERLAY_MAX_BYTES = 262144  # Matches pilbrow.pas OV_BUF_MAX (256 KiB).
 OVERLAY_HDR_FMT = "<HHHHHHBB"  # 14 bytes
 
 TILE_SIZE = 64
@@ -157,13 +159,25 @@ def compute_overlay_src_size(
     dst_h: int,
     max_w: int = OVERLAY_MAX_W,
     max_h: int = OVERLAY_MAX_H,
+    max_bytes: int = OVERLAY_MAX_BYTES,
 ) -> tuple[int, int]:
-    """Scale (dst_w, dst_h) down to fit (max_w, max_h) with even dimensions."""
+    """Scale (dst_w, dst_h) down to fit (max_w, max_h) and I420 byte budget."""
     dw = max(2, int(dst_w))
     dh = max(2, int(dst_h))
     scale = min(1.0, max_w / dw, max_h / dh)
     sw = max(2, int(dw * scale) & ~1)
     sh = max(2, int(dh * scale) & ~1)
+    if max_bytes > 0 and (sw * sh * 3) // 2 > max_bytes:
+        fit = math.sqrt((max_bytes * 2) / (3 * sw * sh))
+        sw = max(2, int(sw * fit) & ~1)
+        sh = max(2, int(sh * fit) & ~1)
+        while (sw * sh * 3) // 2 > max_bytes and (sw > 2 or sh > 2):
+            if sw >= sh and sw > 2:
+                sw -= 2
+            elif sh > 2:
+                sh -= 2
+            else:
+                break
     return (sw, sh)
 
 
@@ -179,16 +193,21 @@ def tile_covered_by_rect(
     return tx >= rx and ty >= ry and (tx + tw) <= (rx + rw) and (ty + th) <= (ry + rh)
 
 
+_Y_LIMITED_LUT = [round(16 + (v * 219) / 255) for v in range(256)]
+_UV_LIMITED_LUT = [round(128 + ((v - 128) * 224) / 255) for v in range(256)]
+
+
 def image_to_i420(img: Any, src_w: int, src_h: int) -> bytes:
-    """Convert a PIL image to tightly packed planar I420 (Y, U, V)."""
+    """Convert a PIL image to limited-range BT.601 planar I420 (Y, U, V)."""
     if img.size != (src_w, src_h):
-        img = img.resize((src_w, src_h), Image.Resampling.BILINEAR)
+        img = img.resize((src_w, src_h), Image.Resampling.LANCZOS)
     ycbcr = img.convert("YCbCr")
     y_plane, u_plane, v_plane = ycbcr.split()
     uv_size = (src_w // 2, src_h // 2)
-    u_small = u_plane.resize(uv_size, Image.Resampling.BILINEAR)
-    v_small = v_plane.resize(uv_size, Image.Resampling.BILINEAR)
-    return y_plane.tobytes() + u_small.tobytes() + v_small.tobytes()
+    y_lim = y_plane.point(_Y_LIMITED_LUT)
+    u_small = u_plane.resize(uv_size, Image.Resampling.BILINEAR).point(_UV_LIMITED_LUT)
+    v_small = v_plane.resize(uv_size, Image.Resampling.BILINEAR).point(_UV_LIMITED_LUT)
+    return y_lim.tobytes() + u_small.tobytes() + v_small.tobytes()
 
 
 def normalize_url(text: str) -> str:
@@ -518,7 +537,7 @@ class CdpBrowser:
             "Page.captureScreenshot",
             {
                 "format": "jpeg",
-                "quality": 75,
+                "quality": 90,
                 "fromSurface": True,
                 "clip": {
                     "x": vx,
@@ -725,6 +744,8 @@ def serve_client(
     max_fps: float,
     video_fps: float = 18.0,
     mute_audio: bool = False,
+    overlay_max_w: int = OVERLAY_MAX_W,
+    overlay_max_h: int = OVERLAY_MAX_H,
 ) -> None:
     print(f"[browser] client connected from {addr[0]}:{addr[1]}", flush=True)
     conn.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
@@ -865,7 +886,7 @@ def serve_client(
 
             if use_overlay and active_video is not None and not want_full and (t0 - last_full_capture) < 0.5:
                 vx, vy, vw, vh = active_video
-                src_w, src_h = compute_overlay_src_size(vw, vh)
+                src_w, src_h = compute_overlay_src_size(vw, vh, overlay_max_w, overlay_max_h)
                 try:
                     yuv = browser.capture_video_i420(vx, vy, vw, vh, src_w, src_h)
                     hdr = struct.pack(
@@ -989,6 +1010,18 @@ def main() -> int:
     parser.add_argument("--chrome", default=None, help="Explicit path to Chrome/Edge executable")
     parser.add_argument("--fps", type=float, default=8.0, help="Maximum active capture rate (default: 8)")
     parser.add_argument("--video-fps", type=float, default=18.0, help="Maximum video overlay capture rate (default: 18)")
+    parser.add_argument(
+        "--overlay-max-w",
+        type=int,
+        default=OVERLAY_MAX_W,
+        help="Maximum video overlay width before guest scaling (default: 480)",
+    )
+    parser.add_argument(
+        "--overlay-max-h",
+        type=int,
+        default=OVERLAY_MAX_H,
+        help="Maximum video overlay height before guest scaling (default: 360)",
+    )
     parser.add_argument("--mute-audio", action="store_true", help="Mute headless browser audio (unmuted by default)")
     args = parser.parse_args()
 
@@ -1015,7 +1048,17 @@ def main() -> int:
                 continue
             t = threading.Thread(
                 target=serve_client,
-                args=(conn, addr, browser_path, args.url, args.fps, args.video_fps, args.mute_audio),
+                args=(
+                    conn,
+                    addr,
+                    browser_path,
+                    args.url,
+                    args.fps,
+                    args.video_fps,
+                    args.mute_audio,
+                    args.overlay_max_w,
+                    args.overlay_max_h,
+                ),
                 daemon=True,
             )
             t.start()
