@@ -62,6 +62,7 @@ const
   WM_SETFOCUS     = $0007;
   WM_PAINT        = $000F;
   WM_ERASEBKGND   = $0014;
+  WM_DISPLAYCHANGE = $007E;
   WM_KEYDOWN      = $0100;
   WM_KEYUP        = $0101;
   WM_CHAR         = $0102;
@@ -1328,6 +1329,12 @@ begin
         ClearDineOverlay
       else if gOvHasFrame then
         PresentOverlay(False);
+
+    WM_DISPLAYCHANGE:
+    begin
+      ClearDineOverlay;
+      ProbeDineOverlay(hwnd);
+    end;
 
     WM_SIZE:
     begin
