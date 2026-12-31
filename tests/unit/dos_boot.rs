@@ -3413,3 +3413,71 @@ fn pnp_bios_protected_mode_16bit_enumerates_with_custom_selectors(){
     assert_eq!(r.loaded.ram.load(0x8100, MemWidth::Byte).unwrap(), 1);
     assert_eq!(r.loaded.ram.load(0x8203, MemWidth::Dword).unwrap(), 0x030a_d041);
 }
+
+#[test]
+fn cross_page_x87_and_mmx_fetch_delivers_page_fault_not_ud(){
+    let setup_paged_pm32 = |bytes_at_end: &[u8], i686_mmx: bool| -> Loaded {
+        let mut disk = vec![0u8; 1440 * 1024];
+        disk[510..512].copy_from_slice(&[0x55, 0xaa]);
+        let mut p = boot::boot(&disk, 0).unwrap();
+        if i686_mmx {
+            p.image.cpu_model = pil_cpu::address::CpuModel::I686;
+            p.fpu = crate::fpu::Fpu::present();
+        }
+        // Flat 32-bit protected-mode GDT at 0x8000: 0x08 code, 0x10 data.
+        let gdt: [u64; 3] = [0, 0x00cf_9a00_0000_ffff, 0x00cf_9200_0000_ffff];
+        for (i, desc) in gdt.iter().enumerate() {
+            p.ram.write_bytes(0x8000 + (i as u32) * 8, &desc.to_le_bytes()).unwrap();
+        }
+        p.image.tables[0] = ((gdt.len() * 8 - 1) as u16, 0x8000);
+        // 32-bit IDT at 0x9000 with interrupt gates for #UD (6) -> 0x12000 and #PF (14) -> 0x12100.
+        let gate = |off: u32| -> u64 {
+            let lo = (off & 0xffff) | (0x0008 << 16);
+            let hi = (off & 0xffff_0000) | 0x8e00;
+            u64::from(lo) | (u64::from(hi) << 32)
+        };
+        p.image.tables[1] = (0x7ff, 0x9000);
+        p.ram.write_bytes(0x9000 + 6 * 8, &gate(0x12000).to_le_bytes()).unwrap();
+        p.ram.write_bytes(0x9000 + 14 * 8, &gate(0x12100).to_le_bytes()).unwrap();
+        // Handler #UD sets BX=0x0006 and halts; handler #PF sets BX=0x000e and halts.
+        p.ram.write_bytes(0x12000, &[0xbb, 0x06, 0x00, 0x00, 0x00, 0xfa, 0xf4]).unwrap();
+        p.ram.write_bytes(0x12100, &[0xbb, 0x0e, 0x00, 0x00, 0x00, 0xfa, 0xf4]).unwrap();
+        // Identity-map the low 4 MiB except leave linear 0x11000 not present.
+        p.ram.store(0x1000, MemWidth::Dword, 0x2007).unwrap();
+        for i in 0..1024u32 {
+            p.ram.store(0x2000 + 4 * i, MemWidth::Dword, (i << 12) | 7).unwrap();
+        }
+        p.ram.store(0x2000 + 4 * 0x11, MemWidth::Dword, 0).unwrap();
+        p.image.msw = 0x11; // PE | ET (x87 available, EM=0, TS=0)
+        p.image.real_mode = false;
+        p.image.paging = true;
+        p.image.controls[1] = 0x1000;
+        let code32 = pil_cpu::address::SegmentAccess::Code { readable: true, conforming: false, big: true, dpl: 0 };
+        let data32 = pil_cpu::address::SegmentAccess::Data { writable: true, expand_down: false, big: true, dpl: 0 };
+        for (reg, sel, access) in [
+            (pil_cpu::address::SegmentRegister::Cs, 0x08u16, code32),
+            (pil_cpu::address::SegmentRegister::Ds, 0x10, data32),
+            (pil_cpu::address::SegmentRegister::Es, 0x10, data32),
+            (pil_cpu::address::SegmentRegister::Ss, 0x10, data32),
+        ] {
+            p.selectors[reg.index()] = sel;
+            p.image.selectors[reg.index()] = sel;
+            p.image.segments[reg.index()] = pil_cpu::address::SegmentCache { base: 0, limit: u32::MAX, access };
+        }
+        p.cpu.regs[4] = 0x10f00;
+        let start = 0x11000u32 - bytes_at_end.len() as u32;
+        p.ram.write_bytes(start, bytes_at_end).unwrap();
+        p.cpu.eip = start;
+        p
+    };
+
+    // Case 1: x87 FSTP m64fp [disp32] (DD 1D ...) crossing into unmapped 0x11000.
+    let r_x87 = run(setup_paged_pm32(&[0xdd, 0x1d], false), 16).unwrap();
+    assert_eq!(r_x87.loaded.cpu.regs[3], 0x0e, "expected #PF handler, got {:?} stop={:?}", r_x87.exceptions, r_x87.stop);
+    assert_eq!(r_x87.loaded.image.controls[0], 0x11000);
+
+    // Case 2: MMX MOVQ mm, r/m64 (0F 6F ...) crossing into unmapped 0x11000.
+    let r_mmx = run(setup_paged_pm32(&[0x0f, 0x6f], true), 16).unwrap();
+    assert_eq!(r_mmx.loaded.cpu.regs[3], 0x0e, "expected #PF handler, got {:?} stop={:?}", r_mmx.exceptions, r_mmx.stop);
+    assert_eq!(r_mmx.loaded.image.controls[0], 0x11000);
+}

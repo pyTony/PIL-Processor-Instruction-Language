@@ -2323,8 +2323,14 @@ fn run_with_backend_inner(mut p:Loaded,budget:usize,output:&mut impl crate::host
                     },
                 }
             },
-            // The ordinary decoder retains ownership of malformed/non-x87 fetches.
-            Ok(None)|Err(_)=>{},
+            // Propagate fetch-time CPU faults (#PF/#GP across page or segment bounds)
+            // rather than letting the integer decoder misreport a partial x87 fetch as #UD.
+            Err(GuestError::Execution(e))=>match exception(&mut p,&e,&mut lazy){
+                Some(Ok(site))=>{exception_count+=1;*instructions.entry(format!("{} (vector {:02x}h)",crate::interrupt::name(site.vector),site.vector)).or_insert(0)+=1;if exceptions.len()<64{exceptions.push(site);}execution_steps+=1;continue;},
+                Some(Err(message))=>break Stop::Fault(message),
+                None=>break Stop::Fault(format!("{e:?}")),
+            },
+            Ok(None)|Err(GuestError::Decode(_))=>{},
         }
         let prepared=backend.as_deref_mut().and_then(|b|b.decode(&p.image,&p.ram,p.cpu.eip));
         let decoded=match prepared.unwrap_or_else(||{let _span=crate::profile::span("decode_cache");p.cache.fetch(&p.image,&p.ram,p.cpu.eip)}){
@@ -2335,10 +2341,11 @@ fn run_with_backend_inner(mut p:Loaded,budget:usize,output:&mut impl crate::host
             },
             Err(GuestError::Decode(detail))=>{
                 if p.image.cpu_model.is_686()&&p.fpu.available(){
-                    if let Ok(Some(ins))=super::mmx::decode_with_default(|offset|{
+                    match super::mmx::decode_with_default(|offset|{
                         let bytes=p.image.fetch_signature(&p.ram,p.cpu.eip,offset+1)?;
                         Ok::<u8,GuestError>(bytes[offset as usize])
                     },p.image.segments[SegmentRegister::Cs.index()].default_32()){
+                        Ok(Some(ins))=>{
                         lazy.flush(&mut p.cpu.eflags,&mut p.cpu.undefined_flags);
                         match super::mmx::execute(&ins,&mut p.fpu,&mut p.cpu,&mut p.ram,&p.image){
                             Ok(super::mmx::Outcome::Completed)=>{
@@ -2386,6 +2393,13 @@ fn run_with_backend_inner(mut p:Loaded,budget:usize,output:&mut impl crate::host
                                 None=>break Stop::Fault(format!("{e:?}")),
                             },
                         }
+                        }
+                        Err(GuestError::Execution(e))=>match exception(&mut p,&e,&mut lazy){
+                            Some(Ok(site))=>{exception_count+=1;*instructions.entry(format!("{} (vector {:02x}h)",crate::interrupt::name(site.vector),site.vector)).or_insert(0)+=1;if exceptions.len()<64{exceptions.push(site);}execution_steps+=1;continue;},
+                            Some(Err(message))=>break Stop::Fault(message),
+                            None=>break Stop::Fault(format!("{e:?}")),
+                        },
+                        Ok(None)|Err(GuestError::Decode(_))=>{},
                     }
                 }
                 lazy.flush(&mut p.cpu.eflags,&mut p.cpu.undefined_flags);
