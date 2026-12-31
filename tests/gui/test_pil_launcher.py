@@ -430,6 +430,12 @@ class LauncherTests(unittest.TestCase):
         plain_err = s.classify_resume_failure((str(self.engine), "--dos-console"), "disk error")
         self.assertFalse(any(plain_err.values()))
 
+        self.assertTrue(s.is_load_failure(cmd, "HD0 (80h) contents changed since save"))
+        self.assertFalse(
+            s.is_load_failure(cmd, 'Loaded state from sample.pilstate in 44 ms\nError: "DOS stopped: unimplemented service"')
+        )
+        self.assertFalse(s.is_load_failure((str(self.engine), "--dos-console"), "disk error"))
+
         not_snap = self.images / "keep.img"
         not_snap.write_bytes(b"data")
         with self.assertRaises(ValueError):

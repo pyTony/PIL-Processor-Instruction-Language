@@ -718,6 +718,10 @@ impl SoundBlaster{
             0xe8=>self.answer(self.test_byte),
             0xf2=>self.raise_irq(false,pic),
             0xf3=>self.raise_irq(true,pic),
+            // Undocumented SB DSP status query returning 00h.
+            0xf8=>self.answer(0x00),
+            // SB16 DSP 4.xx internal test/RAM readback (matches QEMU/DOSBox/86Box).
+            0xf9=>self.answer(match args[0]{0x0e=>0xff,0x0f=>0x07,0x37=>0x38,_=>0x00}),
             // Jazz16 board revision probe. SB16 DSP 4.05 has no reply and
             // does not expect the two RAM-write arguments used by Jazz16.
             0xfa=>{},
@@ -735,7 +739,7 @@ impl SoundBlaster{
             return Ok(());
         }
         let required=match value{
-            0x04|0x08|0x0f|0x10|0x38|0x40|0xe0|0xe4=>1,
+            0x04|0x08|0x0f|0x10|0x38|0x40|0xe0|0xe4|0xf9=>1,
             0x05|0x0e|0x14|0x41|0x42|0x48|0x80=>2,
             0xb0|0xb2|0xb4|0xb6|0xb8|0xba|0xbc|0xbe|
             0xc0|0xc2|0xc4|0xc6|0xc8|0xca|0xcc|0xce=>3,
@@ -1353,6 +1357,14 @@ mod tests{
         assert_eq!(read(&mut sb,&mut pic,&ram,0x22a),0xf8);
         for b in [0x0fu8,0x83]{write(&mut sb,&mut pic,&ram,0x22c,b);}
         assert_eq!(read(&mut sb,&mut pic,&ram,0x22a),0x00);
+        // F8h returns 00h; F9h returns SB16 internal test/RAM readback values.
+        write(&mut sb,&mut pic,&ram,0x22c,0xf8);
+        assert_eq!(read(&mut sb,&mut pic,&ram,0x22a),0x00);
+        for (arg,expected) in [(0x0eu8,0xffu8),(0x0f,0x07),(0x37,0x38),(0x00,0x00)]{
+            write(&mut sb,&mut pic,&ram,0x22c,0xf9);
+            write(&mut sb,&mut pic,&ram,0x22c,arg);
+            assert_eq!(read(&mut sb,&mut pic,&ram,0x22a),expected);
+        }
         for b in [0x42u8,0x56,0x22]{write(&mut sb,&mut pic,&ram,0x22c,b);}
         assert_eq!(sb.input_rate,22_050);
         // ADC/recording commands stop explicitly.

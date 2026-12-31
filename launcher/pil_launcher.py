@@ -978,7 +978,7 @@ def main():
                     log.seek(max(0, log.seek(0, 2) - 1800))
                     detail = log.read().decode("utf-8", "replace").strip()
                     log.close()
-                if code and "--load-state" in card.command:
+                if code and snapshots.is_load_failure(card.command, detail):
                     resume_failed_dialog(name, detail, card)
                 elif code:
                     messagebox.showerror(name, detail or f"Exited with code {code}. Check the media and configuration.", parent=app)
