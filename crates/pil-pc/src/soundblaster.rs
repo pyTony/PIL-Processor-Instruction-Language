@@ -114,11 +114,15 @@ impl Dma1{
         };
         Some(result)
     }
-    fn take(&mut self,ram:&Ram,wanted:usize)->Result<Vec<u8>,String>{
-        if self.masked||wanted==0{return Ok(Vec::new());}
+    fn validate_mode(&self)->Result<(),String>{
         if self.mode&3!=1||self.mode>>2&3!=2{
             return Err(format!("Sound Blaster requires DMA channel 1 memory-to-device mode (got {:02X}h)",self.mode));
         }
+        Ok(())
+    }
+    fn take(&mut self,ram:&Ram,wanted:usize)->Result<Vec<u8>,String>{
+        if self.masked||wanted==0{return Ok(Vec::new());}
+        self.validate_mode()?;
         let mut bytes=Vec::with_capacity(wanted);
         while bytes.len()<wanted{
             let size=(wanted-bytes.len()).min(usize::from(self.left)+1);
@@ -188,11 +192,15 @@ impl Dma5{
         };
         Some(result)
     }
-    fn take(&mut self,ram:&Ram,wanted_words:usize)->Result<Vec<u8>,String>{
-        if self.masked||wanted_words==0{return Ok(Vec::new());}
+    fn validate_mode(&self)->Result<(),String>{
         if self.mode&3!=1||self.mode>>2&3!=2{
             return Err(format!("Sound Blaster requires DMA channel 5 memory-to-device mode (got {:02X}h)",self.mode));
         }
+        Ok(())
+    }
+    fn take(&mut self,ram:&Ram,wanted_words:usize)->Result<Vec<u8>,String>{
+        if self.masked||wanted_words==0{return Ok(Vec::new());}
+        self.validate_mode()?;
         let mut bytes=Vec::with_capacity(wanted_words*2);
         let mut got_words=0usize;
         while got_words<wanted_words{
@@ -558,7 +566,25 @@ impl SoundBlaster{
     /// Audio blocks already prepared for the host; removing them does not
     /// change DSP timing, DMA state, or the PIC.
     pub fn take_pcm(&mut self)->Vec<(u32,Vec<i16>)>{self.pcm.drain(..).collect()}
-    fn start_dma(&mut self,ram:&Ram,samples:usize,auto:bool,is_16bit:bool,stereo:bool,signed:bool,legacy:bool,at:u64)->Result<(),String>{
+    fn arm_dma(&mut self,samples:usize,auto:bool,is_16bit:bool,stereo:bool,signed:bool,legacy:bool,at:u64)->Result<(),String>{
+        let use_dma5=is_16bit&&self.hdma_enabled;
+        let masked=if use_dma5{self.dma5.masked}else{self.dma.masked};
+        if masked{
+            // Windows can start the DSP before unmasking the ISA channel.
+            // Preserve the request rather than dropping the whole block.
+            self.playback=Some(Playback{deadline:at,remaining:None,auto,waiting_dma:true,
+                is_16bit,stereo,signed,samples,legacy,is_silence:false});
+            return Ok(());
+        }
+        if use_dma5{self.dma5.validate_mode()?;}else{self.dma.validate_mode()?;}
+        let duration=self.block_duration(samples,stereo,legacy);
+        self.playback=Some(Playback{
+            deadline:at.saturating_add(duration),remaining:None,auto,waiting_dma:false,
+            is_16bit,stereo,signed,samples,legacy,is_silence:false,
+        });
+        Ok(())
+    }
+    fn transfer_dma(&mut self,ram:&Ram,samples:usize,is_16bit:bool,stereo:bool,signed:bool,legacy:bool)->Result<bool,String>{
         let use_dma5=is_16bit&&self.hdma_enabled;
         self.record("dma_request",if use_dma5{5}else{1},samples as u32);
         let bytes=if use_dma5{
@@ -567,13 +593,7 @@ impl SoundBlaster{
             self.dma.take(ram,if is_16bit{samples*2}else{samples})?
         };
         self.record("dma_bytes",if use_dma5{5}else{1},bytes.len() as u32);
-        if bytes.is_empty(){
-            // Windows can start the DSP before unmasking the ISA channel.
-            // Preserve the request rather than dropping the whole block.
-            self.playback=Some(Playback{deadline:at,remaining:None,auto,waiting_dma:true,
-                is_16bit,stereo,signed,samples,legacy,is_silence:false});
-            return Ok(());
-        }
+        if bytes.is_empty(){return Ok(false);}
         let mut decoded:Vec<i16>=if is_16bit{
             bytes.chunks_exact(2).map(|c|{
                 let raw=u16::from_le_bytes([c[0],c[1]]);
@@ -584,7 +604,6 @@ impl SoundBlaster{
                 if signed{(i16::from(b as i8))<<8}else{(i16::from(b)-128)<<8}
             }).collect()
         };
-        let actual_samples=decoded.len();
         if stereo{
             decoded=decoded.chunks(2).map(|c|match c{
                 [l,r]=>((i32::from(*l)+i32::from(*r))/2) as i16,
@@ -594,12 +613,7 @@ impl SoundBlaster{
         }
         let frame_rate=if legacy&&stereo{(self.rate/2).max(4_000)}else{self.rate};
         self.queue_pcm(decoded,frame_rate,!legacy);
-        let duration=self.block_duration(actual_samples,stereo,legacy);
-        self.playback=Some(Playback{
-            deadline:at.saturating_add(duration),remaining:None,auto,waiting_dma:false,
-            is_16bit,stereo,signed,samples,legacy,is_silence:false,
-        });
-        Ok(())
+        Ok(true)
     }
 
     pub fn dma_active(&self)->bool{
@@ -634,32 +648,36 @@ impl SoundBlaster{
             if masked{return Ok(());}
             let play=self.playback.take().unwrap();
             // The block starts now, not at the earlier masked command.
-            self.start_dma(ram,play.samples,play.auto,play.is_16bit,play.stereo,play.signed,play.legacy,self.now)?;
+            self.arm_dma(play.samples,play.auto,play.is_16bit,play.stereo,play.signed,play.legacy,self.now)?;
             return Ok(());
         }
         if play.deadline>self.now{return Ok(());}
         let irq_was_pending=self.pending_irq();
         let play=self.playback.take().unwrap();
+        if !play.is_silence&&!irq_was_pending{
+            let transferred=self.transfer_dma(ram,play.samples,play.is_16bit,play.stereo,play.signed,play.legacy)?;
+            if !transferred{
+                // DMA was masked before completion; preserve auto-init wait without a bogus IRQ.
+                if play.auto{
+                    self.playback=Some(Playback{
+                        deadline:self.now,remaining:None,auto:true,waiting_dma:true,
+                        is_16bit:play.is_16bit,stereo:play.stereo,signed:play.signed,
+                        samples:play.samples,legacy:play.legacy,is_silence:false,
+                    });
+                }
+                return Ok(());
+            }
+        }
         self.raise_irq(play.is_16bit,pic);
         if play.auto&&!play.is_silence{
             let next_samples=if play.legacy{usize::from(self.block_length)+1}else{play.samples};
             let duration=self.block_duration(next_samples,play.stereo,play.legacy);
-            if irq_was_pending{
-                // Guest has not acknowledged the previous DMA IRQ yet, so the ring
-                // buffer is stale. Do not replay stale audio into the PCM queue.
-                self.playback=Some(Playback{
-                    deadline:self.now.saturating_add(duration),remaining:None,auto:true,
-                    waiting_dma:false,is_16bit:play.is_16bit,stereo:play.stereo,signed:play.signed,
-                    samples:next_samples,legacy:play.legacy,is_silence:false,
-                });
-            }else{
-                let next_at=if self.now>=play.deadline.saturating_add(duration){self.now}else{play.deadline};
-                self.start_dma(ram,next_samples,true,play.is_16bit,play.stereo,play.signed,play.legacy,next_at)?;
-            }
+            let next_at=if irq_was_pending||self.now>=play.deadline.saturating_add(duration){self.now}else{play.deadline};
+            self.arm_dma(next_samples,true,play.is_16bit,play.stereo,play.signed,play.legacy,next_at)?;
         }
         Ok(())
     }
-    fn execute(&mut self,command:u8,args:&[u8],ram:&Ram,pic:&mut Pair)->Result<(),String>{
+    fn execute(&mut self,command:u8,args:&[u8],_ram:&Ram,pic:&mut Pair)->Result<(),String>{
         match command{
             // ASP/CSP probes when no ASP chip is fitted. The Windows 95
             // SB16 driver sends 05h,00h,00h followed by the status query 03h.
@@ -675,15 +693,15 @@ impl SoundBlaster{
             0x10=>self.queue(args),
             0x14=>{
                 let len=usize::from(u16::from_le_bytes([args[0],args[1]]))+1;
-                self.start_dma(ram,len,false,false,false,false,true,self.now)?;
+                self.arm_dma(len,false,false,false,false,true,self.now)?;
             },
             0x1c|0x90=>{
                 let stereo=self.mixer.sbpro_stereo();
-                self.start_dma(ram,usize::from(self.block_length)+1,true,false,stereo,false,true,self.now)?;
+                self.arm_dma(usize::from(self.block_length)+1,true,false,stereo,false,true,self.now)?;
             },
             0x91=>{
                 let stereo=self.mixer.sbpro_stereo();
-                self.start_dma(ram,usize::from(self.block_length)+1,false,false,stereo,false,true,self.now)?;
+                self.arm_dma(usize::from(self.block_length)+1,false,false,stereo,false,true,self.now)?;
             },
             0x20=>self.answer(0x80), // silent/unconnected ADC
             // MIDI Write Poll (1 data byte): external MIDI OUT is unconnected,
@@ -718,7 +736,7 @@ impl SoundBlaster{
                 let stereo=mode&0x20!=0;
                 let signed=mode&0x10!=0;
                 let samples=usize::from(u16::from_le_bytes([args[1],args[2]]))+1;
-                self.start_dma(ram,samples,auto,is_16bit,stereo,signed,false,self.now)?;
+                self.arm_dma(samples,auto,is_16bit,stereo,signed,false,self.now)?;
             },
             0xb8|0xba|0xbc|0xbe|0xc8|0xca|0xcc|0xce=>{
                 return Err(format!("Sound Blaster DSP ADC/recording command {command:02X}h is not modelled"));
@@ -850,7 +868,7 @@ impl SoundBlaster{
                 if value&1!=0{self.reset_high=true;}
                 else if self.reset_high{
                     self.reset_high=false;self.reply.clear();self.pending=None;
-                    self.playback=None;self.pcm.clear();
+                    self.playback=None;
                     self.irq8_pending=false;self.irq16_pending=false;
                     self.speaker_on=false;
                     self.answer(0xaa);
@@ -1073,13 +1091,21 @@ mod tests{
         assert!(!sb.pending_irq());
         write(&mut sb,&mut pic,&ram,0x0a,1);
         sb.tick(Some(100_001),&ram,&mut pic).unwrap();
-        assert_eq!(sb.dma.left,1375);
+        assert_eq!(sb.dma.left,2751);
         assert!(!sb.playback.as_ref().unwrap().waiting_dma);
-        assert_eq!(sb.take_pcm()[0].1.len(),1376);
-        let deadline=100_001+1376*u64::from(PIT_HZ)/22050;
+        assert!(sb.take_pcm().is_empty());
+        let block_ticks=1376*u64::from(PIT_HZ)/22050;
+        let deadline=100_001+block_ticks;
         sb.tick(Some(deadline-1),&ram,&mut pic).unwrap();
         assert!(!sb.pending_irq());
+        assert_eq!(sb.dma.left,2751);
         sb.tick(Some(deadline),&ram,&mut pic).unwrap();
+        assert!(sb.pending_irq());
+        assert!(!sb.dma.terminal);
+        assert_eq!(sb.dma.left,1375);
+        assert_eq!(sb.take_pcm()[0].1.len(),1376);
+        assert_eq!(read(&mut sb,&mut pic,&ram,0x22e),0x2a);
+        sb.tick(Some(deadline+block_ticks),&ram,&mut pic).unwrap();
         assert!(sb.pending_irq());
         assert!(sb.dma.terminal);
         assert_eq!(sb.dma.left,2751);
@@ -1098,8 +1124,13 @@ mod tests{
         assert!(!sb.pending_irq());
         write(&mut sb,&mut pic,&ram,0x22c,0xd6);
         sb.tick(Some(1001),&ram,&mut pic).unwrap();
-        assert_eq!(sb.take_pcm()[0].1.len(),2);
+        assert!(!sb.playback.as_ref().unwrap().waiting_dma);
+        assert!(sb.take_pcm().is_empty());
         assert!(!sb.pending_irq());
+        let deadline=sb.playback.as_ref().unwrap().deadline;
+        sb.tick(Some(deadline),&ram,&mut pic).unwrap();
+        assert_eq!(sb.take_pcm()[0].1.len(),2);
+        assert!(sb.pending_irq());
         write(&mut sb,&mut pic,&ram,0x226,1);
         write(&mut sb,&mut pic,&ram,0x226,0);
         sb.tick(Some(10000),&ram,&mut pic).unwrap();
@@ -1115,11 +1146,13 @@ mod tests{
         write(&mut sb,&mut pic,&ram,0x22c,0x14);
         write(&mut sb,&mut pic,&ram,0x22c,1);
         write(&mut sb,&mut pic,&ram,0x22c,0);
-        assert_eq!(sb.take_pcm(),vec![(11_025,vec![-32768,32512])]);
+        assert!(sb.take_pcm().is_empty());
         assert!(!sb.pending_irq());
         sb.tick(Some(100),&ram,&mut pic).unwrap();
+        assert!(sb.take_pcm().is_empty());
         assert!(!sb.pending_irq());
         sb.tick(Some(1000),&ram,&mut pic).unwrap();
+        assert_eq!(sb.take_pcm(),vec![(11_025,vec![-32768,32512])]);
         assert!(sb.pending_irq());
         assert!(pic.soundblaster_ready(5));
         pic.acknowledge_soundblaster(5);
@@ -1137,12 +1170,13 @@ mod tests{
         ram.set_paging(Some(pil_cpu::memory::Paging{directory:0x1000,user:true,wp:true}));
         assert_eq!(ram.load(0x3fff,MemWidth::Byte).unwrap(),0x80);
         for value in [0xd1,0x14,1,0]{write(&mut sb,&mut pic,&ram,0x22c,value);}
-        assert_eq!(sb.take_pcm(),vec![(11_025,vec![-32768,32512])]);
+        assert!(sb.take_pcm().is_empty());
         assert!(ram.tlb_contains(0x3fff));
         assert_eq!(ram.load(0x3fff,MemWidth::Byte).unwrap(),0x80);
         assert!(ram.load(0x4000,MemWidth::Byte).unwrap_err().page.is_some());
         assert!(!sb.pending_irq());
         sb.tick(Some(1000),&ram,&mut pic).unwrap();
+        assert_eq!(sb.take_pcm(),vec![(11_025,vec![-32768,32512])]);
         assert!(sb.pending_irq());
         assert!(pic.soundblaster_ready(5));
     }
@@ -1164,17 +1198,20 @@ mod tests{
         sb.tick(Some(4000),&ram,&mut pic).unwrap();
         assert!(sb.playback.is_none());
         // SB 2.01 high-speed auto-init (90h) and single-cycle (91h) use the 48h block length.
+        assert_eq!(read(&mut sb,&mut pic,&ram,0x22e),0x2a);
         write(&mut sb,&mut pic,&ram,0x22c,0x90);
-        assert!(!sb.take_pcm().is_empty());
+        assert!(sb.take_pcm().is_empty());
         sb.tick(Some(6000),&ram,&mut pic).unwrap();assert!(sb.pending_irq());
+        assert!(!sb.take_pcm().is_empty());
         assert!(sb.playback.is_some());
         write(&mut sb,&mut pic,&ram,0x226,1);write(&mut sb,&mut pic,&ram,0x226,0);
         assert!(sb.playback.is_none());
         write(&mut sb,&mut pic,&ram,0x22c,0xd1);
         write(&mut sb,&mut pic,&ram,0x22c,0x48);write(&mut sb,&mut pic,&ram,0x22c,0);write(&mut sb,&mut pic,&ram,0x22c,0);
         write(&mut sb,&mut pic,&ram,0x22c,0x91);
-        assert!(!sb.take_pcm().is_empty());
+        assert!(sb.take_pcm().is_empty());
         sb.tick(Some(8000),&ram,&mut pic).unwrap();
+        assert!(!sb.take_pcm().is_empty());
         assert!(sb.playback.is_none());
     }
     #[test]fn clockless_dma_completion_advances_once_per_poll(){
@@ -1322,14 +1359,15 @@ mod tests{
         setup5(&mut sb,&mut pic,&ram,3,0xffff,0x03,0x59);
         // Set 44.1 kHz output rate (41h big-endian), start 16-bit signed stereo auto-init (B6h, 4 samples).
         for b in [0x41u8,0xac,0x44,0xb6,0x30,0x03,0x00]{write(&mut sb,&mut pic,&ram,0x22c,b);}
-        // 4 samples = 2 stereo frames: (0x2000 + 0x4000)/2 = 0x3000, (-0x1000 + 0x1000)/2 = 0.
-        assert_eq!(sb.take_pcm(),vec![(44_100,vec![0x3000,0])]);
+        assert!(sb.take_pcm().is_empty());
         // Pause 16-bit DMA (D5h), verify IRQ does not fire past deadline, then resume (D6h).
         write(&mut sb,&mut pic,&ram,0x22c,0xd5);
         sb.tick(Some(2_000),&ram,&mut pic).unwrap();
         assert!(!sb.pending_irq());
         write(&mut sb,&mut pic,&ram,0x22c,0xd6);
         sb.tick(Some(4_000),&ram,&mut pic).unwrap();
+        // 4 samples = 2 stereo frames: (0x2000 + 0x4000)/2 = 0x3000, (-0x1000 + 0x1000)/2 = 0.
+        assert_eq!(sb.take_pcm(),vec![(44_100,vec![0x3000,0])]);
         assert!(sb.pending_irq());
         assert!(pic.soundblaster_ready(5));
         // Mixer 82h reports bit 1 (16-bit IRQ) + bit 5 (0x20) = 0x22.
@@ -1362,8 +1400,9 @@ mod tests{
         setup(&mut sb,&mut pic,&ram,1,0x2000,0,0x49);
         // C0h 8-bit single-cycle unsigned mono works even without D1h.
         for b in [0xc0u8,0x00,0x01,0x00]{write(&mut sb,&mut pic,&ram,0x22c,b);}
-        assert_eq!(sb.take_pcm(),vec![(11_025,vec![0,-32768])]);
+        assert!(sb.take_pcm().is_empty());
         sb.tick(Some(2_000),&ram,&mut pic).unwrap();
+        assert_eq!(sb.take_pcm(),vec![(11_025,vec![0,-32768])]);
         write(&mut sb,&mut pic,&ram,0x224,0x82);
         assert_eq!(read(&mut sb,&mut pic,&ram,0x225),0x21);
         assert_eq!(read(&mut sb,&mut pic,&ram,0x22e),0x2a);
@@ -1413,7 +1452,7 @@ mod tests{
         setup5(&mut sb,&mut pic,&ram,3,0x0000,0x02,0x59);
         for b in [0x41u8,0xac,0x44,0xb6,0x30,0x03,0x00]{write(&mut sb,&mut pic,&ram,0x22c,b);}
         let deadline=sb.playback.as_ref().unwrap().deadline;
-        assert_eq!(sb.take_pcm().len(),1);
+        assert!(sb.take_pcm().is_empty());
         // Stall by 5 blocks in a single tick: only 1 block is queued and IRQ16 raises.
         sb.tick(Some(deadline*5),&ram,&mut pic).unwrap();
         assert_eq!(sb.take_pcm().len(),1);
@@ -1444,6 +1483,8 @@ mod tests{
         ram.store(0x2001,MemWidth::Byte,0x00).unwrap();
         setup(&mut sb,&mut pic,&ram,1,0x2000,0,0x59);
         for b in [0xd1u8,0x48,0x03,0x00,0x1c]{write(&mut sb,&mut pic,&ram,0x22c,b);}
+        let deadline=sb.playback.as_ref().unwrap().deadline;
+        sb.tick(Some(deadline),&ram,&mut pic).unwrap();
         assert!(sb.dma.terminal);
         let pcm=sb.take_pcm();
         assert_eq!(pcm.len(),1);
@@ -1456,11 +1497,81 @@ mod tests{
         ram.store(0x20002,MemWidth::Word,0xc000).unwrap();
         setup5(&mut sb,&mut pic,&ram,1,0x0000,0x02,0x59);
         for b in [0xb6u8,0x10,0x03,0x00]{write(&mut sb,&mut pic,&ram,0x22c,b);}
+        let deadline=sb.playback.as_ref().unwrap().deadline;
+        sb.tick(Some(deadline),&ram,&mut pic).unwrap();
         assert!(sb.dma5.terminal);
         let pcm=sb.take_pcm();
         assert_eq!(pcm.len(),1);
         assert_eq!(pcm[0].1.len(),4);
         assert!(pcm[0].1[0]>0 && pcm[0].1[1]<0 && pcm[0].1[2]>0 && pcm[0].1[3]<0);
+    }
+    #[test]fn double_buffered_auto_init_dma5_stays_in_phase_with_isr_refills(){
+        let(mut sb,mut pic,mut ram)=(SoundBlaster::default(),Pair::default(),Ram::new(1<<20));
+        let write_half=|ram:&mut Ram,half:u32,val:u16|{
+            for i in 0..4u32{
+                ram.store(0x20000+half*8+i*2,MemWidth::Word,u32::from(val)).unwrap();
+            }
+        };
+        let read_left=|sb:&mut SoundBlaster,pic:&mut Pair,ram:&Ram|->u16{
+            write(sb,pic,ram,0xd8,0);
+            let lo=read(sb,pic,ram,0xc6);
+            let hi=read(sb,pic,ram,0xc6);
+            u16::from_le_bytes([lo,hi])
+        };
+        // 2-half ring buffer: count = 7 (8 words = 2 * 4 words).
+        write_half(&mut ram,0,0x1000);
+        write_half(&mut ram,1,0x2000);
+        setup5(&mut sb,&mut pic,&ram,7,0x0000,0x02,0x59);
+        for b in [0x41u8,0x56,0x22,0xb6,0x30,0x03,0x00]{write(&mut sb,&mut pic,&ram,0x22c,b);}
+        assert_eq!(read_left(&mut sb,&mut pic,&ram),7);
+        assert!(sb.take_pcm().is_empty());
+
+        // Block 1 completes (Half A -> chunk 0): C6h reads 3 (start of Half B).
+        let d1=sb.playback.as_ref().unwrap().deadline;
+        sb.tick(Some(d1),&ram,&mut pic).unwrap();
+        assert!(sb.pending_irq());
+        assert_eq!(read(&mut sb,&mut pic,&ram,0x22f),0);
+        assert_eq!(read_left(&mut sb,&mut pic,&ram),3);
+        let p0=sb.take_pcm();
+        assert_eq!(p0.len(),1);
+        assert!(p0[0].1.iter().all(|&s|(s-0x1000).abs()<=20));
+        write_half(&mut ram,0,0x3000);
+
+        // Block 2 completes (Half B -> chunk 1): C6h reads 7 (wrapped to Half A).
+        let d2=sb.playback.as_ref().unwrap().deadline;
+        sb.tick(Some(d2),&ram,&mut pic).unwrap();
+        assert!(sb.pending_irq());
+        assert_eq!(read(&mut sb,&mut pic,&ram,0x22f),0);
+        assert_eq!(read_left(&mut sb,&mut pic,&ram),7);
+        let p1=sb.take_pcm();
+        assert_eq!(p1.len(),1);
+        assert!(p1[0].1.iter().all(|&s|(s-0x2000).abs()<=40));
+        write_half(&mut ram,1,0x4000);
+
+        // Block 3 completes (Half A -> fresh chunk 2, NOT stale chunk 0).
+        let d3=sb.playback.as_ref().unwrap().deadline;
+        sb.tick(Some(d3),&ram,&mut pic).unwrap();
+        assert!(sb.pending_irq());
+        assert_eq!(read(&mut sb,&mut pic,&ram,0x22f),0);
+        assert_eq!(read_left(&mut sb,&mut pic,&ram),3);
+        let p2=sb.take_pcm();
+        assert_eq!(p2.len(),1);
+        assert!(p2[0].1.iter().all(|&s|(s-0x3000).abs()<=60));
+
+        // Block 4 completes (Half B -> fresh chunk 3). Resetting DSP preserves queued PCM.
+        let d4=sb.playback.as_ref().unwrap().deadline;
+        sb.tick(Some(d4),&ram,&mut pic).unwrap();
+        assert!(sb.pending_irq());
+        assert_eq!(read(&mut sb,&mut pic,&ram,0x22f),0);
+        assert_eq!(read_left(&mut sb,&mut pic,&ram),7);
+        write(&mut sb,&mut pic,&ram,0x22c,0xd5);
+        write(&mut sb,&mut pic,&ram,0x22c,0xd9);
+        write(&mut sb,&mut pic,&ram,0x226,1);
+        write(&mut sb,&mut pic,&ram,0x226,0);
+        assert!(sb.playback.is_none());
+        let p3=sb.take_pcm();
+        assert_eq!(p3.len(),1);
+        assert!(p3[0].1.iter().all(|&s|(s-0x4000).abs()<=80));
     }
     #[test]fn invalid_dma_mode_and_unknown_dsp_command_are_explicit(){
         let(mut sb,mut pic,ram)=(SoundBlaster::default(),Pair::default(),Ram::new(1<<20));
