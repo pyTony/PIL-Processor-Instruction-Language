@@ -227,3 +227,104 @@ def command(engine, state, paths, *, force=False):
         if disk.flag:
             args.extend((disk.flag, str(path)))
     return tuple(args)
+
+
+def snapshot_path_from_command(command):
+    """Return the `--load-state` Path from a launch command, or None."""
+    try:
+        idx = command.index("--load-state")
+    except ValueError:
+        return None
+    if idx + 1 >= len(command):
+        return None
+    return Path(command[idx + 1])
+
+
+def command_without_folder_drive(command, empty_dir):
+    """Replace `--hd-folder <dir>` with an empty temp dir, keeping geometry flags."""
+    try:
+        idx = command.index("--hd-folder")
+    except ValueError:
+        return None
+    if idx + 1 >= len(command):
+        return None
+    updated = list(command)
+    updated[idx + 1] = str(empty_dir)
+    return tuple(updated)
+
+
+def command_without_cdrom(command):
+    """Remove `--cdrom <path>` from a resume command, or return None if absent."""
+    try:
+        idx = command.index("--cdrom")
+    except ValueError:
+        return None
+    if idx + 1 >= len(command):
+        return None
+    return tuple(command[:idx]) + tuple(command[idx + 2:])
+
+
+def remove_snapshot(path, database=DATABASE):
+    """Delete a `.pilstate` file, its thumbnail(s), and saved media mappings."""
+    target = Path(path)
+    if target.suffix.lower() != ".pilstate" or not target.is_file():
+        raise ValueError("Only an existing .pilstate snapshot file can be removed.")
+    resolved = target.resolve()
+    removed = []
+    for candidate in (
+        resolved,
+        resolved.with_name(resolved.name + ".ppm"),
+        resolved.with_name(resolved.name + ".png"),
+    ):
+        if candidate.is_file():
+            candidate.unlink()
+            removed.append(candidate)
+    if database.exists():
+        db = sqlite3.connect(database)
+        try:
+            db.execute("DELETE FROM media WHERE state=?", (str(resolved),))
+            db.commit()
+        except sqlite3.OperationalError:
+            pass
+        finally:
+            db.close()
+    return removed
+
+
+def classify_resume_failure(command, detail):
+    """Classify a failed `--load-state` resume into safe recovery actions."""
+    snap = snapshot_path_from_command(command)
+    if snap is None:
+        return {
+            "can_force": False,
+            "can_drop_folder": False,
+            "can_drop_cdrom": False,
+            "can_remove_snapshot": False,
+        }
+    lower = (detail or "").casefold()
+    can_force = (
+        "contents changed since save" in lower
+        and "--cow" in command
+        and "--force-load-state" not in command
+    )
+    can_drop_folder = False
+    if "--hd-folder" in command:
+        idx = command.index("--hd-folder")
+        if idx + 1 < len(command):
+            folder_name = Path(command[idx + 1]).name.casefold()
+            markers = ("no longer fit", "--hd-folder", "folder", "cylinder", "hd1", "does not fit")
+            can_drop_folder = any(m in lower for m in markers) or bool(folder_name and folder_name in lower)
+    can_drop_cdrom = False
+    if "--cdrom" in command:
+        idx = command.index("--cdrom")
+        if idx + 1 < len(command):
+            cd_name = Path(command[idx + 1]).name.casefold()
+            markers = ("cd-rom", "cdrom", ".iso", "0xe0")
+            can_drop_cdrom = any(m in lower for m in markers) or bool(cd_name and cd_name in lower)
+    can_remove_snapshot = snap.suffix.lower() == ".pilstate" and snap.is_file()
+    return {
+        "can_force": can_force,
+        "can_drop_folder": can_drop_folder,
+        "can_drop_cdrom": can_drop_cdrom,
+        "can_remove_snapshot": can_remove_snapshot,
+    }
