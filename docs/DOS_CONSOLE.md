@@ -1,7 +1,9 @@
 # DOS console in Rust: `pil --dos-console`
 
-For Android/Termux touch graphics without X11 or Tk, use the
-[loopback browser interface](TERMUX_WEB.md) with the same DOS session backend.
+For Android/Termux graphics without X11 or Tk, see the
+[native Dine Display viewer](DINE_DISPLAY.md) or optional
+[loopback browser interface](TERMUX_WEB.md); both use existing PIL/Dine
+execution rather than an alternative CPU engine.
 
 ## Native Windows held keys
 

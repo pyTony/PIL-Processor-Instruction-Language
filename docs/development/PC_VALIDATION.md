@@ -5,7 +5,7 @@ This replaces the [Linux boot plan](../history/plans/LINUX_BOOT_PLAN.md),
 and [December boot handoff](../history/plans/PC_BOOT_HANDOFF.md).
 For direct ELF or PE execution use the [cross-OS plan](CROSS_OS_NATIVE_TARGETS_PLAN.md).
 
-## Baseline on 27 December 2026
+## Reference baseline recorded on 27 December 2026
 
 The shared [machine and firmware](DINE_ARCHITECTURE.md) boot disk and CD
 images. Protected-mode execution uses [guarded blocks](BLOCK_COMPILER.md).
@@ -38,7 +38,19 @@ Record the commit, guest build, CPU, RAM, media, display driver and exact
    windowed command prompt. Repeat the [driver and scanout checks](GRAPHICS_COMPATIBILITY.md),
    including pointer trails and bitmap corruption. Save a file, restart
    without copy-on-write, and verify its contents after a warm restart
-   and a fresh boot. Record shutdown and restart separately.
+   and a fresh boot. Record shutdown and restart separately. Installation,
+   the desktop and a windowed MS-DOS Prompt were previously demonstrated;
+   [#617](https://github.com/pyTony/PIL-Processor-Instruction-Language/pull/617) reports a subsequent headless
+   HDD boot using the original DINE display driver. For a persistence check
+   use a disposable writable HDD copy; verify the exact saved file contents,
+   not merely a successful boot or snapshot restore. Separately test persistent
+   COW if needed; a volatile COW run cannot establish base-image persistence.
+4. **ReactOS.** [#564](https://github.com/pyTony/PIL-Processor-Instruction-Language/pull/564) reports a successful
+   installed ReactOS 0.4.16 COW HDD desktop boot and verified mouse movement
+   after correcting COM1 IRQ4 starvation. Do not conflate this with a LiveCD
+   run. For [#510](https://github.com/pyTony/PIL-Processor-Instruction-Language/issues/510), record the exact
+   LiveCD revision and current dev SHA, and verify desktop keyboard/mouse,
+   redraw, command prompt and CD-ROM file access.
 
 Keep guest media and private logs outside Git. Reduce failures to original
 fixtures in the shared CPU, BIOS or device layer.

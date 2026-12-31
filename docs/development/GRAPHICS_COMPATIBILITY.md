@@ -2,11 +2,14 @@
 
 ## Scope and evidence
 
-Windows 95 stopped on IN from 03D1h after changing the display driver.
-The known working baseline is standard 16-colour VGA (including the repaired
-pointer), 16-bit and true-colour modes. High-resolution monochrome and a
-standard SVGA driver failed in user testing; the exact driver IDs and their
-complete probe sequences have not yet been captured.
+An earlier Windows 95 test stopped on IN from 03D1h during driver changes.
+Standard 16-colour VGA and several high/true-colour modes were demonstrated;
+some higher-resolution and alternate driver probes failed. Treat these
+as historical observations, not the latest guest result. The
+[original DINE.DRV kit](../../programs/win95/dine_drv/README.md) and
+[GPU display plan](GPU_DISPLAY_PLAN.md) document subsequent 8/16/32-bpp
+driver work and evidence. Retest any driver-specific failure on the
+revision and configuration being investigated.
 
 PIL already has common PC VGA registers (`pil-pc`), VGA/SVGA VRAM
 (`pil-cpu`) and VBE BIOS services (`pil-bios`). Direct DOS uses the
@@ -41,26 +44,28 @@ changes; fullscreen and restart in MS-DOS mode are separate test cases.
 | G6 Win95 drivers | fullscreen/windowed DOS, then desktop driver | Capture failing driver identity, register probes and framebuffer |
 | G7 DOS compatibility | DOSPROBE; existing TIMEIT/FACTOR/RECURFIB/MANDVGA | Distinguish DOS service, hardware and host execution differences |
 
-The first increment covers G1 probe handling, VBE planar register consistency,
-mode rejection and viewport/capacity validation; tests are provided, not
-assumed green. Mode 0Fh remains unsupported. The all-mode Rust regression
+The original first increment covered G1 probe handling, VBE planar register
+consistency, mode rejection and viewport/capacity validation. Use the
+current test results rather than assuming the historical tests pass. Mode 0Fh remains unsupported. The all-mode Rust regression
 checks set/get, geometry, last-byte bank access and linear/banked alias
 (where advertised), not complete pixel scanout.
 
 ## Capability and VRAM policy
 
-Currently the packed SVGA adapter has 4 MiB; planar VBE modes allocate
-whole 64 KiB banks per plane. Retain the current advertised list until every
-existing mode has a reference/host scanout baseline. Do not add a resolution
+The packed SVGA adapter capacity and supported modes are defined by the
+[VRAM code](../../crates/pil-cpu/src/svga_vram.rs) and
+[VBE implementation](../../crates/pil-bios/src/vbe.rs). Planar VBE modes
+allocate whole 64 KiB banks per plane. Retain the advertised list until
+every existing mode has a reference/host scanout baseline. Do not add a resolution
 merely because its framebuffer fits a nominal memory size.
 
-Next increment: introduce one validated adapter capability registry shared
+For future capability changes, use one validated adapter capability registry shared
 by VBE mode-list generation, mode-info and set-mode, using actual configured
 VRAM and the implemented pixel formats, pitch and scanout bounds. Make VRAM
 configuration explicit in the machine/CLI; audit the bank number, LFB
 physical aperture, system RAM overlap, DOS/boot/native paths, save state,
 reported memory and allocation/copy cost before increasing the maximum.
-`--vram max` is a proposed interface, not currently implemented.
+`--vram max` is a proposal, not a command promised by this guide; check the CLI help before attempting it.
 A maximum setting must advertise only tested modes, with valid pitch and
 page counts. Historical chipset profiles retain their hardware limits.
 No Win95 driver should be told it has an unsupported vendor chipset.

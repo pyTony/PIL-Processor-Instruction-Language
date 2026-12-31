@@ -78,8 +78,8 @@ coverage. All former Check commands are retained across these modules.
 
 ## Nightly and manual runs
 
-Full CI runs daily at 01:23 UTC on the default branch (currently dev). GitHub
-schedules only default-branch workflows, and may delay scheduled runs. It runs
+Full CI uses the schedule in [its workflow definition](../../.github/workflows/full.yml).
+GitHub schedules only default-branch workflows and may delay scheduled runs. It runs
 all modules, including core checks, on both hosts where platform-sensitive.
 
 In GitHub Actions select **Full CI**, **Run workflow**, then select dev or the PR

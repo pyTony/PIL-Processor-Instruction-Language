@@ -1,9 +1,28 @@
 # OS-agnostic GPU display plan (2D, video and 3D)
 
-This plan outlines the staged path from PIL's current CPU framebuffer
-conversion and software blitting to a shared, OS-agnostic GPU pipeline backed
+This plan describes the staged transition from CPU framebuffer conversion
+and software blitting to a shared, OS-agnostic GPU pipeline backed
 by [Dine guest services](DINE_GUEST_SERVICES.md). Each stage is independently
 testable and keeps the existing software path as an automatic fallback.
+
+## Implementation status — 31 December 2026
+
+The stage descriptions below preserve the original design intent; use this
+status table and [current TODO](../../TODO.md) for the remaining work. Merged
+implementation and reported verification are not an end-to-end performance
+or compatibility guarantee.
+
+| Stage | Implemented on dev | Validation / remaining work |
+| --- | --- | --- |
+| 1A/1B — Native surfaces and presenter | [#601](https://github.com/pyTony/PIL-Processor-Instruction-Language/pull/601), [#603](https://github.com/pyTony/PIL-Processor-Instruction-Language/pull/603), [#611](https://github.com/pyTony/PIL-Processor-Instruction-Language/pull/611); WGL/GLX, native indexed/RGB565/BGRX surfaces, software fallback | Compare identical Windows and Linux/Termux:X11 workloads and check fallback, scaling and frame contents. |
+| 1 follow-up — Off-thread present and dirty tracking | [#635](https://github.com/pyTony/PIL-Processor-Instruction-Language/pull/635), [#637](https://github.com/pyTony/PIL-Processor-Instruction-Language/pull/637); nonblocking mailbox, recycled surface buffers, presenter timing and 4 KiB dirty-page tracking | Measure CPU copy/submit time, present time, dropped frames, dirty spans, input latency and audio continuity. |
+| 2 — Guest DINE.DRV / Dine 2D | [#612](https://github.com/pyTony/PIL-Processor-Instruction-Language/pull/612), [#613](https://github.com/pyTony/PIL-Processor-Instruction-Language/pull/613), [#617](https://github.com/pyTony/PIL-Processor-Instruction-Language/pull/617), [#629](https://github.com/pyTony/PIL-Processor-Instruction-Language/pull/629); ABI 1.3 multi-bpp rectangle operations and original display driver, PR-reported mode/depth verification | Recheck actual guest driver operation, acceleration vs pass-through, window drags/scrolling, drawing correctness, software rollback and performance. |
+| 3 — GPU video overlay | [#614](https://github.com/pyTony/PIL-Processor-Instruction-Language/pull/614), [#632](https://github.com/pyTony/PIL-Processor-Instruction-Language/pull/632), [#633](https://github.com/pyTony/PIL-Processor-Instruction-Language/pull/633), [#634](https://github.com/pyTony/PIL-Processor-Instruction-Language/pull/634); ABI 1.4 I420/YV12/YUY2 overlays, browser integration and reserved overlay VRAM | Compare playback quality/rate, CPU/network overhead, mode switches, overlay removal and GDI/software fallback. General guest media-player/DirectDraw support is not established by PIL Browser. |
+| 4 — 3D | Design stage | Define the neutral bounded command stream and validate it before implementing guest/host integration. |
+
+The CPU thread still copies dirty guest bytes where needed; legacy/unsupported
+pixel formats may require software conversion. Do not equate merged OpenGL
+support or a live screenshot with measured acceleration across every guest.
 
 ## Goals and design rules
 

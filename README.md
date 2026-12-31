@@ -10,21 +10,14 @@ This `dev` branch holds the full source, tests, verification scripts, design pla
 
 Browse the [tools directory guide](tools/README.md) for launchers, build commands, benchmarks and delivery scripts.
 
-## Current TODO
+## Development status
 
-- Verify that Windows 95 keeps saved files after a cold boot from disk.
-- Boot the ReactOS LiveCD to a desktop that accepts keyboard and mouse input.
-- Measure graphics conversion and network/audio polling before moving them off the CPU thread.
+- [Current TODO and open milestones](TODO.md)
+- [Recent changes and pull requests](RECENT.md)
+- [Documentation index and development plans](docs/README.md)
 
-[Full TODO](TODO.md) · [Documentation index](docs/README.md)
-
-## Recently completed on dev
-
-- Added external ping forwarding and described PCI resources to guests through ACPI.
-- Reduced CPU and display work by caching more instructions and skipping unchanged frames.
-- Added i686 x87 comparisons and conditional moves, plus formatted Markdown in the Windows 95 viewer.
-
-[Recent changes and pull requests](RECENT.md)
+The roadmap and merge log track ongoing work. For exact capabilities,
+check the relevant guide and source at the revision you are using.
 
 ## Quick start
 

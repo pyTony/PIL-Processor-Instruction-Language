@@ -1,7 +1,7 @@
 # PIL tools
 
-Start with **PILlauncher.cmd** on Windows or **python tools/pil_launcher.py**
-from the repository root. For a first build, use **build.ps1** in PowerShell
+Start with **launcher/PILlauncher.cmd** on Windows or
+**python launcher/pil_launcher.py** from the repository root. For a first build, use **build.ps1** in PowerShell
 or **build.sh** in a POSIX shell.
 
 Standalone checks live in [tests/integration](../tests/integration/).
@@ -13,7 +13,7 @@ for cleanup decisions.
 
 | File | Purpose |
 | --- | --- |
-| `PILlauncher.cmd`, `pil_launcher.py` | Open the graphical launcher to choose a guest, disk image or saved machine. |
+| `PILlauncher.cmd`, `pil_launcher.py` | Compatibility entry points forwarding to the canonical [launcher directory](../launcher/README.md). |
 | `pil_launch_settings.py` | Read tile defaults, validate one-time hardware and drive choices, and start the optional browser proxy. |
 | `pil_snapshots.py` | Read saved media metadata for the launcher. PIL restores the machine state. |
 | `PILdos.vbs`, `PILdos.sh` | Start PIL DOS setup on Windows or Linux and Termux. |

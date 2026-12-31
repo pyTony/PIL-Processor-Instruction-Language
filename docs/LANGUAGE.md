@@ -673,11 +673,14 @@ CR0 writes can change PE, MP, EM, TS and ET. Setting PE enters protected
 mode with every segment cache unchanged (CS keeps its real-mode cache until
 a far transfer loads a descriptor); clearing it returns to real mode with the
 caches kept as well. LMSW can set PE but not clear it, and keeps PG. MOV
-CR0 sets and clears PG; RAM then translates every access through the page
-directory at CR3 (no TLB is modelled). Other reserved bit requests stop with
-UnsupportedControl before any state commits. PG=1 with PE=0 produces
-GeneralProtection. Control-register access from V86 mode or at CPL above 0
-produces GeneralProtection. CR2 is not yet updated by page faults.
+CR0 sets and clears PG; RAM translates paged accesses through the directory
+at CR3, using a translation cache (TLB) with guarded invalidation. Other
+unsupported bit requests stop before any state commits. PG=1 with PE=0
+produces GeneralProtection. Control-register access from V86 mode or at
+CPL above 0 produces GeneralProtection. Recognizing a page fault records
+its faulting linear address in CR2. See the
+[CPU memory implementation](../crates/pil-cpu/src/memory.rs) and
+[interrupt delivery](../crates/pil-cpu/src/interrupt.rs) for exact semantics.
 
 Reference: Intel 80386 PRM
 [MOV special registers](https://people.freebsd.org/~jhb/386htm/MOVRS.htm),

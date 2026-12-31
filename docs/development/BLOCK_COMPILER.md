@@ -1,11 +1,13 @@
 # Block compiler: what was kept, and the road to integration
 
-## Current execution paths · 27 December 2026
+## Execution path reference baseline — 27 December 2026
 
-The shared decoder and block caches each hold up to 131,072 entries.
+For this recorded baseline, the shared decoder and block caches each held up to 131,072 entries.
 Paged execution can retain variants for different physical mappings
 across CR3 changes. Eligible blocks store a flat `NativeStep` array.
-The TLB has 4096 entries and the MicroTLB has 64. Chaining respects
+At that baseline the TLB had 4096 entries and the MicroTLB had 64; consult
+[the memory code](../../crates/pil-cpu/src/memory.rs) for actual capacities.
+Chaining respects
 the next [device polling deadline](RTC_INTEGRATION.md).
 
 [Prepared applications](../NATIVE_APPLICATIONS.md) use DOS metadata

@@ -1,13 +1,13 @@
 # PILdos native terminal with Rust CGA/VGA display
 
-The DOS CPU, memory, VGA/CGA hardware emulation, palette state and
-BIOS software graphics fonts already belong to Rust. The Python
-`dos_terminal.py` frontend can now be used as a **terminal/COM1 bridge**
-without receiving and unpacking the guest's graphics framebuffer.
+The DOS CPU, memory, VGA/CGA emulation, palette and BIOS fonts are
+implemented in Rust. Prefer the [native DOS console](DOS_CONSOLE.md) for
+a fully interactive native window or terminal; it does not require Python.
 
-This is a deliberately optional migration. The existing Tk PILdos
-GUI and Tk headless graphics modes remain available and unchanged by
-default.
+This guide documents the optional legacy Python `dos_terminal.py`
+**terminal/COM1 bridge**, which displays guest graphics in a Rust-owned
+window without sending framebuffer pixels through the JSON session.
+Its limitations below apply to this bridge, not to the native console.
 
 ## Diagnosing a missing Win32 window (opt-in, Windows)
 
@@ -70,13 +70,13 @@ cargo build --release --locked
 python tools/dos_terminal.py --headless --rust-graphics --engine .\target\release\pil.exe programs/dos/MANDVGA.COM
 ```
 
-The native Win32/GDI window belongs to `pil.exe`, not Python. It
-presents graphics from the **same in-memory DOS machine** that executes
-the program. The Python process remains a terminal for COM1 and a
-session protocol client. The real-mode DOS program still executes
-through the PIL interpreter unless you specifically built a shadow
-engine. Rust has not yet been refactored into a separate shared core
-crate for the CLI.
+The native Win32 window belongs to `pil.exe`, not Python. It presents
+graphics from the **same in-memory DOS machine** that executes the
+program. Python remains a terminal for COM1 and a session-protocol
+client. Execution uses the shared CPU and Dine runtime, including
+eligible native forms/blocks and interpreter fallback; no per-program
+shadow engine is needed. See [architecture](development/DINE_ARCHITECTURE.md)
+and [display presentation](development/GPU_DISPLAY_PLAN.md).
 
 For a FreeDOS shell and host folder:
 
@@ -96,17 +96,16 @@ country selection, command tails, serial input, and FPU options.
 | CGA 320x200 4-colour, 640x200 2-colour | Rust: B8000h even/odd banks, CGA 3D9h palette and mode-control |
 | VGA mode 13h | Rust: DAC and 320x200 framebuffer |
 | Planar VGA 0Dh/0Eh/10h/12h | Rust: four planes and palette |
-| Desktop display | Rust Win32/GDI thread with 4:3 presentation; no SDL dependency yet |
+| Desktop display | Rust-owned Win32 window; backend and scaling follow the active renderer. |
 | Terminal keyboard and DOS console | Python COM1 bridge, using the launching terminal |
-| Interactive fullscreen keyboard/mouse | Not migrated; keep Tk GUI for programs requiring it |
+| Interactive fullscreen keyboard/mouse | Use the native DOS console or regular Tk frontend instead of this terminal bridge. |
 
 The native window does not take focus. In CGA/VGA graphics mode,
 terminal keys reach BIOS INT 16h; other modes retain COM1 input. Programs that update only the
 **text-mode VGA screen buffer B8000h**, rather than producing serial
 console output, do **not** yet have a complete terminal-mode rendering
 replacement. For editors/interactive full-screen text applications,
-keep the normal PILdos Tk frontend until a text-cell-to-ANSI terminal
-presenter and richer input mapping are available.
+use the [native DOS console](DOS_CONSOLE.md) or normal Tk frontend.
 
 On Windows, the host display uses the source framebuffer and the live
 CGA/VGA palette. The CGA/VGA bytes are no longer copied into session
