@@ -88,6 +88,13 @@ fn resample_to_out(rate: u32, src: &[i16], dst: &mut VecDeque<i16>) {
     }
 }
 
+fn backlog_allows(played: u64, submitted: &mut u64, max_ahead: u64) -> bool {
+    if *submitted < played {
+        *submitted = played;
+    }
+    *submitted <= played.saturating_add(max_ahead)
+}
+
 fn play(rx: mpsc::Receiver<Msg>, volume: u8) {
     let mut output: Option<Box<dyn audio::Output>> = None;
     let mut since = Instant::now();
@@ -125,7 +132,7 @@ fn play(rx: mpsc::Receiver<Msg>, volume: u8) {
 
         // Bound queued duration so waveOut never grows indefinitely.
         let played = (since.elapsed().as_secs_f64() * f64::from(OUT_RATE)) as u64;
-        if submitted > played + u64::from(OUT_RATE) / 2 {
+        if !backlog_allows(played, &mut submitted, u64::from(OUT_RATE) / 2) {
             continue;
         }
         if output.is_none() {
@@ -139,5 +146,24 @@ fn play(rx: mpsc::Receiver<Msg>, volume: u8) {
             continue;
         }
         submitted = submitted.saturating_add(mixed.len() as u64);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn backlog_resets_after_idle_and_caps_bursts() {
+        let max_ahead = u64::from(OUT_RATE) / 2;
+        let mut submitted = 100u64;
+        // After idle silence, played advances far past submitted.
+        assert!(backlog_allows(50_000, &mut submitted, max_ahead));
+        assert_eq!(submitted, 50_000);
+        // Subsequent bursts are capped relative to the current played position.
+        submitted = submitted.saturating_add(max_ahead);
+        assert!(backlog_allows(50_000, &mut submitted, max_ahead));
+        submitted = submitted.saturating_add(1);
+        assert!(!backlog_allows(50_000, &mut submitted, max_ahead));
     }
 }
