@@ -2,7 +2,7 @@
 //! and finite register/memory arithmetic. Unsupported exceptional/rounding
 //! behaviours stop explicitly rather than fabricating successful execution.
 use super::{address, classify, convert, math, Arithmetic, Cpu, Extended80, FcmovCond, Instruction, Operation, Outcome, Ram, StackError, X87State};
-use crate::{flow::ExecError, guest::Image, memory::{AccessFault, MemWidth}};
+use crate::{address::{CpuModel, SegmentState}, flow::ExecError, guest::Image, memory::{AccessFault, MemWidth}};
 use std::cmp::Ordering;
 
 /// FLD/FSTP m80 is an exact, non-rounded transfer. Do not treat pseudo-
@@ -34,8 +34,8 @@ pub struct PresentFpu {
 impl PresentFpu {
     fn reports_errors(&self) -> bool { self.error_irq || self.native_ne }
 
-    fn check_align(cpu: &Cpu, image: &Image, linear: u32, align_bytes: u8) -> bool {
-        image.segment_state().check_align(cpu.eflags, linear, align_bytes, cpu.eip).is_ok()
+    fn check_align(cpu: &Cpu, machine: &SegmentState, linear: u32, align_bytes: u8) -> bool {
+        machine.check_align(cpu.eflags, linear, align_bytes, cpu.eip).is_ok()
     }
 
     fn map_exec_fault(error: ExecError) -> Outcome {
@@ -50,11 +50,11 @@ impl PresentFpu {
         Self::map_exec_fault(error.error(eip))
     }
 
-    fn resolve_operand(instruction: &Instruction, cpu: &Cpu, image: &Image,
+    fn resolve_operand(instruction: &Instruction, cpu: &Cpu, machine: &SegmentState,
                        bytes: u32, write: bool, align: u8) -> Result<u32, Outcome> {
-        let (offset, context) = address::resolve(instruction, cpu, image).map_err(Self::map_exec_fault)?;
+        let (offset, context) = address::resolve_state(instruction, cpu, &machine.segments).map_err(Self::map_exec_fault)?;
         let linear = context.translate_span(u64::from(offset), bytes, write, cpu.eip).map_err(Self::map_exec_fault)?;
-        if !Self::check_align(cpu, image, linear, align) {
+        if !Self::check_align(cpu, machine, linear, align) {
             return Err(Outcome::AlignmentCheck);
         }
         Ok(linear)
@@ -70,10 +70,16 @@ impl PresentFpu {
 
     pub fn execute(&mut self, instruction: &Instruction, cpu: &mut Cpu,
                    ram: &mut Ram, image: &Image) -> Outcome {
+        self.execute_state(instruction, cpu, ram, &image.segment_state(), image.cpu_model)
+    }
+
+    pub fn execute_state(&mut self, instruction: &Instruction, cpu: &mut Cpu,
+                         ram: &mut Ram, machine: &SegmentState,
+                         cpu_model: CpuModel) -> Outcome {
         // The CPU owns #NM delivery. EM or TS forces #NM on ESC even with a
         // physically installed 80387; WAIT traps only if MP and TS are set.
-        let msw = image.msw;
-        self.native_ne = image.cpu_model.is_486() && (msw & 0x0020 != 0);
+        let msw = machine.msw;
+        self.native_ne = cpu_model.is_486() && (msw & 0x0020 != 0);
         let trap = if instruction.opcode == 0x9b {
             msw & 0x0a == 0x0a
         } else {
@@ -96,7 +102,7 @@ impl PresentFpu {
             return Outcome::Unsupported;
         };
         if matches!(operation, Operation::CompareFlags { .. } | Operation::Fcmov { .. })
-            && !image.cpu_model.is_686()
+            && !cpu_model.is_686()
         {
             return Outcome::Fault(ExecError::Exception { eip: cpu.eip, vector: 6 });
         }
@@ -136,11 +142,11 @@ impl PresentFpu {
                 Ok(())
             },
             Operation::Fldcw | Operation::Fnstcw | Operation::FnstswM16 =>
-                return self.execute_word_memory(operation,instruction,cpu,ram,image),
+                return self.execute_word_memory(operation,instruction,cpu,ram,machine),
             Operation::Fnstenv | Operation::Fldenv =>
-                return self.execute_env(operation == Operation::Fnstenv, instruction, cpu, ram, image),
+                return self.execute_env(operation == Operation::Fnstenv, instruction, cpu, ram, machine),
             Operation::Fnsave | Operation::Frstor =>
-                return self.execute_save(operation == Operation::Fnsave, instruction, cpu, ram, image),
+                return self.execute_save(operation == Operation::Fnsave, instruction, cpu, ram, machine),
             Operation::Fchs | Operation::Fabs => {
                 // Only the sign bit changes: no rounding, TOP and tags stay,
                 // and signed zero is kept. An empty ST(0) changes nothing.
@@ -498,11 +504,11 @@ impl PresentFpu {
                 return self.commit_arithmetic(kind, lhs, rhs, dst, false);
             },
             Operation::MemoryArithmetic { kind, bytes } =>
-                return self.execute_arithmetic_memory(kind, bytes, instruction, cpu, ram, image),
+                return self.execute_arithmetic_memory(kind, bytes, instruction, cpu, ram, machine),
             Operation::IntegerMemoryArithmetic { kind, bytes } =>
-                return self.execute_integer_arithmetic_memory(kind, bytes, instruction, cpu, ram, image),
+                return self.execute_integer_arithmetic_memory(kind, bytes, instruction, cpu, ram, machine),
             Operation::IntegerCompareMemory { bytes, pop } =>
-                return self.compare_integer_memory(bytes, pop, instruction, cpu, ram, image),
+                return self.compare_integer_memory(bytes, pop, instruction, cpu, ram, machine),
             Operation::Compare { index, pop } =>
                 return self.compare_register(index, if pop {1}else{0}),
             Operation::UnorderedCompare { index, pop } =>
@@ -533,7 +539,7 @@ impl PresentFpu {
             Operation::ComparePop2 =>
                 return self.compare_register(1, 2),
             Operation::CompareMemory { bytes, pop } =>
-                return self.compare_memory(bytes, pop, instruction, cpu, ram, image),
+                return self.compare_memory(bytes, pop, instruction, cpu, ram, machine),
             Operation::FldM32 | Operation::FstM32 | Operation::FstpM32 |
             Operation::FldM64 | Operation::FstM64 | Operation::FstpM64 |
             Operation::FldM80 | Operation::FstpM80 |
@@ -541,7 +547,7 @@ impl PresentFpu {
             Operation::FistM16 | Operation::FistM32 |
             Operation::FistpM16 | Operation::FistpM32 | Operation::FistpM64 |
             Operation::FbstpM80 | Operation::FbldM80 =>
-                return self.execute_memory(operation,instruction,cpu,ram,image),
+                return self.execute_memory(operation,instruction,cpu,ram,machine),
         };
         match result {
             Ok(()) => Outcome::Completed,
@@ -556,9 +562,9 @@ impl PresentFpu {
     /// change the control word, RAM or instruction retirement state.
     fn execute_word_memory(&mut self, operation:Operation,
                            instruction:&Instruction, cpu:&Cpu,
-                           ram:&mut Ram, image:&Image) -> Outcome {
+                           ram:&mut Ram, machine:&SegmentState) -> Outcome {
         let write=matches!(operation,Operation::Fnstcw|Operation::FnstswM16);
-        let linear=match Self::resolve_operand(instruction,cpu,image,2,write,2) {
+        let linear=match Self::resolve_operand(instruction,cpu,machine,2,write,2) {
             Ok(linear)=>linear,
             Err(stop)=>return stop,
         };
@@ -652,10 +658,10 @@ impl PresentFpu {
 
     /// FNSTENV/FLDENV m14/m28 store or restore the x87 environment atomically.
     fn execute_env(&mut self, store: bool, instruction: &Instruction, cpu: &Cpu,
-                   ram: &mut Ram, image: &Image) -> Outcome {
+                   ram: &mut Ram, machine: &SegmentState) -> Outcome {
         let wide = instruction.operand_32;
         let span = if wide { 28 } else { 14 };
-        let linear = match Self::resolve_operand(instruction, cpu, image, span, store, if wide { 4 } else { 2 }) {
+        let linear = match Self::resolve_operand(instruction, cpu, machine, span, store, if wide { 4 } else { 2 }) {
             Ok(linear) => linear,
             Err(stop) => return stop,
         };
@@ -678,10 +684,10 @@ impl PresentFpu {
     /// ST(7), ten bytes each. The whole area is checked before anything is
     /// written or loaded; FNSAVE ends in the FNINIT state.
     fn execute_save(&mut self, store: bool, instruction: &Instruction, cpu: &Cpu,
-                    ram: &mut Ram, image: &Image) -> Outcome {
+                    ram: &mut Ram, machine: &SegmentState) -> Outcome {
         let wide = instruction.operand_32;
         let env = if wide { 28u32 } else { 14u32 };
-        let linear = match Self::resolve_operand(instruction, cpu, image, env + 80, store, if wide { 4 } else { 2 }) {
+        let linear = match Self::resolve_operand(instruction, cpu, machine, env + 80, store, if wide { 4 } else { 2 }) {
             Ok(linear) => linear,
             Err(stop) => return stop,
         };
@@ -793,11 +799,11 @@ impl PresentFpu {
     /// the entire IEEE source and arithmetic result are valid.
     fn execute_arithmetic_memory(&mut self, kind: Arithmetic, bytes: u32,
                                  instruction: &Instruction, cpu: &Cpu,
-                                 ram: &mut Ram, image: &Image) -> Outcome {
+                                 ram: &mut Ram, machine: &SegmentState) -> Outcome {
         let Some(lhs) = self.state.st(0) else {
             return self.stack_fault(StackError::Underflow);
         };
-        let linear = match Self::resolve_operand(instruction, cpu, image, bytes, false, bytes as u8) {
+        let linear = match Self::resolve_operand(instruction, cpu, machine, bytes, false, bytes as u8) {
             Ok(linear) => linear,
             Err(stop) => return stop,
         };
@@ -812,13 +818,13 @@ impl PresentFpu {
     /// coprocessor or RAM state. All integer ESC instructions share segment
     /// selection, effective-address decoding and protection checks.
     fn integer_memory_operand(bytes:u32, instruction:&Instruction, cpu:&Cpu,
-                              ram:&Ram, image:&Image) -> Result<Extended80,Outcome> {
+                              ram:&Ram, machine:&SegmentState) -> Result<Extended80,Outcome> {
         let width=match bytes {
             2=>MemWidth::Word,
             4=>MemWidth::Dword,
             _=>return Err(Outcome::Unsupported),
         };
-        let linear=Self::resolve_operand(instruction,cpu,image,bytes,false,bytes as u8)?;
+        let linear=Self::resolve_operand(instruction,cpu,machine,bytes,false,bytes as u8)?;
         let raw=ram.load(linear,width).map_err(|e|Self::map_access_fault(e,cpu.eip))?;
         let value=if bytes==2 { i32::from(raw as u16 as i16) } else { raw as i32 };
         // Every m16int/m32int is representable exactly in x87 extended precision.
@@ -829,11 +835,11 @@ impl PresentFpu {
     /// exception-mask and atomic-commit rules as real-memory arithmetic.
     fn execute_integer_arithmetic_memory(&mut self,kind:Arithmetic,bytes:u32,
                                          instruction:&Instruction,cpu:&Cpu,
-                                         ram:&Ram,image:&Image)->Outcome {
+                                         ram:&Ram,machine:&SegmentState)->Outcome {
         let Some(lhs)=self.state.st(0) else {
             return self.stack_fault(StackError::Underflow);
         };
-        let rhs=match Self::integer_memory_operand(bytes,instruction,cpu,ram,image){
+        let rhs=match Self::integer_memory_operand(bytes,instruction,cpu,ram,machine){
             Ok(value)=>value,
             Err(stop)=>return stop,
         };
@@ -845,11 +851,11 @@ impl PresentFpu {
     /// must not pop or alter the status word.
     fn compare_integer_memory(&mut self,bytes:u32,pop:bool,
                               instruction:&Instruction,cpu:&Cpu,
-                              ram:&Ram,image:&Image)->Outcome {
+                              ram:&Ram,machine:&SegmentState)->Outcome {
         let Some(lhs)=self.state.st(0) else {
             return self.stack_fault(StackError::Underflow);
         };
-        let rhs=match Self::integer_memory_operand(bytes,instruction,cpu,ram,image){
+        let rhs=match Self::integer_memory_operand(bytes,instruction,cpu,ram,machine){
             Ok(value)=>value,
             Err(stop)=>return stop,
         };
@@ -1105,11 +1111,11 @@ impl PresentFpu {
 
     fn compare_memory(&mut self, bytes:u32, pop:bool,
                       instruction:&Instruction, cpu:&Cpu,
-                      ram:&mut Ram, image:&Image)->Outcome {
+                      ram:&mut Ram, machine:&SegmentState)->Outcome {
         let Some(lhs)=self.state.st(0) else {
             return self.stack_fault(StackError::Underflow);
         };
-        let linear=match Self::resolve_operand(instruction,cpu,image,bytes,false,bytes as u8) {
+        let linear=match Self::resolve_operand(instruction,cpu,machine,bytes,false,bytes as u8) {
             Ok(linear)=>linear,
             Err(stop)=>return stop,
         };
@@ -1123,7 +1129,7 @@ impl PresentFpu {
     /// Load/store IEEE m32/m64 or exact extended m80. Segment permission and complete span are
     /// checked before RAM access; FSTP commits a pop only after a successful write.
     fn execute_memory(&mut self,operation:Operation,instruction:&Instruction,
-                      cpu:&Cpu,ram:&mut Ram,image:&Image)->Outcome {
+                      cpu:&Cpu,ram:&mut Ram,machine:&SegmentState)->Outcome {
         let write=matches!(operation,Operation::FstM32|Operation::FstM64|Operation::FstpM32|Operation::FstpM64|Operation::FstpM80|Operation::FistM16|Operation::FistM32|Operation::FistpM16|Operation::FistpM32|Operation::FistpM64|Operation::FbstpM80);
         let pop=matches!(operation,Operation::FstpM32|Operation::FstpM64|Operation::FstpM80|Operation::FistpM16|Operation::FistpM32|Operation::FistpM64|Operation::FbstpM80);
         let bytes: u32=match operation {
@@ -1136,7 +1142,7 @@ impl PresentFpu {
         let align=if bytes==10 {
             if matches!(operation,Operation::FbldM80|Operation::FbstpM80){1}else{2}
         } else { bytes as u8 };
-        let linear=match Self::resolve_operand(instruction,cpu,image,bytes,write,align) {
+        let linear=match Self::resolve_operand(instruction,cpu,machine,bytes,write,align) {
             Ok(linear)=>linear,
             Err(stop)=>return stop,
         };

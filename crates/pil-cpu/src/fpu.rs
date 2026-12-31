@@ -68,9 +68,14 @@ impl Fpu {
     }
     pub fn execute(&mut self, instruction: &Instruction, cpu: &mut Cpu,
                    ram: &mut Ram, image: &Image) -> Outcome {
+        self.execute_state(instruction, cpu, ram, &image.segment_state(), image.cpu_model)
+    }
+    pub fn execute_state(&mut self, instruction: &Instruction, cpu: &mut Cpu,
+                         ram: &mut Ram, machine: &crate::address::SegmentState,
+                         cpu_model: crate::address::CpuModel) -> Outcome {
         match self {
-            Self::Absent(device) => device.execute(instruction, cpu, ram, image),
-            Self::Present(device) => device.execute(instruction, cpu, ram, image),
+            Self::Absent(device) => device.execute_state(instruction, cpu, ram, machine, cpu_model),
+            Self::Present(device) => device.execute_state(instruction, cpu, ram, machine, cpu_model),
         }
     }
 }
@@ -185,9 +190,14 @@ impl AbsentFpu {
     /// In particular FNSTCW/FNSTSW do not write RAM or AX, preserving probe
     /// sentinels. Never clear EM/TS or advance IP here: the CPU owns retirement
     /// and fault delivery. CPU/RAM/image are explicit future backend inputs.
-    pub fn execute(&mut self, instruction: &Instruction, _cpu: &mut Cpu,
-                   _ram: &mut Ram, image: &Image) -> Outcome {
-        let msw = image.msw;
+    pub fn execute(&mut self, instruction: &Instruction, cpu: &mut Cpu,
+                   ram: &mut Ram, image: &Image) -> Outcome {
+        self.execute_state(instruction, cpu, ram, &image.segment_state(), image.cpu_model)
+    }
+    pub fn execute_state(&mut self, instruction: &Instruction, _cpu: &mut Cpu,
+                         _ram: &mut Ram, machine: &crate::address::SegmentState,
+                         _cpu_model: crate::address::CpuModel) -> Outcome {
+        let msw = machine.msw;
         // Intel 80386 PRM 11.1.3 / 11.1.5: ESC traps on EM or TS;
         // WAIT ignores EM and only traps on MP together with TS.
         let trap = if instruction.opcode == 0x9b {
