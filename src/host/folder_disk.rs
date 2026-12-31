@@ -136,6 +136,7 @@ fn layout(sectors:usize,root_entries:usize)->Option<(usize,usize,usize)>{
 
 /// Build the disk image of `dir`: at least 65 cylinders, with 16 MiB free beyond
 /// the folder's contents, in whole cylinders (up to 1024).
+#[cfg(test)]
 pub(crate) fn build(dir:&Path)->Result<Built,String>{
     build_with_cylinders(dir,None)
 }

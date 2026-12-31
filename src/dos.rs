@@ -872,8 +872,7 @@ pub(crate) fn desktop_vga_frame(p:&Loaded)->Option<(usize,usize,Vec<u32>)>{
 /// Native-format VBE linear framebuffer surface with zero CPU pixel conversion.
 /// Returns `None` for planar/RGB888/RGB555 modes or when the DOS software mouse
 /// cursor needs CPU overlay via `desktop_vga_frame`.
-#[cfg(any(windows,unix,test))]
-#[cfg_attr(not(any(windows,all(unix,feature="x11"),test)),allow(dead_code))]
+#[cfg(test)]
 pub(crate) fn desktop_vbe_surface(p:&Loaded)->Option<crate::dine_surface::Surface>{
     desktop_vbe_surface_with_pool(p,false,|_,_,_,_|crate::dine_surface::RecycledSurfaceBuffer{
         pixels:Vec::new(),
