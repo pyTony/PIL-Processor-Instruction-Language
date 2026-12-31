@@ -6,7 +6,7 @@
 //! `#NM`, `#MF`, `#AC`, `#GP`, `#SS`, and `#PF` behave identically to scalar
 //! x86 instructions.
 use crate::{
-    address::{Address16, AddressContext, EffectiveAddress, Gpr, MemoryContext, SegmentRegister},
+    address::{Address16, AddressContext, CpuModel, EffectiveAddress, Gpr, MemoryContext, SegmentRegister, SegmentState},
     flow::ExecError,
     fpu::Fpu,
     guest::Image,
@@ -25,6 +25,15 @@ pub struct Instruction {
     pub override_segment: Option<SegmentRegister>,
     /// Index of the ModR/M byte inside `bytes` (for memory operand resolution).
     pub modrm_pos: usize,
+    /// Pre-decoded effective address for memory operands (`mode != 3`).
+    pub effective: Option<EffectiveAddress>,
+}
+
+impl Instruction {
+    /// True when this instruction writes to guest memory (`MOVD`/`MOVQ r/m, mm`).
+    pub fn writes_memory(&self) -> bool {
+        matches!(self.opcode, 0x7e | 0x7f) && self.effective.is_some()
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -125,6 +134,7 @@ pub fn decode_with_default<E>(
             addr32,
             override_segment,
             modrm_pos: 0,
+            effective: None,
         }));
     }
     if len == 15 {
@@ -154,43 +164,91 @@ pub fn decode_with_default<E>(
             addr32,
             override_segment,
             modrm_pos,
+            effective: None,
         }));
     }
 
+    let mut effective = None;
     if mode != 3 {
-        let extra = if !addr32 {
-            match mode {
-                0 if rm == 6 => 2,
+        let mut disp_bytes = [0u8; 4];
+        if !addr32 {
+            let direct = mode == 0 && rm == 6;
+            let extra = match mode {
+                0 if direct => 2,
                 1 => 1,
                 2 => 2,
                 _ => 0,
+            };
+            if len + extra > 15 {
+                return Ok(None);
             }
+            for d in disp_bytes.iter_mut().take(extra) {
+                let b = fetch(len as u32)?;
+                bytes[len] = b;
+                *d = b;
+                len += 1;
+            }
+            let form = if direct {
+                Address16::Direct
+            } else {
+                [
+                    Address16::BxSi,
+                    Address16::BxDi,
+                    Address16::BpSi,
+                    Address16::BpDi,
+                    Address16::Si,
+                    Address16::Di,
+                    Address16::Bp,
+                    Address16::Bx,
+                ][usize::from(rm)]
+            };
+            let displacement = match mode {
+                0 if direct => u16::from_le_bytes([disp_bytes[0], disp_bytes[1]]),
+                1 => disp_bytes[0] as i8 as i16 as u16,
+                2 => u16::from_le_bytes([disp_bytes[0], disp_bytes[1]]),
+                _ => 0,
+            };
+            effective = Some(EffectiveAddress::Bits16 { form, displacement });
         } else {
-            let sib_base = if rm == 4 {
+            let (base, index, scale) = if rm == 4 {
                 if len == 15 {
                     return Ok(None);
                 }
                 let sib = fetch(len as u32)?;
                 bytes[len] = sib;
                 len += 1;
-                sib & 7
+                let b = sib & 7;
+                let i = (sib >> 3) & 7;
+                (
+                    if mode == 0 && b == 5 { None } else { Some(gpr(b)) },
+                    if i == 4 { None } else { Some(gpr(i)) },
+                    1u8 << (sib >> 6),
+                )
             } else {
-                rm
+                (if mode == 0 && rm == 5 { None } else { Some(gpr(rm)) }, None, 1)
             };
-            match mode {
-                0 if sib_base == 5 => 4,
+            let extra = match mode {
+                0 if base.is_none() => 4,
                 1 => 1,
                 2 => 4,
                 _ => 0,
+            };
+            if len + extra > 15 {
+                return Ok(None);
             }
-        };
-        if len + extra > 15 {
-            return Ok(None);
-        }
-        for _ in 0..extra {
-            let b = fetch(len as u32)?;
-            bytes[len] = b;
-            len += 1;
+            for d in disp_bytes.iter_mut().take(extra) {
+                let b = fetch(len as u32)?;
+                bytes[len] = b;
+                *d = b;
+                len += 1;
+            }
+            let displacement = match mode {
+                0 if base.is_none() => u32::from_le_bytes(disp_bytes),
+                1 => disp_bytes[0] as i8 as i32 as u32,
+                2 => u32::from_le_bytes(disp_bytes),
+                _ => 0,
+            };
+            effective = Some(EffectiveAddress::Bits32 { base, index, scale, displacement });
         }
     }
 
@@ -203,6 +261,7 @@ pub fn decode_with_default<E>(
         addr32,
         override_segment,
         modrm_pos,
+        effective,
     }))
 }
 
@@ -210,103 +269,43 @@ fn gpr(n: u8) -> Gpr {
     [Gpr::Eax, Gpr::Ecx, Gpr::Edx, Gpr::Ebx, Gpr::Esp, Gpr::Ebp, Gpr::Esi, Gpr::Edi][usize::from(n)]
 }
 
-fn resolve_mem(ins: &Instruction, cpu: &Cpu, image: &Image) -> Result<(u32, MemoryContext), ExecError> {
-    let bytes = &ins.bytes[..ins.length as usize];
-    let mut at = ins.modrm_pos;
-    let m = *bytes.get(at).ok_or(ExecError::InvalidContext)?;
-    at += 1;
-    let mode = m >> 6;
-    let rm = m & 7;
-    let mut read = |n: usize| -> Result<u32, ExecError> {
-        if at + n > bytes.len() {
-            return Err(ExecError::InvalidContext);
-        }
-        let mut v = 0u32;
-        for i in 0..n {
-            v |= u32::from(bytes[at + i]) << (i * 8);
-        }
-        at += n;
-        Ok(v)
-    };
-    let effective = if !ins.addr32 {
-        let direct = mode == 0 && rm == 6;
-        let form = if direct {
-            Address16::Direct
-        } else {
-            [
-                Address16::BxSi,
-                Address16::BxDi,
-                Address16::BpSi,
-                Address16::BpDi,
-                Address16::Si,
-                Address16::Di,
-                Address16::Bp,
-                Address16::Bx,
-            ][usize::from(rm)]
-        };
-        let displacement = match mode {
-            0 if direct => read(2)? as u16,
-            1 => read(1)? as u8 as i8 as i16 as u16,
-            2 => read(2)? as u16,
-            _ => 0,
-        };
-        EffectiveAddress::Bits16 { form, displacement }
-    } else {
-        let (base, index, scale) = if rm == 4 {
-            let sib = read(1)? as u8;
-            let b = sib & 7;
-            let i = (sib >> 3) & 7;
-            (
-                if mode == 0 && b == 5 { None } else { Some(gpr(b)) },
-                if i == 4 { None } else { Some(gpr(i)) },
-                1u8 << (sib >> 6),
-            )
-        } else {
-            (if mode == 0 && rm == 5 { None } else { Some(gpr(rm)) }, None, 1)
-        };
-        let displacement = match mode {
-            0 if base.is_none() => read(4)?,
-            1 => read(1)? as u8 as i8 as i32 as u32,
-            2 => read(4)?,
-            _ => 0,
-        };
-        EffectiveAddress::Bits32 { base, index, scale, displacement }
-    };
+fn resolve_mem(ins: &Instruction, cpu: &Cpu, machine: &SegmentState) -> Result<(u32, MemoryContext), ExecError> {
+    let effective = ins.effective.ok_or(ExecError::InvalidContext)?;
     AddressContext {
         effective,
         override_segment: ins.override_segment,
-        segments: image.segments,
+        segments: machine.segments,
     }
     .resolve(&cpu.regs)
 }
 
-fn read_m32(ins: &Instruction, cpu: &Cpu, ram: &Ram, image: &Image) -> Result<u32, ExecError> {
-    let (off, ctx) = resolve_mem(ins, cpu, image)?;
+fn read_m32(ins: &Instruction, cpu: &Cpu, ram: &Ram, machine: &SegmentState) -> Result<u32, ExecError> {
+    let (off, ctx) = resolve_mem(ins, cpu, machine)?;
     let linear = ctx.translate_span(u64::from(off), 4, false, cpu.eip)?;
-    image.segment_state().check_align(cpu.eflags, linear, 4, cpu.eip)?;
+    machine.check_align(cpu.eflags, linear, 4, cpu.eip)?;
     ram.load(linear, MemWidth::Dword).map_err(|e| e.error(cpu.eip))
 }
 
-fn read_m64(ins: &Instruction, cpu: &Cpu, ram: &Ram, image: &Image) -> Result<u64, ExecError> {
-    let (off, ctx) = resolve_mem(ins, cpu, image)?;
+fn read_m64(ins: &Instruction, cpu: &Cpu, ram: &Ram, machine: &SegmentState) -> Result<u64, ExecError> {
+    let (off, ctx) = resolve_mem(ins, cpu, machine)?;
     let linear = ctx.translate_span(u64::from(off), 8, false, cpu.eip)?;
-    image.segment_state().check_align(cpu.eflags, linear, 8, cpu.eip)?;
+    machine.check_align(cpu.eflags, linear, 8, cpu.eip)?;
     let lo = ram.load(linear, MemWidth::Dword).map_err(|e| e.error(cpu.eip))?;
     let hi = ram.load(linear.wrapping_add(4), MemWidth::Dword).map_err(|e| e.error(cpu.eip))?;
     Ok(u64::from(lo) | (u64::from(hi) << 32))
 }
 
-fn write_m32(ins: &Instruction, cpu: &Cpu, ram: &mut Ram, image: &Image, val: u32) -> Result<(), ExecError> {
-    let (off, ctx) = resolve_mem(ins, cpu, image)?;
+fn write_m32(ins: &Instruction, cpu: &Cpu, ram: &mut Ram, machine: &SegmentState, val: u32) -> Result<(), ExecError> {
+    let (off, ctx) = resolve_mem(ins, cpu, machine)?;
     let linear = ctx.translate_span(u64::from(off), 4, true, cpu.eip)?;
-    image.segment_state().check_align(cpu.eflags, linear, 4, cpu.eip)?;
+    machine.check_align(cpu.eflags, linear, 4, cpu.eip)?;
     ram.store(linear, MemWidth::Dword, val).map_err(|e| e.error(cpu.eip))
 }
 
-fn write_m64(ins: &Instruction, cpu: &Cpu, ram: &mut Ram, image: &Image, val: u64) -> Result<(), ExecError> {
-    let (off, ctx) = resolve_mem(ins, cpu, image)?;
+fn write_m64(ins: &Instruction, cpu: &Cpu, ram: &mut Ram, machine: &SegmentState, val: u64) -> Result<(), ExecError> {
+    let (off, ctx) = resolve_mem(ins, cpu, machine)?;
     let linear = ctx.translate_span(u64::from(off), 8, true, cpu.eip)?;
-    image.segment_state().check_align(cpu.eflags, linear, 8, cpu.eip)?;
+    machine.check_align(cpu.eflags, linear, 8, cpu.eip)?;
     // Probe both halves before writing so a second-dword page fault is atomic.
     ram.check_write(linear, MemWidth::Dword).map_err(|e| e.error(cpu.eip))?;
     ram.check_write(linear.wrapping_add(4), MemWidth::Dword).map_err(|e| e.error(cpu.eip))?;
@@ -315,14 +314,15 @@ fn write_m64(ins: &Instruction, cpu: &Cpu, ram: &mut Ram, image: &Image, val: u6
         .map_err(|e| e.error(cpu.eip))
 }
 
-pub fn execute(
+pub fn execute_state(
     ins: &Instruction,
     fpu: &mut Fpu,
     cpu: &mut Cpu,
     ram: &mut Ram,
-    image: &Image,
+    machine: &SegmentState,
+    cpu_model: CpuModel,
 ) -> Result<Outcome, ExecError> {
-    let msw = image.msw;
+    let msw = machine.msw;
     // CR0.EM (bit 2) forces #UD on MMX; CR0.TS (bit 3) forces #NM.
     if msw & 0x04 != 0 {
         return Ok(Outcome::Undefined);
@@ -334,7 +334,7 @@ pub fn execute(
         return Ok(Outcome::Undefined);
     };
     // Pending unmasked x87 exception with CR0.NE=1 triggers #MF before MMX.
-    if image.cpu_model.is_486() && (msw & 0x0020 != 0) && (state.status & 0x0080 != 0) {
+    if cpu_model.is_486() && (msw & 0x0020 != 0) && (state.status & 0x0080 != 0) {
         return Ok(Outcome::MathFault);
     }
 
@@ -371,7 +371,7 @@ pub fn execute(
     match ins.opcode {
         0x6e => {
             // MOVD mm, r/m32
-            let val = if mode == 3 { cpu.regs[rm] } else { read_m32(ins, cpu, ram, image)? };
+            let val = if mode == 3 { cpu.regs[rm] } else { read_m32(ins, cpu, ram, machine)? };
             state.set_mm(reg, u64::from(val));
             return Ok(Outcome::Completed);
         }
@@ -381,14 +381,14 @@ pub fn execute(
             if mode == 3 {
                 cpu.regs[rm] = val;
             } else {
-                write_m32(ins, cpu, ram, image, val)?;
+                write_m32(ins, cpu, ram, machine, val)?;
             }
             state.enter_mmx();
             return Ok(Outcome::Completed);
         }
         0x6f => {
             // MOVQ mm, mm/m64
-            let val = if mode == 3 { state.mm(rm) } else { read_m64(ins, cpu, ram, image)? };
+            let val = if mode == 3 { state.mm(rm) } else { read_m64(ins, cpu, ram, machine)? };
             state.set_mm(reg, val);
             return Ok(Outcome::Completed);
         }
@@ -398,7 +398,7 @@ pub fn execute(
             if mode == 3 {
                 state.set_mm(rm, val);
             } else {
-                write_m64(ins, cpu, ram, image, val)?;
+                write_m64(ins, cpu, ram, machine, val)?;
                 state.enter_mmx();
             }
             return Ok(Outcome::Completed);
@@ -410,9 +410,9 @@ pub fn execute(
     let src = if mode == 3 {
         state.mm(rm)
     } else if matches!(ins.opcode, 0x60..=0x62) {
-        u64::from(read_m32(ins, cpu, ram, image)?)
+        u64::from(read_m32(ins, cpu, ram, machine)?)
     } else {
-        read_m64(ins, cpu, ram, image)?
+        read_m64(ins, cpu, ram, machine)?
     };
     let dst = state.mm(reg);
 
@@ -472,6 +472,16 @@ pub fn execute(
     };
     state.set_mm(reg, out);
     Ok(Outcome::Completed)
+}
+
+pub fn execute(
+    ins: &Instruction,
+    fpu: &mut Fpu,
+    cpu: &mut Cpu,
+    ram: &mut Ram,
+    image: &Image,
+) -> Result<Outcome, ExecError> {
+    execute_state(ins, fpu, cpu, ram, &image.segment_state(), image.cpu_model)
 }
 
 fn map_u8(a: u64, b: u64, f: impl Fn(u8, u8) -> u8) -> u64 {

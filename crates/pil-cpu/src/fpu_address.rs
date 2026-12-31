@@ -11,9 +11,15 @@ fn gpr(n:u8)->Gpr{
 /// Data access permissions, segment bounds and paging are checked by caller.
 pub fn resolve(instruction:&Instruction,cpu:&Cpu,image:&Image)
     ->Result<(u32,MemoryContext),ExecError>{
+    resolve_state(instruction,cpu,&image.segments)
+}
+
+/// Resolve one already-decoded ESC memory operand using the active segment caches.
+pub fn resolve_state(instruction:&Instruction,cpu:&Cpu,segments:&[crate::address::SegmentCache;6])
+    ->Result<(u32,MemoryContext),ExecError>{
     let bytes=&instruction.bytes[..instruction.length as usize];
     let mut at=0usize;
-    let mut addr32=image.segments[SegmentRegister::Cs.index()].default_32();
+    let mut addr32=segments[SegmentRegister::Cs.index()].default_32();
     let mut override_segment=None;
     while let Some(&b)=bytes.get(at){
         match b {
@@ -72,7 +78,7 @@ pub fn resolve(instruction:&Instruction,cpu:&Cpu,image:&Image)
         EffectiveAddress::Bits32{base,index,scale,displacement}
     };
     if at!=bytes.len(){return Err(ExecError::InvalidContext);}
-    AddressContext{effective,override_segment,segments:image.segments}.resolve(&cpu.regs)
+    AddressContext{effective,override_segment,segments:*segments}.resolve(&cpu.regs)
 }
 #[cfg(test)]
 mod tests {

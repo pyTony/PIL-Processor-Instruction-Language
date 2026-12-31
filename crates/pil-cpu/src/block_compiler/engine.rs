@@ -51,6 +51,7 @@ struct NativeStep {
 enum Step {
     Pil(Rc<Decoded>,bool),
     Fpu(Box<crate::fpu::Instruction>),
+    Mmx(Box<crate::mmx::Instruction>),
 }
 
 pub struct BlockRun {
@@ -286,6 +287,21 @@ impl Blocks {
                 ip=next;
                 continue;
             }
+            if image.cpu_model.is_686()&&fpu_present&&first.is_some_and(|b|matches!(b,0x0f|0x26|0x2e|0x36|0x3e|0x64|0x65|0x67)){
+                let mmx=crate::mmx::decode_with_default(|offset|{
+                    let sig=image.fetch_signature(ram,ip,offset+1)?;
+                    Ok::<u8,guest::GuestError>(sig[offset as usize])
+                },default_32);
+                if let Ok(Some(ins))=mmx{
+                    if image.paging&&(at>>12!=linear>>12||at.checked_add(ins.length-1).is_none_or(|end|end>>12!=linear>>12)){break;}
+                    let Some(next)=ip.checked_add(ins.length)else{break};
+                    bytes.extend_from_slice(&ins.bytes[..ins.length as usize]);
+                    steps.push(Step::Mmx(Box::new(ins)));
+                    if next<=ip||next>wrap{break;}
+                    ip=next;
+                    continue;
+                }
+            }
             let Ok(decoded)=cache.fetch(image,ram,ip)else{break};
             // With paging a block stays in one page, so one translation
             // covers its code (see Ram::watch_code).
@@ -322,7 +338,7 @@ impl Blocks {
         let stamp=ram.watch_code(linear,bytes.len());
         let chains=steps.last().is_some_and(|s|match s{
             Step::Pil(d,_)=>matches!(&d.operation,Operation::Pil{program,..} if !context(program)),
-            Step::Fpu(_)=>true,
+            Step::Fpu(_)|Step::Mmx(_)=>true,
         });
         let register_only = chains && steps.iter().all(|step| matches!(
             step, Step::Pil(d, false) if matches!(&d.operation, Operation::Pil { program, address: None, .. } if !program.uses_memory)
@@ -585,9 +601,7 @@ impl Blocks {
                     }
                     Step::Fpu(ins)=>{
                         ram.set_paging(machine.ram_paging());
-                        let mut fpu_image=image.clone();
-                        fpu_image.set_segment_state(*machine);
-                        match fpu.execute(ins,cpu,ram,&fpu_image){
+                        match fpu.execute_state(ins,cpu,ram,machine,image.cpu_model){
                             crate::fpu::Outcome::Completed=>{
                                 cpu.eip=cpu.eip.wrapping_add(ins.length)&wrap;
                                 machine.retired();
@@ -604,6 +618,24 @@ impl Blocks {
                             // memory fault, unsupported): return to the outer
                             // loop so its existing handler runs at cpu.eip.
                             _=>{fpu_stop=true;break;}
+                        }
+                    }
+                    Step::Mmx(ins)=>{
+                        ram.set_paging(machine.ram_paging());
+                        match crate::mmx::execute_state(ins,fpu,cpu,ram,machine,image.cpu_model){
+                            Ok(crate::mmx::Outcome::Completed)=>{
+                                cpu.eip=cpu.eip.wrapping_add(ins.length)&wrap;
+                                machine.retired();
+                                n+=1;
+                                if ins.writes_memory() && n<available && !b_stamp.is_some_and(|s|ram.stamp_intact(s)){
+                                    early_exit=true;
+                                    break;
+                                }
+                            }
+                            // Atomic pre-execution conditions (#NM, #UD, #MF): return to
+                            // the outer loop so its existing handler runs at cpu.eip.
+                            Ok(_)=>{fpu_stop=true;break;}
+                            Err(e)=>{failure=Some(e);break;}
                         }
                     }
                 }
@@ -663,6 +695,7 @@ fn count(block:&Block,mix:&mut BTreeMap<String,usize>){
             let key=match &block.steps[n-1]{
                 Step::Pil(d,_)=>d.label.split_whitespace().next().unwrap_or("?"),
                 Step::Fpu(_)=>fpu_key,
+                Step::Mmx(_)=>"MMX",
             };
             *mix.entry(key.to_string()).or_insert(0)+=at_least as usize;
         }
@@ -914,5 +947,146 @@ mod mnemonic_policy_tests{
         let mut mix = BTreeMap::new();
         blocks.report(&mut mix);
         assert!(mix.values().copied().sum::<usize>() >= 1);
+    }
+
+    fn make_32bit_i686(bytes: &[u8]) -> (Image, Ram, crate::fpu::Fpu) {
+        let (mut image, _) = Image::load(bytes).unwrap();
+        image.cpu_model = crate::address::CpuModel::I686;
+        image.real_mode = false;
+        image.msw = 1; // PE=1
+        image.system[0] = (0x1100, 0x1100 + bytes.len() as u32);
+        let seg = crate::address::SegmentCache {
+            base: 0x1000,
+            limit: 0xffff,
+            access: crate::address::SegmentAccess::Code {
+                readable: true,
+                conforming: false,
+                big: true,
+                dpl: 0,
+            },
+        };
+        let data_seg = crate::address::SegmentCache {
+            access: crate::address::SegmentAccess::Data {
+                writable: true,
+                expand_down: false,
+                big: true,
+                dpl: 0,
+            },
+            ..seg
+        };
+        image.segments[1] = seg; // CS
+        for i in [0, 2, 3, 4, 5] {
+            image.segments[i] = data_seg;
+        }
+        let mut ram = Ram::new(0x8000);
+        ram.write_bytes(0x1100, bytes).unwrap();
+        let fpu = crate::fpu::Fpu::present();
+        (image, ram, fpu)
+    }
+
+    #[test]
+    fn mmx_loop_runs_inside_single_block_with_compare_branch_fusion() {
+        // MOVQ mm0, [esi]; PADDUSB mm0, mm1; MOVQ [edi], mm0;
+        // ADD esi, 8; ADD edi, 8; DEC ecx; JNZ loop; EMMS; HLT
+        let bytes = [
+            0x0f, 0x6f, 0x06,
+            0x0f, 0xdc, 0xc1,
+            0x0f, 0x7f, 0x07,
+            0x83, 0xc6, 0x08,
+            0x83, 0xc7, 0x08,
+            0x49,
+            0x75, 0xee,
+            0x0f, 0x77,
+            0xf4,
+        ];
+        let (image, mut ram, mut fpu) = make_32bit_i686(&bytes);
+        let addend = 0x10_20_30_40_50_60_70_80u64;
+        fpu.state_mut().unwrap().set_mm(1, addend);
+        let src_vals = [
+            0x01_02_03_04_05_06_07_08u64,
+            0xf8_e8_d8_c8_b8_a8_98_88u64,
+            0xff_ff_00_00_10_20_30_40u64,
+            0x00_80_ff_7f_01_02_03_04u64,
+        ];
+        let src_off = 0x0400u32;
+        let dst_off = 0x0500u32;
+        for (i, &v) in src_vals.iter().enumerate() {
+            ram.write_bytes(0x1000 + src_off + (i as u32) * 8, &v.to_le_bytes()).unwrap();
+        }
+
+        let mut cache = DecodeCache::default();
+        let mut blocks = Blocks::default();
+        blocks.set_collect_mnemonics(true);
+        let mut cpu = Cpu { eip: 0x100, ..Default::default() };
+        cpu.regs[1] = 4; // ECX
+        cpu.regs[6] = src_off; // ESI
+        cpu.regs[7] = dst_off; // EDI
+        let r = blocks.run(&mut cache, &image, &mut cpu, &mut ram, &mut fpu, &mut image.segment_state(), 100, true).unwrap();
+        assert!(r.result.is_ok());
+        // 4 * 7 loop instructions + 1 EMMS = 29 steps, stopping at HLT (0x114).
+        assert_eq!(r.steps, 29);
+        assert_eq!(blocks.instructions, 29);
+        assert_eq!(blocks.runs, 1);
+        assert!(blocks.compare_branches >= 4);
+        assert_eq!(cpu.eip, 0x114);
+        for (i, &v) in src_vals.iter().enumerate() {
+            let mut want = [0u8; 8];
+            let a = v.to_le_bytes();
+            let b = addend.to_le_bytes();
+            for lane in 0..8 {
+                want[lane] = a[lane].saturating_add(b[lane]);
+            }
+            let got = ram.contiguous_slice(0x1000 + dst_off + (i as u32) * 8, 8).unwrap();
+            assert_eq!(got, want, "lane mismatch at quadword {i}");
+        }
+        let mut mix = BTreeMap::new();
+        blocks.report(&mut mix);
+        assert_eq!(mix.get("MMX").copied(), Some(13)); // 4 * 3 MMX ops + 1 EMMS
+    }
+
+    #[test]
+    fn mmx_store_self_modifying_code_and_ts_trap_exit_block_cleanly() {
+        // (a) MOVQ [ebx], mm0 overwrites the following NOP at 0x103 with INC eax (0x40).
+        let smc_bytes = [0x0f, 0x7f, 0x03, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0xf4];
+        let (image, mut ram, mut fpu) = make_32bit_i686(&smc_bytes);
+        fpu.state_mut().unwrap().set_mm(0, 0x90_90_90_90_90_90_90_40u64);
+        let mut cache = DecodeCache::default();
+        let mut blocks = Blocks::default();
+        let mut cpu = Cpu { eip: 0x100, ..Default::default() };
+        cpu.regs[3] = 0x103; // EBX -> DS.base (0x1000) + 0x103 = 0x1103
+        let r = blocks.run(&mut cache, &image, &mut cpu, &mut ram, &mut fpu, &mut image.segment_state(), 2, true).unwrap();
+        assert!(r.result.is_ok());
+        assert_eq!(r.steps, 2);
+        assert_eq!(cpu.regs[0], 1); // EAX incremented by patched INC eax
+        assert_eq!(cpu.eip, 0x104);
+
+        // (b) CR0.TS = 1: NOP retires, then PADDUSB exits cleanly with None so loop delivers #NM.
+        let ts_bytes = [0x90, 0x0f, 0xdc, 0xc1, 0xf4];
+        let (mut ts_image, mut ts_ram, mut ts_fpu) = make_32bit_i686(&ts_bytes);
+        ts_image.msw |= 0x08; // CR0.TS
+        let mut ts_cache = DecodeCache::default();
+        let mut ts_blocks = Blocks::default();
+        let mut ts_cpu = Cpu { eip: 0x100, ..Default::default() };
+        let r_ts = ts_blocks.run(&mut ts_cache, &ts_image, &mut ts_cpu, &mut ts_ram, &mut ts_fpu, &mut ts_image.segment_state(), 10, true).unwrap();
+        assert!(r_ts.result.is_ok());
+        assert_eq!(r_ts.steps, 1);
+        assert_eq!(ts_cpu.eip, 0x101);
+        assert!(ts_blocks.run(&mut ts_cache, &ts_image, &mut ts_cpu, &mut ts_ram, &mut ts_fpu, &mut ts_image.segment_state(), 10, true).is_none());
+        assert_eq!(ts_cpu.eip, 0x101);
+
+        // (c) Paging enabled with unmapped source page: MOVQ mm0, [esi] returns #PF at MOVQ's EIP.
+        let pf_bytes = [0x0f, 0x6f, 0x06, 0xf4];
+        let (mut pf_image, mut pf_ram, mut pf_fpu) = make_32bit_i686(&pf_bytes);
+        pf_ram.store(0x2000, crate::MemWidth::Dword, 0x3007).unwrap(); // PDE 0 -> PT at 0x3000
+        pf_ram.store(0x3004, crate::MemWidth::Dword, 0x1007).unwrap(); // PTE 1 (0x1000..0x1fff) -> 0x1000
+        pf_image.paging = true;
+        pf_image.controls[1] = 0x2000; // CR3
+        let mut pf_cache = DecodeCache::default();
+        let mut pf_blocks = Blocks::default();
+        let mut pf_cpu = Cpu { eip: 0x100, ..Default::default() };
+        pf_cpu.regs[6] = 0x4000; // linear 0x5000 (unmapped)
+        let r_pf = pf_blocks.run(&mut pf_cache, &pf_image, &mut pf_cpu, &mut pf_ram, &mut pf_fpu, &mut pf_image.segment_state(), 10, true).unwrap();
+        assert!(matches!(r_pf.result, Err(ExecError::PageFault { address: 0x5000, .. })));
+        assert_eq!(pf_cpu.eip, 0x100);
     }
 }
