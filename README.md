@@ -12,17 +12,17 @@ Browse the [tools directory guide](tools/README.md) for launchers, build command
 
 ## Current TODO
 
-- Verify that Windows 95 keeps saved files after a cold boot from disk.
-- Boot the ReactOS LiveCD to a desktop that accepts keyboard and mouse input.
-- Measure graphics conversion and network/audio polling before moving them off the CPU thread.
+- Verify Windows 95 saved-file persistence across a cold HDD boot and warm restart.
+- Verify ReactOS LiveCD desktop input and CD-ROM access; an installed HDD desktop and mouse movement have already been demonstrated.
+- Measure the new display presenter and video overlay paths; profile network/audio polling before moving any remaining work off the CPU thread.
 
 [Full TODO](TODO.md) · [Documentation index](docs/README.md)
 
 ## Recently completed on dev
 
-- Added external ping forwarding and described PCI resources to guests through ACPI.
-- Reduced CPU and display work by caching more instructions and skipping unchanged frames.
-- Added i686 x87 comparisons and conditional moves, plus formatted Markdown in the Windows 95 viewer.
+- Added native-format OpenGL scanout, asynchronous presentation, the original Windows 95 DINE display driver and GPU-composited YUV video.
+- Added Dine Display for Android/Windows, the PIL Launcher, and snapshot recovery and persistent copy-on-write disks.
+- Extended booted-PC BIOS/VM86, ATAPI hot-swap and device compatibility; improved CPU and display performance.
 
 [Recent changes and pull requests](RECENT.md)
 
