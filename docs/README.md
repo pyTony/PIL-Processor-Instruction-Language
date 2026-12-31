@@ -26,8 +26,8 @@ runtime delivery and contains a smaller set of user documentation.
 For DOS startup, drive mounts and command-line overrides, see
 [DOS environment configuration](DOS_CONFIG.md).
 
-For the experimental `--mouse` DOS INT 33h polling driver, Tk pointer
-mapping, limitations, and regression checks, see
+For the opt-in `--mouse` DOS INT 33h driver, native and optional Tk frontend
+input, limitations, and regression checks, see
 [DOS mouse support](DOS_MOUSE.md).
 
 To run a DOS session in the `pil` process, with its own keyboard and
@@ -43,10 +43,10 @@ the shared implementation is described in
 [Dine executables](DINE_EXECUTABLES.md) are small launchers that carry one
 guest program and load the shared dine library.
 
-## Current development version: 0.51.0-alpha.1
+## Development version and scope
 
-The `dev` branch reports version **0.51.0-alpha.1** in
-[`Cargo.toml`](../Cargo.toml). PIL and Dine run DOS COM/MZ executables
+The version for a checkout is defined in [`Cargo.toml`](../Cargo.toml).
+PIL and Dine run DOS COM/MZ executables
 through a shared Rust DOS/BIOS runtime. PIL also boots PC images, runs
 supported i386 ELF32 and PE32 applications directly, and includes a Z80
 and CP/M workspace crate. See the [usage guide](../delivery/source/USAGE.md)
@@ -142,9 +142,10 @@ delivery feature matrix are historical snapshots.
 | [Revision history](history/archive/REVISION_HISTORY.md) | Detailed changes, verification evidence and user-reported results |
 | [Machine-readable revision history](history/archive/revision_history.json) | Structured releases, checks and measurements |
 | [References and credits](REFERENCES_AND_CREDITS.md) | Manuals, attribution, third-party material and licensing findings |
-| [Source checksums](SHA256SUMS) | Integrity manifest for tracked project sources and documentation |
+| [Source checksums](SHA256SUMS) | Generated integrity manifest; regenerate/check it for the checked-out tree using `python tools/update_sha256sums.py` / `--check`. |
 | [Historical v0.4 README](history/v04_README.md) | Archived milestone snapshot; not the current reference |
-| [Continuation handoff](../CLAUDE.md) | Working notes for resuming development; older entries retain their historical context |
+| [Repository guidance](../AGENTS.md) and [continuation guide](../CLAUDE.md) | Stable working rules and pointers to active status |
+| [AGENTS handoff archive](history/archive/AGENTS_HANDOFF.md) and [Claude handoff archive](history/archive/CLAUDE_HANDOFF.md) | Historical continuation snapshots; not current instructions |
 
 Use the current language reference and executable sources for exact behavior.
 Consult release-specific evidence for what was tested: a passing backend

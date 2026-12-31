@@ -32,7 +32,7 @@ has been eliminated.
 
 ## Development plans
 
-The workspace is at `0.51.0-alpha.1`. The [archived roadmap](docs/history/plans/ROADMAP_0_40.md)
+The workspace version is defined in [Cargo.toml](Cargo.toml). The [archived roadmap](docs/history/plans/ROADMAP_0_40.md)
 keeps the original release goals, issue list and longer-term proposals.
 
 - [GPU display plan](docs/development/GPU_DISPLAY_PLAN.md) covers OS-agnostic

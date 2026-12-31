@@ -59,8 +59,9 @@ Start the supplied Windows 95 profile `win95.conf` from the project directory.
 This leaves `pildos.conf` and the DOS startup command alone. The profile
 boots the writable `images/win95-install-ready.img` and attaches
 `images/Win95 OSR2.ISO` read-only. Comment out `cdrom=` if the ISO is
-unavailable. The profile selects the 686 CPU, unlimited speed, a COM1
-serial mouse, automatic host pointer visibility and Finnish paste mapping.
+unavailable. The supplied profile enables mouse input; the booted
+guest uses the active PS/2 path or COM1 serial mouse. Review the profile
+for CPU, speed, host cursor and paste layout settings.
 RAM and the RTC retain the emulator defaults.
 
 If `drive95` exists it becomes a second hard disk. Use it for existing DOS
@@ -172,14 +173,23 @@ by default. Close existing writers before starting either session.
 * Each launch opens fixed images read-only with shared locks. Ordinary
   writable fixed disk opens need an exclusive lock. Keep other tools and
   older PIL builds from modifying the base while in use.
-* Changed sectors occupy RAM until the machine closes. Guest reads see
-  those changes. Closing the session discards them, including installs
-  and updates. There is no commit or resume command.
+* With `--cow`, changed sectors occupy RAM. Guest reads see them. Closing
+  without saving a machine snapshot discards them, including installs
+  and updates; the base image is never changed. Save a snapshot if the
+  volatile session must be resumed.
 * A folder-backed disk starts with a private FAT snapshot. Changes stay
   private and the temporary disk is removed without copy-back. The host
   folder restart menu is unavailable to prevent loss of the overlay.
 * Writable floppy images, logs and other host files remain outside this
   isolation. Use separate files for each instance.
+
+For a persistent writable overlay without changing the base image, use
+`--cow-persist` or `cow_persist=true` in an explicit profile. It writes
+changed fixed-disk sectors to a validated sibling `.pilcow` journal, so
+changes survive a clean shutdown and cold boot. Do not mix it with
+volatile `--cow`, move a sidecar to an unrelated image, or run two writers
+against the same journal. Use the [boot guide](BOOT.md) for media handling
+and keep backups before disk tests.
 
 For immediate host file access in direct PILdos, mount a host directory.
 FAT images imported as DOS file trees remain read-only. A booted OS owns
@@ -512,9 +522,11 @@ Unknown keys, duplicate settings, unsupported countries and malformed lines
 produce errors. If a mount fails, check that its path is relative to the config
 file and accessible to the engine.
 
-This module provides the shared configuration foundation for the interpreter
-and later compiled DOS runners. Existing experimental standalone executables
-contain their old embedded runtime: rebuilding PIL does not update them.
-The DOS-to-native generators still need integration into dev before an ordinary
-build can recreate them.
+The shared configuration is used by the interpreter and supported compiled
+DOS launchers. Rebuild an older standalone launcher and its matching shared
+Dine library when changing runtime versions; rebuilding PIL alone does not
+replace a previously distributed executable or library. See
+[Native applications](NATIVE_APPLICATIONS.md) and
+[Dine executables](DINE_EXECUTABLES.md) for the supported build and launch
+routes, configuration precedence and limitations.
 

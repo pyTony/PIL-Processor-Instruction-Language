@@ -1,8 +1,12 @@
-# Development status · 27 December 2026
+# Development history and verification records
 
 The [active roadmap](../../TODO.md) tracks remaining work. The
 [archive index](../history/plans/README.md) maps superseded proposals to their replacements.
-See [recent merges](../../RECENT.md) for the latest changes, including NAT ping forwarding and Windows 95 shortcuts.
+See [recent merges](../../RECENT.md) and the [documentation index](../README.md)
+for current development context. Entries below describe the dated revision or
+run, not a claim about the latest checkout.
+
+## Reference baseline — 27 December 2026
 
 - [PC boot](../BOOT.md) now includes PIIX3 IDE, PCI audio, optional RTL8139
   I/O and MMIO, ACPI root bridge resources and RTC alarms. See the

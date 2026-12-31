@@ -1,7 +1,7 @@
 # OS-agnostic GPU display plan (2D, video and 3D)
 
-This plan outlines the staged path from PIL's current CPU framebuffer
-conversion and software blitting to a shared, OS-agnostic GPU pipeline backed
+This plan describes the staged transition from CPU framebuffer conversion
+and software blitting to a shared, OS-agnostic GPU pipeline backed
 by [Dine guest services](DINE_GUEST_SERVICES.md). Each stage is independently
 testable and keeps the existing software path as an automatic fallback.
 

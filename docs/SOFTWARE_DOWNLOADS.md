@@ -27,7 +27,7 @@ python tools/download_software.py reactos msdos-source --unpack
 | `edit`, `doszip`, `unzip`, `debug`, `doshexed` | Official FreeDOS repository: text and hex editors, file manager, ZIP tool, debugger | DOS application candidates; compatibility is not certified by a download |
 | `cpm22` | Original CP/M 2.2 utilities from the Infania mirror of the Unofficial CP/M archive | COM tools for the CP/M runner; the included Xerox BIOS/system is machine-specific |
 | `kolibri` | Official KolibriOS English floppy, pinned nightly build | Experimental OS media with bundled applications |
-| `reactos` | Official ReactOS 0.4.16 release ZIP via SourceForge, about 198 MB | Download/archive only; no successful PIL boot or Windows application support is claimed |
+| `reactos` | Official ReactOS release ZIP (version pinned in the catalog) | OS media; see [booted PC validation](development/PC_VALIDATION.md) for guest evidence. A download is not proof of boot or application compatibility. |
 | `msdos-source` | Microsoft's historical MS-DOS GitHub release, pinned commit, about 124 MB | Reference source and selected binaries; consult the publisher README |
 
 The reviewed URLs, versions, licenses, checksums and usage notes live in

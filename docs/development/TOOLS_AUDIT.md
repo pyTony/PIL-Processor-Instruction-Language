@@ -1,7 +1,7 @@
 # PIL tools audit
 
 The standalone BBC benchmark is preserved in Git history.
-Keep the shortcut generators available for now.
+The shortcut generators remain useful for custom media and hosts without Tk.
 A single launcher replaces the routine desktop workflow, but those scripts
 still support custom media and hosts without Tk.
 
@@ -32,8 +32,10 @@ Choose **Settings…** on a tile to adjust the next launch. **Reset** restores
 the initial values and **Cancel** leaves the tile unchanged. **Start** uses
 a temporary profile for DOS or PC sessions. A configured DOS start runs
 the program directly. The ordinary DOS button still opens setup.
-Disk writes persist unless you enable **Discard disk writes** on a booted
-PC. Use the separate **Resume** action for saved machines.
+For a booted PC, review the selected disk-write mode: ordinary writable
+disk, volatile copy-on-write, or persistent copy-on-write journal. Use the
+separate **Resume** action for saved machines. See the [launcher guide](../../launcher/README.md)
+and [disk configuration](../DOS_CONFIG.md#disposable-hard-disk-sessions).
 
 PC guests offer RAM, CPU, FPU, speed, mouse, networking, boot and extra
 media, folder sharing, keyboard layout and clock year. DOS offers drive

@@ -16,12 +16,12 @@ implementation uses offset 40h. The discovery header is read-only. Fields are li
 | Relative offset | Bytes | Meaning |
 |---|---:|---|
 | 00h | 1 | Vendor capability ID 09h |
-| 01h | 1 | Next pointer, currently zero |
+| 01h | 1 | Next capability pointer; zero terminates the list |
 | 02h | 1 | Length including header, 64 for ABI 1.3 |
 | 03h | 1 | Reserved, zero |
 | 04h | 4 | ASCII DINE |
-| 08h | 4 | Major in high word, minor in low word, 00010003h |
-| 0Ch | 4 | Features: bit 0 display queries, bit 1 indexed fill, bit 2 multi-bpp fill (8/16/32), bit 3 `COPY_RECT`, bit 4 MMIO aperture |
+| 08h | 4 | Major in high word, minor in low word (e.g. 00010003h for 1.3, 00010004h for 1.4) |
+| 0Ch | 4 | Features: bit 0 display queries, bit 1 indexed fill, bit 2 multi-bpp fill (8/16/32), bit 3 `COPY_RECT`, bit 4 MMIO aperture, bit 5 YUV overlay (ABI 1.4) |
 | 3Ch | 4 | Read-only physical base of the 4 KiB MMIO 2D command aperture (`E1000000h`, ABI 1.3) |
 
 A guest must ignore unknown feature bits. An absent, truncated or
@@ -35,9 +35,10 @@ graphics adapter replaces it, design independent discovery before switching.
 Use the [console monitor and CSV graph](../DOS_CONSOLE.md#save-and-graph-a-performance-run)
 for Windows or X11. Record idle desktop, scrolling and dragging at fixed
 guest resolution, CPU speed and host window size. Compare the same activity
-over equal intervals. Check frame submissions, unchanged skips, RGB bytes
-and conversion and submission costs. Input bursts are timed until the next
-submission. This measures neither physical presentation nor guest causality.
+over equal intervals. Check frame submissions, unchanged skips, RGB bytes, conversion/submission
+costs, presenter counts/time and dirty rows when reported. Input bursts are
+timed until the next submission; these are instrumentation metrics, not
+physical display latency or proof of guest causality.
 The CSV reports interval means and maxima, so individual-event percentiles
 would require additional instrumentation.
 
@@ -105,8 +106,8 @@ is enabled and an SVGA mode is configured):
 | Offset | Access | Contents |
 |---|---|---|
 | `00h` | RO | Magic `DINE` (`454E4944h`) |
-| `04h` | RO | ABI version (`00010003h`) |
-| `08h` | RO | Feature bits (`0000001Fh`) |
+| `04h` | RO | ABI version (e.g. `00010003h` for ABI 1.3, `00010004h` for ABI 1.4) |
+| `08h` | RO | Feature bits (`0000001Fh` for 1.3, `0000003Fh` for 1.4) |
 | `0Ch` | RO | Last status (`0` idle, `1` completed, `2` rejected) |
 | `10h` | RO | Mode (lo16), bpp (23..16), linear (bit 24), active (bit 25) |
 | `14h` | RO | Width (lo16), height (hi16) |
@@ -119,7 +120,7 @@ is enabled and an SVGA mode is configured):
 | `3Ch` | RW | `color`: 8/16/32-bpp pixel value |
 | `40h` | WO | Doorbell (`1` = `FILL_RECT`, `2` = `COPY_RECT`, `3` = `SET_OVERLAY`, `4` = `CLEAR_OVERLAY`); consumes staged args |
 | `44h` | RW | `OV_SRC_OFF` (byte offset of YUV frame inside SVGA VRAM) |
-| `48h` | RW | `OV_SRC_WH` (`(src_h << 16) \| src_w`, even dimensions) |
+| `48h` | RW | `OV_SRC_WH` (`(src_h << 16) \| src_w`, even width; planar formats also require even height) |
 | `4Ch` | RW | `OV_DST_XY` (`(dst_y << 16) \| dst_x`, visible screen coords) |
 | `50h` | RW | `OV_DST_WH` (`(dst_h << 16) \| dst_w`, non-zero) |
 | `54h` | RW | `OV_FORMAT` (`1` = `I420`, `2` = `YV12`, `3` = `YUY2`) |
@@ -165,14 +166,17 @@ test. The Rust suite also checks CF8h/CFCh, subword reads, write protection
 and reset. The guest probe uses PCI BIOS INT 1Ah. DINE.COM leaves the
 current mode alone and reports whether a VBE mode is active.
 
-## Proposed next changes, each independently testable
+## Guest integration and follow-up
 
-5. **Connect one guest.** Exercise the operation from a DOS VBE test first.
-   On a disposable Win95 image add a driver adapter for eligible fills.
-   Keep the original path for unsupported operations. Compare the same
-   workload with the service on and off, including reboot and rollback.
-   ReactOS and Linux can use separate adapters against the same protocol.
-6. **Share the backend with application mode.** Route compatible GDI
+The original Win95/98 [DINE.DRV](../../programs/win95/dine_drv/README.md)
+and [PIL Browser](../../programs/local_browser/README.md) exercise the
+Dine 2D and video APIs. Use the feature query rather than assuming an
+ABI from the build date. Validate eligible calls and their fallback in
+disposable guest images; compare identical workloads with the services
+on and off. ReactOS and Linux can use separate adapters against the same
+protocol; their integration is not established by the Win95 results.
+
+- **Share the backend with application mode.** Route compatible GDI
    operations from standalone PE applications to the same primitives.
    Keep HWNDs, callback dispatch and message ownership within one runtime.
    Only move a group of APIs together once shared state and fallback

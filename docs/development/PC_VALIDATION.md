@@ -5,7 +5,7 @@ This replaces the [Linux boot plan](../history/plans/LINUX_BOOT_PLAN.md),
 and [December boot handoff](../history/plans/PC_BOOT_HANDOFF.md).
 For direct ELF or PE execution use the [cross-OS plan](CROSS_OS_NATIVE_TARGETS_PLAN.md).
 
-## Baseline on 27 December 2026
+## Reference baseline recorded on 27 December 2026
 
 The shared [machine and firmware](DINE_ARCHITECTURE.md) boot disk and CD
 images. Protected-mode execution uses [guarded blocks](BLOCK_COMPILER.md).

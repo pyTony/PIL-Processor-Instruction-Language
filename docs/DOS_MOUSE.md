@@ -1,14 +1,17 @@
-# Experimental DOS mouse support (INT 33h)
+# DOS mouse support (INT 33h)
 
-PILdos now has an **opt-in software Microsoft mouse API** for the regular
-Python/Tk DOS terminal. This is deliberately separate from the PS/2 hardware
-BIOS (`INT 15h/AH=C2h`) and from any mouse driver a DOS program installs.
+PILdos offers an **opt-in software Microsoft mouse API** in the native
+interactive console and optional Python/Tk DOS terminal. It is separate
+from the booted-PC PS/2/COM1 hardware path, the PS/2 BIOS interface
+(`INT 15h/AH=C2h`), and a guest-installed mouse driver.
 
 ## Try it
 
 ```powershell
 cargo build --release --locked
-python tools/dos_terminal.py --mouse --engine .\target\release\pil.exe .\programs\dos\MOUSETEST.COM
+.\target\release\pil.exe --dos-console --window --mouse programs/dos/MOUSETEST.COM
+# Optional Python/Tk frontend:
+python tools/dos_terminal.py --mouse --engine .\target\release\pil.exe programs/dos/MOUSETEST.COM
 ```
 
 Build the demonstration COM file with NASM if it is not already present:
@@ -127,18 +130,21 @@ handler must be reachable in the active DOS executable or system code
 window. A private BIOS continuation catches the callback's `RETF`,
 checks its stack balance, and resumes the interrupted instruction.
 
-## Not implemented yet
+## Scope and limitations
 
-- The functions listed above as not implemented.
-- Physical PS/2 controller or IRQ12 input, and motion acceleration: the
-  pointer follows the host pointer, so sensitivity and threshold are only
-  stored and reported. Motion counters come from the host position change
-  times the 000Fh ratio.
-- Mouse input to the native Rust-only Dine desktop window or compiled
-  standalone DOS executables. Those have separate frontend lifecycles.
+- The functions listed above as not implemented remain outside the
+  documented INT 33h API. Consult the current driver source and tests
+  for exact behavior.
+- INT 33h events are a high-level software interface, not physical PS/2
+  packets or IRQ12. Relative-event and pointer mapping behavior depends
+  on the frontend; do not assume real hardware acceleration semantics.
+- The Rust console accepts pointer input, including for supported native
+  DOS applications using the window frontend. Terminal-only/headless
+  execution and other launcher frontends need their own input path.
+- Booted guests have separate hardware routing; see the [boot guide](BOOT.md)
+  and [host menu issue #412](https://github.com/pyTony/PIL-Processor-Instruction-Language/issues/412).
 
-These are reasons to keep this feature **experimental and opt-in** until
-validated with the actual target programs.
+Keep the software driver opt-in and verify the actual target programs.
 
 ## Regression checks
 

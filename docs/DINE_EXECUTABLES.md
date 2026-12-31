@@ -11,7 +11,7 @@ launcher gets them ([Block compiler](development/BLOCK_COMPILER.md)).
 The names reflect separate responsibilities:
 
 - **PIL**: processor instruction language, compiler and interpreter.
-- **Dine**: the shared DOS/BIOS and device runtime using PIL's executor.
+- **Dine**: the shared DOS/BIOS, booted-PC and direct guest application runtime using PIL's executor.
 - **`Dine_MANDVGA.exe`**: a small host executable containing the original
   guest program and a loader that calls `dine.dll` dynamically.
 
@@ -21,7 +21,7 @@ implementation lives in the library. Cargo produces a Rust `rlib` for the
 command and a `cdylib` for C ABI launchers from that one library target.
 The command links the Rust library directly and can run without a separate
 DLL. Plain `cargo build --release` builds the C ABI shared library alongside
-`pil` (`default = ["dine-library"]`).
+`pil` when the `dine-library` feature is enabled (the default in the development workspace).
 
 ## One-command build workflow
 
@@ -297,7 +297,7 @@ and terminal modes are restored on exit or unwinding. Physical held-key state,
 custom font rendering, blinking attributes, speaker playback and COM1-only
 console routing remain limited. See [Rust DOS console](DOS_CONSOLE.md).
 
-The runtime C ABI is version 1 and currently exports
+For the DOS byte-loader route, ABI version 1 defines
 `dine_abi_version() -> u32` and
 `dine_run(bytes, byte_count, name, tail) -> i32`.
 It also provides the additive optional exports `dine_edit_settings() -> i32`
@@ -338,8 +338,9 @@ offsets and opaque native handles. It should use permissioned host mount roots
 and a common backend with the existing mapped DOS drives, but not misrepresent
 this functionality as DOS 8.3, synthetic INT 21h or a completed Windows API.
 Host path validation must prevent escaping configured roots, including via
-symlinks or reparse points. The current version has only the existing Dine
-DOS services; the new native filesystem ABI is not implemented.
+symlinks or reparse points. The proposed common filesystem ABI is distinct from the existing mapped
+DOS filesystem, ELF32 syscalls and PE32 builtin/guest-library services.
+See [native applications](NATIVE_APPLICATIONS.md) for those implemented routes.
 
 ## Verification
 

@@ -16,8 +16,9 @@ pil --dos-console --boot images/mcc-interim/boot
 pil --boot-probe images/mcc-interim/boot --steps 200000000 --keys "\r"
 ```
 
-MCC Interim (Linux 0.99.10) reaches its install menu within 200 million
-steps, about 11 s headless here.
+The historical MCC Interim (Linux 0.99.10) boot test reached its install
+menu within the stated step budget. Its elapsed time is host/build dependent;
+record the actual result for a new run.
 
 - `--dos-console --boot IMAGE` (or `--boot-hd IMAGE` for a fixed-disk
   image) opens the usual console: the Dine window on Windows, the terminal
@@ -44,15 +45,16 @@ steps, about 11 s headless here.
   06h once), as when a hand changes the disk.
 - `--mouse` (console, and `mouse on` in `--boot-probe --script`) attaches a
   Microsoft 2-button serial mouse to COM1 (`3F8h`, IRQ4) when booting a disk.
-  While the guest enables DTR, RTS, OUT2 and receive interrupts on COM1,
-  window pointer motion and left/right clicks go to COM1 as relative
-  3-byte Microsoft packets (`Shift`+right-click still opens the host menu).
+  Window mouse events route to the active PS/2 device when enabled,
+  otherwise to COM1. With the serial driver active, COM1 receives relative
+  3-byte Microsoft packets (`Shift`+right-click opens the host menu).
+  This automatic routing is distinct from host cursor visibility.
 - `--net` enables the RTL8139 adapter. Check [driver binding and BARs](RTL8139_TRACE.md).
 - `--rtc-year YEAR` (console and probe, 1980-2099) runs the real-time
-  clock in that year from today's date and time. Linux 0.99 reads only the
-  CMOS year's last two digits and takes `26` as 1926, a date before 1970,
-  so its clock shows 23:59:59 of 31 December 1969; with `--rtc-year 1993`
-  `date` gives today's date and time in 1993, as on a machine of its time.
+  clock in that year using the host's date and time. Some early Linux
+  builds interpret the CMOS two-digit year in the wrong century; for
+  example, Linux 0.99 can interpret a modern year as a date before 1970.
+  Use `--rtc-year 1993` for a period-appropriate date when testing it.
 - `pil-files --new-hd-image FILE MEGABYTES` creates an empty fixed-disk image of
   whole cylinders (16 heads, 63 sectors; 1-504 MB). It refuses an existing
   file.
@@ -63,10 +65,13 @@ steps, about 11 s headless here.
 
 Floppy images are recognised by size (160K-2.88M PC formats); a fixed-disk
 image is read as 16 heads and 63 sectors per track. A diskette's writes stay
-in memory and its file is never changed. **A fixed disk's writes go back to
-its file**, sector by sector, as a hard disk keeps them: keep a copy of an
-image you want to return to. Images are local files and stay out of the
-repository (`images/` is git-ignored).
+in memory in the boot-probe path. **Ordinary writable fixed-disk writes
+go back to the backing file**; keep a copy of any image you want to preserve.
+Use `--cow` for volatile changes or `--cow-persist` for a persistent
+sidecar journal instead of changing the fixed-disk image. Read-only and
+sparse VMDK media require the appropriate overlay mode. See
+[configuration and disk-write modes](DOS_CONFIG.md#disposable-hard-disk-sessions).
+Images are local files and stay out of the repository (`images/` is git-ignored).
 
 Installing MCC Interim onto a hard disk (on the console; the same keys work
 through `--boot-probe --type`):
@@ -366,9 +371,12 @@ pil --dos-console --window --config pildos.conf --boot-hd images/system.img --cd
 ```
 
 The hard disk remains BIOS drive `80h`, including after an INT 19h restart.
-The CD is read-only at `E0h` and on the secondary IDE channel. The guest
-needs a CD driver to assign a drive letter. A DOS boot may need both an
-ATAPI driver and MSCDEX. Whether Setup resumes depends on what it saved.
+The CD is read-only at `E0h` and on the secondary IDE channel. The secondary
+ATAPI master is present with an empty tray when a fixed disk or CD is
+attached. Insert, swap or eject data media from the host CD-ROM menu;
+the guest must process the media-change notification. The guest needs
+a CD driver to assign a drive letter. A DOS boot may need both an ATAPI
+driver and MSCDEX. Whether Setup resumes depends on what it saved.
 
 `--cdrom` accepts a single ISO 9660 image with or without a boot catalog.
 It also works with a floppy boot and the headless probe.
@@ -413,8 +421,9 @@ Booting an El Torito ISO with `--boot` uses the only CD drive, so omit
 `--cdrom` in that case. The ISO remains available to a guest CD driver as the secondary
 IDE master (170h–177h, 376h, IRQ15), including during floppy emulation.
 The read-only drive supports 12-byte ATAPI packets, programmed I/O, one
-data track and 2048-byte sectors. Audio, DMA, tray changes and raw-sector
-reads are outside this model. The driver and guest choose the CD letter.
+data track and 2048-byte sectors. The model supports an empty tray and
+media changes. Audio, DMA and raw-sector reads are outside this model.
+The driver and guest choose the CD letter.
 
 With an existing fixed disk and a configuration containing `D=driveD`, run
 
@@ -546,12 +555,12 @@ Hardware an operating system drives itself, beyond the BIOS:
   page mapping.
 
 See [PC validation](development/PC_VALIDATION.md) for guest checks.
-Run `PILlauncher` on Windows with the checkout's `tools` directory on PATH,
-or run `python tools/pil_launcher.py` with Tk installed. Search with Ctrl+K
-and rescan with F5. The window uses local media and does not create disk
-images. Linux prefers `linux.conf`, then a bootable Tiny Core or Linux disk,
-then a matching ISO. Windows 95 prefers `win95.conf`. A detected config
-can still refer to missing media. See the [tools audit](development/TOOLS_AUDIT.md).
+Use the [PIL Launcher](../launcher/README.md): run
+`launcher/PILlauncher.cmd` on Windows or `sh launcher/PILlauncher.sh`
+on Linux, or start `python launcher/pil_launcher.py` with Tk installed.
+Search with Ctrl+K and rescan with F5. The launcher discovers local media
+and profiles; a detected config can still refer to missing media.
+Review its selected disk and write mode before starting.
 
 ### Choose a fresh boot or a saved machine
 
@@ -572,11 +581,14 @@ selection per snapshot path, slot and disk fingerprint in
 `~/.config/PIL/media.sqlite` elsewhere. File-backed floppies must remain
 at their saved relative paths. Embedded floppies need no external file.
 
-Resume uses copy-on-write. Save a snapshot to retain guest changes.
-Close any other machine using a locked disk. If disk contents changed,
-prefer reconnecting the original media. The optional one-time retry
-ignores fingerprint differences for all disks and may resume with stale
-filesystem data. Keep the original snapshot intact.
+Review the selected write mode before resuming; volatile copy-on-write
+changes need a new snapshot to survive closing the session. A persistent
+overlay retains fixed-disk changes in its sidecar. Close any other machine
+using a locked disk. If disk contents changed, prefer reconnecting original
+media. A forced retry bypasses fingerprints and discards stale fixed-disk
+overlay sectors; guest RAM may still contain stale filesystem caches.
+Use the recovery actions for missing media without deleting the original
+snapshot unless explicitly intended.
 
 For an individual shortcut, `python tools/make_os_shortcuts.py --name Demo --image images/disk.img --boot-hd`
 boots a fixed disk. Use `--hd-image images/disk.img` with an ISO as

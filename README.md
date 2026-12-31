@@ -10,21 +10,14 @@ This `dev` branch holds the full source, tests, verification scripts, design pla
 
 Browse the [tools directory guide](tools/README.md) for launchers, build commands, benchmarks and delivery scripts.
 
-## Current TODO
+## Development status
 
-- Verify Windows 95 saved-file persistence across a cold HDD boot and warm restart.
-- Verify ReactOS LiveCD desktop input and CD-ROM access; an installed HDD desktop and mouse movement have already been demonstrated.
-- Measure the new display presenter and video overlay paths; profile network/audio polling before moving any remaining work off the CPU thread.
+- [Current TODO and open milestones](TODO.md)
+- [Recent changes and pull requests](RECENT.md)
+- [Documentation index and development plans](docs/README.md)
 
-[Full TODO](TODO.md) · [Documentation index](docs/README.md)
-
-## Recently completed on dev
-
-- Added native-format OpenGL scanout, asynchronous presentation, the original Windows 95 DINE display driver and GPU-composited YUV video.
-- Added Dine Display for Android/Windows, the PIL Launcher, and snapshot recovery and persistent copy-on-write disks.
-- Extended booted-PC BIOS/VM86, ATAPI hot-swap and device compatibility; improved CPU and display performance.
-
-[Recent changes and pull requests](RECENT.md)
+The roadmap and merge log track ongoing work. For exact capabilities,
+check the relevant guide and source at the revision you are using.
 
 ## Quick start
 
