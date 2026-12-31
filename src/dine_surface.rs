@@ -627,7 +627,7 @@ impl FrameMailbox {
     }
 
     /// Non-blocking poll of the pending frame (used by Win32 `WM_PAINT`).
-    #[cfg_attr(not(any(windows, all(unix, feature = "x11"), test)), allow(dead_code))]
+    #[cfg_attr(not(any(windows, test)), allow(dead_code))]
     pub(crate) fn take_pending(&self) -> Option<MailboxFrame> {
         self.inner.lock().ok().and_then(|mut inner| inner.pending.take())
     }

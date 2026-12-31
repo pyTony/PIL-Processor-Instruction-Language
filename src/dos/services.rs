@@ -863,7 +863,6 @@ pub(crate) fn character_output(byte:u8,out:&impl Output)->Result<(Vec<u8>,u8),St
 
 #[cfg(test)]
 mod termination_tests {
-    use super::*;
     #[test]
     fn dos_ah00_returns_zero_and_ignores_al() {
         let p=super::super::load(&[0xb8,0x7f,0x00,0xcd,0x21],"terminate.com").unwrap();
