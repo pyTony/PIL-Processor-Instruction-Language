@@ -2311,10 +2311,11 @@ fn sb16_secondary_dma5_playback_sets_tc_and_16bit_irq_status(){
     port_io(&mut p,0xee,0xd6,0x49); // channel 5 single-cycle read
     port_io(&mut p,0xee,0xd4,1); // unmask channel 5
     for b in [0xb0u32,0x10,0x01,0x00]{port_io(&mut p,0xee,0x22c,b);}
+    assert!(p.sb.take_pcm().is_empty());
+    for _ in 0..4{p.sb.tick(None,&p.ram,&mut p.speaker.pic).unwrap();}
     assert_eq!(p.sb.take_pcm(),vec![(11_025,vec![0x1234,0x5678])]);
     assert_eq!(port_io(&mut p,0xec,0xd0,0)&0x02,0x02);
     assert_eq!(port_io(&mut p,0xec,0xd0,0)&0x02,0x00);
-    for _ in 0..4{p.sb.tick(None,&p.ram,&mut p.speaker.pic).unwrap();}
     assert!(p.sb.pending_irq());
     port_io(&mut p,0xee,0x224,0x82);
     assert_eq!(port_io(&mut p,0xec,0x225,0),0x22);
