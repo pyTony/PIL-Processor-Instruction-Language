@@ -291,6 +291,13 @@ def remove_snapshot(path, database=DATABASE):
     return removed
 
 
+def is_load_failure(command, detail):
+    """Return True when a `--load-state` run failed before finishing state load."""
+    if snapshot_path_from_command(command) is None:
+        return False
+    return "loaded state from " not in (detail or "").casefold()
+
+
 def classify_resume_failure(command, detail):
     """Classify a failed `--load-state` resume into safe recovery actions."""
     snap = snapshot_path_from_command(command)
