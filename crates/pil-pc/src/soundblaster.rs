@@ -647,7 +647,9 @@ impl SoundBlaster{
             // 08h/03h requests the optional chip's version. FFh denotes
             // absence (DOSBox-X's non-ASP profile); do not advertise a CSP.
             0x08 if args[0]==0x03=>self.answer(0xff),
-            0x0f=>self.answer(0x00),
+            // DSP 4.xx register readback: 05h (83h) and 09h (F8h) return the standard
+            // SB16 DSP 4.05 hardware values; other absent ASP registers return 00h.
+            0x0f=>self.answer(match args[0]{0x05=>0x83,0x09=>0xf8,_=>0x00}),
             0x10=>self.queue(args),
             0x14=>{
                 let len=usize::from(u16::from_le_bytes([args[0],args[1]]))+1;
@@ -1344,8 +1346,12 @@ mod tests{
         let got:Vec<u8>=(0..COPYRIGHT.len()).map(|_|read(&mut sb,&mut pic,&ram,0x22a)).collect();
         assert_eq!(got.as_slice(),COPYRIGHT);
         assert_eq!(read(&mut sb,&mut pic,&ram,0x22e),0x2a);
-        // ASP/CSP probes consume arguments; 0Fh replies 00h; 42h sets input rate.
-        for b in [0x04u8,0x01,0x05,0x02,0x03,0x0e,0x83,0x55,0x0f,0x83]{write(&mut sb,&mut pic,&ram,0x22c,b);}
+        // ASP/CSP probes consume arguments; 0Fh replies 83h/F8h/00h; 42h sets input rate.
+        for b in [0x04u8,0x01,0x05,0x02,0x03,0x0e,0x83,0x55,0x0f,0x05]{write(&mut sb,&mut pic,&ram,0x22c,b);}
+        assert_eq!(read(&mut sb,&mut pic,&ram,0x22a),0x83);
+        for b in [0x0fu8,0x09]{write(&mut sb,&mut pic,&ram,0x22c,b);}
+        assert_eq!(read(&mut sb,&mut pic,&ram,0x22a),0xf8);
+        for b in [0x0fu8,0x83]{write(&mut sb,&mut pic,&ram,0x22c,b);}
         assert_eq!(read(&mut sb,&mut pic,&ram,0x22a),0x00);
         for b in [0x42u8,0x56,0x22]{write(&mut sb,&mut pic,&ram,0x22c,b);}
         assert_eq!(sb.input_rate,22_050);
