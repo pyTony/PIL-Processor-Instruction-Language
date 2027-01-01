@@ -194,16 +194,26 @@ impl Disk{
         }
         let size=usize::try_from(size).map_err(|_|"sector transfer too large")?;
         let mut bytes=vec![0;size];
+        self.read_into(at,&mut bytes)?;
+        Ok(bytes)
+    }
+    /// Read directly into the ATA transfer buffer, using the same backing
+    /// (including COW overlays) and timing accounting as owned reads.
+    pub(crate) fn read_ata_sector(&self,lba:u32,bytes:&mut [u8;512])->Result<(),String>{
+        if self.sector_size!=512||lba>=self.total(){return Err("sector outside the image".into());}
+        self.read_into(u64::from(lba)*512,bytes)
+    }
+    fn read_into(&self,at:u64,bytes:&mut [u8])->Result<(),String>{
         if let Some(backing)=&self.backing{
             file_io(||{
                 let file=backing.lock().map_err(|_|"disk backing lock poisoned")?;
-                file.read_at(at,&mut bytes).map_err(|e|format!("disk image read: {e}"))
+                file.read_at(at,bytes).map_err(|e|format!("disk image read: {e}"))
             })?;
         }else{
             let start=usize::try_from(at).map_err(|_|"disk offset too large")?;
-            bytes.copy_from_slice(&self.data[start..start+size]);
+            bytes.copy_from_slice(&self.data[start..start+bytes.len()]);
         }
-        Ok(bytes)
+        Ok(())
     }
     /// Write whole sectors at the requested LBA. File-backed images are
     /// updated in place without keeping a second, stale memory copy.
@@ -401,6 +411,9 @@ mod file_backed_tests {
         assert_eq!(clone.read(63,1).unwrap(),vec![0x5a;512]);
         clone.write(64,&[0xa6;512]).unwrap();
         assert_eq!(disk.read(64,1).unwrap(),vec![0xa6;512]);
+        let mut sector=[0;512];
+        disk.read_ata_sector(64,&mut sector).unwrap();
+        assert_eq!(sector,[0xa6;512]);
         drop(clone);drop(disk);
         let mut file=std::fs::File::open(&path).unwrap();
         file.seek(SeekFrom::Start(64*512)).unwrap();
@@ -408,6 +421,19 @@ mod file_backed_tests {
         assert_eq!(verify,[0xa6;512]);
         drop(file);
         assert_eq!(std::fs::metadata(&path).unwrap().len(),len);
+    }
+    #[test]
+    fn ata_buffer_reads_reuse_storage_and_check_bounds(){
+        let mut disk=Disk::fixed(vec![0;16*63*512]).unwrap();
+        let last=disk.total()-1;
+        disk.write(last,&[0x76;512]).unwrap();
+        let mut sector=[0;512];
+        disk.read_ata_sector(last,&mut sector).unwrap();
+        assert_eq!(sector,[0x76;512]);
+        assert!(disk.read_ata_sector(last+1,&mut sector).is_err());
+        assert_eq!(sector,[0x76;512]);
+        disk.read_ata_sector(0,&mut sector).unwrap();
+        assert_eq!(sector,[0;512]);
     }
     #[test]
     fn memory_backed_fixed_disks_clone_independently() {
