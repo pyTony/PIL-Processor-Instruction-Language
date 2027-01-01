@@ -151,3 +151,10 @@ for the selected ReactOS release. Keep a working stock VBE boot option.
 3. Test fallback with the device disabled and compare accelerated pixels
    against software rendering before measuring guest UI latency. Tiny Core
    Xvesa can use the shared linear framebuffer improvements independently.
+
+### ReactOS framebuffer experiment
+
+The [i386 source kit](../../programs/reactos/README.md) stages a 32-bit
+DrvBitBlt hook for stock VBEMP using forward REP operations. Validate this
+baseline in a disposable ReactOS build before adding the PCI/MMIO path.
+The miniport resource checks and direct hardware commands remain pending.
