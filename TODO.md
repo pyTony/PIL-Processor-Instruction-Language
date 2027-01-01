@@ -52,6 +52,10 @@ keeps the original release goals, issue list and longer-term proposals.
   `pil-ir`. Track CPU conformance separately from the proposed application
   wrapper integration.
 
+- [Hybrid OS and shared storage](docs/development/HYBRID_OS_PLAN.md) defines
+  a persistent guest execution instance, native/interpreted transitions and
+  guest-coordinated shared-folder synchronization.
+
 ## Release goals
 
 The proposed 0.90 gate covers cross-backend and guest validation, packaging
