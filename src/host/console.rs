@@ -716,7 +716,7 @@ impl StepHistory{
 /// Host-only periodic sample. Steps include machine services; native share
 /// uses only classified PIL instruction retirements, not all machine steps.
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
-struct PerfSample{disks:DiskSample,steps:u64,native:u64,interpreted:u64,hits:u64,misses:u64,single:u64,block_steps:u64,blocks:u64,runs:u64}
+struct PerfSample{guest:[u64;7],disks:DiskSample,steps:u64,native:u64,interpreted:u64,hits:u64,misses:u64,single:u64,block_steps:u64,blocks:u64,runs:u64}
 #[derive(Debug,PartialEq)]
 struct PerfRates{step_delta:u64,native:Option<f64>,cache:Option<f64>,block_share:Option<f64>,block_length:Option<f64>,chain_length:Option<f64>}
 impl PerfSample{
@@ -724,7 +724,9 @@ impl PerfSample{
         let p=session.machine()?;
         let cache=p.cache.stats();
         let disks=sample_disks(session);
-        Some(Self{disks,steps:session.steps() as u64,native:p.blocks.native_instructions+p.blocks.single_instructions,
+        let t=p.ram.lfb_traffic();
+        let guest=[t.fill,t.copy,t.upload,t.skipped_upload,t.readback,session.ps2_irq12,session.com1_irq4];
+        Some(Self{guest,disks,steps:session.steps() as u64,native:p.blocks.native_instructions+p.blocks.single_instructions,
             interpreted:p.blocks.interpreted_instructions,hits:cache.hits,misses:cache.misses,
             single:p.blocks.single_instructions,block_steps:p.blocks.instructions,blocks:p.blocks.blocks,runs:p.blocks.runs})
     }
@@ -765,6 +767,11 @@ fn drain_com1(session:&mut Session,log:&mut Option<serial_capture::Log>)->Option
     None
 }
 
+const PERF_COMMAND:u16=30;
+fn startup_perf_command(value:Option<&str>)->Option<Event>{
+    (value==Some("1")).then_some(Event::HostCommand(PERF_COMMAND))
+}
+
 fn drive(session:&mut Session,front:&mut Front,rx:&mpsc::Receiver<Event>,sound:&mut speaker::Sound,sb_sound:&mut sb_audio::Sound,com1_log:&mut Option<serial_capture::Log>)->Result<String,String>{
     let _timer_period=TimerPeriod::new();
     // Normal native blocks should run in sufficiently large batches to
@@ -803,10 +810,12 @@ fn drive(session:&mut Session,front:&mut Front,rx:&mpsc::Receiver<Event>,sound:&
     let mut last_title=String::new();
     let mut active_note:Option<(Instant,String)>=None;
     front.defer_close(session.prompt_save_on_close);
+    // Reuse the manual toggle once, before the first guest slice.
+    let mut startup=startup_perf_command(std::env::var("PIL_PERF_LOG").ok().as_deref());
     loop{
         // Input first: keys wait while the BIOS ring is full.
         let now=Instant::now();
-        let mut events:Vec<Event>=rx.try_iter().collect();
+        let mut events:Vec<Event>=startup.take().into_iter().chain(rx.try_iter()).collect();
         front.poll(&mut events)?;
         for event in events{
             match event{
@@ -938,7 +947,7 @@ fn drive(session:&mut Session,front:&mut Front,rx:&mpsc::Receiver<Event>,sound:&
                             note=Some(if id==31{"Display: free scaling"}else{"Display: integer scaling"}.into());
                         }
                     }
-                    else if id==30{
+                    else if id==PERF_COMMAND{
                         let booted=session.machine().is_some_and(|p|p.booted);
                         if perf.is_some(){
                             perf=None;
@@ -1182,7 +1191,7 @@ fn drive(session:&mut Session,front:&mut Front,rx:&mpsc::Receiver<Event>,sound:&
                             let input=totals.input_summary();
                             if let Some(log)=perf_log.as_mut(){
                                 let row=perf_log::Interval{elapsed,display:totals,rate:&rate,speed,percentages:interval.percentages(elapsed),
-                                    disks:(sample.disks,previous.disks),pc:(p.selectors[1],p.cpu.eip)};
+                                    guest:(sample.guest,previous.guest),disks:(sample.disks,previous.disks),pc:(p.selectors[1],p.cpu.eip)};
                                 if let Err(e)=log.record(now,&row){
                                     let msg=log.message(&format!("CSV write failed ({e}) for"));
                                     eprintln!("{msg}");
@@ -1634,7 +1643,7 @@ impl Front{
             (10,if booted{"Disable BIOS service trace"}else{"Disable BIOS/DOS service trace"}.into()),
             (15,"Trace writes to planar video columns 6,22,38,49,65 (slow)".into()),
             (16,"Disable planar write trace".into()),
-            (30,"Toggle live performance monitor (title + CSV)".into()),
+            (PERF_COMMAND,"Toggle live performance monitor (title + CSV)".into()),
         ]));
         groups
     }
@@ -2289,8 +2298,8 @@ mod text_cursor_font_regressions {
 
     #[test]
     fn performance_sample_rates_are_interval_based(){
-        let a=PerfSample{disks:[None;3],steps:100,native:10,interpreted:20,hits:30,misses:10,single:2,block_steps:8,blocks:2,runs:1};
-        let b=PerfSample{disks:[None;3],steps:300,native:70,interpreted:40,hits:60,misses:20,single:22,block_steps:48,blocks:12,runs:6};
+        let a=PerfSample{guest:[0;7],disks:[None;3],steps:100,native:10,interpreted:20,hits:30,misses:10,single:2,block_steps:8,blocks:2,runs:1};
+        let b=PerfSample{guest:[0;7],disks:[None;3],steps:300,native:70,interpreted:40,hits:60,misses:20,single:22,block_steps:48,blocks:12,runs:6};
         assert_eq!(b.rates(a,Duration::from_secs(2)),Some(PerfRates{step_delta:200,native:Some(75.0),cache:Some(75.0),block_share:Some(100.0*40.0/60.0),block_length:Some(4.0),chain_length:Some(2.0)}));
         assert_eq!(a.rates(a,Duration::from_secs(1)),Some(PerfRates{step_delta:0,native:None,cache:None,block_share:None,block_length:None,chain_length:None}));
         assert_eq!(b.rates(a,Duration::ZERO),None);

@@ -50,3 +50,16 @@ class PlotTest(unittest.TestCase):
             labels = " ".join(chart.getroot().itertext())
             self.assertIn("Present", labels)
             self.assertIn("Dirty rows", labels)
+
+            self.assertNotIn("Bulk LFB", labels)
+            guest = ("lfb_fill_bytes,lfb_copy_bytes,lfb_upload_bytes,lfb_skipped_upload_bytes,"
+                     "lfb_readback_bytes,ps2_irq12,com1_irq4")
+            log.write_text(header.rstrip() + "," + guest + "\n" +
+                           row.rstrip() + ",4194304,0,0,0,0,40,0\n")
+            subprocess.run(cmd, cwd=folder, check=True, capture_output=True)
+            chart = ET.parse(log.with_suffix(".svg"))
+            labels = list(chart.getroot().itertext())
+            self.assertIn("Bulk LFB · MiB/s", labels)
+            self.assertIn("2.1", labels)  # 4 MiB over two seconds with 5% headroom
+            self.assertIn("PS/2 IRQ12", labels)
+            self.assertIn("21", labels)

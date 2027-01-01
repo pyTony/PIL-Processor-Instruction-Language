@@ -4,7 +4,7 @@ use crate::dine_surface::PresentSnapshot;
 use std::io::{self, Write};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-const HEADER: &str = "elapsed_s,interval_s,msteps_s,avg_msteps_s,run_pct,file_pct,draw_pct,cap_pct,wait_pct,other_pct,hd0_read,hd0_write,hd1_read,hd1_write,cd_read,cd_write,native_pct,block_pct,ins_block,blocks_run,decode_pct,cs_ip,window_frames,window_fps,skipped_frames,frame_bytes,convert_ms,submit_ms,input_samples,input_mean_ms,input_max_ms,presented_frames,dropped_frames,present_ms,dirty_rows,total_rows,dirty_pct\n";
+const HEADER: &str = "elapsed_s,interval_s,msteps_s,avg_msteps_s,run_pct,file_pct,draw_pct,cap_pct,wait_pct,other_pct,hd0_read,hd0_write,hd1_read,hd1_write,cd_read,cd_write,native_pct,block_pct,ins_block,blocks_run,decode_pct,cs_ip,window_frames,window_fps,skipped_frames,frame_bytes,convert_ms,submit_ms,input_samples,input_mean_ms,input_max_ms,presented_frames,dropped_frames,present_ms,dirty_rows,total_rows,dirty_pct,lfb_fill_bytes,lfb_copy_bytes,lfb_upload_bytes,lfb_skipped_upload_bytes,lfb_readback_bytes,ps2_irq12,com1_irq4\n";
 
 #[derive(Default)]
 pub(super) struct Display {
@@ -114,6 +114,7 @@ pub(super) struct Interval<'a> {
     pub speed: f64,
     pub percentages: [f64; 6],
     pub disks: (DiskSample, DiskSample),
+    pub guest: ([u64; 7], [u64; 7]),
     pub display: Display,
     pub pc: (u16, u32),
 }
@@ -160,10 +161,12 @@ impl Interval<'_> {
         )
         .unwrap();
         if d.total_rows > 0 {
-            writeln!(row, "{:.2}", d.dirty_rows as f64 * 100.0 / d.total_rows as f64).unwrap();
-        } else {
-            row.push('\n');
+            write!(row, "{:.2}", d.dirty_rows as f64 * 100.0 / d.total_rows as f64).unwrap();
         }
+        for (now, before) in self.guest.0.into_iter().zip(self.guest.1) {
+            write!(row, ",{}", now.saturating_sub(before)).unwrap();
+        }
+        row.push('\n');
         row
     }
 }
@@ -177,11 +180,12 @@ mod tests {
         let sample=Interval{elapsed:Duration::from_secs(2),rate:&rate,speed:2e6,
             percentages:[80.,10.,5.,0.,0.,5.],
             disks:([Some((512,1024)),None,Some((2048,0))],[Some((0,512)),None,Some((0,0))]),
+            guest:([101,52,33,24,15,12,1],[1,2,3,4,5,6,2]),
             display:Display::default(),pc:(1,42)};
         let row=sample.row(Duration::from_secs(4));
         assert_eq!(row.split(',').count(),HEADER.split(',').count());
         assert!(row.starts_with("4.000000,2.000000,1.500000,2.000000,"));
-        assert!(row.ends_with(",512,512,,,2048,0,100.000,,,,,0001:0000002A,0,0.000,0,0,0.000,0.000,0,,,0,0,0.000,0,0,\n"));
+        assert!(row.ends_with(",512,512,,,2048,0,100.000,,,,,0001:0000002A,0,0.000,0,0,0.000,0.000,0,,,0,0,0.000,0,0,,100,50,30,20,10,6,0\n"));
     }
 
     #[test]
@@ -209,13 +213,14 @@ mod tests {
             rate: &rate,
             speed: 1e6,
             percentages: [80., 5., 5., 0., 5., 5.],
+            guest: ([0; 7], [0; 7]),
             disks: ([None, None, None], [None, None, None]),
             display: std::mem::take(&mut monitor.totals),
             pc: (1, 0),
         };
         let row = sample.row(Duration::from_secs(1));
         assert_eq!(row.split(',').count(), HEADER.split(',').count());
-        assert!(row.ends_with(",1,1,4.000,240,960,25.00\n"), "row={row}");
+        assert!(row.ends_with(",1,1,4.000,240,960,25.00,0,0,0,0,0,0,0\n"), "row={row}");
     }
 
     #[test]

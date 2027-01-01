@@ -87,6 +87,7 @@ class RuntimeExportTests(unittest.TestCase):
             "launcher/PILlauncher.sh",
             "launcher/make_launcher_shortcut.py",
             "launcher/pil_launcher.py",
+            "tools/plot_perf.py",
             "launcher/pil_launch_settings.py",
             "launcher/pil_snapshots.py",
             "launcher/pil_media.py",

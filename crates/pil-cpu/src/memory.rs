@@ -248,7 +248,16 @@ impl std::fmt::Debug for MmioSlot {
 }
 
 #[derive(Clone, Copy, Debug, Default)]
-struct VideoGen(u64);
+pub struct LfbTraffic {
+    pub fill:u64,
+    pub copy:u64,
+    pub upload:u64,
+    pub skipped_upload:u64,
+    pub readback:u64,
+}
+// Host diagnostics are excluded from guest equality and saved state.
+#[derive(Clone, Copy, Debug, Default)]
+struct VideoGen{generation:u64,traffic:LfbTraffic}
 impl PartialEq for VideoGen {
     fn eq(&self, _other: &Self) -> bool { true }
 }
@@ -293,7 +302,7 @@ pub struct Ram {
 /// mode guest addresses end at 10FFEFh, so guests cannot reach it.
 pub const PLANE_ALIAS:u32=0xf000_0000;
 impl Ram {
-    pub fn new(bytes:usize)->Self {Self{data:vec![0;bytes],readonly:Vec::new(),readonly_end:0,rom:Vec::new(),a20_enabled:true,pc_high_pci_reads:false,planar:None,svga:None,lfb_base:Some(super::svga_vram::LFB_BASE),dine_2d:None,mmio:None,video_gen:VideoGen(0),paging:std::cell::Cell::new(None),micro_tlb:Default::default(),marks:Default::default(),has_marks:std::cell::Cell::new(false),tlb:std::cell::RefCell::new(Tlb::new(bytes)),code_watch:CodeWatch::new(bytes),text_watch:None,video_watch:None,planar_trace:None,code_origins:Default::default()}}
+    pub fn new(bytes:usize)->Self {Self{data:vec![0;bytes],readonly:Vec::new(),readonly_end:0,rom:Vec::new(),a20_enabled:true,pc_high_pci_reads:false,planar:None,svga:None,lfb_base:Some(super::svga_vram::LFB_BASE),dine_2d:None,mmio:None,video_gen:VideoGen::default(),paging:std::cell::Cell::new(None),micro_tlb:Default::default(),marks:Default::default(),has_marks:std::cell::Cell::new(false),tlb:std::cell::RefCell::new(Tlb::new(bytes)),code_watch:CodeWatch::new(bytes),text_watch:None,video_watch:None,planar_trace:None,code_origins:Default::default()}}
     /// Resize physical RAM cleanly before execution (preserving existing contents
     /// below `bytes` and invalidating cached code/TLB state).
     pub fn resize(&mut self,bytes:usize)->Result<(),String>{
@@ -723,9 +732,11 @@ impl Ram {
     /// Monotonic counter bumped whenever video memory (`A0000h..BFFFFh`,
     /// planar planes, or SVGA banked/LFB VRAM) is written or replaced.
     #[inline]
-    pub fn video_generation(&self)->u64{self.video_gen.0}
+    pub fn video_generation(&self)->u64{self.video_gen.generation}
     #[inline]
-    fn bump_video(&mut self){self.video_gen.0=self.video_gen.0.wrapping_add(1);}
+    /// Cumulative bytes from completed bulk operations on the linear aperture.
+    pub fn lfb_traffic(&self)->LfbTraffic{self.video_gen.traffic}
+    fn bump_video(&mut self){self.video_gen.generation=self.video_gen.generation.wrapping_add(1);}
     pub fn planar(&self)->Option<&super::vga_planar::Planar>{self.planar.as_deref()}
     pub fn planar_mut(&mut self)->Option<&mut super::vga_planar::Planar>{self.bump_video();self.planar.as_deref_mut()}
     pub fn set_planar(&mut self,planar:Option<super::vga_planar::Planar>){self.bump_video();self.planar=planar.map(Box::new);}
@@ -1166,6 +1177,7 @@ impl Ram {
         if let Some(off)=self.svga_lfb_span(bus,n_bytes){
             self.bump_video();
             fill(self.svga.as_deref_mut().unwrap().write_slice_mut(off,n_bytes).unwrap());
+            self.video_gen.traffic.fill+=n_bytes as u64;
             if self.has_marks.get(){self.settle();}
             return count;
         }
@@ -1225,11 +1237,13 @@ impl Ram {
                 // Compare after both translations so access checks and page
                 // bookkeeping still happen. Avoid a comparison for short runs.
                 if n_bytes>=64 && self.svga.as_deref().unwrap().bytes()[doff..doff+n_bytes]==self.data[si..se]{
+                    self.video_gen.traffic.skipped_upload+=n_bytes as u64;
                     return count;
                 }
                 self.bump_video();
                 let vram=self.svga.as_deref_mut().unwrap().write_slice_mut(doff,n_bytes).unwrap();
                 vram.copy_from_slice(&self.data[si..se]);
+                self.video_gen.traffic.upload+=n_bytes as u64;
                 count
             },
             (Some(soff),None)=>{
@@ -1243,6 +1257,7 @@ impl Ram {
                 }
                 let vram=self.svga.as_deref().unwrap().bytes();
                 self.data[di..de].copy_from_slice(&vram[soff..soff+n_bytes]);
+                self.video_gen.traffic.readback+=n_bytes as u64;
                 if di<0xc0000&&de>0xa0000{self.bump_video();}
                 self.code_watch.write(di,n_bytes);
                 self.table_write(di);
@@ -1255,6 +1270,7 @@ impl Ram {
                 if soff==doff{return count;}
                 self.bump_video();
                 self.svga.as_deref_mut().unwrap().copy_within(soff..soff+n_bytes,doff);
+                self.video_gen.traffic.copy+=n_bytes as u64;
                 count
             },
             (None,None)=>{
@@ -1377,7 +1393,7 @@ impl Ram {
             lfb_base,
             dine_2d: None,
             mmio: None,
-            video_gen: VideoGen(1),
+            video_gen: VideoGen{generation:1,..Default::default()},
             paging: std::cell::Cell::new(paging),
             micro_tlb: Default::default(),
             marks: Default::default(),
@@ -1806,6 +1822,24 @@ mod planar_bulk_tests {
         assert_eq!(ram.svga().unwrap().bytes()[4095],99);
         assert!(ram.video_generation()>generation);
         assert_eq!(ram.svga().unwrap().take_dirty_range(),Some((0,4096)));
+    }
+    #[test]
+    fn bulk_lfb_traffic_counts_completed_bytes_only(){
+        let mut ram=Ram::new(0x10_0000);
+        ram.set_svga(Some(super::super::svga_vram::SvgaVram::new()));
+        let lfb=super::super::svga_vram::LFB_BASE;
+        let before=ram.clone();
+        assert_eq!(ram.bulk_movs(lfb,0x2000,4,16),16);
+        assert_eq!(ram.lfb_traffic().skipped_upload,64);
+        assert_eq!(ram,before);
+        assert_eq!(ram.bulk_stos(lfb,4,1,16),16);
+        assert_eq!(ram.bulk_movs(0x2ff0,lfb,4,16),4);
+        assert_eq!(ram.bulk_movs(lfb+128,0x2ff0,4,4),4);
+        assert_eq!(ram.bulk_movs(lfb+256,lfb,2,16),16);
+        assert_eq!(ram.bulk_movs(lfb+4,lfb,4,16),0);
+        assert_eq!(ram.bulk_movs(lfb,lfb,4,16),16);
+        let t=ram.lfb_traffic();
+        assert_eq!((t.fill,t.readback,t.upload,t.copy,t.skipped_upload),(64,16,16,32,64));
     }
     #[test]
     fn lfb_scroll_forward_only_batches_safe_overlap(){

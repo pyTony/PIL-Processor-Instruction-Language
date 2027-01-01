@@ -1620,3 +1620,10 @@ fn close_prompt_text_distinguishes_existing_and_new_snapshots(){
     assert!(create.contains("Save a snapshot to 'session.pilstate' before closing?"));
     assert!(create.contains("Yes: Save snapshot and close"));
 }
+
+#[test]
+fn startup_monitor_uses_manual_command_only_when_requested(){
+    assert_eq!(super::startup_perf_command(None),None);
+    assert_eq!(super::startup_perf_command(Some("0")),None);
+    assert_eq!(super::startup_perf_command(Some("1")),Some(super::Event::HostCommand(30)));
+}

@@ -14,7 +14,7 @@ PANELS = [
 COLORS = ["#168b91", "#5933b5", "#c65612", "#3275c6", "#b12b64", "#586477"]
 
 
-def plot(path):
+def plot(path, *, output=None):
     with path.open(encoding="utf-8") as f:
         # A concurrent writer may still be completing the last line.
         rows = list(csv.DictReader(line for line in f if line.endswith("\n")))
@@ -34,6 +34,14 @@ def plot(path):
             panels.append(("Dirty rows · %", [("Dirty", "dirty_pct")]))
         if any(r["input_mean_ms"] for r in rows):
             panels.append(("Input to frame · ms", [("Mean", "input_mean_ms"), ("Maximum", "input_max_ms")]))
+    for label, fields in [
+        ("Bulk LFB · MiB/s", [("Fill", "lfb_fill_bytes"), ("Copy", "lfb_copy_bytes"),
+                              ("Upload", "lfb_upload_bytes"), ("Skipped", "lfb_skipped_upload_bytes"),
+                              ("Readback", "lfb_readback_bytes")]),
+        ("Guest interrupts/s", [("PS/2 IRQ12", "ps2_irq12"), ("COM1 IRQ4", "com1_irq4")]),
+    ]:
+        if all(key in rows[0] for _, key in fields):
+            panels.append((label, fields))
     height = 835 + (len(panels) - len(PANELS)) * 248
     svg = [f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1100 {height}" font-family="sans-serif" font-size="13" fill="#24334d">',
            '<rect width="100%" height="100%" fill="white"/>',
@@ -42,7 +50,9 @@ def plot(path):
         top = 96 + panel * 248
         series = []
         for i, (name, key) in enumerate(fields):
-            values = [None if r[key] == "" else float(r[key]) / (1024 * dt if panel == 2 else 1)
+            scale = 1024 if panel == 2 else 1024**2 if key.startswith("lfb_") else (
+                1 if key in ("ps2_irq12", "com1_irq4") else None)
+            values = [None if r[key] == "" else float(r[key]) / (scale * dt if scale else 1)
                       for r, dt in zip(rows, spans)]
             if any(v is not None for v in values):
                 series.append((name, COLORS[i], values))
@@ -74,7 +84,8 @@ def plot(path):
                 last = t
             svg.append(f'<path d="{" ".join(points)}" fill="none" stroke="{color}" stroke-width="1.8" stroke-linejoin="round"/>')
     svg.append(f'<text x="575" y="{height-13}" text-anchor="middle">Seconds since logging started</text></svg>')
-    output = path.with_suffix(".svg")
+    if output is None:
+        output = path.with_suffix(".svg")
     if output == path:
         raise ValueError("Expected a CSV input file")
     output.write_text("\n".join(svg), encoding="utf-8")
