@@ -173,6 +173,45 @@ class LauncherTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 launcher.launch(self.cards()["Windows 95"])
             run.assert_called_once()
+
+    def test_fresh_and_resume_enable_child_only_performance_logging(self):
+        (self.root / "win95.conf").touch()
+        fresh = self.cards()["Windows 95"]
+        resume = launcher.Card("Saved", "", "", "", ("pil", "--dos-console", "--window",
+                                                     "--load-state", "test.pilstate"))
+        with patch.object(launcher.subprocess, "Popen") as run:
+            for card in (fresh, resume):
+                launcher.launch(card)
+                self.assertEqual(run.call_args.kwargs["env"]["PIL_PERF_LOG"], "1")
+                self.assertNotIn("PIL_PERF_LOG", os.environ)
+            launcher.launch(self.cards()["DOS"])
+            self.assertIsNone(run.call_args.kwargs["env"])
+            with patch.dict(os.environ, {"PIL_PERF_LOG": "0"}):
+                launcher.launch(resume)
+                self.assertEqual(run.call_args.kwargs["env"]["PIL_PERF_LOG"], "0")
+
+    def test_graph_opens_newest_complete_samples_without_overwriting_svg(self):
+        self.assertEqual(launcher.performance_logs(self.root), [])
+        older = self.root / "PILdos-perf-2.csv"
+        older.touch()
+        os.utime(older, (1, 1))
+        (self.root / "other.csv").touch()
+        log = self.root / "PILdos-perf-1.csv"
+        log.write_text("elapsed_s,interval_s,msteps_s,avg_msteps_s,run_pct,file_pct,"
+                       "draw_pct,cap_pct,wait_pct,other_pct,hd0_read,hd0_write,hd1_read,"
+                       "hd1_write,cd_read,cd_write\n1,1,1,1,100,0,0,0,0,0,0,0,,,,0\n2,")
+        self.assertEqual([p for _, p in launcher.performance_logs(self.root)], [log, older])
+        log.with_suffix(".svg").write_text("existing")
+        with patch.object(launcher.webbrowser, "open", return_value=True) as browser:
+            graph = launcher.open_performance_graph(log)
+            self.addCleanup(graph.unlink)
+            browser.assert_called_once_with(graph.resolve().as_uri())
+            self.assertIn("Throughput", graph.read_text(encoding="utf-8"))
+            self.assertEqual(log.with_suffix(".svg").read_text(), "existing")
+            with self.assertRaisesRegex(ValueError, "No complete samples"):
+                launcher.open_performance_graph(older)
+            browser.assert_called_once()
+
     def test_snapshot_reconnect_and_fresh_start(self):
         import struct
         from pil_launcher import snapshots as s

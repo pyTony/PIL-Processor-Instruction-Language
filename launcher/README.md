@@ -13,6 +13,20 @@ If Python 3.10+ with Tkinter is available, the full graphical launcher opens.
 Otherwise, `PILlauncher.cmd` / `PILlauncher.sh` fall back to the built-in Rust
 profile launcher (`pil --launcher`).
 
+## Performance graphs
+
+Fresh start and Resume in the graphical launcher start a new performance
+CSV in the project root for each OS session. Select **Performance graphs…**
+beside **Snapshots**, then **Open graph** to view the newest report in
+your browser. The list shows local modification times. Pick an older run
+or use **Browse…** for another folder. Wait for the first complete sample
+and reopen the graph to include newer rows. The viewer writes a temporary
+SVG and leaves files beside the CSV unchanged.
+
+Use **Diagnostics > Toggle live performance monitor** in the guest window
+to stop logging. Set `PIL_PERF_LOG=0` before starting the launcher to opt
+out of automatic logging. Saved CSVs remain until you remove them.
+
 ## Single desktop shortcut
 
 Create one **PIL Launcher** shortcut on your desktop (and Linux application menu):

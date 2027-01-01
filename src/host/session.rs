@@ -34,7 +34,9 @@ pub(crate) enum FolderMenu{
     #[cfg_attr(not(any(windows,all(unix,feature="x11"),test)),allow(dead_code))]
     Restart(Option<std::path::PathBuf>),
 }
-pub struct Session{pub(crate) folder_menu:FolderMenu,loaded:Option<Loaded>,stop:Stop,steps:usize,started:bool,exceptions:Vec<ExceptionSite>,recent_exceptions:std::collections::VecDeque<ExceptionSite>,ud_seen:std::collections::HashSet<(u8,u16,u32)>,pf_seen:std::collections::HashSet<(u16,u32)>,ud_pending:Vec<ExceptionSite>,exception_count:usize,idle_hint:bool,native_video:bool,backend:Option<Box<dyn InstructionBackend>>,disk_sets:BTreeMap<u8,disk_set::DiskSet>,
+pub struct Session{
+    pub(crate) ps2_irq12:u64,pub(crate) com1_irq4:u64,
+    pub(crate) folder_menu:FolderMenu,loaded:Option<Loaded>,stop:Stop,steps:usize,started:bool,exceptions:Vec<ExceptionSite>,recent_exceptions:std::collections::VecDeque<ExceptionSite>,ud_seen:std::collections::HashSet<(u8,u16,u32)>,pf_seen:std::collections::HashSet<(u16,u32)>,ud_pending:Vec<ExceptionSite>,exception_count:usize,idle_hint:bool,native_video:bool,backend:Option<Box<dyn InstructionBackend>>,disk_sets:BTreeMap<u8,disk_set::DiskSet>,
     /// The guest's keyboard layout for pasted text in a booted machine.
     pub(crate) keymap:super::guest_keymap::Keymap,
     /// Save-state path and attached host-folder/CD metadata for booted machines.
@@ -104,7 +106,7 @@ impl Session{
         self.cdrom_path=None;
         Ok("Ejected CD-ROM".into())
     }
-    pub fn new(loaded:Loaded)->Self{Self{folder_menu:Default::default(),loaded:Some(loaded),stop:Stop::Budget,steps:0,started:false,exceptions:Vec::new(),recent_exceptions:std::collections::VecDeque::new(),ud_seen:std::collections::HashSet::new(),pf_seen:std::collections::HashSet::new(),ud_pending:Vec::new(),exception_count:0,idle_hint:false,native_video:false,backend:None,disk_sets:BTreeMap::new(),keymap:Default::default(),state_path:None,boot_folder_path:None,cdrom_path:None,restored_state:false,prompt_save_on_close:false}}
+    pub fn new(loaded:Loaded)->Self{Self{ps2_irq12:0,com1_irq4:0,folder_menu:Default::default(),loaded:Some(loaded),stop:Stop::Budget,steps:0,started:false,exceptions:Vec::new(),recent_exceptions:std::collections::VecDeque::new(),ud_seen:std::collections::HashSet::new(),pf_seen:std::collections::HashSet::new(),ud_pending:Vec::new(),exception_count:0,idle_hint:false,native_video:false,backend:None,disk_sets:BTreeMap::new(),keymap:Default::default(),state_path:None,boot_folder_path:None,cdrom_path:None,restored_state:false,prompt_save_on_close:false}}
     pub(crate) fn set_backend(&mut self,backend:Box<dyn InstructionBackend>){self.backend=Some(backend);}
     /// Install disk one only after the manifest and media have been checked.
     pub(crate) fn disk_set(&mut self,letter:u8,manifest:&Path)->Result<String,String>{
@@ -185,6 +187,8 @@ impl Session{
         // reduce its execution rate while the screen is unchanged.
         let polls=probe.instructions.get("DOS INT16/AH01").copied().unwrap_or(0)+probe.instructions.get("DOS INT16/AH11").copied().unwrap_or(0);
         self.idle_hint=probe.completed>=1000&&polls.saturating_mul(200)>probe.completed&&probe.output.is_empty();
+        self.ps2_irq12+=probe.ps2_irq12;
+        self.com1_irq4+=probe.com1_irq4;
         self.exception_count+=probe.exception_count;
         for site in probe.exceptions{
             self.remember_exception(&site);

@@ -360,7 +360,7 @@ available with right-click when the guest mouse is inactive, or with
 Shift+right-click or Ctrl+Shift+M. It does not require the guest to exit or
 raise an exception.
 
-To watch disk activity, press **Ctrl+Shift+M** and choose **Diagnostics >
+To switch the performance monitor on or off, press **Ctrl+Shift+M** and choose **Diagnostics >
 Toggle live performance monitor (title + CSV)**. The title updates about
 once a second while the guest runs. The Input field shows mean and maximum
 milliseconds from the oldest forwarded input in a burst to the next frame
@@ -402,6 +402,12 @@ Opening the host menu or pausing discards the partial interval.
 
 #### Save and graph a performance run
 
+The graphical PIL Launcher starts the monitor on Fresh start and Resume.
+Select **Performance graphs…** beside **Snapshots** to view a running or
+saved session in your browser. Open the graph again for updated samples.
+Set `PIL_PERF_LOG=0` before launching to opt out. Direct console runs
+start with the monitor off unless you set `PIL_PERF_LOG=1`.
+
 Each time you enable the monitor, PIL creates
 `PILdos-perf-TIMESTAMP-PID.csv` in its **current working directory**.
 The window briefly shows the full path and PIL also prints it to stderr.
@@ -438,6 +444,23 @@ zero window counts. Previous CSV files still work.
 | `presented_frames`, `dropped_frames` | Frames actually blitted/swapped by the presenter thread and unpresented frames dropped on overwrite |
 | `present_ms` | Total milliseconds spent converting, uploading, and blitting on the presenter thread |
 | `dirty_rows`, `total_rows`, `dirty_pct` | Submitted dirty rows, total rows, and dirty-row percentage across submitted frames |
+
+The monitor also reports guest traffic without enabling instruction history.
+The CSV contains interval totals. The graph divides by interval duration
+to show MiB/s and interrupts/s.
+
+| CSV fields | Meaning per interval |
+| --- | --- |
+| `lfb_fill_bytes`, `lfb_copy_bytes` | Bulk fills and screen-to-screen copies in the linear framebuffer |
+| `lfb_upload_bytes`, `lfb_skipped_upload_bytes` | Bulk RAM uploads written and equal uploads skipped, counted separately |
+| `lfb_readback_bytes` | Bulk reads from the framebuffer into RAM |
+| `ps2_irq12`, `com1_irq4` | Successful PS/2 auxiliary and COM1 interrupt deliveries to the guest |
+
+The byte counts cover completed bulk MOVS and STOS paths only. Scalar
+drawing, banked access, self-copies and rejected batches are excluded.
+COM1 may carry other serial traffic. One mouse packet can trigger multiple
+interrupts. These counters cannot identify when a guest application consumed
+an event.
 
 An unchanged text screen still takes conversion time. These timings are
 parts of `draw_pct`, not additional time. The window worker may combine

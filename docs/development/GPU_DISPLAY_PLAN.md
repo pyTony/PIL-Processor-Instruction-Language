@@ -125,6 +125,13 @@ need separate measurements. The framebuffer optimizations apply to forward
 REP MOVS into the linear aperture, including shadow framebuffer uploads.
 Measure changed as well as identical frames to capture comparison cost.
 
+Use the [console performance CSV](../DOS_CONSOLE.md) with dispatch history off.
+Compare bulk LFB screen copies and fills against uploads, skipped uploads
+and readbacks for the same drag. Check PS/2 IRQ12 and COM1 IRQ4 delivery
+alongside input delay and dirty rows. Zero bulk traffic during visible redraw
+is a reason to investigate scalar drawing or fallback paths. Verify pixels
+and cursor behavior before interpreting higher transfer rates as a speedup.
+
 ### ReactOS accelerated driver proposal
 
 The Win9x DINE.DRV is a 16-bit DIBENG minidriver. ReactOS needs a separate

@@ -612,6 +612,7 @@ fn with_upper_memory(mut p:Loaded)->Result<Loaded,String>{
 pub enum Stop{Exit(u8),MissingEncoding{key:String,detail:String},Service(String),Fault(String),Boundary(String),Budget,WaitingForInput,Monitor(String)}
 #[derive(Clone,Debug)]
 pub struct Probe{
+    pub ps2_irq12:u64,pub com1_irq4:u64,
     pub loaded:Loaded,pub stop:Stop,pub completed:usize,pub pil_steps:usize,pub dos_calls:usize,
     pub exceptions:Vec<ExceptionSite>,pub exception_count:usize,
     pub output:Vec<u8>,pub instructions:BTreeMap<String,usize>,pub stop_bytes:Vec<u8>,pub file_offset:Option<usize>,
@@ -1559,6 +1560,7 @@ fn run_with_backend_inner(mut p:Loaded,budget:usize,output:&mut impl crate::host
     // paging comes back here.
     p.ram.set_paging(p.image.segment_state().ram_paging());
     if let Some(nic)=&p.nic{nic.sync_mmio(&mut p.ram);}
+    let (mut ps2_irq12,mut com1_irq4)=(0,0);
     let(mut completed,mut pil_steps,mut dos_calls)=(0,0,0);let mut execution_steps=0;let mut next_timer_check=0usize;let mut instructions=BTreeMap::new();let mut native_block_count=0usize;
     let mut exceptions=Vec::new();let mut exception_count=0;
     let mut lazy=super::LazyFlags::None;
@@ -1695,7 +1697,7 @@ fn run_with_backend_inner(mut p:Loaded,budget:usize,output:&mut impl crate::host
                         match vectors::deliver_irq(&mut p,vector){
                             Ok(())=>{
                                 p.speaker.ps2_mouse_irq_signalled=true;
-                                p.speaker.pic.acknowledge_slave(4);execution_steps+=1;
+                                p.speaker.pic.acknowledge_slave(4);execution_steps+=1;ps2_irq12+=1;
                                 *instructions.entry(format!("PS/2 IRQ12 to INT {vector:02X}h")).or_insert(0)+=1;continue;},
                             Err(message)=>break Stop::Service(message),
                         }
@@ -1720,7 +1722,7 @@ fn run_with_backend_inner(mut p:Loaded,budget:usize,output:&mut impl crate::host
                     lazy.flush(&mut p.cpu.eflags,&mut p.cpu.undefined_flags);
                     match vectors::deliver_irq(&mut p,vector){
                         Ok(())=>{
-                            p.speaker.pic.acknowledge_master(4);execution_steps+=1;
+                            p.speaker.pic.acknowledge_master(4);execution_steps+=1;com1_irq4+=1;
                             *instructions.entry(format!("COM1 IRQ4 to INT {vector:02X}h")).or_insert(0)+=1;continue;},
                         Err(message)=>break Stop::Service(message),
                     }
@@ -2702,7 +2704,7 @@ fn run_with_backend_inner(mut p:Loaded,budget:usize,output:&mut impl crate::host
     // Front ends read video memory and the BIOS data area between runs at
     // their physical addresses, as the display hardware does.
     p.ram.host_access();
-    Ok(Probe{exceptions,exception_count,loaded:p,stop,completed,pil_steps,dos_calls,output:output.bytes().to_vec(),instructions,stop_bytes,file_offset})
+    Ok(Probe{ps2_irq12,com1_irq4,exceptions,exception_count,loaded:p,stop,completed,pil_steps,dos_calls,output:output.bytes().to_vec(),instructions,stop_bytes,file_offset})
 }
 fn ranked(counts:&BTreeMap<String,usize>)->Vec<(&String,&usize)>{let mut v:Vec<_>=counts.iter().collect();v.sort_by(|a,b|b.1.cmp(a.1).then(a.0.cmp(b.0)));v}
 pub fn report(paths:&[String],budget:usize)->Result<String,String>{

@@ -791,6 +791,8 @@ fn booted_com1_delivers_irq4_and_mouse_id_on_dtr_rts(){
     session.run(100).unwrap();
     let p=session.machine().unwrap();
     assert_eq!(p.ram.load(0x520,MemWidth::Byte).unwrap(),u32::from(b'M'));
+    assert!(session.com1_irq4>0);
+    assert_eq!(session.ps2_irq12,0);
 }
 
 #[test]
@@ -837,6 +839,31 @@ fn absent_secondary_floppy_probe_leaves_primary_fifo_alone(){
     assert_eq!(port_io(&mut p,0xec,0x3f4,0),0x90);
     port_io(&mut p,0xee,0x3f5,0);
     assert_eq!(port_io(&mut p,0xec,0x3f5,0),0x38);
+}
+
+#[test]
+fn aux_irq_count_waits_for_guest_delivery(){
+    let mut disk=image();
+    disk[..3].copy_from_slice(&[0xfb,0xeb,0xfe]); // STI then spin
+    let mut p=boot(&disk,0).unwrap();
+    let vector=p.speaker.pic.slave_vector(4);
+    p.ram.store(u32::from(vector)*4,MemWidth::Dword,0x500).unwrap();
+    // Read AUX, acknowledge slave then master, IRET.
+    p.ram.write_bytes(0x500,&[0xe4,0x60,0xb0,0x20,0xe6,0xa0,0xe6,0x20,0xcf]).unwrap();
+    port_io(&mut p,0xee,0x21,0xfb);
+    port_io(&mut p,0xee,0xa1,0xff);
+    port_io(&mut p,0xee,0x64,0x60);
+    port_io(&mut p,0xee,0x60,0x47);
+    port_io(&mut p,0xee,0x64,0xd3);
+    port_io(&mut p,0xee,0x60,0x08);
+    assert!(p.speaker.ps2_mouse_irq_pending());
+    let mut session=session::Session::new(p);
+    session.run(64).unwrap();
+    assert_eq!(session.ps2_irq12,0);
+    port_io(session.machine_mut().unwrap(),0xee,0xa1,0xef);
+    session.run(64).unwrap();
+    assert_eq!((session.ps2_irq12,session.com1_irq4),(1,0));
+    assert!(!session.machine().unwrap().speaker.ps2_mouse_irq_pending());
 }
 
 #[test]
@@ -3200,6 +3227,7 @@ fn com1_irq4_does_not_retrigger_while_isr_defers_rbr_read(){
     session.run(1_000).unwrap();
     assert_eq!(count(&session),3);
     assert!(session.machine().unwrap().com1.as_ref().unwrap().rx.is_empty());
+    assert_eq!(session.com1_irq4,3);
 }
 
 #[test]

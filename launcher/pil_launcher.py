@@ -26,6 +26,37 @@ STARTER_PACK = ("freedos", "edit", "cpm22", "kolibri")
 GITHUB_REPO = "https://github.com/pyTony/PIL-Processor-Instruction-Language"
 
 
+def performance_logs(root: Path = ROOT) -> list[tuple[int, Path]]:
+    """Newest first, including reports still being written by a guest."""
+    logs = []
+    for path in root.glob("PILdos-perf-*.csv"):
+        try:
+            if path.is_file():
+                logs.append((path.stat().st_mtime_ns, path))
+        except OSError:
+            continue
+    return sorted(logs, reverse=True)
+
+
+def open_performance_graph(path: Path) -> Path:
+    tools = str(ROOT / "tools")
+    if tools not in sys.path:
+        sys.path.insert(0, tools)
+    from plot_perf import plot
+
+    # Leave existing reports beside the CSV untouched, even on read-only media.
+    with tempfile.NamedTemporaryFile(prefix="PILdos-perf-", suffix=".svg", delete=False) as temp:
+        output = Path(temp.name)
+    try:
+        plot(path, output=output)
+    except Exception:
+        output.unlink(missing_ok=True)
+        raise
+    if not webbrowser.open(output.resolve().as_uri()):
+        raise OSError(f"Could not open a browser. Open the graph manually at {output}")
+    return output
+
+
 def documentation_links(root: Path = ROOT) -> list[dict]:
     """Return Usage / Features documentation entries with local path (if present) and GitHub URL."""
     root = Path(root)
@@ -205,7 +236,11 @@ def launch(card, stderr=None):
             flags = subprocess.CREATE_NEW_CONSOLE
     elif WINDOWS:
         flags = subprocess.CREATE_NO_WINDOW
-    return subprocess.Popen(card.command, cwd=ROOT, creationflags=flags, stderr=stderr)
+    env = None
+    if "--dos-console" in card.command:
+        env = os.environ.copy()
+        env.setdefault("PIL_PERF_LOG", "1")
+    return subprocess.Popen(card.command, cwd=ROOT, creationflags=flags, stderr=stderr, env=env)
 
 
 def main():
@@ -573,6 +608,47 @@ def main():
         picker.current(0)
         show_doc()
 
+    def performance_graphs():
+        dialog = tk.Toplevel(app, bg=bg)
+        dialog.title("Performance graphs")
+        dialog.transient(app)
+        body = tk.Frame(dialog, bg=bg)
+        body.pack(fill="both", expand=True, padx=20, pady=18)
+        label(body, "Performance report", font=("Arial", 13, "bold")).pack(anchor="w")
+        logs = performance_logs()
+        choices = [time.strftime("%Y-%m-%d  %H:%M:%S", time.localtime(ns / 1e9))
+                   + "    " + p.name for ns, p in logs]
+        picker = ttk.Combobox(body, state="readonly", width=63, values=choices)
+        picker.pack(fill="x", pady=(10, 6))
+        if logs:
+            picker.current(0)
+        else:
+            picker.set("No reports yet. Start or resume a guest first.")
+        label(body, "Fresh start and Resume log automatically. The newest report appears first.",
+              muted).pack(anchor="w")
+        label(body, "Open again to include new samples from a running guest.", muted).pack(anchor="w")
+        actions = tk.Frame(body, bg=bg)
+        actions.pack(fill="x", pady=(16, 0))
+
+        def show(path):
+            try:
+                open_performance_graph(path)
+            except Exception as exc:
+                messagebox.showerror("Performance graph", str(exc), parent=dialog)
+
+        def browse():
+            path = filedialog.askopenfilename(parent=dialog, initialdir=ROOT,
+                                               title="Open performance report",
+                                               filetypes=[("Performance CSV", "*.csv")])
+            if path:
+                show(Path(path))
+
+        button(actions, "Browse…", browse).pack(side="left")
+        view = button(actions, "Open graph", lambda: show(logs[picker.current()][1]))
+        view.pack(side="right")
+        if not logs:
+            view.configure(state="disabled", cursor="")
+
     bar = tk.Frame(app, bg=bg)
     bar.pack(fill="x", padx=28, pady=20)
     label(bar, "PIL", accent, font=("Arial", 19, "bold")).pack(side="left")
@@ -590,6 +666,7 @@ def main():
     tabs.pack(fill="x", padx=28, pady=(0, 12))
     filters = {}
     button(tabs, "Snapshots", lambda: choose(states)).pack(side="right")
+    button(tabs, "Performance graphs…", performance_graphs).pack(side="right", padx=(0, 6))
     for key in ("All", "Ready", "Running"):
         filters[key] = button(tabs, key, lambda k=key: mode.set(k))
         filters[key].pack(side="left", padx=(0, 2))
