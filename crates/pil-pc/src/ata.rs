@@ -224,9 +224,10 @@ fn load_sector<F>(p:&mut Machine<F>,left:u32)->Result<(),String>{
     let Some(lba)=target(p)else{fail(p,IDNF);return Ok(())};
     // `target` keeps LBAs inside the whole cylinders the image holds.
     let drive=0x80|unit(p);
-    let data=p.disks.read_sector(drive,lba)?;
-    p.disks.get_mut(drive).unwrap().bytes_read+=data.len() as u64;
-    p.ata.buffer.copy_from_slice(&data);p.ata.at=0;
+    let disk=p.disks.get_mut(drive).ok_or("no disk in the drive")?;
+    disk.read_ata_sector(lba,&mut p.ata.buffer)?;
+    disk.bytes_read+=512;
+    p.ata.at=0;
     p.ata.transfer=Transfer::Read{left};p.ata.status=READY|SEEK|DRQ;interrupt(p);Ok(())
 }
 

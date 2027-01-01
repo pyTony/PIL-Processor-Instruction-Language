@@ -1221,6 +1221,12 @@ impl Ram {
                 let si=src_bus as usize;
                 let Some(se)=si.checked_add(n_bytes) else{return 0;};
                 if se>self.data.len(){return 0;}
+                // Shadow framebuffers can upload the same scanlines repeatedly.
+                // Compare after both translations so access checks and page
+                // bookkeeping still happen. Avoid a comparison for short runs.
+                if n_bytes>=64 && self.svga.as_deref().unwrap().bytes()[doff..doff+n_bytes]==self.data[si..se]{
+                    return count;
+                }
                 self.bump_video();
                 let vram=self.svga.as_deref_mut().unwrap().write_slice_mut(doff,n_bytes).unwrap();
                 vram.copy_from_slice(&self.data[si..se]);
@@ -1243,7 +1249,10 @@ impl Ram {
                 count
             },
             (Some(soff),Some(doff))=>{
-                if soff<doff+n_bytes&&doff<soff+n_bytes{return 0;}
+                // Forward MOVS can scroll towards lower addresses with memmove.
+                // Higher overlapping destinations need sequential propagation.
+                if soff<doff&&doff<soff+n_bytes{return 0;}
+                if soff==doff{return count;}
                 self.bump_video();
                 self.svga.as_deref_mut().unwrap().copy_within(soff..soff+n_bytes,doff);
                 count
@@ -1778,6 +1787,39 @@ mod planar_bulk_tests {
         ram.map_mmio(None);
         assert!(ram.load(base,MemWidth::Byte).is_err());
         assert!(ram.store(base,MemWidth::Byte,0).is_err());
+    }
+    #[test]
+    fn shadow_upload_skips_equal_rows_and_detects_last_pixel(){
+        let mut ram=Ram::new(0x10_0000);
+        ram.set_svga(Some(super::super::svga_vram::SvgaVram::new()));
+        let lfb=super::super::svga_vram::LFB_BASE;
+        let _=ram.svga().unwrap().take_dirty_range();
+        ram.store(0x2000,MemWidth::Dword,123).unwrap();
+        assert_eq!(ram.bulk_movs(lfb,0x2000,4,1024),1024);
+        assert_eq!(ram.svga().unwrap().take_dirty_range(),Some((0,4096)));
+        let generation=ram.video_generation();
+        assert_eq!(ram.bulk_movs(lfb,0x2000,4,1024),1024);
+        assert_eq!(ram.video_generation(),generation);
+        assert_eq!(ram.svga().unwrap().take_dirty_range(),None);
+        ram.store(0x2fff,MemWidth::Byte,99).unwrap();
+        assert_eq!(ram.bulk_movs(lfb,0x2000,4,1024),1024);
+        assert_eq!(ram.svga().unwrap().bytes()[4095],99);
+        assert!(ram.video_generation()>generation);
+        assert_eq!(ram.svga().unwrap().take_dirty_range(),Some((0,4096)));
+    }
+    #[test]
+    fn lfb_scroll_forward_only_batches_safe_overlap(){
+        let mut ram=Ram::new(0x10_0000);
+        ram.set_svga(Some(super::super::svga_vram::SvgaVram::new()));
+        let lfb=super::super::svga_vram::LFB_BASE;
+        for i in 0..128u32{ram.store(lfb+i,MemWidth::Byte,i).unwrap();}
+        let _=ram.svga().unwrap().take_dirty_range();
+        assert_eq!(ram.bulk_movs(lfb,lfb+16,4,24),24);
+        assert_eq!(&ram.svga().unwrap().bytes()[..96],&(16..112u8).collect::<Vec<_>>()[..]);
+        assert_eq!(ram.svga().unwrap().take_dirty_range(),Some((0,96)));
+        assert_eq!(ram.bulk_movs(lfb+16,lfb,4,24),0);
+        assert_eq!(ram.bulk_movs(lfb,lfb,4,24),24);
+        assert_eq!(ram.svga().unwrap().take_dirty_range(),None);
     }
     #[test]
     fn video_generation_tracks_vram_only_and_ignores_eq(){

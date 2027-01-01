@@ -112,3 +112,35 @@ DirectX lock-in.
 - Keep guest driver experiments on disposable `--cow` overlays until idle,
   scrolling, window-drag and video/3D workloads are verified with CSV logs and
   screenshots against the software baseline.
+
+## ReactOS and Tiny Core desktop performance
+
+Use stock VBE first. Compare identical guest snapshots and display modes on
+both builds. Time a cold and warm application launch separately, from input
+to first usable window. Then repeat scroll, drag and idle intervals. Record
+host disk time, guest instructions, frame submissions, dirty rows and input
+delay. Check pixels after each operation. Keep history and profiling settings
+identical. An installed HDD exercises ATA reads. LiveCD reads through ATAPI
+need separate measurements. The framebuffer optimizations apply to forward
+REP MOVS into the linear aperture, including shadow framebuffer uploads.
+Measure changed as well as identical frames to capture comparison cost.
+
+### ReactOS accelerated driver proposal
+
+The Win9x DINE.DRV is a 16-bit DIBENG minidriver. ReactOS needs a separate
+NT display driver and video miniport integration. Start from the interfaces
+illustrated by upstream [framebuf](https://github.com/reactos/reactos/tree/master/win32ss/drivers/displays/framebuf)
+and [VBEMP](https://github.com/reactos/reactos/tree/master/win32ss/drivers/miniport/vbe)
+for the selected ReactOS release. Keep a working stock VBE boot option.
+
+1. Establish framebuffer-only mode setup and teardown first. Have the
+   miniport validate the PCI identity, assigned resources, ABI and capabilities
+   before exposing bounded Dine operations. Avoid hardcoded host addresses.
+2. Hook DrvCopyBits and DrvBitBlt on the primary surface. Start with
+   unclipped same-format screen copies and solid fills. Validate pitch,
+   bounds, overlap, cursor exclusion and completion before returning success.
+   Delegate unsupported operations to EngCopyBits or EngBitBlt. Verify that
+   CPU reads see completed writes and that mode changes invalidate old mappings.
+3. Test fallback with the device disabled and compare accelerated pixels
+   against software rendering before measuring guest UI latency. Tiny Core
+   Xvesa can use the shared linear framebuffer improvements independently.
