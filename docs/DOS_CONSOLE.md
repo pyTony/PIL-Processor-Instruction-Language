@@ -362,7 +362,12 @@ raise an exception.
 
 To watch disk activity, press **Ctrl+Shift+M** and choose **Diagnostics >
 Toggle live performance monitor (title + CSV)**. The title updates about
-once a second while the guest runs. For example, `HD0 W | CD R` means the
+once a second while the guest runs. The Input field shows mean and maximum
+milliseconds from the oldest forwarded input in a burst to the next frame
+submission. A dash pair means no sample completed that interval. Pending
+input carries over. The next frame may precede the guest's visible response.
+
+For example, `HD0 W | CD R` means the
 first fixed disk received writes and the CD was read during the last
 interval. `HD1` is the second fixed disk. `RW` means both reads and writes,
 and `-` means no traffic was detected. Only attached drives appear.
@@ -479,13 +484,20 @@ ATAPI disc data. Repeated reads and metadata writes count too. Increasing
 counters show device activity, while unchanged counters can also occur
 during decompression or other work in memory.
 
-The **first capture enables a 32-entry pre-dispatch history ring** if history
-was disabled. Give the DOS program a moment to run, then capture again.
-The subsequent record includes the 16 most recent pre-dispatch addresses
-and their bytes; repeated addresses help identify a polling loop. An
-existing `PIL_DOS_HISTORY` setting is preserved. While dispatch
-history is enabled, native blocks are bypassed, so execution can slow down.
-Use **Diagnostics > Disable instruction history** when finished.
+Live snapshots leave dispatch history unchanged. For a short trace, choose
+**Diagnostics > Sample next guest slice** with continuous history disabled.
+The next scheduled slice (after resume if paused) records up to 256 guest
+steps and saves one timestamped snapshot in
+`PILdos-sample-TIMESTAMP-PID.jsonl`. The filename uses Unix milliseconds
+like the performance CSV. History is restored before writing. A stopped
+or waiting guest can produce fewer entries. Sampling adds work during that
+interval, so compare normal responsiveness outside it.
+
+For a rolling trace, select **Diagnostics > Enable 256-entry dispatch history**
+or set `PIL_DOS_HISTORY` before launch. Take a live snapshot after the
+activity of interest. Continuous history bypasses native blocks and can
+substantially slow execution. Use **Diagnostics > Disable instruction history**
+when finished.
 
 From PowerShell after taking two samples:
 

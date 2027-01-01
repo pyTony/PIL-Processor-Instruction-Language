@@ -782,6 +782,7 @@ fn drive(session:&mut Session,front:&mut Front,rx:&mpsc::Receiver<Event>,sound:&
     let mut note=None::<String>;
     let mut host_menu_open=false;
     let mut capture=None;
+    let mut sample_pending=false;
     let mut numlock_sync=NumLockSync::default();
     let mut capslock_sync=CapsLockSync::default();
     let mut right_down=false;
@@ -905,13 +906,21 @@ fn drive(session:&mut Session,front:&mut Front,rx:&mpsc::Receiver<Event>,sound:&
                         note=Some(format!("Cancelled {count} queued paste characters"));
                     }
                     else if id==3{note=Some(save_live_snapshot(session,pending.len()).unwrap_or_else(|e|e));}
-                    else if id==4{note=Some(session.disable_live_trace().map(|_|"Dispatch history disabled".to_string()).unwrap_or_else(|e|e));}
+                    else if id==19{
+                        if session.machine().is_some_and(|p|p.history.enabled()){
+                            note=Some("Disable continuous history before sampling".into());
+                        }else{
+                            sample_pending=true;
+                            note=Some("Sampling the next guest slice".into());
+                        }
+                    }
+                    else if id==4{sample_pending=false;note=Some(session.disable_live_trace().map(|_|"Dispatch history disabled".to_string()).unwrap_or_else(|e|e));}
                     else if id==5{
                         paused=!paused;
                         note=Some(if paused{"Guest paused (Ctrl+Shift+F12 resumes)".into()}
                             else{"Guest resumed".into()});
                     }
-                    else if id==6{note=Some(session.enable_live_trace(256).map(|_|"256-entry dispatch history enabled".to_string()).unwrap_or_else(|e|e));}
+                    else if id==6{sample_pending=false;note=Some(session.enable_live_trace(256).map(|_|"256-entry dispatch history enabled".to_string()).unwrap_or_else(|e|e));}
                     else if id==7{note=Some(session.start_text_write_watch().map(|_|"Text memory write watch enabled (B0000-BFFFF)".to_string()).unwrap_or_else(|e|e));}
                     else if id==8{note=Some(session.stop_text_write_watch().map(|_|"Text memory write watch disabled".to_string()).unwrap_or_else(|e|e));}
                     else if id==9{
@@ -1126,11 +1135,16 @@ fn drive(session:&mut Session,front:&mut Front,rx:&mpsc::Receiver<Event>,sound:&
             cpu_pacer.refill(Instant::now());
             let traced=session.machine().is_some_and(|p|p.history.enabled());
             // Sample scrolling text independently of the host refresh rate.
-            let max_slice=if capture.is_some()||traced{TRACED_SLICE}else{NORMAL_SLICE};
+            let max_slice=if sample_pending{256}else if capture.is_some()||traced{TRACED_SLICE}else{NORMAL_SLICE};
             let slice=cpu_pacer.take_slice(max_slice);
             if slice==0{throttled_sleep=true;break;}
             let before=session.steps();
-            if perf.is_some(){
+            if std::mem::take(&mut sample_pending){
+                let json=session.sample_dispatches(slice,pending.len())?;
+                let msg=save_dispatch_sample(&json).unwrap_or_else(|e|e);
+                eprintln!("{msg}");
+                note=Some(msg);
+            }else if perf.is_some(){
                 let start=Instant::now();
                 let (result,file)=disks::measure_file_io(||session.run(slice));
                 timing.run+=start.elapsed();
@@ -1165,6 +1179,7 @@ fn drive(session:&mut Session,front:&mut Front,rx:&mpsc::Receiver<Event>,sound:&
                     if let Some(rate)=sample.rates(previous,elapsed){
                         let speed=history.steps_per_second(rate.step_delta,elapsed);
                         if let Some(p)=session.machine(){
+                            let input=totals.input_summary();
                             if let Some(log)=perf_log.as_mut(){
                                 let row=perf_log::Interval{elapsed,display:totals,rate:&rate,speed,percentages:interval.percentages(elapsed),
                                     disks:(sample.disks,previous.disks),pc:(p.selectors[1],p.cpu.eip)};
@@ -1175,7 +1190,7 @@ fn drive(session:&mut Session,front:&mut Front,rx:&mpsc::Receiver<Event>,sound:&
                                     perf_log=None;
                                 }
                             }
-                            front.title(&format!("{}{} | {:.2} Msteps/s avg |{} | {:04X}:{:08X}",
+                            front.title(&format!("{}{} | {:.2} Msteps/s avg | {input} |{} | {:04X}:{:08X}",
                                 window_title(p.booted),disk_activity(sample.disks,previous.disks),
                                 speed/1_000_000.0,interval.summary(elapsed),p.selectors[1],p.cpu.eip));
                         }
@@ -1400,14 +1415,21 @@ fn save_guest_frame(session:&Session)->Result<String,String>{
 }
 fn save_live_snapshot(session:&mut Session,host_pending:usize)->Result<String,String>{
     use std::io::Write as _;
-    let (json,started)=session.live_snapshot(host_pending)?;
+    let json=session.live_snapshot(host_pending)?;
     let path="PILdos-snapshots.jsonl";
     let mut file=std::fs::OpenOptions::new().append(true).create(true).open(path)
         .map_err(|e|format!("cannot open {path}: {e}"))?;
     writeln!(file,"{json}").map_err(|e|format!("cannot write {path}: {e}"))?;
-    Ok(if started{
-        format!("Saved {path}; 32-entry trace enabled (capture again)")
-    }else{format!("Saved {path}")})
+    Ok(format!("Saved {path}"))
+}
+fn save_dispatch_sample(json:&str)->Result<String,String>{
+    use std::io::Write as _;
+    let stamp=std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis();
+    let path=format!("PILdos-sample-{stamp}-{}.jsonl",std::process::id());
+    let mut file=std::fs::OpenOptions::new().create_new(true).write(true).open(&path)
+        .map_err(|e|format!("cannot create {path}: {e}"))?;
+    writeln!(file,"{json}").map_err(|e|format!("cannot write {path}: {e}"))?;
+    Ok(format!("Saved {path}"))
 }
 /// A Windows or Unix path, possibly quoted.
 #[cfg(any(windows,all(unix,feature="x11"),test))]
@@ -1601,6 +1623,7 @@ impl Front{
         groups.push(("Diagnostics".into(),vec![
             (17,format!("{} text capture (Ctrl+Shift+F11)",if capturing{"Stop"}else{"Start"})),
             (3,"Save live guest snapshot".into()),
+            (19,"Sample next guest slice (up to 256 steps, JSONL)".into()),
             (14,"Save raw VGA framebuffer BMP (no host cursor)".into()),
             (4,"Disable instruction history".into()),
             (5,"Pause / resume guest execution (Ctrl+Shift+F12)".into()),
