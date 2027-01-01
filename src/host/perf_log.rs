@@ -23,6 +23,16 @@ pub(super) struct Display {
     longest: Duration,
 }
 
+impl Display {
+    pub(super) fn input_summary(&self) -> String {
+        if self.samples == 0 {
+            return "Input --".into();
+        }
+        format!("Input {:.1}/{:.1} ms avg/max", self.delay.as_secs_f64() * 1000.0 / self.samples as f64,
+                self.longest.as_secs_f64() * 1000.0)
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Monitor {
     pub totals: Display,
@@ -217,12 +227,14 @@ mod tests {
         monitor.input(t + ms(3));
         monitor.totals.skipped += 1;
         let first = std::mem::take(&mut monitor.totals);
+        assert_eq!(first.input_summary(), "Input --");
         assert_eq!((first.skipped, first.samples), (1, 0));
         monitor.submitted(400, t + ms(10), t + ms(12));
         monitor.submitted(400, t + ms(15), t + ms(16));
         monitor.input(t + ms(20));
         monitor.submitted(400, t + ms(21), t + ms(24));
         let d = monitor.totals;
+        assert_eq!(d.input_summary(), "Input 8.0/12.0 ms avg/max");
         assert_eq!((d.frames, d.bytes, d.samples), (3, 1200, 2));
         assert_eq!((d.submit, d.delay, d.longest), (ms(6), ms(16), ms(12)));
     }

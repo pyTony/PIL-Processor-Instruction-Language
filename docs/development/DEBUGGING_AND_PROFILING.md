@@ -40,8 +40,9 @@ dispatches and the existing bounded mode/interrupt and far-CS rings. The
 first record per vector/CS:EIP survives later ring rollover. VM86 transitions
 are recorded even if the CS selector and machine-status word do not change.
 History records materialized flags; instruction windows are not proof of
-retirement. The first live snapshot enables history for subsequent execution,
-so an empty initial ring is expected. Enable history before the fault to
+retirement. Live snapshots preserve the current history setting. For a bounded
+trace use **Diagnostics > Sample next guest slice**. It records at most 256
+steps in a timestamped JSONL file and restores normal execution automatically. Enable history before the fault to
 capture its predecessor. These changes do not alter instruction semantics.
 
 Set `PIL_DOS_HISTORY=N` (`0..256`, capped at 256) before launching to record up
