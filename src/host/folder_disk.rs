@@ -289,9 +289,64 @@ impl Writer{
     }
 }
 
+/// A bounded, metadata-only inventory of the host folder. Unlike the FAT
+/// snapshot, this uses host paths so new names and renames are visible.
+/// Never follow child links or read file contents on the polling thread.
+type HostInventory=BTreeMap<PathBuf,(bool,u64,Option<std::time::SystemTime>)>;
+
+fn host_inventory(dir:&Path)->Result<HostInventory,String>{
+    fn walk(dir:&Path,depth:usize,inventory:&mut HostInventory)->Result<(),String>{
+        if depth>MAX_DEPTH{return Err("host folder depth limit reached".into());}
+        for entry in std::fs::read_dir(dir).map_err(|e|format!("{}: {e}",dir.display()))?{
+            let entry=entry.map_err(|e|e.to_string())?;
+            let path=entry.path();
+            let meta=std::fs::symlink_metadata(&path).map_err(|e|format!("{}: {e}",path.display()))?;
+            if !meta.is_file()&&!meta.is_dir(){continue;}
+            if inventory.len()>=MAX_ENTRIES{return Err("host folder entry limit reached".into());}
+            let is_dir=meta.is_dir();
+            inventory.insert(path.clone(),(is_dir,if is_dir{0}else{meta.len()},if is_dir{None}else{meta.modified().ok()}));
+            if is_dir{walk(&path,depth+1,inventory)?;}
+        }
+        Ok(())
+    }
+    let mut inventory=BTreeMap::new();
+    walk(dir,0,&mut inventory)?;
+    Ok(inventory)
+}
+
+/// One background observer per folder disk. It reports at most one change or
+/// error and never opens the guest image. Dropping it stops and joins the
+/// worker before copy-back, so our own writes cannot trigger a notification.
+struct FolderWatch{
+    stop:std::sync::mpsc::Sender<()>,
+    worker:Option<std::thread::JoinHandle<()>>,
+}
+impl FolderWatch{
+    fn start(dir:PathBuf,baseline:HostInventory,interval:std::time::Duration,
+        report:impl FnOnce(Result<(),String>)+Send+'static)->std::io::Result<Self>{
+        let(stop,rx)=std::sync::mpsc::channel();
+        let worker=std::thread::Builder::new().name("dine-folder-watch".into()).spawn(move||{
+            while matches!(rx.recv_timeout(interval),Err(std::sync::mpsc::RecvTimeoutError::Timeout)){
+                match host_inventory(&dir){
+                    Ok(current) if current==baseline=>{},
+                    Ok(_)=>{report(Ok(()));return;},
+                    Err(e)=>{report(Err(e));return;},
+                }
+            }
+        })?;
+        Ok(Self{stop,worker:Some(worker)})
+    }
+}
+impl Drop for FolderWatch{
+    fn drop(&mut self){
+        let _=self.stop.send(());
+        if let Some(worker)=self.worker.take(){let _=worker.join();}
+    }
+}
+
 /// A folder disk for one run: the image in a temporary file and the
 /// snapshot it was made from.
-pub(crate) struct FolderDisk{pub(crate) image:PathBuf,dir:PathBuf,snapshot:Snapshot}
+pub(crate) struct FolderDisk{pub(crate) image:PathBuf,dir:PathBuf,snapshot:Snapshot,watch:Option<FolderWatch>}
 impl FolderDisk{
     /// Build the disk of `dir` into a new temporary image file.
     pub(crate) fn create(dir:&Path)->Result<(Self,Vec<String>),String>{
@@ -300,17 +355,32 @@ impl FolderDisk{
     /// Build the disk of `dir` into a new temporary image file, optionally
     /// pinning the exact cylinder count to match a snapshot's saved geometry.
     pub(crate) fn create_with_cylinders(dir:&Path,exact_cylinders:Option<usize>)->Result<(Self,Vec<String>),String>{
-        let built=build_with_cylinders(dir,exact_cylinders)?;
+        let baseline=host_inventory(dir);
+        let mut built=build_with_cylinders(dir,exact_cylinders)?;
         let stamp=std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0,|d|d.as_nanos());
         let image=std::env::temp_dir().join(format!("pil-folder-{}-{stamp}.img",std::process::id()));
         use std::io::Write;
         let mut f=std::fs::OpenOptions::new().write(true).create_new(true).open(&image).map_err(|e|format!("{}: {e}",image.display()))?;
         f.write_all(&built.image).map_err(|e|format!("{}: {e}",image.display()))?;
-        Ok((Self{image,dir:dir.to_path_buf(),snapshot:built.snapshot},built.notes))
+        let watch=baseline.and_then(|baseline|{
+            let label=dir.to_path_buf();
+            FolderWatch::start(label.clone(),baseline,std::time::Duration::from_secs(2),move|result|{
+                match result{
+                    Ok(())=>eprintln!("--hd-folder: {} changed on host; flush guest writes and restart to refresh (not live-synchronized)",label.display()),
+                    Err(e)=>eprintln!("--hd-folder: host change monitoring stopped: {e}"),
+                }
+            }).map_err(|e|e.to_string())
+        });
+        let watch=match watch{
+            Ok(watch)=>Some(watch),
+            Err(e)=>{built.notes.push(format!("host change monitoring unavailable: {e}"));None},
+        };
+        Ok((Self{image,dir:dir.to_path_buf(),snapshot:built.snapshot,watch},built.notes))
     }
     /// Copy the guest's changes back to the folder (see the module notes)
     /// and remove the image; on an error the image stays and is named.
-    pub(crate) fn finish(self)->Result<String,String>{
+    pub(crate) fn finish(mut self)->Result<String,String>{
+        drop(self.watch.take());
         let bytes=std::fs::read(&self.image).map_err(|e|format!("{}: {e}",self.image.display()))?;
         match write_back_checked(&bytes,&self.snapshot){
             Ok((report,true))=>Ok(format!("{}: {report}; temporary disk image kept at {} for recovery",
@@ -333,7 +403,7 @@ pub(crate) fn write_back(image:&[u8],snapshot:&Snapshot)->Result<String,String>{
 
 /// Returns (report, retained_image). Any guest-only DOS device name is
 /// omitted from host writes, but preserved in the temporary image for
-/// recovery. Ordinary malformed paths and unreadable FAT volumes still fail.
+/// recovery. Also retain the image if a host edit prevents guest copy-back. Ordinary malformed paths and unreadable FAT volumes still fail.
 fn write_back_checked(image:&[u8],snapshot:&Snapshot)->Result<(String,bool),String>{
     use crate::containers::FatNode;
     let tree=crate::containers::fat_tree_with_limits(image,MAX_FILE,MAX_TOTAL).map_err(|e|format!("the folder disk's FAT volume cannot be read back ({e})"))?;
@@ -404,7 +474,7 @@ fn write_back_checked(image:&[u8],snapshot:&Snapshot)->Result<(String,bool),Stri
             skipped_reserved.len(),skipped_reserved.into_iter().collect::<Vec<_>>().join(", "));
         return Ok((report,true));
     }
-    Ok((report,false))
+    Ok((report,!kept.is_empty()))
 }
 
 #[cfg(test)]

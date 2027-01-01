@@ -54,3 +54,9 @@ Record the commit, guest build, CPU, RAM, media, display driver and exact
 
 Keep guest media and private logs outside Git. Reduce failures to original
 fixtures in the shared CPU, BIOS or device layer.
+
+## Shared storage validation
+
+See the [hybrid OS plan](HYBRID_OS_PLAN.md). Test folder-disk host change warnings,
+conflict recovery and refresh after guest shutdown separately from future live
+sharing. Never edit the raw FAT image from the host while the guest has it mounted.

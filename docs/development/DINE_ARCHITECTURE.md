@@ -43,3 +43,10 @@ The [workspace manifest](../../Cargo.toml) enables `dine-library` and
 `development` by default. Runtime exports omit the development harness.
 Native terminal, Win32 and optional X11 frontends work without Python.
 The [console guide](../DOS_CONSOLE.md) also covers the optional Tk frontend.
+
+## Future hybrid OS boundary
+
+The [hybrid OS and shared storage plan](HYBRID_OS_PLAN.md) describes a persistent
+Dine instance hosting the original guest OS and both translated and interpreted
+code. Guest memory, CPU context, kernel services and storage remain authoritative;
+standalone native launchers do not yet attach to a running booted machine.

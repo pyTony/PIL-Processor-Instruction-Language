@@ -295,3 +295,52 @@ fn build_with_cylinders_keeps_exact_snapshot_geometry_and_rejects_overflow(){
     assert!(err.contains("no longer fit the snapshot's 5-cylinder"),"{err}");
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn folder_watch_detects_host_changes_without_touching_guest_disk(){
+    use std::time::Duration;
+    let dir=scratch("watch");
+    let file=dir.join("old.txt");
+    std::fs::write(&file,b"old").unwrap();
+    let (disk,_)=FolderDisk::create(&dir).unwrap();
+    let baseline=host_inventory(&dir).unwrap();
+    let original=std::fs::read(&disk.image).unwrap();
+    let(tx,rx)=std::sync::mpsc::channel();
+    let observer=FolderWatch::start(dir.clone(),baseline.clone(),Duration::from_millis(10),
+        move|result|{tx.send(result).unwrap();}).unwrap();
+    std::fs::write(&file,b"host edit").unwrap();
+    assert_eq!(rx.recv_timeout(Duration::from_secs(5)).unwrap(),Ok(()));
+    drop(observer);
+    assert_ne!(host_inventory(&dir).unwrap(),baseline);
+    let after=host_inventory(&dir).unwrap();
+    std::fs::rename(&file,dir.join("renamed.txt")).unwrap();
+    assert_ne!(host_inventory(&dir).unwrap(),after);
+    assert_eq!(std::fs::read(&disk.image).unwrap(),original);
+    // The following fresh disk (after the original session finishes) sees
+    // the host rename. The mounted image was never refreshed in place.
+    disk.finish().unwrap();
+    let fresh=build(&dir).unwrap();
+    assert!(fresh.snapshot.files.values().any(|(path,_,_)|path.ends_with("renamed.txt")));
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn folder_conflict_retains_guest_recovery_image(){
+    let dir=scratch("conflict-recovery");
+    let file=dir.join("edit.txt");
+    std::fs::write(&file,b"original").unwrap();
+    let(disk,_)=FolderDisk::create(&dir).unwrap();
+    let path=disk.image.clone();
+    let mut volume=Volume::new(std::fs::read(&path).unwrap());
+    volume.put_root(b"EDIT    TXT",b"guest edit");
+    volume.put_root(b"NEW     TXT",b"new guest file");
+    std::fs::write(&path,&volume.image).unwrap();
+    std::fs::write(&file,b"host edit").unwrap();
+    let report=disk.finish().unwrap();
+    assert!(report.contains("not overwritten")&&report.contains("temporary disk image kept at"),"{report}");
+    assert_eq!(std::fs::read(&file).unwrap(),b"host edit");
+    assert_eq!(std::fs::read(dir.join("new.txt")).unwrap(),b"new guest file");
+    assert_eq!(std::fs::read(&path).unwrap(),volume.image);
+    std::fs::remove_file(path).unwrap();
+    std::fs::remove_dir_all(dir).unwrap();
+}

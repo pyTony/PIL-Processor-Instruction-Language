@@ -470,7 +470,11 @@ mount -t msdos /dev/hdb1 /mnt
 ```
 
 The disk is a temporary image file; the guest reads and writes it as any
-other disk, and the host folder does not change while the machine runs.
+other disk, and guest writes do not reach the host folder while the machine runs.
+A background metadata scan checks for host changes every two seconds and
+reports the first observed change on stderr. It does not update the mounted
+image. Flush and shut down the guest before restarting to rebuild the disk.
+This scan is advisory: same-size edits with unchanged timestamps may be missed.
 **When the run ends** (the console closes, or the probe's budget is spent)
 the files the guest created or changed are copied into the folder, and new
 directories are made. Write-back still uses the original host paths for existing
@@ -478,7 +482,7 @@ files and lowercase 8.3 aliases for new files and directories.
 Nothing in the folder is deleted or renamed: a file deleted on the disk
 stays, a renamed one appears under its new name beside the old. A host file
 that also changed on the host during the run is not overwritten; the run's
-summary names it. Linux keeps writes in its buffers, so run `sync` or
+summary names it and keeps the temporary disk image for recovery. Linux keeps writes in its buffers, so run `sync` or
 `umount /mnt` before closing the console. If the FAT volume cannot be read
 back, nothing is copied and the image file is kept and named.
 

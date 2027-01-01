@@ -38,6 +38,13 @@ OS-agnostic library boundary.
   once in a booted VM onto a FAT `.img`, then extracted with
   `tools/install_env.py` for portable execution on any host target.
 
+## Persistent hybrid OS execution
+
+Direct user-mode personalities are not equivalent to a booted guest OS. The
+[hybrid OS and storage plan](HYBRID_OS_PLAN.md) defines the separate path for
+native blocks executing within a persistent guest machine, with the original
+OS owning address spaces, scheduling, system calls and filesystem coherence.
+
 ## Measured Win95 builtin API priority
 
 Across the 274 upper-layer files extracted from a local Win95 FAT16 image
