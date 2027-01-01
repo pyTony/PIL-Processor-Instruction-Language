@@ -177,7 +177,7 @@ fn sparse_504_mib_fixed_disk_is_boot_accessible_via_bios_and_ata(){
     out(&mut p,0x1f6,0xe0);out(&mut p,0x1f7,0x20);
     assert_eq!(word(&mut p),0xb7b7);
     let mut session=crate::dos::session::Session::new(p);
-    let (snapshot,_)=session.live_snapshot(0).unwrap();
+    let snapshot=session.live_snapshot(0).unwrap();
     assert!(snapshot.contains(r#""disk_io":{"80":{"bytes_read":1024,"bytes_written":0}}"#));
     drop(session);
 }

@@ -265,15 +265,15 @@ pub(super) fn capture(p:&Loaded,steps:usize,host_pending:usize,status:&str,recen
 mod tests{
     use super::*;
     #[test]
-    fn live_snapshot_traces_after_first_capture_and_can_be_disabled(){
+    fn live_snapshot_leaves_dispatch_history_opt_in(){
         // Infinite guest loop. The host is able to inspect it without a stop.
         let mut p=load(&[0xeb,0xfe],"SPIN.COM").unwrap();
         p.history=history::History::default(); // independent of the test runner environment
         let mut session=session::Session::new(p);
         let before=session.machine().unwrap().cpu.eip;
-        let (first,started)=session.live_snapshot(3).unwrap();
-        assert!(started);
-        assert!(first.contains(r#""history_enabled":true"#));
+        let first=session.live_snapshot(3).unwrap();
+        assert!(!session.machine().unwrap().history.enabled());
+        assert!(first.contains(r#""history_enabled":false"#));
         assert!(first.contains(r#""vga_register_trace":{"enabled":true,"total":0"#));
         assert!(first.contains(r#""host_pending":3"#));
         assert!(first.contains(r#""cpu_model":"386""#));
@@ -288,9 +288,9 @@ mod tests{
         assert!(first.contains(r#""recent_dispatches":[]"#));
         assert!(!first.contains('\n'));
         assert_eq!(session.machine().unwrap().cpu.eip,before);
+        session.enable_live_trace(32).unwrap();
         session.run(24).unwrap();
-        let (second,started)=session.live_snapshot(0).unwrap();
-        assert!(!started);
+        let second=session.live_snapshot(0).unwrap();
         assert!(second.contains(r#""recent_dispatches":[{"sequence":"#));
         assert!(second.contains(r#""steps":24"#));
         let recent=second.split(r#""recent_dispatches":"#).nth(1).unwrap().split(r#","recent_exceptions":"#).next().unwrap();
@@ -298,6 +298,22 @@ mod tests{
         assert!(!second.contains('\n'));
         session.disable_live_trace().unwrap();
         assert!(!session.machine().unwrap().history.enabled());
+    }
+    #[test]
+    fn dispatch_sample_is_bounded_and_restores_normal_execution(){
+        let mut p=load(&[0xeb,0xfe],"SPIN.COM").unwrap();
+        p.history=history::History::default();
+        let mut session=session::Session::new(p);
+        let sample=session.sample_dispatches(50000,2).unwrap();
+        assert_eq!(session.steps(),256);
+        assert!(sample.contains(r#""time_unix_ms":"#));
+        assert!(sample.contains(r#""host_pending":2"#));
+        let recent=sample.split(r#""recent_dispatches":"#).nth(1).unwrap().split(r#","recent_exceptions":"#).next().unwrap();
+        assert_eq!(recent.matches(r#""sequence":"#).count(),256);
+        assert!(!session.machine().unwrap().history.enabled());
+        session.sample_dispatches(7,0).unwrap();
+        assert_eq!(session.steps(),263);
+        assert!(session.live_snapshot(0).unwrap().contains(r#""history_enabled":false"#));
     }
     #[test]
     fn live_snapshot_retains_the_approach_to_a_stable_two_instruction_loop(){
@@ -312,7 +328,7 @@ mod tests{
         let loops=p.history.short_loops_json();
         assert!(loops.contains(&initial),"{loops}");
         assert_eq!(loops.matches(r#""dispatches":"#).count(),1);
-        let (snapshot,_)=session.live_snapshot(0).unwrap();
+        let snapshot=session.live_snapshot(0).unwrap();
         assert!(snapshot.contains(&format!(r#""short_loops":{loops}"#)));
         session.run(128).unwrap();
         assert_eq!(session.machine().unwrap().history.short_loops_json(),loops);
@@ -342,8 +358,7 @@ mod tests{
         assert_eq!(session.machine().unwrap().history.capacity(),256);
         assert_eq!(session.machine().unwrap().cpu.eip,before);
         session.run(32).unwrap();
-        let (snapshot,started)=session.live_snapshot(0).unwrap();
-        assert!(!started);
+        let snapshot=session.live_snapshot(0).unwrap();
         assert!(snapshot.contains(r#""history_capacity":256"#));
         assert!(snapshot.contains(r#""recent_dispatches":[{"sequence":"#));
         let recent=snapshot.split(r#""recent_dispatches":"#).nth(1).unwrap().split(r#","recent_exceptions":"#).next().unwrap();
@@ -445,7 +460,7 @@ mod tests{
         assert!(json.contains(r#""address":757760"#),"{json}"); // B9000h
         assert!(json.contains(r#""address":720896"#),"{json}"); // B0000h
         assert!(json.contains(r#""cs":"1234","ip":"5678""#),"{json}");
-        let (snapshot,_)=session.live_snapshot(0).unwrap();
+        let snapshot=session.live_snapshot(0).unwrap();
         assert!(snapshot.contains(r#""text_write_watch":{"enabled":true"#));
         session.stop_text_write_watch().unwrap();
         assert!(!session.machine().unwrap().ram.text_watch_enabled());
@@ -472,7 +487,7 @@ mod tests{
         assert!(trace.contains(r#""vector":"10""#),"{trace}");
         assert!(trace.contains(&location),"{trace}");
         assert_eq!(session.machine().unwrap().cpu.eip,entry+2);
-        let (snapshot,_)=session.live_snapshot(0).unwrap();
+        let snapshot=session.live_snapshot(0).unwrap();
         assert!(snapshot.contains(r#""service_trace":{"enabled":true"#));
         assert!(snapshot.contains(r#""soundblaster_trace":{"total":0"#));
         session.disable_service_trace().unwrap();
@@ -484,8 +499,7 @@ mod tests{
         let mut p=load(&[0xeb,0xfe],"SPIN.COM").unwrap();
         p.history=history::History::new(64);
         let mut session=session::Session::new(p);
-        let (_,started)=session.live_snapshot(0).unwrap();
-        assert!(!started);
+        let _=session.live_snapshot(0).unwrap();
         assert_eq!(session.machine().unwrap().history.capacity(),64);
     }
     #[test]

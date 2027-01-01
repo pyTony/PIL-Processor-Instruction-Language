@@ -200,20 +200,25 @@ impl Session{
     pub(crate) fn exit_code(&self)->Option<u8>{match self.stop{Stop::Exit(code)=>Some(code),_=>None}}
     pub(crate) fn machine_mut(&mut self)->Option<&mut Loaded>{self.loaded.as_mut()}
     pub(crate) fn steps(&self)->usize{self.steps}
-    /// Read a consistent snapshot between instruction slices. The first call
-    /// turns on a small dispatch ring, so a second capture can show the loop
-    /// the guest is executing. Existing PIL_DOS_HISTORY settings are retained.
-    pub(crate) fn live_snapshot(&mut self,host_pending:usize)->Result<(String,bool),String>{
-        let steps=self.steps;
-        let status=self.status().0;
-        let p=self.loaded.as_mut().ok_or("session state lost")?;
-        let started=!p.history.enabled();
-        if started{p.history=history::History::new(32);}
-        p.speaker.enable_vga_trace();
+    /// Keep dispatch history opt-in so snapshots preserve block execution.
+    pub(crate) fn live_snapshot(&mut self,host_pending:usize)->Result<String,String>{
+        self.loaded.as_mut().ok_or("session state lost")?.speaker.enable_vga_trace();
         // A before/after snapshot pair starts a fresh bounded PF logging window.
         self.pf_seen.clear();
-        let recent_exceptions:Vec<ExceptionSite>=self.recent_exceptions.iter().cloned().collect();
-        Ok((super::live_diagnostics::capture(p,steps,host_pending,status,&recent_exceptions),started))
+        self.snapshot_json(host_pending)
+    }
+    fn snapshot_json(&self,host_pending:usize)->Result<String,String>{
+        let p=self.loaded.as_ref().ok_or("session state lost")?;
+        let recent:Vec<ExceptionSite>=self.recent_exceptions.iter().cloned().collect();
+        Ok(super::live_diagnostics::capture(p,self.steps,host_pending,self.status().0,&recent))
+    }
+    /// Sample one scheduled slice. Restore the original ring before any file I/O.
+    pub(crate) fn sample_dispatches(&mut self,budget:usize,host_pending:usize)->Result<String,String>{
+        let p=self.loaded.as_mut().ok_or("session state lost")?;
+        let previous=std::mem::replace(&mut p.history,history::History::new(256));
+        let result=self.run(budget.min(256)).and_then(|_|self.snapshot_json(host_pending));
+        if let Some(p)=self.loaded.as_mut(){p.history=previous;}
+        result
     }
     /// Enable a bounded DOS dispatch ring without taking an initial snapshot.
     /// Native block execution can resume after the trace is disabled.
