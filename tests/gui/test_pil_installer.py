@@ -115,13 +115,15 @@ class PilInstallerTests(unittest.TestCase):
     def test_single_launcher_shortcut_scripts(self):
         script, win_launcher, win_icon = shortcut.windows_shortcut_script(ROOT)
         self.assertEqual(win_launcher, ROOT / "launcher" / "PILlauncher.cmd")
-        self.assertEqual(win_icon, ROOT / "launcher" / "icons" / "PILdos.ico")
+        self.assertEqual(win_icon, ROOT / "launcher" / "icons" / "PILlauncher.ico")
+        self.assertIn(str(win_icon), script)
         self.assertIn("PIL Launcher.lnk", script)
         self.assertIn("PILlauncher.cmd", script)
 
         entry, ux_launcher, ux_icon = shortcut.unix_desktop_entry(ROOT)
         self.assertEqual(ux_launcher, ROOT / "launcher" / "PILlauncher.sh")
-        self.assertEqual(ux_icon, ROOT / "launcher" / "icons" / "PILdos.png")
+        self.assertEqual(ux_icon, ROOT / "launcher" / "icons" / "PILlauncher.png")
+        self.assertIn(str(ux_icon), entry)
         self.assertIn("Name=PIL Launcher", entry)
         self.assertIn("Terminal=false", entry)
 
