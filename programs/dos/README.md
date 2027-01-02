@@ -167,3 +167,23 @@ Rebuild both original sources with GNU binutils (Linux/WSL):
 
 See `docs/development/GRAPHICS_COMPATIBILITY.md` for the staged regression
 matrix and the criteria for expanding the adapter capabilities.
+
+## Timed VGA Mandelbrot
+
+`MANDVGAT.COM` times the 8086 implementation. `MANDMMX.COM` renders four
+pixels at a time using MMX (select CPU 686 in PIL). Both display elapsed
+BIOS ticks, about 18.2 per second, before the key wait. The low 16-bit
+counter wraps after about an hour. The existing `MANDVGA.COM` and
+`MANDANSI.COM` remain the untimed reference programs.
+
+From the repository root, rebuild with NASM and test with a release PIL build.
+
+```sh
+nasm -f bin programs/dos/mandvga_t.asm -o programs/dos/MANDVGAT.COM
+nasm -f bin programs/dos/mandmmx.asm -o programs/dos/MANDMMX.COM
+python tests/integration/verify_mandel_vga.py MANDVGAT.COM
+python tests/integration/verify_mandel_vga.py MANDMMX.COM
+```
+
+Add `-dNODRAW` and use a separate output filename to measure computation
+without pixel writes. The pixel checks require the normal drawing builds.

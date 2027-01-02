@@ -41,8 +41,15 @@ def font():
             for n in range(256)}
 
 
-session = Session(find_engine(str(engine)), root / 'programs' / 'dos' / 'MANDVGA.COM')
+program = sys.argv[1] if len(sys.argv) > 1 else 'MANDVGA.COM'
+assert program in ('MANDVGA.COM', 'MANDVGAT.COM', 'MANDMMX.COM')
+timed = program != 'MANDVGA.COM'
+if timed:
+    CAPTION = b'VGA 640x480 Mandelbrot  ticks: '
+session = Session(find_engine(str(engine)), root / 'programs' / 'dos' / program)
 try:
+    if program == 'MANDMMX.COM':
+        assert session.send('cpu 686')['ok']
     for _ in range(480):
         reply = session.send('run 1000000')
         if reply['status'] != 'running':
@@ -66,7 +73,15 @@ try:
             got = [pixel(col * 8 + b, 464 + r) for b in range(8)]
             want = [7 if glyphs[ch][r] & (0x80 >> b) else 0 for b in range(8)]
             assert got == want, f'caption column {col} row {r}: {got} != {want}'
-    assert reply['cursor'] == [29, len(CAPTION)], reply['cursor']
+    if timed:
+        row, end = reply['cursor']
+        assert row == 29 and 1 <= end - len(CAPTION) <= 5, reply['cursor']
+        for col in range(len(CAPTION), end):
+            cell = [[pixel(col * 8 + b, 464 + r) for b in range(8)] for r in range(16)]
+            assert any(cell == [[7 if mask & (0x80 >> b) else 0 for b in range(8)]
+                                for mask in glyphs[ch]] for ch in b'0123456789'), col
+    else:
+        assert reply['cursor'] == [29, len(CAPTION)], reply['cursor']
     session.send('key 13 28')
     reply = session.send('run 100000')
     assert reply['status'] == 'exit' and reply['detail'] == 'exit code 0', reply
