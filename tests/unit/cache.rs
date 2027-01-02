@@ -3,6 +3,24 @@ use super::super::guest::ENTRY;
 use super::super::address::{SegmentAccess,SegmentRegister};
 
 #[test]
+fn block_planning_gets_the_current_instruction_bytes(){
+    let (image,_)=Image::load(&[0x40,0xf4]).unwrap();
+    let mut ram=Ram::new(0x4000);
+    let mut cache=DecodeCache::default();
+    for enabled in [true,false]{
+        cache.set_enabled(enabled);
+        for (opcode,label) in [(0x40,"INC AX"),(0x41,"INC CX")]{
+            ram.write_bytes(ENTRY,&[opcode,0xf4]).unwrap();
+            for _ in 0..2{
+                let (decoded,bytes)=cache.fetch_with_signature(&image,&ram,ENTRY).unwrap();
+                assert_eq!(decoded.label,label);
+                assert_eq!(&bytes[..decoded.length as usize],&[opcode]);
+            }
+        }
+    }
+}
+
+#[test]
 fn code_is_trusted_until_a_write_reaches_its_line_and_again_after_a_byte_check(){
     let (image,_)=Image::load(&[0x40,0xf4]).unwrap();let mut ram=Ram::new(0x4000);
     ram.write_bytes(ENTRY,&[0x40,0xf4]).unwrap();let mut cache=DecodeCache::default();

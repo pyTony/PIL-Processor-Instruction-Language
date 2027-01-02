@@ -140,6 +140,17 @@ impl DecodeCache {
 
     pub fn fetch(&mut self, image: &Image, ram: &Ram, eip: u32) -> Result<Rc<Decoded>, GuestError> {
         if !self.enabled { return image.decode(ram, eip).map(Rc::new); }
+        self.fetch_with_signature(image, ram, eip).map(|(decoded, _)| decoded)
+    }
+
+    /// Return the bytes validated by this lookup so block planning need not
+    /// translate and read the instruction again.
+    pub(crate) fn fetch_with_signature(&mut self, image: &Image, ram: &Ram, eip: u32) -> Result<(Rc<Decoded>, [u8; 15]), GuestError> {
+        if !self.enabled {
+            let decoded = Rc::new(image.decode(ram, eip)?);
+            let bytes = image.fetch_signature(ram, eip, decoded.length)?;
+            return Ok((decoded, bytes));
+        }
         let checked_linear = image.segments[1].base.checked_add(eip);
         let linear = image.segments[1].base.wrapping_add(eip);
         let context = image.code_context();
@@ -149,7 +160,7 @@ impl DecodeCache {
             if *cached_linear == linear && entry.matches(eip, context, window) {
                 if entry.unchanged(checked_linear, ram) {
                     self.stats.hits += 1;
-                    return Ok(Rc::clone(&entry.decoded));
+                    return Ok((Rc::clone(&entry.decoded), entry.signature));
                 }
                 if let Ok(signature) = image.fetch_signature(ram, eip, entry.decoded.length) {
                     if signature == entry.signature {
@@ -165,23 +176,23 @@ impl DecodeCache {
                             }
                         }
                         self.stats.hits += 1;
-                        return Ok(decoded);
+                        return Ok((decoded, signature));
                     }
                 }
             }
         }
         if let Some(bucket) = self.entries.get_mut(&linear) {
-            let cur_bus = ram.bus_address(linear, false).ok();
-            let is_other_phys = |e: &Entry| {
-                e.code_stamp.is_some_and(|s| s.other_physical(cur_bus))
+            let mut cur_bus = None;
+            let mut is_other_phys = |e: &Entry| {
+                e.code_stamp.is_some_and(|s| s.other_physical(*cur_bus.get_or_insert_with(|| ram.bus_address(linear, false).ok())))
             };
             for idx in 0..bucket.len() {
                 if bucket[idx].matches(eip, context, window) {
                     if bucket[idx].unchanged(checked_linear, ram) {
-                        let e = bucket[idx].clone();
+                        let e = &bucket[idx];
                         self.fast[slot] = Some((linear, e.clone()));
                         self.stats.hits += 1;
-                        return Ok(Rc::clone(&e.decoded));
+                        return Ok((Rc::clone(&e.decoded), e.signature));
                     }
                     if is_other_phys(&bucket[idx]) {
                         // Different CR3 physical frame at the same linear address:
@@ -195,10 +206,10 @@ impl DecodeCache {
                             let length = bucket[idx].decoded.length as usize;
                             let stamp = checked_linear.and_then(|at| ram.watch_code(at, length));
                             bucket[idx].code_stamp = stamp;
-                            let e = bucket[idx].clone();
+                            let e = &bucket[idx];
                             self.fast[slot] = Some((linear, e.clone()));
                             self.stats.hits += 1;
-                            return Ok(Rc::clone(&e.decoded));
+                            return Ok((Rc::clone(&e.decoded), e.signature));
                         }
                         Err(error) => {
                             if self.fast[slot].as_ref().is_some_and(|(k, e)| *k == linear && replaces_in_bucket(e, eip, context)) {
@@ -244,11 +255,12 @@ impl DecodeCache {
         self.fast[slot] = Some((linear, entry.clone()));
         let bucket = self.entries.entry(linear).or_insert_with(|| {
             self.order.push_back(linear);
-            Vec::new()
+            // Most addresses only ever use one code context.
+            Vec::with_capacity(1)
         });
         if bucket.len() >= VARIANTS { bucket.pop(); }
         bucket.insert(0, entry);
-        Ok(decoded)
+        Ok((decoded, signature))
     }
 }
 

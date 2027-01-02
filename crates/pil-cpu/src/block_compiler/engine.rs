@@ -302,11 +302,10 @@ impl Blocks {
                     continue;
                 }
             }
-            let Ok(decoded)=cache.fetch(image,ram,ip)else{break};
+            let Ok((decoded,signature))=cache.fetch_with_signature(image,ram,ip)else{break};
             // With paging a block stays in one page, so one translation
             // covers its code (see Ram::watch_code).
             if image.paging&&(at>>12!=linear>>12||at.checked_add(decoded.length-1).is_none_or(|end|end>>12!=linear>>12)){break;}
-            let Ok(signature)=image.fetch_signature(ram,ip,decoded.length)else{break};
             let code=&signature[..decoded.length as usize];
             if non_block_opcode(code){break;}
             let Operation::Pil{program,flow,..}=&decoded.operation else{break};
@@ -435,7 +434,7 @@ impl Blocks {
             }
         }
         if stale.is_none(){
-            let cur_bus=ram.bus_address(linear,false).ok();
+            let mut cur_bus=None;
             let ctx=machine.code_context();
             let win=window(image);
             let candidates=self.map.get(&linear).copied();
@@ -448,7 +447,7 @@ impl Blocks {
                         self.link(from,eip,i);
                         return Some(i);
                     }
-                    if b.stamp.is_some_and(|s|s.other_physical(cur_bus)){
+                    if b.stamp.is_some_and(|s|s.other_physical(*cur_bus.get_or_insert_with(||ram.bus_address(linear,false).ok()))){
                         // Different CR3 physical frame at the same linear address:
                         // keep this variant intact for when the guest switches back.
                         continue;
