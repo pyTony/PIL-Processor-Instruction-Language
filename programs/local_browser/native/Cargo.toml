@@ -1,0 +1,18 @@
+[workspace]
+
+[package]
+name = "pil-browser"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+base64 = "0.22"
+ctrlc = { version = "3", features = ["termination"] }
+encoding_rs = "0.8"
+if-addrs = "0.13"
+image = { version = "0.25", default-features = false, features = ["png","jpeg"] }
+serde_json = "1"
+tempfile = "3"
+tungstenite = "0.28"
+getrandom = "0.3"

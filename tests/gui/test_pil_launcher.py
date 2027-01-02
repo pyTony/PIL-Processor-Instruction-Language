@@ -157,6 +157,20 @@ class LauncherTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "port"):
             settings.proxy_command(dict(values, proxy_port="65536"), self.root)
 
+    def test_native_browser_is_preferred_and_python_remains_selectable(self):
+        settings = launcher.settings
+        values = dict(proxy=True, net=True, proxy_port="8765", proxy_url="https://example.org")
+        folder = self.root / "programs" / "local_browser"
+        native = folder / "native" / "target" / "release" / ("pil-browser.exe" if os.name == "nt" else "pil-browser")
+        native.parent.mkdir(parents=True)
+        native.touch()
+        self.assertEqual(settings.proxy_command(values, self.root)[0],
+                         (str(native), "--port", "8765", "--url", "https://example.org"))
+        script = folder / "host_browser.py"
+        script.touch()
+        with patch.dict(os.environ, {"PIL_BROWSER_PYTHON": "1"}):
+            self.assertEqual(settings.proxy_command(values, self.root)[0][1], str(script))
+
     def test_window_invocation_and_missing_engine(self):
         (self.root / "win95.conf").touch()
         (self.images / "reactos.img").touch()

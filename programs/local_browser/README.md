@@ -1,14 +1,14 @@
 # PIL Local Guest Browser
 
 A minimal prototype for browsing modern HTTPS/JavaScript websites from inside
-a Windows 95 guest by rendering pages in headless Chrome/Edge on the host and
+a Windows 95 or 98 guest by rendering pages in headless Chrome/Edge on the host and
 streaming dirty 64x64 top-down 24-bit BGR tiles plus vertical scroll hints over
 TCP.
 
 ## How it works
 
-- **Host (`host_browser.py`)**: Launches headless Chrome/Edge via the DevTools
-  Protocol (stdlib WebSocket client — only Pillow is required), captures the
+- **Host (`pil-browser` or `host_browser.py`)**: Launches headless Chrome/Edge via the DevTools
+  Protocol, captures the
   viewport, detects vertical scrolling via row hashes, and emits `SCROLL`,
   solid-color `FILL`, changed 64x64 `TILE`, `COMMIT`, and `META` (URL/title)
   packets.
@@ -27,12 +27,83 @@ Requires 32-bit Free Pascal (`fpc.exe` and `ld.exe` on `PATH` or in `FPC_BIN`):
 .\programs\local_browser\build_win32.ps1 -OutDir drive95\BROWSER
 ```
 
-## Run
+## Rust host proxy
+
+The standalone Rust proxy uses the existing Windows 95/98 client. It needs
+Chrome, Edge or Chromium on the host. It runs without Python, Pillow or Tk.
+Build from the development checkout with Cargo. The browser has its own
+manifest and lockfile, so building the emulator alone adds no browser crates.
+
+```powershell
+$native = 'programs/local_browser/native'
+cargo build --release --locked --manifest-path "$native/Cargo.toml"
+$proxy = "$native/target/release/pil-browser.exe"
+& $proxy --url https://www.youtube.com/ --video-log
+```
+
+On Linux the binary is `programs/local_browser/native/target/release/pil-browser`.
+Use `--chrome PATH` to select the host browser. The proxy also accepts `--bind`,
+`--port`, `--mute-audio` and `--disable-gpu`. Use one trusted guest at a time.
+The guest protocol is unauthenticated. The proxy limits connections to addresses
+on this host, including the emulator's outbound NAT socket. If interface
+discovery fails, it accepts only loopback connections.
+
+Start the emulator separately and use the printed guest command. The graphical
+launcher prefers the Rust release binary when present. Set
+`PIL_BROWSER_PYTHON=1` to force the Python proxy for its local media server
+or manual frame-rate and resolution controls. When starting a proxy manually,
+leave **Start browser proxy** unchecked in the launcher.
+
+### Sign-in and reconnect
+
+The default is a fresh temporary profile per connection. For optional sign-in,
+use a dedicated browser profile. These commands use the same host executable
+and profile. Close the proxy before the first command. Sign in manually on
+the host and close the entire browser before the second command.
+
+```powershell
+& $proxy --host-login
+& $proxy --profile --resume --video-log --url https://www.youtube.com/
+```
+
+- The login command opens YouTube in a visible browser with remote debugging
+  off and starts no guest listener. The proxy never imports your usual profile.
+  A new dedicated profile requests disabled password saving and sync. Decline
+  password-saving prompts. Browser settings and policies can affect this.
+- The dedicated directory is `%LOCALAPPDATA%\.pil-browser\profile` on Windows
+  or `$HOME/.pil-browser/profile` on Linux. It can contain cookies, history and
+  signed-in sessions. Anyone controlling the guest may use those sessions.
+  Approve only a connection you initiated by typing `yes` in the host console
+  within 30 seconds. Sign out using the visible host browser when finished.
+  Sites may still refuse sign-in or playback.
+- With `--resume`, a disconnected tab stays live for up to 90 seconds. Audio
+  and playback can continue. Reconnect using `@ip:port` in the guest URL bar
+  and approve on the host. Without this option, closing the guest ends the
+  browser session. Use `--once` to exit after one client, or Ctrl+C to stop.
+- `--video-log` reports player time, buffered end, ready and network states,
+  media error code and overlay frame count. A site may show an error even when
+  the media error code is zero. A 15-second heartbeat keeps quiet sockets active.
+  It cannot renew site authorization or resolve a YouTube playback restriction.
+
+The Rust proxy sends standard I420 overlays up to 416×312 at a target of
+18 fps. With a compatible direct receiver, set `DINE_VIDEO_PORT` to the same
+unused local port in the emulator and proxy (for example 8766). The proxy then
+targets up to 1280×720 at 30 fps. A missing receiver or acknowledgement falls
+back to guest uploads. The normal guest connection remains on port 8765.
+
+### Native checks
+
+Run `cargo test --locked` in `programs/local_browser/native`. To test cookie
+isolation with an installed browser, set `PIL_TEST_CHROME` to the executable
+path and run `cargo test --locked --test profile -- --ignored`. This uses
+a temporary home and a local test page with a synthetic cookie.
+
+## Python proxy and guest setup
 
 In PIL Launcher choose **Windows 95 → Settings…**. Enable **Networking**
 on the Hardware tab, then **Start browser proxy** under Browser proxy.
 Set the start URL and port (default 8765) and choose **Start**. The launcher
-waits for the server before booting. The proxy uses Pillow and Chrome or
+waits for the server before booting. The Python proxy uses Pillow and Chrome or
 Edge. It stays open until you close its console. The bundled
 `PILBROW.EXE` can be copied into the guest's shared folder.
 
@@ -114,6 +185,10 @@ All frames use a little-endian 8-byte header (`uint32 opcode`, `uint32 length`):
 | Host -> Client | 14 | `META` | `u8 kind` (1=URL, 2=Title, 3=Status) + UTF-8/CP1252 text |
 | Host -> Client | 15 | `OVERLAY` | `u16 dst_x, dst_y, dst_w, dst_h, src_w, src_h, u8 fmt, u8 rsv` + raw `I420` bytes |
 | Host -> Client | 16 | `OVERLAY_CLEAR` | empty (clears active Stage 3 video overlay) |
+
+The Rust proxy also emits an empty heartbeat (opcode 17) that older clients ignore.
+
+### Python overlay controls
 
 When running on `DINE.DRV` with Dine ABI 1.4 (`features & 0x20`), `PILBROW.EXE`
 sets `HELLO` flag bit 0 and uploads playing `<video>` frames straight into the
