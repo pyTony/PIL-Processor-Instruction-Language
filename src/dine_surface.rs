@@ -1006,24 +1006,32 @@ mod tests {
 
     #[test]
     fn mailbox_async_presenter_drops_without_blocking_producer() {
-        use std::sync::Arc;
+        use std::sync::{mpsc, Arc};
         use std::thread;
+        const TIMEOUT: Duration = Duration::from_secs(10);
         let mb = Arc::new(FrameMailbox::new());
         let rx = Arc::clone(&mb);
+        let (taken, first) = mpsc::channel();
+        let (resume, gate) = mpsc::channel();
+        let (done, presented) = mpsc::channel();
         let worker = thread::spawn(move || {
             let mut active = None;
             while let Some((incoming, _clear)) = rx.wait_work() {
-                if let Some(frame) = incoming {
-                    rx.swap_active(&mut active, frame);
+                let frame = incoming.expect("expected a submitted frame");
+                let initial = active.is_none();
+                rx.swap_active(&mut active, frame);
+                if initial {
+                    taken.send(()).unwrap();
+                    gate.recv_timeout(TIMEOUT).expect("producer did not finish the burst");
                 }
-                if active.is_some() {
-                    let start = std::time::Instant::now();
-                    thread::sleep(Duration::from_millis(2));
-                    rx.record_present(start.elapsed());
-                }
+                let Some(MailboxFrame::Rgb32 { pixels, .. }) = &active else {
+                    panic!("expected an RGB frame");
+                };
+                rx.record_present(Duration::from_millis(2));
+                done.send(pixels[0]).unwrap();
             }
         });
-        for i in 0..50u32 {
+        let submit = |i: u32| {
             let mut pixels = mb.take_rgb_buffer();
             pixels.clear();
             pixels.resize(16, i);
@@ -1033,14 +1041,24 @@ mod tests {
                 pixels,
                 dirty: true,
             });
+        };
+        // Hold frame 0 in the presenter. The producer must finish the burst
+        // without waiting for it, leaving only frame 49 in the pending slot.
+        submit(0);
+        first.recv_timeout(TIMEOUT).expect("presenter did not take frame 0");
+        for i in 1..50 {
+            submit(i);
         }
-        thread::sleep(Duration::from_millis(10));
+        resume.send(()).unwrap();
+        let first_id = presented.recv_timeout(TIMEOUT);
+        let last_id = presented.recv_timeout(TIMEOUT);
         mb.stop();
         worker.join().unwrap();
+        assert_eq!(first_id.unwrap(), 0);
+        assert_eq!(last_id.unwrap(), 49);
         let stats = mb.take_stats();
-        assert!(stats.presented_frames >= 1);
-        assert!(stats.dropped_frames >= 1);
-        assert!(stats.presented_frames + stats.dropped_frames <= 50);
-        assert!(stats.present_time > Duration::ZERO);
+        assert_eq!(stats.presented_frames, 2);
+        assert_eq!(stats.dropped_frames, 48);
+        assert_eq!(stats.present_time, Duration::from_millis(4));
     }
 }
