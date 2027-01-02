@@ -32,14 +32,23 @@ __pycache__/
 # SingleStepTests 80386 test data (third-party), kept next to the checkout.
 /80386.zip
 
-# Stop log written by Dine sessions (PILdos).
+# PIL PC diagnostics, including legacy filenames.
+/PILpc-stops.jsonl
+/PILpc-snapshots.jsonl
+/PILpc-text-*.txt
+/PILpc-com1-*.log
+/PILpc-perf-*.csv
+/PILpc-perf-*.svg
+/PILpc-frame-*.bmp
+/PILpc-sample-*.jsonl
 /PILdos-stops.jsonl
-# On-demand host-menu guest-state diagnostics.
 /PILdos-snapshots.jsonl
 /PILdos-text-*.txt
 /PILdos-com1-*.log
 /PILdos-perf-*.csv
 /PILdos-perf-*.svg
+/PILdos-frame-*.bmp
+/PILdos-sample-*.jsonl
 
 # Local generated HTML / scratch DOS binary.
 /docs/DOS_CONFIG.html

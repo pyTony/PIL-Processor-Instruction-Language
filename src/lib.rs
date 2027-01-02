@@ -90,7 +90,7 @@ DOS and ROM:
       (--tty, default except on Windows) or a window (--window: Win32 on
       Windows; on Linux and Termux:X11 an X11 window, in a build made with
       --features x11).
-      Ctrl+Shift+F11 toggles VGA text capture (PILdos-text-*.txt).
+      Ctrl+Shift+F11 toggles VGA text capture (PILpc-text-*.txt).
       Ctrl+] in a terminal ends it. Same OPTIONS as --dos-session, plus
       --country 1|358 and --utc-offset SECONDS (default: host time zone).
       --rtc-year YEAR (1980-2099) runs the RTC and DOS date in that year
@@ -136,7 +136,7 @@ Code generation:
   --emit-rust 8|16|32 [DESCRIPTION]  Emit a Rust instruction implementation
 
 Options (before COMMAND):
-  --stop-log PATH                   Append DOS-session/ROM diagnostics (default: PILdos-stops.jsonl)
+  --stop-log PATH                   Append PC session and ROM diagnostics (default: PILpc-stops.jsonl)
   --profile JSON_PATH               Write DOS host timings on normal exit
   --ignore-unassigned-out           Ignore/log unassigned OUT ports
   --help, -h                        Show this help
@@ -161,7 +161,7 @@ DOS and PC:
       (--tty, default except on Windows) or a window (--window: Win32 on
       Windows; on Linux and Termux:X11 an X11 window, in a build made with
       --features x11).
-      Ctrl+Shift+F11 toggles VGA text capture (PILdos-text-*.txt).
+      Ctrl+Shift+F11 toggles VGA text capture (PILpc-text-*.txt).
       Ctrl+] in a terminal ends it. Same OPTIONS as --dos-session, plus
       --country 1|358 and --utc-offset SECONDS (default: host time zone).
       --rtc-year YEAR (1980-2099) runs the RTC and DOS date in that year
@@ -235,7 +235,7 @@ See programs/README.md for example files and run instructions.
     #[cfg(any(test, feature = "development"))]
     let mut _profile = None;
     #[cfg(any(test, feature = "development"))]
-    let mut stop_log = String::from("PILdos-stops.jsonl");
+    let mut stop_log = String::from("PILpc-stops.jsonl");
     #[cfg(not(any(test, feature = "development")))]
     let stop_log = String::new();
     #[cfg(any(test, feature = "development"))]

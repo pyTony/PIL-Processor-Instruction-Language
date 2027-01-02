@@ -94,13 +94,15 @@ def plot(path, *, output=None):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("csv", nargs="?", type=Path, help="Defaults to the newest PILdos-perf CSV here")
+    parser.add_argument("csv", nargs="?", type=Path, help="Defaults to the newest PILpc-perf or legacy PILdos-perf CSV here")
     source = parser.parse_args().csv
     try:
         if source is None:
-            source = max(Path.cwd().glob("PILdos-perf-*.csv"), key=lambda p: p.stat().st_mtime_ns, default=None)
+            logs = (p for prefix in ("PILpc", "PILdos")
+                    for p in Path.cwd().glob(f"{prefix}-perf-*.csv") if p.is_file())
+            source = max(logs, key=lambda p: p.stat().st_mtime_ns, default=None)
         if source is None:
-            parser.error("No PILdos-perf-*.csv here. Turn on the live performance monitor in Diagnostics.")
+            parser.error("No PILpc-perf-*.csv or PILdos-perf-*.csv here. Turn on the live performance monitor in Diagnostics.")
         print(plot(source).resolve())
     except (OSError, ValueError, KeyError, TypeError, ZeroDivisionError, csv.Error) as exc:
         parser.error(f"Cannot plot {source}: {exc}")
