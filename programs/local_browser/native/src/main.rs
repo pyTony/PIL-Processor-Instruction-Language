@@ -126,9 +126,10 @@ fn main() -> Result<()> {
         if !addr.ip().is_loopback() && !local.contains(&addr.ip()) {
             continue;
         }
-        client.set_nodelay(true)?;
-        client.set_read_timeout(Some(Duration::from_secs(10)))?;
-        client.set_write_timeout(Some(Duration::from_secs(30)))?;
+        if let Err(e) = configure_guest(&client) {
+            eprintln!("Guest socket setup failed: {e}");
+            continue;
+        }
         let Ok((1, hello)) = receive(&mut client) else {
             continue;
         };
@@ -199,6 +200,15 @@ fn main() -> Result<()> {
             saved = Some((chrome, Instant::now()));
         }
     }
+}
+
+fn configure_guest(client: &TcpStream) -> io::Result<()> {
+    // Winsock can inherit nonblocking mode from the polling listener. Both
+    // the HELLO and the cloned input reader use blocking read_exact.
+    client.set_nonblocking(false)?;
+    client.set_nodelay(true)?;
+    client.set_read_timeout(Some(Duration::from_secs(10)))?;
+    client.set_write_timeout(Some(Duration::from_secs(30)))
 }
 
 fn word(p: &[u8], i: usize) -> u16 {
@@ -380,6 +390,33 @@ fn serve(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn guest_reader_waits_for_fragmented_packets_after_hello() -> Result<()> {
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
+        let mut guest = TcpStream::connect(listener.local_addr()?)?;
+        let (mut client, _) = listener.accept()?;
+        // Simulate Winsock inheritance on Linux as well.
+        client.set_nonblocking(true)?;
+        configure_guest(&client)?;
+        let hello = frames::words(&[640, 480, 24, 1]);
+        packet(&mut guest, 1, &hello)?;
+        assert_eq!(receive(&mut client)?, (1, hello));
+        client.set_read_timeout(None)?;
+        let mut reader = client.try_clone()?;
+        let mut bytes = Vec::new();
+        packet(&mut bytes, 4, &[3])?;
+        guest.write_all(&bytes[..3])?;
+        let sender = thread::spawn(move || {
+            thread::sleep(Duration::from_millis(50));
+            guest.write_all(&bytes[3..])
+        });
+        let result = receive(&mut reader);
+        sender.join().unwrap()?;
+        assert_eq!(result?, (4, vec![3]));
+        Ok(())
+    }
+
     use image::{Rgb, RgbImage};
     #[test]
     fn input_lengths_and_viewport_are_bounded() {
