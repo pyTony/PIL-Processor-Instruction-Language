@@ -1,10 +1,16 @@
 """Translate launcher choices into a single fresh session, keeping profiles intact."""
 import os
+from contextlib import contextmanager
+from dataclasses import dataclass
+import hashlib
 from pathlib import Path
 import re
+import shutil
 import socket
 import subprocess
 import sys
+import uuid
+import zlib
 
 import pil_media as boot
 
@@ -16,10 +22,126 @@ PROXY_FIELDS = [
 ]
 
 
+DISK_MODE_AUTO = "Private copy (ask on exit)"
 DISK_MODE_NORMAL = "Normal"
 DISK_MODE_COW = "Copy-on-write (discard)"
 DISK_MODE_PERSIST = "Persistent COW (.pilcow)"
-DISK_MODES = (DISK_MODE_NORMAL, DISK_MODE_COW, DISK_MODE_PERSIST)
+DISK_MODE_PRIVATE = "Named session (from base)"
+DISK_MODE_COPY = "Named session (copy .pilcow)"
+NAMED_MODES = (DISK_MODE_PRIVATE, DISK_MODE_COPY)
+DISK_MODES = (DISK_MODE_AUTO, DISK_MODE_COW, *NAMED_MODES, DISK_MODE_PERSIST, DISK_MODE_NORMAL)
+
+
+def _digest(path):
+    digest = hashlib.sha256()
+    with path.open("rb") as stream:
+        for data in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(data)
+    return digest.digest()
+
+
+def _version(path):
+    stat = path.stat()
+    return stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns
+
+
+@contextmanager
+def _exclusive(path, mode="r+b"):
+    """Use the same file locks as the emulator. Closing the handle releases them."""
+    with path.open(mode) as stream:
+        stream.seek(0)
+        if os.name == "nt":
+            import msvcrt
+            msvcrt.locking(stream.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        yield stream
+
+
+@dataclass(frozen=True)
+class PrivateDisk:
+    image: Path
+    default: Path
+    private: Path
+    original: tuple
+    previous: bytes | None
+
+    @classmethod
+    def prepare(cls, image, name):
+        default = Path(str(image) + ".pilcow")
+        private = Path(str(default) + ".sessions") / f"session-{name}.pilcow"
+        if private.exists():
+            raise ValueError(f"Session already exists: {private}")
+        return cls(image, default, private, _version(image), _digest(default) if default.exists() else None)
+
+    def promote(self):
+        """Publish only a complete, closed journal. Keep the prior default as a backup."""
+        backup = self.private.with_suffix(".previous.pilcow")
+        # Serialize competing launcher updates, including when there was no default.
+        with _exclusive(self.private.parent / "update.lock", "a+b"):
+            if _version(self.image) != self.original:
+                raise ValueError("The base image changed during this session.")
+            if self.default.is_symlink() or self.private.is_symlink():
+                raise ValueError("Cannot replace a linked journal.")
+            with _exclusive(self.private) as stream:
+                header = stream.read(48)
+                if (len(header) != 48 or header[:8] != b"PILCOW01" or header[8:16] != bytes([1,0,0,0,1,0,0,0])
+                        or zlib.crc32(header[:44]) != int.from_bytes(header[44:], "little")):
+                    raise ValueError("Session journal is incomplete or was not closed cleanly.")
+                length = int.from_bytes(header[16:24], "little")
+                if not length or length % 512 or int.from_bytes(header[32:36], "little") != 512:
+                    raise ValueError("Invalid journal disk geometry.")
+                if self.image.suffix.lower() != ".vmdk" and length != self.original[2]:
+                    raise ValueError("The journal size does not match the disk image.")
+                sectors = length // 512
+                for record in iter(lambda: stream.read(524), b""):
+                    if (len(record) != 524 or int.from_bytes(record[:8], "little") >= sectors
+                            or zlib.crc32(record[:520]) != int.from_bytes(record[520:], "little")):
+                        raise ValueError("Session journal contains an incomplete or invalid sector.")
+            if self.previous is None:
+                if self.default.exists():
+                    raise ValueError("Another session created the default. Your private copy was kept.")
+                # A non-launcher writer may create the default after the check.
+                # Windows rename is no-clobber. POSIX rename would replace it.
+                if os.name == "nt":
+                    self.private.rename(self.default)
+                else:
+                    os.link(self.private, self.default)
+                    self.private.unlink()
+                return None
+            with _exclusive(self.default) as stream:
+                digest = hashlib.sha256()
+                for data in iter(lambda: stream.read(1024 * 1024), b""):
+                    digest.update(data)
+                if digest.digest() != self.previous:
+                    raise ValueError("Another session changed the default. Your private copy was kept.")
+                stream.seek(0)
+                with backup.open("xb") as out:
+                    shutil.copyfileobj(stream, out)
+                    out.flush()
+                    os.fsync(out.fileno())
+            os.replace(self.private, self.default)
+            return backup
+
+
+def automatic_session(args, root):
+    """Prepare a fresh set of writable journals, one per fixed disk."""
+    if "--load-state" in args or "--cow" in args or "--cow-session" in args:
+        return args, ()
+    images = [root / args[args.index(flag) + 1] for flag in ("--boot-hd", "--hd-image") if flag in args]
+    if "--config" in args:
+        profile = root / args[args.index("--config") + 1]
+        local = read_settings(profile)
+        if local.get("cow_session") or local.get("cow", "").lower() in ("true", "1"):
+            return args, ()
+        if "--boot-hd" not in args and "--boot" not in args and local.get("boot_hd"):
+            images.append(profile.parent / local["boot_hd"])
+    if not images:
+        return args, ()
+    name = "run-" + uuid.uuid4().hex[:16]
+    disks = tuple(PrivateDisk.prepare(image, name) for image in images)
+    return (*args, "--cow-session", name, "--cow-copy"), disks
 
 
 def _is_vmdk(value):
@@ -90,7 +212,10 @@ def fields(name):
                          ("ansi", "ANSI driver", "bool")] + [
             (key, f"Drive {key.upper()}", "drive") for key in "abcde"] + PROXY_FIELDS
     return common + [
-        ("disk_mode", "Disk writes", DISK_MODES), ("guest_keymap", "Paste layout", ("us", "uk", "fi")),
+        ("disk_mode", "Disk writes", DISK_MODES),
+        ("cow_session", "Session name", "text"),
+        ("separate_terminal", "Separate terminal", "bool"),
+        ("guest_keymap", "Paste layout", ("us", "uk", "fi")),
         ("rtc_year", "RTC year", "text"), ("mode", "Boot from", ("Hard disk", "Floppy or ISO")),
         ("boot", "Boot image", "file"), ("hd_image", "Additional hard disk", "file"),
         ("hd_folder", "Shared folder", "folder"), ("cdrom", "CD-ROM", "file"),
@@ -140,7 +265,7 @@ def defaults(card, root):
     for key in ("cpu", "ram", "fpu", "rtc_year"):
         values[key] = option("--" + key.replace("_", "-"), values.get(key, ""))
     values["ram"] = re.sub(r"(?i)\s*m(ib|b)?$", "", values["ram"] or "16")
-    for key in ("mouse", "net", "cow", "cow_persist", "ansi"):
+    for key in ("mouse", "net", "cow", "cow_persist", "cow_copy", "separate_terminal", "ansi"):
         values[key] = "--" + key.replace("_", "-") in args or str(values.get(key, "")).lower() in ("true", "1")
 
     def media(key):
@@ -154,13 +279,12 @@ def defaults(card, root):
         return values
     hd = option("--boot-hd") or (media("boot_hd") if explicit else "")
     folder = media("d") if explicit else ""
-    is_vmdk = _is_vmdk(hd) or _is_vmdk(option("--hd-image"))
-    if values["cow_persist"]:
-        disk_mode = DISK_MODE_PERSIST
+    if values.get("cow_session"):
+        disk_mode = DISK_MODE_COPY if values["cow_copy"] else DISK_MODE_PRIVATE
     elif values["cow"]:
         disk_mode = DISK_MODE_COW
-    elif is_vmdk:
-        disk_mode = DISK_MODE_PERSIST
+    elif hd or option("--hd-image") or not args:
+        disk_mode = DISK_MODE_AUTO
     else:
         disk_mode = DISK_MODE_NORMAL
     values.update(mode="Hard disk" if hd or (not args and card.name in ("Windows 95", "Windows 98")) else "Floppy or ISO",
@@ -255,7 +379,15 @@ def command(card, values, root):
             raise ValueError(
                 "Sparse VMDK images are read-only; choose Persistent COW (.pilcow) or Copy-on-write (discard)."
             )
-        if disk_mode == DISK_MODE_PERSIST:
+        if disk_mode in NAMED_MODES:
+            name = v.get("cow_session", "")
+            if not re.fullmatch(r"[a-zA-Z0-9_-]{1,48}", name):
+                raise ValueError("Enter a session name using 1–48 letters (A-Z), digits, underscores or hyphens.")
+            if not hd and not v["hd_image"]:
+                raise ValueError("A named session requires a fixed disk image.")
+            profile["cow_session"] = name
+            profile["cow_copy"] = disk_mode == DISK_MODE_COPY
+        if disk_mode == DISK_MODE_PERSIST or disk_mode in NAMED_MODES:
             args.append("--cow-persist")
         elif disk_mode == DISK_MODE_COW:
             args.append("--cow")

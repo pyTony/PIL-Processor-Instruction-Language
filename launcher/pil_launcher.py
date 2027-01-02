@@ -94,6 +94,7 @@ class Card:
     icon: str = ""
     source: Path | None = None
     shell: str = ""
+    separate_terminal: bool = False
 
 
 def _load_downloader():
@@ -144,11 +145,19 @@ def library(root=ROOT):
         source = boot.rel_path(root, path)
         args = [engine, "--dos-console", "--window"]
         cow = path.suffix.lower() == ".vmdk" or bool(disk and disk.suffix.lower() == ".vmdk")
+        terminal = False
         if path.suffix.lower() == ".conf":
             args.extend(["--config", source])
             config = snapshots.profile(path)
             if "boot_hd" in config and str(config["boot_hd"]).lower().endswith(".vmdk"):
                 cow = True
+            try:
+                local = settings.read_settings(path)
+            except (OSError, ValueError):
+                local = {}
+            terminal = local.get("separate_terminal", "").lower() in ("true", "1")
+            if local.get("cow", "").lower() in ("true", "1"):
+                cow = False
             if "load_state" in config:
                 # An explicit boot disk suppresses the profile's default resume.
                 if "boot_hd" not in config:
@@ -165,7 +174,7 @@ def library(root=ROOT):
         if devices:
             args.extend(["--mouse", "--net"])
         cards.append(Card(name, source, badge, color, tuple(args),
-                          "" if engine else "Build PIL first", icon, path))
+                          "" if engine else "Build PIL first", icon, path, separate_terminal=terminal))
 
     dos = ("wscript.exe", "tools/PILdos.vbs") if WINDOWS else ("sh", "tools/PILdos.sh")
     cards.append(Card("DOS", "PILdos setup and command shell", "D", "#214d83", dos, icon="PILdos"))
@@ -230,17 +239,23 @@ def launch(card, stderr=None):
     if card.problem:
         raise ValueError(card.problem)
     flags = 0
+    command = card.command
     if card.name == "CP/M":
         boot.validate_cpm_setup(Path(card.command[2]), ROOT)
         if WINDOWS:
             flags = subprocess.CREATE_NEW_CONSOLE
+    elif card.separate_terminal:
+        if WINDOWS:
+            flags = subprocess.CREATE_NEW_CONSOLE
+        else:
+            command = ("xterm", "-e", *command)
     elif WINDOWS:
         flags = subprocess.CREATE_NO_WINDOW
     env = None
     if "--dos-console" in card.command:
         env = os.environ.copy()
         env.setdefault("PIL_PERF_LOG", "1")
-    return subprocess.Popen(card.command, cwd=ROOT, creationflags=flags, stderr=stderr, env=env)
+    return subprocess.Popen(command, cwd=ROOT, creationflags=flags, stderr=stderr, env=env)
 
 
 def main():
@@ -759,9 +774,7 @@ def main():
                 if path:
                     text = boot.rel_path(ROOT, path)
                 label(row, text, muted, wraplength=320, justify="left").pack(side="left", pady=7)
-            if name in running:
-                label(rows, "Already running", accent).pack()
-            elif all(paths.values()):
+            if all(paths.values()):
                 resume.configure(state="normal")
 
         def select(index):
@@ -785,7 +798,7 @@ def main():
                 args = snapshots.command(boot.find_engine(ROOT), selected, paths, force=force_var.get())
                 name = owner.name if owner else selected.path.name
                 dialog.destroy()
-                start(Card(name, "", "", "", args))
+                start(Card(name, "", "", "", args, separate_terminal=terminal_var.get()))
             except (OSError, ValueError, SystemExit) as exc:
                 messagebox.showerror("Resume", str(exc), parent=dialog)
 
@@ -810,6 +823,9 @@ def main():
             refresh()
             select(min(idx, len(choices) - 1) if choices else 0)
 
+        terminal_var = tk.BooleanVar(dialog, value=False)
+        tk.Checkbutton(body, text="Separate terminal", variable=terminal_var, bg=bg, activebackground=bg,
+                       selectcolor=panel, fg=white, highlightthickness=0).pack(anchor="w")
         force_var = tk.BooleanVar(dialog, value=False)
         tk.Checkbutton(body, text="Ignore disk fingerprint mismatch (--force-load-state)",
                        variable=force_var, bg=bg, activebackground=bg, selectcolor=panel,
@@ -828,6 +844,8 @@ def main():
     def configure(card):
         try:
             initial = settings.defaults(card, ROOT)
+            if card.source and any(entry[2].name == card.name for entry in running.values()):
+                initial.update(disk_mode=settings.DISK_MODE_AUTO, cow_session="", separate_terminal=True)
             if "proxy" in initial:
                 initial.update(proxy_options)
         except (OSError, ValueError) as exc:
@@ -861,6 +879,8 @@ def main():
         for key, title, kind in settings.fields(card.name):
             group = "Drives and media" if kind in ("file", "folder", "drive", "program") or key in (
                 "mode", "args", "cow") else "Hardware"
+            if key in ("disk_mode", "cow_session", "separate_terminal"):
+                group = "Sessions"
             if key.startswith("proxy"):
                 group = "Browser proxy"
             if group not in pages:
@@ -881,11 +901,37 @@ def main():
             else:
                 control = ttk.Entry(page, textvariable=var, width=38)
             control.grid(row=row, column=1, sticky="ew", pady=5)
+            if key == "cow_session":
+                session_entry = control
             if kind in ("file", "program", "drive"):
                 button(page, "File…", lambda k=key: browse(k, False)).grid(row=row, column=2, padx=4)
             if kind in ("folder", "drive"):
                 button(page, "Folder…", lambda k=key: browse(k, True)).grid(row=row, column=3, padx=4)
 
+        if "Sessions" in pages:
+            page = pages["Sessions"]
+            tabs.select(page)
+            help_text = tk.StringVar()
+
+            def explain(*_):
+                mode = variables["disk_mode"].get()
+                session_entry.configure(state="normal" if mode in settings.NAMED_MODES else "disabled")
+                help_text.set({
+                    settings.DISK_MODE_AUTO: "Start from the default .pilcow if present. After shutdown, update the default, keep a separate copy or discard it.",
+                    settings.DISK_MODE_NORMAL: "Direct writes lock the disk. Use copy-on-write in every session to share it.",
+                    settings.DISK_MODE_COW: "Each window starts from the base image. Changes disappear on exit.",
+                    settings.DISK_MODE_PERSIST: "Use the default .pilcow journal. Only one window can write to it.",
+                    settings.DISK_MODE_PRIVATE: "New names start from the base image. Reuse a name to keep its changes.",
+                    settings.DISK_MODE_COPY: "A new name copies the default .pilcow once. Close its writer before copying. Existing names reopen their own changes.",
+                }[mode])
+
+            label(page, "", muted, textvariable=help_text, wraplength=410, justify="left").grid(
+                row=page.grid_size()[1], column=0, columnspan=3, sticky="w", pady=12)
+            label(page, "Use a different name per running guest. Named sessions discard shared folder edits.",
+                  muted, wraplength=410, justify="left").grid(
+                row=page.grid_size()[1], column=0, columnspan=3, sticky="w")
+            variables["disk_mode"].trace_add("write", explain)
+            explain()
         if "Browser proxy" in pages:
             page = pages["Browser proxy"]
             label(page, "Enable Networking under Hardware. Start PILBROW.EXE in Windows 95\n"
@@ -910,7 +956,8 @@ def main():
 
             def finish():
                 submit.configure(state="normal", text="Start")
-                if start(replace(card, command=args, problem=""), text):
+                if start(replace(card, command=args, problem="", separate_terminal=values.get("separate_terminal", False)),
+                         text, automatic=values.get("disk_mode") == settings.DISK_MODE_AUTO):
                     dialog.destroy()
 
             def wait_for_proxy():
@@ -941,7 +988,7 @@ def main():
         submit.pack(side="right")
         button(actions, "Cancel", dialog.destroy).pack(side="right", padx=8)
 
-    def start(card, profile="", extra_temps=()):
+    def start(card, profile="", extra_temps=(), *, automatic=True):
         log = None
         temps = list(extra_temps)
         try:
@@ -951,9 +998,14 @@ def main():
                 path.write_text(profile, encoding="utf-8")
                 card = replace(card, command=card.command + ("--config", str(path)))
                 temps.append(temp)
-            if profile or "--load-state" in card.command:
+            disks = ()
+            if automatic and "--dos-console" in card.command:
+                args, disks = settings.automatic_session(card.command, ROOT)
+                card = replace(card, command=args)
+            if (profile or disks or "--load-state" in card.command) and not card.separate_terminal:
                 log = tempfile.TemporaryFile()
-            running[card.name] = launch(card, log), log, card, temps
+            process = launch(card, log)
+            running[process.pid] = process, log, card, temps, disks
         except (OSError, SystemExit, ValueError) as exc:
             for t in temps:
                 t.cleanup()
@@ -1042,11 +1094,33 @@ def main():
         if opts["can_drop_cdrom"]:
             button(actions, "Start without CD-ROM", start_without_cdrom).pack(side="right", padx=(0, 8))
 
+    def finish_disk(name, disk):
+        if not disk.private.is_file():
+            return
+        try:
+            choice = messagebox.askyesnocancel(
+                name + " — Keep session changes?",
+                f"Update the default for {disk.image.name}?\n\n"
+                "Yes — Use these changes for future launches. Back up the previous .pilcow.\n"
+                "No — Discard this session's changes.\n"
+                "Cancel — Keep the private copy without updating the default.\n\n"
+                f"Session name: {disk.private.stem.removeprefix('session-')}\n"
+                "The original disk image stays unchanged.", parent=app)
+            if choice is True:
+                backup = disk.promote()
+                messagebox.showinfo(name, f"Updated {disk.default}" +
+                                    (f"\nPrevious journal: {backup}" if backup else ""), parent=app)
+            elif choice is False:
+                disk.private.unlink()
+        except (OSError, ValueError) as exc:
+            messagebox.showerror(name, f"{exc}\nSession journal: {disk.private}", parent=app)
+
     def poll():
-        for name, (process, log, card, temps) in list(running.items()):
+        for pid, (process, log, card, temps, disks) in list(running.items()):
             code = process.poll()
             if code is not None:
-                del running[name]
+                del running[pid]
+                name = f"{card.name} (PID {pid})"
                 for t in temps:
                     t.cleanup()
                 refresh()
@@ -1056,9 +1130,13 @@ def main():
                     detail = log.read().decode("utf-8", "replace").strip()
                     log.close()
                 if code and snapshots.is_load_failure(card.command, detail):
-                    resume_failed_dialog(name, detail, card)
+                    resume_failed_dialog(card.name, detail, card)
                 elif code:
-                    messagebox.showerror(name, detail or f"Exited with code {code}. Check the media and configuration.", parent=app)
+                    kept = "".join(f"\nPrivate journal: {d.private}" for d in disks if d.private.exists())
+                    messagebox.showerror(name, (detail or f"Exited with code {code}. Check the media and configuration.") + kept, parent=app)
+                else:
+                    for disk in disks:
+                        finish_disk(name, disk)
         app.after(800, poll)
 
     def draw(*_):
@@ -1068,10 +1146,11 @@ def main():
             tab.configure(bg="#343e70" if key == mode.get() else panel)
         shown = 0
         for card in cards:
-            busy = card.name in running
+            count = sum(entry[2].name == card.name for entry in running.values())
+            busy = count > 0
             if mode.get() == "Running" and not busy:
                 continue
-            if mode.get() == "Ready" and (card.problem or busy):
+            if mode.get() == "Ready" and (card.problem or (busy and not card.source)):
                 continue
             if query.get().strip().casefold() not in (card.name + " " + card.detail).casefold():
                 continue
@@ -1113,22 +1192,31 @@ def main():
                             icons[cache_key] = None
                     if icons[cache_key]:
                         badge.configure(image=icons[cache_key], bg=panel)
-            label(top, card.name, font=("Arial", 13, "bold")).place(x=78, y=4)
-            label(top, card.detail, muted).place(x=78, y=35)
+            label(top, f"{card.name}   ({count} running)" if busy else card.name,
+                  font=("Arial", 13, "bold")).place(x=78, y=4)
+            detail = card.detail
+            if busy and card.source:
+                detail = "   ".join(
+                    f"PID {pid}" + (f" · {disks[0].private.stem.removeprefix('session-')}" if disks else "")
+                    for pid, (_, _, active, _, disks) in running.items() if active.name == card.name)
+            label(top, detail, muted).place(x=78, y=35)
             actions = tk.Frame(box, bg=panel)
             actions.pack(fill="x", padx=16, pady=(0, 14))
             edit = button(actions, "Settings…", lambda c=card: configure(c))
             edit.pack(side="right", padx=(6, 0))
-            if busy:
+            if busy and not card.source:
                 edit.configure(state="disabled", cursor="")
             title = "Open"
             if card.source:
                 title = "Fresh start"
                 matches = [s for s in states if snapshots.matches(s, card.source)]
-                if matches and not busy:
+                if matches:
                     button(actions, f"Resume… ({len(matches)})", lambda m=matches: choose(m)).pack(side="right", padx=(6, 0))
-            action = button(actions, "Running" if busy else card.problem or title, lambda c=card: start(c))
-            if busy or card.problem:
+            if busy and card.source:
+                action = button(actions, "New session…", lambda c=card: configure(c))
+            else:
+                action = button(actions, "Running" if busy else card.problem or title, lambda c=card: start(c))
+            if (busy and not card.source) or card.problem:
                 action.configure(state="disabled", cursor="")
             action.pack(fill="x")
         if not shown:

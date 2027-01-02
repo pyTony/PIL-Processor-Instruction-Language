@@ -28,7 +28,7 @@ fn typed(s:&mut Setup,text:&str){for c in text.chars(){s.key(Key::Char(c),NONE);
 #[test]
 fn every_documented_setting_has_a_field_and_the_screen_fits(){
     let keys:Vec<_>=FIELDS.iter().map(|f|f.key).collect();
-    for key in ["program","args","a","b","c","d","e","country","fpu","mouse","ansi","utc_offset","host_pointer","own_programs","com1","speaker_volume","forms_model","ram","headless","shell","rust_graphics","engine","cpu","net","guest_keymap","mhz","boot_hd","load_state","diskset_a","diskset_b","cdrom","cow"]{
+    for key in ["program","args","a","b","c","d","e","country","fpu","mouse","ansi","utc_offset","host_pointer","own_programs","com1","speaker_volume","forms_model","ram","headless","shell","rust_graphics","engine","cpu","net","guest_keymap","mhz","boot_hd","load_state","diskset_a","diskset_b","cdrom","cow","cow_persist","cow_session","cow_copy","separate_terminal"]{
         assert!(keys.contains(&key),"{key}");
     }
     assert!(FIRST_FIELD+VISIBLE_FIELDS<=ROWS-3);
