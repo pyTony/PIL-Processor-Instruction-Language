@@ -1990,6 +1990,8 @@ pub(crate) fn visible_text_font(p:&Loaded,rom:&[u8])->Vec<u8>{
 
 #[cfg(any(windows,all(unix,feature="x11")))]
 struct WindowFront{
+    direct_video:crate::dine_video::DirectVideo,
+    last_overlay:u64,
     window:crate::dine_window::Window,
     font:Vec<u8>,
     started:Instant,
@@ -2009,7 +2011,7 @@ impl WindowFront{
             }
         }).ok();
         let font=super::vga_text::font().unwrap_or_else(|_|vec![0;256*super::vga_text::CELL_HEIGHT]);
-        Self{window:crate::dine_window::Window::interactive("PIL console",input),font,started:Instant::now(),last:None,last_graphics_stamp:None,last_surface_key:None}
+        Self{direct_video:crate::dine_video::DirectVideo::from_env(),last_overlay:0,window:crate::dine_window::Window::interactive("PIL console",input),font,started:Instant::now(),last:None,last_graphics_stamp:None,last_surface_key:None}
     }
     fn closed(&self)->bool{self.window.closed()}
     fn present_text(&mut self,cells:&[u8],cursor:Option<(u32,u32)>){
@@ -2044,11 +2046,13 @@ impl WindowFront{
         let p=session.machine().ok_or("session state lost")?;
         if graphics_mode(p){
             let stamp=crate::dos::desktop_graphics_stamp(p);
-            if self.last_graphics_stamp.as_ref()==Some(&stamp){
+            let overlay=p.ram.svga().map_or(0,|v|v.video_overlay_generation());
+            if !self.direct_video.poll()&&self.last_overlay==overlay&&self.last_graphics_stamp.as_ref()==Some(&stamp){
                 if let Some(m)=monitor{m.totals.skipped+=1;}
                 return Ok(());
             }
             let start=monitor.as_ref().map(|_|Instant::now());
+            self.last_overlay=overlay;
             let prev_key=self.last_surface_key;
             if let Some((mut surface,key))=crate::dos::desktop_vbe_surface_with_pool(p,prev_key.is_none(),|key,dirty,total_bytes,force_full|{
                 let need_full=force_full||prev_key!=Some(key);
@@ -2061,6 +2065,7 @@ impl WindowFront{
                 }
                 self.last_graphics_stamp=Some(stamp);
                 self.last=None;
+                self.direct_video.apply(surface.overlay.as_mut());
                 self.submit_surface(surface,Some(key),monitor);
                 return Ok(());
             }

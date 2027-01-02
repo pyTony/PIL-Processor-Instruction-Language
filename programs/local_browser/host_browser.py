@@ -702,6 +702,7 @@ class CdpBrowser:
             {
                 "format": "jpeg",
                 "quality": 90,
+                "optimizeForSpeed": True,
                 "fromSurface": True,
                 "clip": {
                     "x": vx,
@@ -900,13 +901,115 @@ def is_uniform_tile(tile: bytes) -> tuple[int, int, int] | None:
     return None
 
 
+def video_port() -> int:
+    try:
+        port = int(os.environ.get("DINE_VIDEO_PORT", "0"))
+        return port if 0 < port <= 65535 else 0
+    except ValueError:
+        return 0
+
+
+class DirectVideo:
+    """One local connection per visible rectangle. Never queue stale captures."""
+
+    sizes = ((640, 360), (960, 540), (1280, 720))
+
+    def __init__(self, port: int, fps: float) -> None:
+        self.port = port
+        self.period = 1 / max(1.0, fps)
+        self.sock: socket.socket | None = None
+        self.rect: tuple[int, int, int, int] | None = None
+        self.level = 2
+        self.score = 0
+        self.waiting = 0.0
+        self.retry = False
+        self.announced = False
+        self.token = b""
+
+    def close(self) -> None:
+        if self.sock is not None:
+            self.sock.close()
+            self.sock = None
+        self.rect = None
+        self.announced = False
+
+    def adapt(self, elapsed: float) -> None:
+        # Three late frames lower the cap. Require sustained headroom to raise it.
+        if elapsed > self.period:
+            self.score = min(0, self.score) - 1
+        elif elapsed < self.period * 0.75:
+            self.score = max(0, self.score) + 1
+        else:
+            self.score = 0
+        if self.score <= -3:
+            self.level = max(0, self.level - 1)
+            self.score = 0
+        elif self.score >= 45:
+            self.level = min(len(self.sizes) - 1, self.level + 1)
+            self.score = 0
+
+    def step(self, browser: CdpBrowser, rect: tuple[int, int, int, int]) -> bytes | None:
+        """Return a guest preview, b'' for local delivery or None for Stage 3."""
+        self.retry = False
+        if not self.port:
+            return None
+        if self.rect != rect:
+            self.close()
+        try:
+            if self.sock is None:
+                self.sock = socket.create_connection(("127.0.0.1", self.port), timeout=0.15)
+                self.sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+                self.rect = rect
+                self.token = b"DV01" + os.urandom(12)
+                sw, sh = compute_overlay_src_size(*rect[2:], 160, 120)
+                preview = browser.capture_video_i420(*rect, sw, sh)
+                self.sock.sendall(self.token + bytes(4))
+                self.waiting = time.monotonic()
+                header = struct.pack(OVERLAY_HDR_FMT, *rect, sw, sh, OVERLAY_FMT_I420, 0)
+                return header + preview[:-16] + self.token
+
+            if self.waiting:
+                if time.monotonic() - self.waiting > 2:
+                    raise TimeoutError("overlay acknowledgement timed out")
+                self.sock.setblocking(False)
+                try:
+                    if self.sock.recv(1) != b"+":
+                        raise ConnectionError("overlay disconnected")
+                except BlockingIOError:
+                    # Poll again soon if capture used the whole frame budget.
+                    # Waiting an extra frame here halves throughput near the cap.
+                    self.retry = True
+                    if time.monotonic() - self.waiting >= self.period:
+                        self.adapt(self.period * 2)
+                    return b""
+                finally:
+                    self.sock.settimeout(0.15)
+                self.waiting = 0.0
+
+            sw, sh = compute_overlay_src_size(*rect[2:], *self.sizes[self.level], max_bytes=0)
+            if not self.announced:
+                print(f"[browser] direct video active, source {sw}x{sh}", flush=True)
+                self.announced = True
+            start = time.monotonic()
+            pixels = browser.capture_video_i420(*rect, sw, sh)
+            self.sock.sendall(self.token + struct.pack("<HH", sw, sh) + pixels)
+            self.waiting = time.monotonic()
+            self.adapt(self.waiting - start)
+            return b""
+        except OSError as exc:
+            print(f"[browser] direct video unavailable ({exc}), using guest uploads", flush=True)
+            self.close()
+            self.port = 0
+            return None
+
+
 def serve_client(
     conn: socket.socket,
     addr: tuple[str, int],
     browser_path: str,
     initial_url: str,
     max_fps: float,
-    video_fps: float = 18.0,
+    video_fps: float | None = None,
     mute_audio: bool = False,
     overlay_max_w: int = OVERLAY_MAX_W,
     overlay_max_h: int = OVERLAY_MAX_H,
@@ -1012,6 +1115,7 @@ def serve_client(
     reader_thread.start()
 
     browser: CdpBrowser | None = None
+    direct = DirectVideo(video_port(), 30.0 if video_fps is None else video_fps)
     try:
         if not hello_event.wait(timeout=10.0):
             print("[browser] client did not send HELLO in time", flush=True)
@@ -1035,7 +1139,7 @@ def serve_client(
         last_full_capture = 0.0
         active_video: tuple[int, int, int, int] | None = None
         min_frame_dt = 1.0 / max(1.0, max_fps)
-        min_video_dt = 1.0 / max(1.0, video_fps)
+        min_video_dt = 1.0 / max(1.0, 18.0 if video_fps is None else video_fps)
         with state_lock:
             use_overlay = overlay_enabled[0]
         if use_overlay:
@@ -1054,6 +1158,7 @@ def serve_client(
                 do_clear = clear_overlay[0]
                 clear_overlay[0] = False
             if do_clear and active_video is not None:
+                direct.close()
                 send_packet(conn, send_lock, OP_OVERLAY_CLEAR)
                 active_video = None
                 want_full = True
@@ -1064,29 +1169,23 @@ def serve_client(
                 prev_rows = []
                 want_full = True
                 if active_video is not None:
+                    direct.close()
                     send_packet(conn, send_lock, OP_OVERLAY_CLEAR)
                     active_video = None
 
             if use_overlay and active_video is not None and not want_full and (t0 - last_full_capture) < 2.0:
-                vx, vy, vw, vh = active_video
-                src_w, src_h = compute_overlay_src_size(vw, vh, overlay_max_w, overlay_max_h)
                 try:
-                    yuv = browser.capture_video_i420(vx, vy, vw, vh, src_w, src_h)
-                    hdr = struct.pack(
-                        OVERLAY_HDR_FMT,
-                        vx,
-                        vy,
-                        vw,
-                        vh,
-                        src_w,
-                        src_h,
-                        OVERLAY_FMT_I420,
-                        0,
-                    )
-                    send_packet(conn, send_lock, OP_OVERLAY, hdr + yuv)
+                    packet = direct.step(browser, active_video)
+                    if packet is None:
+                        sw, sh = compute_overlay_src_size(*active_video[2:], overlay_max_w, overlay_max_h)
+                        hdr = struct.pack(OVERLAY_HDR_FMT, *active_video, sw, sh, OVERLAY_FMT_I420, 0)
+                        packet = hdr + browser.capture_video_i420(*active_video, sw, sh)
+                    if packet:
+                        send_packet(conn, send_lock, OP_OVERLAY, packet)
                 except Exception as exc:
                     if stop_event.is_set():
                         break
+                    direct.close()
                     print(f"[browser] overlay capture warning: {exc}", flush=True)
             else:
                 try:
@@ -1158,6 +1257,8 @@ def serve_client(
                         clamped = select_overlay_video(raw_video, w, h)
                         if clamped is None and active_video is not None:
                             send_packet(conn, send_lock, OP_OVERLAY_CLEAR)
+                        if clamped != active_video:
+                            direct.close()
                         active_video = clamped
                 except Exception:
                     pass
@@ -1165,17 +1266,20 @@ def serve_client(
             with state_lock:
                 is_active = time.monotonic() < active_until[0]
             if use_overlay and active_video is not None:
-                target_dt = min_video_dt
+                target_dt = direct.period if direct.sock is not None else min_video_dt
+                if direct.sock is not None and direct.retry:
+                    target_dt = min(target_dt, 0.006)
             else:
                 target_dt = min_frame_dt if is_active else 0.5
             elapsed = time.monotonic() - t0
             sleep_s = target_dt - elapsed
-            if sleep_s > 0.005:
+            if sleep_s > 0:
                 stop_event.wait(sleep_s)
     except Exception as exc:
         print(f"[browser] session error: {exc}", flush=True)
     finally:
         stop_event.set()
+        direct.close()
         if browser is not None:
             browser.close()
         try:
@@ -1201,7 +1305,7 @@ def main() -> int:
     )
     parser.add_argument("--chrome", default=None, help="Explicit path to Chrome/Edge executable")
     parser.add_argument("--fps", type=float, default=8.0, help="Maximum active capture rate (default: 8)")
-    parser.add_argument("--video-fps", type=float, default=18.0, help="Maximum video overlay capture rate (default: 18)")
+    parser.add_argument("--video-fps", type=float, default=None, help="Maximum overlay FPS (default: 18 guest, 30 direct)")
     parser.add_argument(
         "--overlay-max-w",
         type=int,
