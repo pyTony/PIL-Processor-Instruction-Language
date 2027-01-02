@@ -59,7 +59,7 @@ a child PSP with INT 21h AH=55h.
     These tests do not establish that the actual Turbo Pascal IDE succeeds.
 - Remaining Turbo Pascal IDE verification and blockers:
   - The actual IDE Ctrl+F9 must compile/run a program, return to Turbo, and
-    allow DIR after exiting the IDE. Capture --keylog and PILdos-stops.jsonl.
+    allow DIR after exiting the IDE. Capture --keylog and PILpc-stops.jsonl.
   - After any premature IDE exit, compare prompt keyboard echo with a clean
     FreeCOM session; log IRQ1, INT09/08/1C, PIC state, raw_keyboard, idle_hint,
     CS:IP, and video mode before changing the Tk key scheduling.

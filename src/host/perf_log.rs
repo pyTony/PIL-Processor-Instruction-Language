@@ -91,7 +91,7 @@ pub(super) struct Log {
 impl Log {
     pub(super) fn open(start: Instant) -> io::Result<Self> {
         let stamp = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_millis();
-        let path = std::env::current_dir()?.join(format!("PILdos-perf-{stamp}-{}.csv", std::process::id()));
+        let path = std::env::current_dir()?.join(format!("PILpc-perf-{stamp}-{}.csv", std::process::id()));
         let mut file = std::fs::OpenOptions::new().create_new(true).write(true).open(&path)?;
         file.write_all(HEADER.as_bytes())?;
         Ok(Self { file, path, start })

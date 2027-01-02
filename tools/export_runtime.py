@@ -105,7 +105,7 @@ def export(destination,source_ref,source_branch='dev'):
             files[relative]=data
     filter_sources(files)
     for source,target in DOCUMENTS.items():files[target]=(ROOT/'delivery/source'/source).read_bytes()
-    files['.gitignore']=b'/PILdos-perf-*.csv\n/PILdos-perf-*.svg\n/target/\n/images/\n/driveD/\n/cpm_disks/\n/envs/\n/pildos.conf\n'
+    files['.gitignore']=b'/PILpc-stops.jsonl\n/PILpc-snapshots.jsonl\n/PILpc-text-*.txt\n/PILpc-com1-*.log\n/PILpc-perf-*.csv\n/PILpc-perf-*.svg\n/PILpc-frame-*.bmp\n/PILpc-sample-*.jsonl\n/PILdos-stops.jsonl\n/PILdos-snapshots.jsonl\n/PILdos-text-*.txt\n/PILdos-com1-*.log\n/PILdos-perf-*.csv\n/PILdos-perf-*.svg\n/PILdos-frame-*.bmp\n/PILdos-sample-*.jsonl\n/target/\n/images/\n/driveD/\n/cpm_disks/\n/envs/\n/pildos.conf\n'
     version=re.search(r'^version = "([^"]+)"',(ROOT/'Cargo.toml').read_text(),re.M)[1]
     files['DELIVERY.json']=(json.dumps({'version':version,'source_commit':source_ref,
         'source_branch':source_branch,'layout':'runtime-source','build':'sh tools/build.sh',

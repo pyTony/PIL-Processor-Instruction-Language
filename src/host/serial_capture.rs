@@ -19,7 +19,7 @@ impl Log {
 
     pub(super) fn open_in(dir: &Path) -> io::Result<Self> {
         let stamp = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_millis();
-        let path = dir.join(format!("PILdos-com1-{stamp}-{}.log", std::process::id()));
+        let path = dir.join(format!("PILpc-com1-{stamp}-{}.log", std::process::id()));
         Self::create(path)
     }
 

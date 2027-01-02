@@ -272,7 +272,7 @@ directly. Wait for the prompt to return, then choose **Diagnostics >
 Stop text capture**. **Ctrl+Shift+F11** toggles the same capture in a
 window or an interactive `--tty` terminal that forwards the shortcut.
 
-PIL creates a new UTF-8 file named `PILdos-text-PID-TIMESTAMP.txt` in
+PIL creates a new UTF-8 file named `PILpc-text-PID-TIMESTAMP.txt` in
 its working directory. It saves rows as they scroll off the top and
 writes the remaining screen when you stop capture or close the session
 normally. The file can include earlier text from the starting screen.
@@ -300,7 +300,7 @@ Remove-Item Env:PIL_COM1_LOG
 ```
 
 Use the normal guest boot arguments and select a guest serial-debug mode
-if available. A new `PILdos-com1-TIMESTAMP-PID.log` is created in the
+if available. A new `PILpc-com1-TIMESTAMP-PID.log` is created in the
 current working directory for each interactive session, never overwriting
 an existing file. The byte stream is available during boot and at normal
 stop or close, including non-UTF-8 data and original line endings. This
@@ -409,7 +409,7 @@ Set `PIL_PERF_LOG=0` before launching to opt out. Direct console runs
 start with the monitor off unless you set `PIL_PERF_LOG=1`.
 
 Each time you enable the monitor, PIL creates
-`PILdos-perf-TIMESTAMP-PID.csv` in its **current working directory**.
+`PILpc-perf-TIMESTAMP-PID.csv` in its **current working directory**.
 The window briefly shows the full path and PIL also prints it to stderr.
 The header appears immediately. Each completed sample adds one row, so
 you can read the file during Setup. Toggle the monitor off to close it.
@@ -472,7 +472,7 @@ completed input sample. Pauses and resampling discard pending input.
 
 For Windows 95 or another **VGA mode 12h (640×480×16)** guest,
 **Diagnostics > Save raw VGA framebuffer BMP (no host cursor)** also writes
-`PILdos-frame-PID-TIMESTAMP.bmp` in the current working directory. This is
+`PILpc-frame-PID-TIMESTAMP.bmp` in the current working directory. This is
 the guest's exact RGB scanout, without the Windows host pointer or any
 host-side mouse overlay. Compare it with a screenshot of the emulator
 window: if the cursor is already malformed in the BMP, debug the guest VGA
@@ -489,7 +489,7 @@ the `pointer` section can report `com1_stream_active: true` while
 `ps2_stream_active: false`; these are distinct drivers, not interchangeable.
 
 Each capture appends one single-line JSON object to
-`PILdos-snapshots.jsonl` **in the emulator's current working directory**
+`PILpc-snapshots.jsonl` **in the emulator's current working directory**
 (usually the repository root if PILdos.vbs was started there). The record
 contains current CS:IP and instruction bytes, CPU registers, step count,
 original executable name, best-effort active DOS executable path read
@@ -511,7 +511,7 @@ Live snapshots leave dispatch history unchanged. For a short trace, choose
 **Diagnostics > Sample next guest slice** with continuous history disabled.
 The next scheduled slice (after resume if paused) records up to 256 guest
 steps and saves one timestamped snapshot in
-`PILdos-sample-TIMESTAMP-PID.jsonl`. The filename uses Unix milliseconds
+`PILpc-sample-TIMESTAMP-PID.jsonl`. The filename uses Unix milliseconds
 like the performance CSV. History is restored before writing. A stopped
 or waiting guest can produce fewer entries. Sampling adds work during that
 interval, so compare normal responsiveness outside it.
@@ -525,10 +525,10 @@ when finished.
 From PowerShell after taking two samples:
 
 ```powershell
-Get-Content .\PILdos-snapshots.jsonl -Tail 2
+Get-Content .\PILpc-snapshots.jsonl -Tail 2
 ```
 
-This is a separate file from `PILdos-stops.jsonl`; an unchanged
+This is a separate file from `PILpc-stops.jsonl`; an unchanged
 stop log does not mean the guest is idle. Snapshots are read-only with
 respect to guest CPU, keyboard and VGA state, apart from enabling or
 disabling the host-side tracing facility.
