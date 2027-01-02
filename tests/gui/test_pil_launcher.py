@@ -460,11 +460,11 @@ class LauncherTests(unittest.TestCase):
         icons = self.root / "launcher" / "icons"
         with patch.object(launcher, "ROOT", self.root), patch.object(launcher, "WINDOWS", True):
             launcher.set_window_icon(app, tk)
-            app.iconbitmap.assert_called_once_with(default=str(icons / "PILdos.ico"))
+            app.iconbitmap.assert_called_once_with(default=str(icons / "PILlauncher.ico"))
             tk.PhotoImage.assert_not_called()
             app.iconbitmap.side_effect = tk.TclError()
             launcher.set_window_icon(app, tk)
-            tk.PhotoImage.assert_called_once_with(master=app, file=str(icons / "PILdos.png"))
+            tk.PhotoImage.assert_called_once_with(master=app, file=str(icons / "PILlauncher.png"))
             app.iconphoto.assert_called_once_with(True, tk.PhotoImage.return_value)
         with patch.object(launcher, "WINDOWS", False):
             app.reset_mock()
@@ -475,7 +475,7 @@ class LauncherTests(unittest.TestCase):
 
     def test_icons_live_in_contained_launcher_dir_and_catalog_status_works(self):
         root = Path(__file__).resolve().parents[2]
-        for stem in ("PILdos", "PILcpm", "PILkolibri", "PILlinux"):
+        for stem in ("PILlauncher", "PILdos", "PILcpm", "PILkolibri", "PILlinux"):
             self.assertTrue(launcher.boot.icon_path(root, stem, "png").is_file())
             self.assertTrue(launcher.boot.icon_path(root, stem, "ico").is_file())
         rows, sources = launcher.catalog_status(root)

@@ -76,7 +76,7 @@ python launcher/make_launcher_shortcut.py
 | `pil_media.py` | Self-contained discovery helpers for engines, images, configs, icons, and CP/M disks. |
 | `pil_launch_settings.py` | Per-launch settings editor and optional local browser proxy helper. |
 | `pil_snapshots.py` | Reads `PILSTAT1` snapshot metadata and reconnects media in copy-on-write mode. |
-| `icons/` | Prepared `.ico` and `.png` logos (`PILdos`, `PILcpm`, `PILkolibri`, `PILlinux`). |
+| `icons/` | Prepared `.ico` and `.png` logos (`PILlauncher`, `PILdos`, `PILcpm`, `PILkolibri`, `PILlinux`). |
 
 ## Installer CLI (optional headless use)
 

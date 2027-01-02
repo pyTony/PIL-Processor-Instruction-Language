@@ -2,10 +2,10 @@
 """Create a single desktop shortcut for PIL Launcher.
 
 Windows: writes "PIL Launcher.lnk" on the Desktop targeting
-`launcher/PILlauncher.cmd` with `launcher/icons/PILdos.ico`.
+`launcher/PILlauncher.cmd` with `launcher/icons/PILlauncher.ico`.
 Linux: writes `pil-launcher.desktop` into `~/.local/share/applications`
 (and the Desktop folder if present) targeting `launcher/PILlauncher.sh`
-with `launcher/icons/PILdos.png`.
+with `launcher/icons/PILlauncher.png`.
 """
 from __future__ import annotations
 
@@ -49,7 +49,7 @@ def _write_executable(path: Path, text: str) -> None:
 
 def windows_shortcut_script(root: Path = ROOT) -> tuple[str, Path, Path]:
     launcher = root / "launcher" / "PILlauncher.cmd"
-    icon = root / "launcher" / "icons" / "PILdos.ico"
+    icon = root / "launcher" / "icons" / "PILlauncher.ico"
     if not launcher.is_file():
         raise FileNotFoundError(f"Missing launcher script: {launcher}")
     icon_line = f"$link.IconLocation = {ps_quote(str(icon) + ',0')}\n" if icon.is_file() else ""
@@ -68,7 +68,7 @@ def windows_shortcut_script(root: Path = ROOT) -> tuple[str, Path, Path]:
 
 def unix_desktop_entry(root: Path = ROOT) -> tuple[str, Path, Path]:
     launcher = root / "launcher" / "PILlauncher.sh"
-    icon = root / "launcher" / "icons" / "PILdos.png"
+    icon = root / "launcher" / "icons" / "PILlauncher.png"
     if not launcher.is_file():
         raise FileNotFoundError(f"Missing launcher script: {launcher}")
     exec_line = f"sh {desktop_quote(launcher)}"
