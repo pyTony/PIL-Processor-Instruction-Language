@@ -129,6 +129,43 @@ only with trusted guests. For a manual start, follow the steps below.
    `D:\BROWSER\PILBROW.CFG` to connect automatically, or type `@<host-lan-ip>:8765`
    in the URL bar to switch hosts.
 
+## Optional direct video on Windows 95 and 98
+
+Use a windowed PIL console with the Stage 3 Dine overlay driver and client.
+Rebuild the host emulator and use the matching host script. The guest binaries
+stay unchanged. Set the same unused loopback port in both host processes.
+For example, run this in PowerShell before starting the launcher or in each
+shell before starting the emulator and proxy separately.
+
+```powershell
+$env:DINE_VIDEO_PORT = '8766'
+```
+
+Keep the normal guest connection on port 8765. Restart any existing proxy.
+Play a video in a foreground browser window. Look for **direct video active**
+in the proxy console. Move the window, switch applications and scroll away
+to check placement and clearing. To compare with guest uploads, remove the
+variable with `Remove-Item Env:DINE_VIDEO_PORT` and restart both processes.
+
+The host captures the visible video rectangle at up to 1280×720 and targets
+30 fps. Actual rates depend on Chromium capture, conversion and display speed.
+The source cap steps down through 960×540 and 640×360 under load and rises
+with sustained headroom. `--video-fps` overrides the rate. The guest upload
+size limits apply only to the legacy path. Audio still plays on the host.
+
+One local sender per emulator uses IPv4 loopback. Use a trusted host and a
+separate port per instance. The marker correlates surfaces and provides no
+authentication. The proxy sends an ordinary I420 preview (at most 160×120)
+with its last 16 chroma bytes replaced by `DV01` and a random 12-byte ID.
+The local stream starts with that marker and two zero little-endian u16
+dimensions. The emulator replies `+` only for a matching guest overlay.
+Each subsequent record repeats the marker, then even u16 width and height
+and packed I420 planes. The receiver acknowledges each complete frame.
+The sender skips captures while waiting, so the stream cannot build up a
+queue. The guest controls the destination, focus and existing clipping rules.
+A missing listener, disconnect or two-second acknowledgement timeout returns
+that browser session to ordinary guest uploads. Reconnect to retry direct video.
+
 ## Protocol summary
 
 All frames use a little-endian 8-byte header (`uint32 opcode`, `uint32 length`):

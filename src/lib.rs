@@ -22,6 +22,8 @@ mod dine_ffi;
 mod dine_display;
 // Native-format scanout surface shared by window presenters (zero CPU conversion).
 mod dine_surface;
+#[cfg(any(windows, all(unix, feature = "x11"), test))]
+mod dine_video;
 // OS-agnostic OpenGL 2D presenter (no external crates; loaded via platform GL context).
 mod dine_gl;
 // Window code is Windows-only inside; the layout helpers are tested everywhere.
