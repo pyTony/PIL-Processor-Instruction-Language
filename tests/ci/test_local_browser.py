@@ -1,5 +1,9 @@
 """Unit tests for the PIL local browser host bridge helpers."""
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+import select
+import socket
+import struct
 import sys
 import tempfile
 import unittest
@@ -23,6 +27,56 @@ class LocalBrowserTests(unittest.TestCase):
         encoded = host_browser.encode_ansi_title("Hello \U0001f600 world", limit=8)
         self.assertEqual(encoded, b"Hello ? ")
         self.assertEqual(len(encoded), 8)
+
+    def test_direct_video_preview_backpressure_and_fallback(self):
+        class Capture:
+            calls = []
+
+            def capture_video_i420(self, x, y, w, h, sw, sh):
+                self.calls.append((sw, sh))
+                return bytes([80]) * (sw * sh * 3 // 2)
+
+        rect = (2, 4, 1280, 720)
+        browser = Capture()
+        with socket.socket() as listener:
+            listener.bind(("127.0.0.1", 0))
+            listener.listen()
+            listener.settimeout(2)
+            direct = host_browser.DirectVideo(listener.getsockname()[1], 30)
+            self.addCleanup(direct.close)
+            preview = direct.step(browser, rect)
+            self.assertEqual(struct.unpack("<6HBB", preview[:14]), (*rect, 160, 90, 1, 0))
+            with listener.accept()[0] as peer:
+                peer.settimeout(2)
+                token = preview[-16:]
+                self.assertEqual(token[:4], b"DV01")
+                self.assertEqual(host_browser.recv_exact(peer, 20), token + bytes(4))
+                self.assertEqual(direct.step(browser, rect), b"")
+                self.assertEqual(browser.calls, [(160, 90)])
+                peer.sendall(b"+")
+                self.assertTrue(select.select([direct.sock], [], [], 2)[0])
+                # Drain concurrently even with small OS socket buffers.
+                size = 1280 * 720 * 3 // 2
+                with ThreadPoolExecutor(1) as pool:
+                    wire = pool.submit(host_browser.recv_exact, peer, 20 + size)
+                    self.assertEqual(direct.step(browser, rect), b"")
+                    self.assertEqual(wire.result(), token + struct.pack("<HH", 1280, 720) + bytes([80]) * size)
+                self.assertEqual(direct.step(browser, rect), b"")
+                self.assertEqual(len(browser.calls), 2)
+                direct.waiting -= 3
+                self.assertIsNone(direct.step(browser, rect))
+                self.assertIsNone(direct.sock)
+                self.assertIsNone(direct.step(browser, rect))
+
+    def test_direct_video_adapts_and_defaults_off(self):
+        video = host_browser.DirectVideo(0, 30)
+        self.assertIsNone(video.step(None, (0, 0, 640, 480)))
+        for _ in range(6):
+            video.adapt(0.06)
+        self.assertEqual(video.sizes[video.level], (640, 360))
+        for _ in range(45):
+            video.adapt(0.01)
+        self.assertEqual(video.sizes[video.level], (960, 540))
 
     def test_video_overlay_geometry_helpers(self):
         self.assertEqual(host_browser.clamp_video_rect([-10, 20, 200, 150], 320, 240), (0, 20, 190, 150))
