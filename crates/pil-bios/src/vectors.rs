@@ -140,7 +140,20 @@ const DISK_SELECT_CODE:&[u8]=&[
 ];
 pub const DISK_CALLBACK_OFFSET:u16=DISK_SELECT_OFFSET+DISK_SELECT_CODE.len() as u16;
 const DISK_CALLBACK_CODE:&[u8]=&[0xf4,0x13,0xcf];
-pub const END:u32=0xf0000+DISK_CALLBACK_OFFSET as u32+DISK_CALLBACK_CODE.len() as u32;
+pub const DISK_LBA_OFFSET:u16=DISK_CALLBACK_OFFSET+DISK_CALLBACK_CODE.len() as u16;
+pub(crate) const DISK_LBA_CODE:&[u8]=&[
+    0xee,0x66,0x58,         // OUT DX,AL (count), POP EAX (packed task file)
+    0x42,0xee,              // LBA bits 0..7
+    0x42,0x88,0xe0,0xee,    // bits 8..15
+    0x66,0xc1,0xe8,16,      // SHR EAX,16
+    0x42,0xee,              // bits 16..23
+    0x42,0x88,0xe0,0xee,    // drive and bits 24..27
+    0x42,0xec,              // read status without issuing a command
+    0x66,0x58,0x5a,         // restore EAX, DX
+    0xeb,0xe3,              // back to the shared disk callback
+];
+pub const END:u32=0xf0000+DISK_LBA_OFFSET as u32+DISK_LBA_CODE.len() as u32;
+const _: () = assert!(END-29==0xf0000+DISK_CALLBACK_OFFSET as u32);
 // Must stay strictly below the 8x8 ROM font at F000:FA6Eh (0xFFA6Eh).
 const _: () = assert!(END <= 0xffa6e);
 /// Points a zero or default-EOI IRQ14 vector at the BIOS handler, so a program
@@ -215,6 +228,7 @@ pub fn install(ram:&mut Ram)->Result<(),String>{
     code.extend_from_slice(KEYBOARD_BIOS_CALLBACK_CODE);
     code.extend_from_slice(DISK_SELECT_CODE);
     code.extend_from_slice(DISK_CALLBACK_CODE);
+    code.extend_from_slice(DISK_LBA_CODE);
     debug_assert_eq!(ENTRIES+code.len() as u32,END);
     ram.write_bytes(ENTRIES,&code).map_err(|e|format!("interrupt entries: {e:?}"))?;
     let vid_code=int10_rom::build(int10_rom::GUEST_OFFSET,VIDEO_CALLBACK_OFFSET);

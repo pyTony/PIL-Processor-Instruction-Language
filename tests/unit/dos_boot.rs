@@ -1196,6 +1196,62 @@ fn vm86_fixed_disk_chs_reaches_the_task_file_and_transfers_once(){
 }
 
 #[test]
+fn vm86_fixed_disk_translated_and_extended_reads_program_lba_once(){
+    use crate::pc::disks::Disk;
+    let path=std::env::temp_dir().join(format!("pil-lba-{}.img",std::process::id()));
+    let file=std::fs::File::create_new(&path).unwrap();
+    file.set_len(1025*16*63*512).unwrap();
+    drop(file);
+    for extended in [false,true]{
+        let mut p=vm86_disk_frame();
+        p.disks.attach(0x80,Disk::fixed(vec![0;16*63*512]).unwrap()).unwrap();
+        p.disks.attach(0x81,Disk::open_fixed(&path,true).unwrap()).unwrap();
+        let lba:u32=(257*32+27)*63+4;
+        p.cpu.regs[..4].copy_from_slice(&[0x12340202,0x0145,0xabcd1b81,0x8000]);
+        if extended{
+            p.cpu.regs[0]=0x12344200;
+            p.cpu.regs[6]=0x100;
+            p.ram.write_bytes(0x1330,&[16,0,2,0,0,0x80,0,0]).unwrap();
+            p.ram.store(0x1338,MemWidth::Dword,lba).unwrap();
+            p.ram.store(0x133c,MemWidth::Dword,0).unwrap();
+        }
+        let mut expected=p.cpu.regs;
+        expected[0]&=!0xff00;
+        expected[4]+=6;
+        let r=run(p,80).unwrap();
+        assert!(r.exceptions.is_empty(),"{:?}",r.exceptions);
+        let mut p=r.loaded;
+        assert_eq!(p.cpu.regs,expected);
+        assert_eq!((p.selectors[1],p.cpu.eflags),(0,0x23202));
+        let regs:Vec<_>=(0x1f2..=0x1f6).map(|port|
+            crate::pc::ata::Ata::io(&mut p,port,true,false,0).unwrap().unwrap()).collect();
+        let [lo,mid,hi,_]=lba.to_le_bytes();
+        assert_eq!(regs,[2,lo.into(),mid.into(),hi.into(),0xf0]);
+        assert_eq!(p.disks.fixed_unit(1).unwrap().bytes_read,1024);
+        assert_eq!(p.ata.activity()[1].commands,0);
+    }
+    std::fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn vm86_fixed_disk_extended_write_traps_before_transfer(){
+    let mut p=vm86_disk_frame();
+    p.disks.attach(0x80,crate::pc::disks::Disk::fixed(vec![0;16*63*512]).unwrap()).unwrap();
+    trap_vm86_io(&mut p);
+    p.cpu.eflags=0x20002;
+    p.cpu.regs[0]=0x4300;
+    p.cpu.regs[2]=0x80;
+    p.cpu.regs[6]=0x100;
+    p.ram.write_bytes(0x1330,&[16,0,1,0,0,0x80,0,0,4,0,0,0,0,0,0,0]).unwrap();
+    let r=run(p,64).unwrap();
+    assert!(matches!(r.stop,Stop::Monitor(_)),"{:?}",r.stop);
+    assert_eq!(r.exceptions.len(),1);
+    assert_eq!(r.exceptions[0].vector,13);
+    assert_eq!(r.loaded.cpu.regs[2]&0xffff,0x1f2);
+    assert_eq!(r.loaded.disks.fixed().unwrap().bytes_written,0);
+}
+
+#[test]
 fn vm86_fixed_disk_io_traps_before_bios_transfer(){
     let mut p=vm86_disk_frame();
     p.disks.attach(0x80,crate::pc::disks::Disk::fixed(vec![0;16*63*512]).unwrap()).unwrap();
@@ -1502,6 +1558,29 @@ fn vm86_system_f9_probe_reports_unsupported_with_carry_and_preserves_flags(){
     assert_eq!(p.cpu.regs[0],0x12348663);
     assert_eq!(p.cpu.regs[3],0x4954);
     assert_eq!(p.cpu.eflags,0x23243);
+}
+
+#[test]
+fn vm86_mode_query_retries_after_bios_data_page_is_mapped(){
+    let mut p=vm86_disk_frame();
+    p.ram.store(0x1000,MemWidth::Dword,0x2007).unwrap();
+    for i in 1..256u32{p.ram.store(0x2000+4*i,MemWidth::Dword,(i<<12)|7).unwrap();}
+    p.image.paging=true;
+    p.image.controls[1]=0x1000;
+    p.ram.set_paging(p.image.segment_state().ram_paging());
+    p.cpu.eip=u32::from(crate::bios::vectors::VIDEO_CALLBACK_OFFSET);
+    p.cpu.regs[0]=0x0f00;
+    p.cpu.regs[3]=0x1234;
+    let before=p.cpu.regs;
+    let err=crate::bios::services::vm86_video_entry(&mut p).unwrap_err();
+    assert!(matches!(err,crate::bios::services::Vm86CallbackError::PageFault(f)
+        if f.address==0x449 && f.page==Some(4)),"{err:?}");
+    assert_eq!(p.cpu.regs,before);
+    p.ram.store(0x2000,MemWidth::Dword,7).unwrap();
+    p.ram.invlpg(0);
+    assert!(crate::bios::services::vm86_video_entry(&mut p).unwrap());
+    assert_eq!(p.cpu.regs[0],0x5003);
+    assert_eq!(p.cpu.regs[3],0x34);
 }
 
 #[test]

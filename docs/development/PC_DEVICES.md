@@ -499,13 +499,15 @@ hardware breakpoints are separate work.
 ## Investigating compatibility-mode disk access
 
 When a virtual-8086 monitor chains to INT 13h for a fixed disk CHS
-read, write or verify, the BIOS ROM programs ports 1F2h through 1F6h
+read, write or verify or an extended read or write, the BIOS ROM programs ports 1F2h through 1F6h
 and reads status at 1F7h. These guest instructions let the monitor
 trap I/O and compare the selected drive and sector with the BIOS request.
 The BIOS callback still performs the transfer once. The setup itself
-issues no ATA command and generates no IRQ14. Translated geometry,
-a different programmed geometry, busy or data-requesting devices and
-EDD requests retain the direct BIOS path.
+issues no ATA command and generates no IRQ14. The ROM uses native CHS
+when the geometries match and LBA28 for translated geometry, a different
+programmed geometry or an EDD packet. The direct BIOS path remains for
+busy or data-requesting devices, requests outside the LBA28 range,
+extended transfers over 256 sectors and snapshots without the LBA stub.
 
 On a Windows 95 installation, bypassing port I/O produced
 `ESDI trap handler not called` in IOS.LOG. Selecting only the drive
