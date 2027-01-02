@@ -76,7 +76,6 @@ const
   WM_MOUSEWHEEL   = $020A;
   WM_APP_FRAME    = $8001;
   WM_APP_META     = $8002;
-  WM_APP_STATUS   = $8003;
   WM_APP_OVERLAY  = $8004;
 
   SM_CXSCREEN     = 0;
@@ -247,6 +246,7 @@ function HeapAlloc(heap: THandle; flags: LongWord; bytes: LongWord): Pointer; st
 function HeapFree(heap: THandle; flags: LongWord; mem: Pointer): TBool; stdcall; external 'kernel32.dll' name 'HeapFree';
 function CreateThread(attr: Pointer; stack: LongWord; fn: TThreadFn; param: Pointer; flags: LongWord; var tid: LongWord): THandle; stdcall; external 'kernel32.dll' name 'CreateThread';
 function CloseHandle(h: THandle): TBool; stdcall; external 'kernel32.dll' name 'CloseHandle';
+function GetTickCount: LongWord; stdcall; external 'kernel32.dll' name 'GetTickCount';
 procedure Sleep(ms: LongWord); stdcall; external 'kernel32.dll' name 'Sleep';
 procedure InitializeCriticalSection(var cs: TCriticalSection); stdcall; external 'kernel32.dll' name 'InitializeCriticalSection';
 procedure DeleteCriticalSection(var cs: TCriticalSection); stdcall; external 'kernel32.dll' name 'DeleteCriticalSection';
@@ -490,13 +490,18 @@ begin
   SendAll := True;
 end;
 
-function RecvAll(s: TSocket; buf: PByte; len: LongInt): Boolean;
+function RecvAll(myGen: LongInt; s: TSocket; buf: PByte; len: LongInt): Boolean;
 var
   got, n: LongInt;
 begin
   got := 0;
   while got < len do
   begin
+    if myGen <> gConnGen then
+    begin
+      RecvAll := False;
+      Exit;
+    end;
     n := ws_recv(s, buf + got, len - got, 0);
     if n <= 0 then
     begin
@@ -505,7 +510,7 @@ begin
     end;
     got := got + n;
   end;
-  RecvAll := True;
+  RecvAll := myGen = gConnGen;
 end;
 
 procedure SendPacket(op: LongWord; payload: PByte; len: LongInt);
@@ -888,8 +893,9 @@ procedure CloseConnection;
 var
   s: TSocket;
 begin
-  gRunning := 0;
   EnterCriticalSection(gSendCS);
+  gRunning := 0;
+  gConnGen := gConnGen + 1;
   s := gSock;
   gSock := INVALID_SOCKET;
   LeaveCriticalSection(gSendCS);
@@ -902,9 +908,10 @@ begin
   end;
 end;
 
-function NetThread(param: Pointer): LongWord; stdcall;
+{ Return True only for a failed TCP connect or loss of a working session.
+  A server that closes before sending a frame may have declined approval. }
+function ConnectOnce(myGen: LongInt; var delivered: Boolean): Boolean;
 var
-  myGen: LongInt;
   s: TSocket;
   sa: TSockAddrIn;
   nodelay: LongInt;
@@ -920,15 +927,14 @@ var
   tmp: array[0..META_MAX] of Byte;
   w, h: LongInt;
 begin
-  myGen := LongInt(param);
-  PostMessageA(gMain, WM_APP_STATUS, 0, 0);
+  ConnectOnce := False;
+  delivered := False;
 
   s := ws_socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
   if s = INVALID_SOCKET then
   begin
     CopyStrA(@gMetaStatus[0], 'PIL Browser - socket error', META_MAX);
     PostMessageA(gMain, WM_APP_META, 3, 0);
-    NetThread := 1;
     Exit;
   end;
 
@@ -941,54 +947,51 @@ begin
     ws_closesocket(s);
     CopyStrA(@gMetaStatus[0], 'PIL Browser - invalid IP (use @ip:port in URL bar)', META_MAX);
     PostMessageA(gMain, WM_APP_META, 3, 0);
-    NetThread := 1;
     Exit;
   end;
 
   if ws_connect(s, sa, SizeOf(sa)) = SOCKET_ERROR then
   begin
     ws_closesocket(s);
-    CopyStrA(@gMetaStatus[0], 'PIL Browser - connect failed (is host_browser.py running?)', META_MAX);
-    PostMessageA(gMain, WM_APP_META, 3, 0);
-    NetThread := 1;
-    Exit;
-  end;
-
-  if myGen <> gConnGen then
-  begin
-    ws_closesocket(s);
-    NetThread := 0;
+    ConnectOnce := True;
     Exit;
   end;
 
   nodelay := 1;
   ws_setsockopt(s, IPPROTO_TCP, TCP_NODELAY, @nodelay, SizeOf(nodelay));
 
-  EnterCriticalSection(gSendCS);
-  gSock := s;
-  LeaveCriticalSection(gSendCS);
-
   EnterCriticalSection(gCS);
   w := gCanW;
   h := gCanH;
   LeaveCriticalSection(gCS);
+  { Publish the socket and send HELLO before the UI can send input.
+    Win32 critical sections can be re-entered by their owning thread. }
+  EnterCriticalSection(gSendCS);
+  if (myGen <> gConnGen) or (gRunning = 0) then
+  begin
+    LeaveCriticalSection(gSendCS);
+    ws_closesocket(s);
+    Exit;
+  end;
+  gSock := s;
   SendHello(w, h);
+  LeaveCriticalSection(gSendCS);
 
   while (gRunning <> 0) and (myGen = gConnGen) do
   begin
-    if not RecvAll(s, @hdr[0], 8) then Break;
+    if not RecvAll(myGen, s, @hdr[0], 8) then Break;
     op := ReadU32LE(@hdr[0]);
     len := ReadU32LE(@hdr[4]);
 
     if (op = OP_SCROLL) and (len = 4) then
     begin
-      if not RecvAll(s, @tmp[0], 4) then Break;
+      if not RecvAll(myGen, s, @tmp[0], 4) then Break;
       dy := ReadI16LE(@tmp[0]);
       ApplyScroll(dy);
     end
     else if (op = OP_FILL) and (len = 12) then
     begin
-      if not RecvAll(s, @tmp[0], 12) then Break;
+      if not RecvAll(myGen, s, @tmp[0], 12) then Break;
       tx := ReadU16LE(@tmp[0]);
       ty := ReadU16LE(@tmp[2]);
       tw := ReadU16LE(@tmp[4]);
@@ -997,23 +1000,24 @@ begin
     end
     else if (op = OP_TILE) and (len >= 8) and (len - 8 <= TILE_MAX) then
     begin
-      if not RecvAll(s, @tmp[0], 8) then Break;
+      if not RecvAll(myGen, s, @tmp[0], 8) then Break;
       tx := ReadU16LE(@tmp[0]);
       ty := ReadU16LE(@tmp[2]);
       tw := ReadU16LE(@tmp[4]);
       th := ReadU16LE(@tmp[6]);
       if (len > 8) then
-        if not RecvAll(s, @gTileBuf[0], LongInt(len - 8)) then Break;
+        if not RecvAll(myGen, s, @gTileBuf[0], LongInt(len - 8)) then Break;
       if LongWord(tw * th * 3) = len - 8 then
         ApplyTile(tx, ty, tw, th, @gTileBuf[0]);
     end
     else if (op = OP_COMMIT) and (len = 0) then
     begin
+      delivered := True;
       PostMessageA(gMain, WM_APP_FRAME, 0, 0);
     end
     else if (op = OP_META) and (len >= 1) and (len <= META_MAX + 1) then
     begin
-      if not RecvAll(s, @tmp[0], LongInt(len)) then Break;
+      if not RecvAll(myGen, s, @tmp[0], LongInt(len)) then Break;
       kind := tmp[0];
       metaLen := LongInt(len) - 1;
       if metaLen > META_MAX - 1 then metaLen := META_MAX - 1;
@@ -1038,7 +1042,7 @@ begin
     end
     else if (op = OP_OVERLAY) and (len >= 14) and (len - 14 <= OV_BUF_MAX) then
     begin
-      if not RecvAll(s, @tmp[0], 14) then Break;
+      if not RecvAll(myGen, s, @tmp[0], 14) then Break;
       dx := ReadU16LE(@tmp[0]);
       dy_u := ReadU16LE(@tmp[2]);
       dw := ReadU16LE(@tmp[4]);
@@ -1049,7 +1053,7 @@ begin
       yuvLen := len - 14;
       if gOvSupported and (gOvRecvBuf <> nil) and (gOvBuf <> nil) and (yuvLen > 0) then
       begin
-        if not RecvAll(s, gOvRecvBuf, LongInt(yuvLen)) then Break;
+        if not RecvAll(myGen, s, gOvRecvBuf, LongInt(yuvLen)) then Break;
         EnterCriticalSection(gOvCS);
         swapPtr := gOvBuf;
         gOvBuf := gOvRecvBuf;
@@ -1076,12 +1080,12 @@ begin
         begin
           if yuvLen > TILE_MAX then
           begin
-            if not RecvAll(s, @gTileBuf[0], TILE_MAX) then Break;
+            if not RecvAll(myGen, s, @gTileBuf[0], TILE_MAX) then Break;
             yuvLen := yuvLen - TILE_MAX;
           end
           else
           begin
-            if not RecvAll(s, @gTileBuf[0], LongInt(yuvLen)) then Break;
+            if not RecvAll(myGen, s, @gTileBuf[0], LongInt(yuvLen)) then Break;
             yuvLen := 0;
           end;
         end;
@@ -1103,33 +1107,73 @@ begin
       begin
         if len > TILE_MAX then
         begin
-          if not RecvAll(s, @gTileBuf[0], TILE_MAX) then Break;
+          if not RecvAll(myGen, s, @gTileBuf[0], TILE_MAX) then Break;
           len := len - TILE_MAX;
         end
         else
         begin
-          if not RecvAll(s, @gTileBuf[0], LongInt(len)) then Break;
+          if not RecvAll(myGen, s, @gTileBuf[0], LongInt(len)) then Break;
           len := 0;
         end;
       end;
     end;
   end;
 
-  if myGen = gConnGen then
+  EnterCriticalSection(gSendCS);
+  if (myGen = gConnGen) and (gSock = s) then
   begin
-    EnterCriticalSection(gSendCS);
-    if gSock = s then gSock := INVALID_SOCKET;
-    LeaveCriticalSection(gSendCS);
+    gSock := INVALID_SOCKET;
     ws_closesocket(s);
     EnterCriticalSection(gOvCS);
     gOvHasFrame := False;
+    gOvNeedsUpload := False;
+    gOvPosted := 0;
     gOvLen := 0;
     LeaveCriticalSection(gOvCS);
     PostMessageA(gMain, WM_APP_OVERLAY, 1, 0);
-    CopyStrA(@gMetaStatus[0], 'PIL Browser - disconnected', META_MAX);
+    ConnectOnce := delivered;
+    if not delivered then
+    begin
+      CopyStrA(@gMetaStatus[0], 'PIL Browser - disconnected (check host, then enter @ip:port)', META_MAX);
+      PostMessageA(gMain, WM_APP_META, 3, 0);
+    end;
+  end;
+  LeaveCriticalSection(gSendCS);
+end;
+
+function NetThread(param: Pointer): LongWord; stdcall;
+var
+  myGen: LongInt;
+  delay, started: LongWord;
+  delivered: Boolean;
+begin
+  NetThread := 0;
+  myGen := LongInt(param);
+  delay := 1000;
+  started := GetTickCount;
+  while (myGen = gConnGen) and (gRunning <> 0) do
+  begin
+    if not ConnectOnce(myGen, delivered) then Exit;
+    if (myGen <> gConnGen) or (gRunning = 0) then Exit;
+    if delivered then
+    begin
+      delay := 1000;
+      started := GetTickCount;
+    end;
+    { Retry off the UI thread, within the host's 90-second resume window.
+      Subtract ticks as unsigned values to tolerate the Win9x tick wrap. }
+    if LongWord(GetTickCount - started) >= 90000 - delay then Break;
+    CopyStrA(@gMetaStatus[0], 'PIL Browser - reconnecting (check host for approval)', META_MAX);
+    PostMessageA(gMain, WM_APP_META, 3, 0);
+    Sleep(delay);
+    if LongWord(GetTickCount - started) >= 90000 then Break;
+    if delay < 8000 then delay := delay * 2;
+  end;
+  if (myGen = gConnGen) and (gRunning <> 0) then
+  begin
+    CopyStrA(@gMetaStatus[0], 'PIL Browser - reconnect expired (enter @ip:port)', META_MAX);
     PostMessageA(gMain, WM_APP_META, 3, 0);
   end;
-  NetThread := 0;
 end;
 
 procedure StartConnection;
@@ -1137,18 +1181,30 @@ var
   tid: LongWord;
 begin
   CloseConnection;
+  ClearDineOverlay;
+  EnterCriticalSection(gOvCS);
+  gOvHasFrame := False;
+  gOvPosted := 0;
+  gOvNeedsUpload := False;
+  gOvLen := 0;
+  LeaveCriticalSection(gOvCS);
   if gHost[0] = #0 then
   begin
     CopyStrA(@gMetaStatus[0], 'PIL Browser - enter @ip:port in URL bar', META_MAX);
     PostMessageA(gMain, WM_APP_META, 3, 0);
     Exit;
   end;
-  gConnGen := gConnGen + 1;
   gRunning := 1;
   CopyStrA(@gMetaStatus[0], 'PIL Browser - connecting...', META_MAX);
   PostMessageA(gMain, WM_APP_META, 3, 0);
   tid := 0;
   gThread := CreateThread(nil, 0, @NetThread, Pointer(gConnGen), 0, tid);
+  if gThread = 0 then
+  begin
+    gRunning := 0;
+    CopyStrA(@gMetaStatus[0], 'PIL Browser - could not start network thread', META_MAX);
+    PostMessageA(gMain, WM_APP_META, 3, 0);
+  end;
 end;
 
 function ParseHostPort(s: PChar): Boolean;
@@ -1537,12 +1593,8 @@ begin
   end;
 
   CloseConnection;
-  WSACleanup;
-  if gOvBuf <> nil then HeapFree(GetProcessHeap, 0, gOvBuf);
-  if gOvRecvBuf <> nil then HeapFree(GetProcessHeap, 0, gOvRecvBuf);
-  DeleteCriticalSection(gOvCS);
-  DeleteCriticalSection(gSendCS);
-  DeleteCriticalSection(gCS);
+  { A cancelled worker can still be returning from Winsock or sleeping.
+    ExitProcess releases all process resources after stopping those threads. }
   ExitProcess(0);
 end;
 

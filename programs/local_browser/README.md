@@ -77,9 +77,16 @@ the host and close the entire browser before the second command.
   within 30 seconds. Sign out using the visible host browser when finished.
   Sites may still refuse sign-in or playback.
 - With `--resume`, a disconnected tab stays live for up to 90 seconds. Audio
-  and playback can continue. Reconnect using `@ip:port` in the guest URL bar
-  and approve on the host. Without this option, closing the guest ends the
-  browser session. Use `--once` to exit after one client, or Ctrl+C to stop.
+  and playback can continue. Approve the returning guest with `yes` on
+  the host. Without `--resume`, a reconnect starts a fresh browser session.
+  Restarting the proxy also loses the old tab. Use `--once` to exit after
+  one client, or Ctrl+C to stop.
+- Rebuild `PILBROW.EXE` from source for automatic reconnect. After a lost
+  connection or a failed TCP connect the guest waits 1, 2, 4 and then 8
+  seconds between attempts, starting no new attempt after 90 seconds.
+  Enter `@ip:port` to switch hosts or retry manually. A server closing before
+  its first complete frame stops retries, including a declined host prompt.
+  A YouTube error inside an active tab does not trigger a reconnect.
 - `--video-log` reports player time, buffered end, ready and network states,
   media error code and overlay frame count. A site may show an error even when
   the media error code is zero. A 15-second heartbeat keeps quiet sockets active.
@@ -206,3 +213,16 @@ to host that directory on `127.0.0.1` HTTP with byte-range (`206`) support.
 
 Note: PIL's user-mode NAT intentionally blocks guest connections to `10.0.2.x`,
 so the guest connects to the host's LAN IPv4 address (zero changes to PIL).
+
+### Guest reconnect smoke test
+
+Close any running copy before building. Run on a Windows host using a
+loopback listener without Chrome or a VM. The test starts its own client,
+checks two recoveries and then checks that a refused session stays closed.
+
+```powershell
+.\programs\local_browser\build_win32.ps1
+$env:PIL_TEST_PILBROW = (Resolve-Path .\programs\local_browser\PILBROW.EXE).Path
+python -m unittest discover -s tests/gui -p test_native_browser.py -k guest_reconnect
+Remove-Item Env:PIL_TEST_PILBROW
+```
