@@ -40,6 +40,8 @@ const
   DINE_FEAT_OVERLAY      = $20;
   OV_CHUNK_MAX           = 32752;
   OV_BUF_MAX             = 262144;
+  OV_KEYED_I420 = $81;
+  OV_COLORKEY = $00FF00FF; { RGB magenta, exactly representable in RGB565 }
   OV_MIN_VRAM            = 131072;
 
   TOOLBAR_H = 28;
@@ -273,6 +275,9 @@ function GetDC(hwnd: THWnd): THDC; stdcall; external 'user32.dll' name 'GetDC';
 function ReleaseDC(hwnd: THWnd; hdc: THDC): LongInt; stdcall; external 'user32.dll' name 'ReleaseDC';
 function BeginPaint(hwnd: THWnd; var ps: TPaintStruct): THDC; stdcall; external 'user32.dll' name 'BeginPaint';
 function EndPaint(hwnd: THWnd; var ps: TPaintStruct): TBool; stdcall; external 'user32.dll' name 'EndPaint';
+function FillRect(dc: THDC; var r: TRect; brush: THBrush): LongInt; stdcall; external 'user32.dll' name 'FillRect';
+function CreateSolidBrush(color: LongWord): THBrush; stdcall; external 'gdi32.dll' name 'CreateSolidBrush';
+function ExcludeClipRect(dc: THDC; x1, y1, x2, y2: LongInt): LongInt; stdcall; external 'gdi32.dll' name 'ExcludeClipRect';
 function InvalidateRect(hwnd: THWnd; r: Pointer; erase: TBool): TBool; stdcall; external 'user32.dll' name 'InvalidateRect';
 function SetWindowTextA(hwnd: THWnd; s: PChar): TBool; stdcall; external 'user32.dll' name 'SetWindowTextA';
 function GetWindowTextA(hwnd: THWnd; buf: PChar; maxLen: LongInt): LongInt; stdcall; external 'user32.dll' name 'GetWindowTextA';
@@ -327,6 +332,11 @@ var
 
   gOvSupported: Boolean = False;
   gOvActive: Boolean = False;
+  { Accessed only by the UI thread. The desktop bitmap stays intact. }
+  gKeyBrush: THBrush = 0;
+  gKeyRect: TRect;
+  gKeyActive: Boolean = False;
+  gKeyRejected: Boolean = False;
   gOvVramBase: LongWord = 0;
   gOvVramAvail: LongWord = 0;
   gOvBuf: PByte = nil;
@@ -554,6 +564,7 @@ var
   q: TDineOvQuery;
   res: LongInt;
 begin
+  gKeyRejected := False;
   gOvSupported := False;
   gOvVramBase := 0;
   gOvVramAvail := 0;
@@ -578,10 +589,18 @@ begin
   end;
 end;
 
+procedure ClearKey;
+begin
+  if not gKeyActive then Exit;
+  gKeyActive := False;
+  InvalidateRect(gMain, @gKeyRect, 0);
+end;
+
 procedure ClearDineOverlay;
 var
   hdc: THDC;
 begin
+  ClearKey;
   if not gOvActive then Exit;
   hdc := GetDC(gMain);
   if hdc <> 0 then
@@ -602,6 +621,7 @@ var
   fmt: Byte;
   yuvLen, off, chunk: LongWord;
   desc: TDineOvDesc;
+  area: TRect;
   res: LongInt;
 begin
   if not gOvSupported then Exit;
@@ -686,8 +706,37 @@ begin
   desc.dstY := Word(pt.y);
   desc.dstW := dw;
   desc.dstH := dh;
-  desc.fmt := LongWord(fmt);
-  res := ExtEscape(hdc, DINE_ESC_SET_OVERLAY, SizeOf(desc), @desc, 0, nil);
+  { Ask only for a keyed I420 surface. An older display rejects this
+    format and we immediately retry with the ordinary descriptor. }
+  res := 0;
+  if (fmt = 1) and (gKeyBrush <> 0) and not gKeyRejected then
+  begin
+    desc.fmt := OV_KEYED_I420;
+    res := ExtEscape(hdc, DINE_ESC_SET_OVERLAY, SizeOf(desc), @desc, 0, nil);
+    if res > 0 then
+    begin
+      area.left := dx;
+      area.top := LongInt(dy) + TOOLBAR_H;
+      area.right := area.left + dw;
+      area.bottom := area.top + dh;
+      if (not gKeyActive) or (area.left <> gKeyRect.left) or
+         (area.top <> gKeyRect.top) or (area.right <> gKeyRect.right) or
+         (area.bottom <> gKeyRect.bottom) then
+      begin
+        ClearKey;
+        gKeyRect := area;
+        gKeyActive := FillRect(hdc, gKeyRect, gKeyBrush) <> 0;
+        if not gKeyActive then res := 0;
+      end;
+    end;
+    if res <= 0 then gKeyRejected := True;
+  end;
+  if res <= 0 then
+  begin
+    ClearKey;
+    desc.fmt := LongWord(fmt);
+    res := ExtEscape(hdc, DINE_ESC_SET_OVERLAY, SizeOf(desc), @desc, 0, nil);
+  end;
   ReleaseDC(gMain, hdc);
   gOvActive := (res > 0);
 end;
@@ -1392,6 +1441,7 @@ begin
       LayoutControls(cw, ch);
       RecreateCanvas(cw, ch - TOOLBAR_H);
       gMain := hwnd;
+      gKeyBrush := CreateSolidBrush(OV_COLORKEY);
       ProbeDineOverlay(hwnd);
       StartConnection;
     end;
@@ -1523,6 +1573,11 @@ begin
     WM_PAINT:
     begin
       hdc := BeginPaint(hwnd, ps);
+      if gKeyActive then
+      begin
+        FillRect(hdc, gKeyRect, gKeyBrush);
+        ExcludeClipRect(hdc, gKeyRect.left, gKeyRect.top, gKeyRect.right, gKeyRect.bottom);
+      end;
       EnterCriticalSection(gCS);
       if gMemDC <> 0 then
         BitBlt(hdc, 0, TOOLBAR_H, gCanW, gCanH, gMemDC, 0, 0, SRCCOPY);
@@ -1534,6 +1589,7 @@ begin
     begin
       ClearDineOverlay;
       CloseConnection;
+      if gKeyBrush <> 0 then DeleteObject(gKeyBrush);
       EnterCriticalSection(gCS);
       if gMemDC <> 0 then
       begin

@@ -138,7 +138,7 @@ impl DirectVideo {
             return;
         };
         let Some(token) = peer.token else { return };
-        if ov.format != VideoFormat::I420 || !ov.data.ends_with(&token) {
+        if !matches!(ov.format, VideoFormat::I420 | VideoFormat::KeyedI420) || !ov.data.ends_with(&token) {
             return;
         }
         // Never acknowledge a different guest or a hidden/cleared surface.
@@ -222,8 +222,13 @@ mod tests {
             client.write_all(&[value; 5]).unwrap();
             tick(&mut video);
             let mut next = preview.clone();
+            if value == 88 {
+                next.format = VideoFormat::KeyedI420;
+            }
+            let format = next.format;
             video.apply(Some(&mut next));
             client.read_exact(&mut ack).unwrap();
+            assert_eq!(next.format, format);
             assert_eq!(next.data, vec![value; 6]);
             assert_eq!((next.src_w, next.src_h), (2, 2));
             assert_ne!(next.generation, ov.generation);

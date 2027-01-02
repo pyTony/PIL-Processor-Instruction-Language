@@ -855,6 +855,12 @@ mod windows {
                                     StretchDIBits(dc,x,y,w,h,0,0,fw,fh,
                                         pixels.as_ptr().cast(),&info,DIB_RGB_COLORS,SRCCOPY)
                                 }
+                                MailboxFrame::Surface{surface,..} if surface.overlay.is_some()=>{
+                                    let rgb=surface.to_rgb32();
+                                    let info=BitmapInfo{header:header(32,0),colors:[0]};
+                                    StretchDIBits(dc,x,y,w,h,0,0,fw,fh,
+                                        rgb.as_ptr().cast(),&info,DIB_RGB_COLORS,SRCCOPY)
+                                }
                                 MailboxFrame::Surface{surface,..}=>match &surface.format{
                                     crate::dine_surface::PixelFormat::Bgrx8888=>{
                                         let info=BitmapInfo{header:header(32,0),colors:[0]};
