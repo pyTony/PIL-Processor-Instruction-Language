@@ -4,7 +4,7 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "launcher"))
 import pil_launcher as launcher
@@ -453,6 +453,25 @@ class LauncherTests(unittest.TestCase):
                 self.assertEqual(run.call_args.kwargs["creationflags"], launcher.subprocess.CREATE_NEW_CONSOLE)
             else:
                 self.assertEqual(run.call_args.args[0][:2], ("xterm", "-e"))
+
+    def test_default_window_icon_and_fallback(self):
+        app, tk = Mock(), Mock()
+        tk.TclError = RuntimeError
+        icons = self.root / "launcher" / "icons"
+        with patch.object(launcher, "ROOT", self.root), patch.object(launcher, "WINDOWS", True):
+            launcher.set_window_icon(app, tk)
+            app.iconbitmap.assert_called_once_with(default=str(icons / "PILdos.ico"))
+            tk.PhotoImage.assert_not_called()
+            app.iconbitmap.side_effect = tk.TclError()
+            launcher.set_window_icon(app, tk)
+            tk.PhotoImage.assert_called_once_with(master=app, file=str(icons / "PILdos.png"))
+            app.iconphoto.assert_called_once_with(True, tk.PhotoImage.return_value)
+        with patch.object(launcher, "WINDOWS", False):
+            app.reset_mock()
+            tk.PhotoImage.side_effect = tk.TclError()
+            launcher.set_window_icon(app, tk)
+            app.iconbitmap.assert_not_called()
+            app.iconphoto.assert_not_called()
 
     def test_icons_live_in_contained_launcher_dir_and_catalog_status_works(self):
         root = Path(__file__).resolve().parents[2]
