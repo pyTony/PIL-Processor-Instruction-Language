@@ -13,6 +13,35 @@ If Python 3.10+ with Tkinter is available, the full graphical launcher opens.
 Otherwise, `PILlauncher.cmd` / `PILlauncher.sh` fall back to the built-in Rust
 profile launcher (`pil --launcher`).
 
+## Run the same OS twice
+
+Use **Fresh start**, then **New session…** on the same tile. For fixed
+disks the graphical launcher defaults to **Private copy (ask on exit)**
+even for the first window. Each guest reads the same base image and writes
+to its own journal seeded from the default `IMAGE.pilcow` if present.
+Shut down any older direct writer or default journal writer before starting.
+
+In **Settings → Sessions**, select **Separate terminal** for a console per
+guest (Windows console or `xterm`). Use **Named session** with a distinct
+name per guest to keep changes across launches. A new name can start from
+the base or copy the default journal once. Reusing the name reopens it.
+Private sessions discard changes to shared host folders.
+
+Keep the launcher open and shut down the guest normally. For each automatic
+private disk, **Yes** updates the default journal for future private or
+persistent launches and backs up any previous journal. **No** discards the
+copy. **Cancel** keeps it under the displayed name. If another guest updated
+the default first, the launcher keeps your copy and refuses to overwrite
+the newer changes. Reopen a kept copy by entering the name from
+`IMAGE.pilcow.sessions/session-NAME.pilcow` in a named session.
+The image itself stays unchanged. Direct boots bypass the journal.
+Resuming a snapshot uses the saved machine state and skips this workflow.
+
+For a named session on the command line, add `--cow-session lab1 --cow-copy`
+to the boot command. In the built-in profile editor use **COW session**,
+**Copy .pilcow** and **New terminal** (`cow_session=lab1`, `cow_copy=true`
+and `separate_terminal=true`). Leave **Discard writes** off.
+
 ## Performance graphs
 
 Fresh start and Resume in the graphical launcher start a new performance

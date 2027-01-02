@@ -106,6 +106,8 @@ DOS and ROM:
       --ram and --fpu. --force-load-state skips the disk fingerprint check.
       --cow keeps booted fixed disks and folder changes in RAM until exit.
       --cow-persist keeps fixed disk writes in a crash-safe .pilcow sidecar.
+      --cow-session NAME keeps a private journal per disk. Add --cow-copy
+      to seed it once from the default .pilcow if present.
       Shared preferences use pil.conf or PIL_CONFIG.
       With --config FILE, boot_hd and cdrom can select a hard disk and CD.
       Without a boot image or PROGRAM, the configuration's program and args start. Its
@@ -175,6 +177,8 @@ DOS and PC:
       --ram and --fpu. --force-load-state skips the disk fingerprint check.
       --cow keeps booted fixed disks and folder changes in RAM until exit.
       --cow-persist keeps fixed disk writes in a crash-safe .pilcow sidecar.
+      --cow-session NAME keeps a private journal per disk. Add --cow-copy
+      to seed it once from the default .pilcow if present.
       Shared preferences use pil.conf or PIL_CONFIG.
       With --config FILE, boot_hd and cdrom can select a hard disk and CD.
       Without a boot image or PROGRAM, the configuration's program and args start. Its

@@ -19,6 +19,8 @@ __pycache__/
 /driveD/
 /DriveD/
 /drive95/
+/drive98/
+*.pilcow.sessions/
 /pildos.conf
 *.pilstate
 *.pilstate.tmp
