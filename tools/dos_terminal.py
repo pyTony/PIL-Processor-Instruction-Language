@@ -537,7 +537,7 @@ def screen_rows(reply, blink_on=True):
 class Session:
     """The engine process: one command line out, one JSON reply line back."""
 
-    def __init__(self, engine, program, mount=None, args=None, profile=None, stop_log="PILdos-stops.jsonl", ignore_unassigned_out=False, ansi=False, drives=None, config=None, fpu="none", mouse=False, rust_graphics=False, browser_video=False):
+    def __init__(self, engine, program, mount=None, args=None, profile=None, stop_log="PILpc-stops.jsonl", ignore_unassigned_out=False, ansi=False, drives=None, config=None, fpu="none", mouse=False, rust_graphics=False, browser_video=False):
         options = (['--config', str(config)] if config else []) + (['--mount', str(mount)] if mount else []) + (['--args', args] if args else []) + (['--fpu', fpu] if fpu != "none" else [])
         env = None
         if browser_video:
@@ -1348,7 +1348,7 @@ def prepare_image_drives(engine, images, drives):
     return drives
 
 
-def make_app(root, engine, program, mount=None, utc_offset=None, args=None, country=None, com1=None, keylog=False, profile=None, stop_log="PILdos-stops.jsonl", ignore_unassigned_out=False, ansi=False, speaker_level=5, drives=None, config=None, auto_graphics_key=False, fpu="none", mouse=False):
+def make_app(root, engine, program, mount=None, utc_offset=None, args=None, country=None, com1=None, keylog=False, profile=None, stop_log="PILpc-stops.jsonl", ignore_unassigned_out=False, ansi=False, speaker_level=5, drives=None, config=None, auto_graphics_key=False, fpu="none", mouse=False):
     import tkinter as tk
     from tkinter import font as tkfont
 
@@ -1851,7 +1851,7 @@ def main(argv=None):
     parser.add_argument('--engine', help='pil executable (default: newest build)')
     # dev-only begin
     parser.add_argument('--ignore-unassigned-out', action='store_true', help='ignore and log OUT to unassigned ports; known devices still stop')
-    parser.add_argument('--stop-log', default='PILdos-stops.jsonl', metavar='PATH', help='append stop diagnostics (default: PILdos-stops.jsonl)')
+    parser.add_argument('--stop-log', default='PILpc-stops.jsonl', metavar='PATH', help='append stop diagnostics (default: PILpc-stops.jsonl)')
     parser.add_argument('--profile', metavar='JSON_PATH', help='write engine timings when the session closes')
     # dev-only end
     parser.add_argument('--native-stats', action='store_true', help='print native block/single execution coverage when the DOS window closes')

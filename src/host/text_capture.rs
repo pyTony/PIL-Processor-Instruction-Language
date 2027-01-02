@@ -77,7 +77,7 @@ impl Capture{
         let page=Page::read(session)?.ok_or("Text capture needs VGA text mode")?;
         let timestamp=std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
             .map_err(|e|e.to_string())?.as_nanos();
-        let path=format!("PILdos-text-{}-{timestamp}.txt",std::process::id());
+        let path=format!("PILpc-text-{}-{timestamp}.txt",std::process::id());
         let file=std::fs::OpenOptions::new().create_new(true).write(true).open(&path)
             .map_err(|e|format!("Cannot create {path}: {e}"))?;
         let message=format!("Capturing text to {path}");

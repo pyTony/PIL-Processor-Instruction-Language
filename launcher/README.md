@@ -45,7 +45,8 @@ and `separate_terminal=true`). Leave **Discard writes** off.
 ## Performance graphs
 
 Fresh start and Resume in the graphical launcher start a new performance
-CSV in the project root for each OS session. Select **Performance graphs…**
+CSV in the project root for each OS session. The list includes both
+`PILpc-perf-*.csv` and older `PILdos-perf-*.csv` files, newest first. Select **Performance graphs…**
 beside **Snapshots**, then **Open graph** to view the newest report in
 your browser. The list shows local modification times. Pick an older run
 or use **Browse…** for another folder. Wait for the first complete sample
