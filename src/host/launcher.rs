@@ -183,12 +183,19 @@ impl Picker {
                         .doc
                         .get("cow")
                         .is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("true"));
+                    if let Some(name) = s.doc.get("cow_session") {
+                        put(&mut c, 18, 34, 44, &tail(&name, 44), 0x1f);
+                    }
                     put(
                         &mut c,
                         17,
                         34,
                         44,
-                        if cow {
+                        if s.doc.get("cow_session").is_some() {
+                            "Private persistent COW"
+                        } else if s.doc.get("cow_persist").is_some_and(|v| v=="1" || v.eq_ignore_ascii_case("true")) {
+                            "Persistent .pilcow"
+                        } else if cow {
                             "Copy-on-write"
                         } else {
                             "Writes persist on the disk image"
