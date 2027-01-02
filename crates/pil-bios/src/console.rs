@@ -449,6 +449,12 @@ pub(crate) fn preflight_vm86_video<F>(p:&Machine<F>)->Result<(),pil_cpu::memory:
     let ah=(p.cpu.regs[0]>>8)&255;
     if ah==0x4f{return super::vbe::preflight_vm86(p);}
     if ah==0x1b{return super::planar::preflight_functionality_state(p);}
+    if ah==0x0f{
+        // The VM monitor may temporarily unmap the BIOS data area. Reflect
+        // the first mode query read as a guest fault before updating AX/BH.
+        for at in [0x449,0x44a,0x462]{p.ram.load(at,MemWidth::Byte)?;}
+        return Ok(());
+    }
     if !matches!(ah,0x06|0x07|0x08|0x09|0x0a|0x0e|0x13){return Ok(());}
     let mode=p.ram.load(0x449,MemWidth::Byte)?;
     if graphics_text::is_graphics(mode){return Ok(());}
