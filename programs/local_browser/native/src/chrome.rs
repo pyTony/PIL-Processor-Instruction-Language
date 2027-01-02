@@ -134,11 +134,14 @@ impl Chrome {
         };
         let start = Instant::now();
         let endpoint = loop {
+            if let Some(status) = process.child.try_wait()? {
+                return Err(format!("{} exited before DevTools was ready ({status}). Close any dedicated login window and check --chrome.",cmd.get_program().to_string_lossy()).into());
+            }
             if start.elapsed() > Duration::from_secs(15) {
                 return Err("Profile busy or Chrome startup timed out".into());
             }
             if let Ok(info) = fs::read_to_string(&port_file) {
-                if start.elapsed() < Duration::from_secs(15) && Some(&info) == previous.as_ref() {
+                if Some(&info) == previous.as_ref() {
                     thread::sleep(Duration::from_millis(50));
                     continue;
                 }
@@ -148,9 +151,6 @@ impl Chrome {
                         break format!("127.0.0.1:{}{}", port.parse::<u16>()?, path);
                     }
                 }
-            }
-            if process.child.try_wait()?.is_some() || start.elapsed() > Duration::from_secs(15) {
-                return Err("Chrome did not start".into());
             }
             thread::sleep(Duration::from_millis(50));
         };
