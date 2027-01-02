@@ -94,10 +94,11 @@ impl Ata{
         }
         Ok(Self{activity,secondary,error,count,sector,cylinder,head,status,control,buffer,at,transfer,geometry})
     }
+    pub fn task_file_idle(&self)->bool{self.status&(BUSY|DRQ)==0}
     /// Can firmware program a BIOS CHS address without interrupting a
     /// transfer or using a different drive geometry?
     pub fn accepts_chs(&self,unit:usize,heads:u32,sectors:u32)->bool{
-        self.status&(BUSY|DRQ)==0 && heads<=16
+        self.task_file_idle() && heads<=16
             && self.geometry.get(unit).is_some_and(|g|g.is_none_or(|v|v==(heads,sectors)))
     }
 

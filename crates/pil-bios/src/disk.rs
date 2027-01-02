@@ -90,8 +90,47 @@ fn finish<F>(p:&mut Machine<F>,drive:u8,status:u8)->Result<(),String>{
     Ok(())
 }
 
+/// Prepare the guest OUT sequence for translated CHS and EDD requests.
+/// The continuation gets the original registers back even after I/O traps.
+fn prepare_lba<F>(p:&mut Machine<F>,unit:u8,total:u32)->Option<()>{
+    use super::vectors::{DISK_LBA_CODE,DISK_LBA_OFFSET};
+    let (first,count)=match (p.cpu.regs[0]>>8) as u8{
+        2..=4=>{
+            let cx=p.cpu.regs[1]&0xffff;
+            let disk=p.disks.fixed_unit(unit)?;
+            (disk.lba((cx>>8)|((cx&0xc0)<<2),(p.cpu.regs[2]>>8)&255,cx&63)?,p.cpu.regs[0]&255)
+        }
+        0x42|0x43=>{
+            let packet=(u32::from(p.selectors[SegmentRegister::Ds.index()])<<4)+(p.cpu.regs[6]&0xffff);
+            let rd=|off,width|p.ram.load(packet+off,width).ok();
+            if rd(0,MemWidth::Byte)?<16||rd(12,MemWidth::Dword)?!=0{return None;}
+            (rd(8,MemWidth::Dword)?,rd(2,MemWidth::Word)?)
+        }
+        _=>return None,
+    };
+    let end=first.checked_add(count)?;
+    if !(1..=256).contains(&count)||end>total.min(1<<28){return None;}
+    // Older saved machines may have a shorter ROM. Keep the direct callback
+    // if the mapped page lacks the continuation or there is no stack room.
+    let at=0xf0000+u32::from(DISK_LBA_OFFSET);
+    if p.ram.contiguous_slice(at,DISK_LBA_CODE.len())?!=DISK_LBA_CODE{return None;}
+    let sp=(p.cpu.regs[4]&0xffff).checked_sub(10)?;
+    let stack=p.image.segments[SegmentRegister::Ss.index()].base+sp;
+    let mut args=[0;10];
+    let device=0xe0|(u32::from(unit)<<4);
+    args[..4].copy_from_slice(&(first|(device<<24)).to_le_bytes());
+    args[4..8].copy_from_slice(&p.cpu.regs[0].to_le_bytes());
+    args[8..].copy_from_slice(&(p.cpu.regs[2] as u16).to_le_bytes());
+    p.ram.write_bytes(stack,&args).ok()?;
+    p.cpu.regs[4]=(p.cpu.regs[4]&!0xffff)|sp;
+    p.cpu.regs[0]=(p.cpu.regs[0]&!255)|(count&255);
+    p.cpu.regs[2]=(p.cpu.regs[2]&!0xffff)|0x1f2;
+    p.cpu.eip+=at-(super::vectors::ENTRIES+3*0x13);
+    Some(())
+}
+
 /// A virtual-8086 monitor can chain to the original ROM INT 13h entry.
-/// For native CHS accesses let the monitor observe the task file through
+/// Let the monitor observe the task file through
 /// guest I/O before the BIOS transfers data. Both callbacks validate the
 /// mapped ROM and the caller's frame, including after a reflected I/O trap.
 pub fn vm86_entry<F>(p:&mut Machine<F>)->Result<bool,String>{
@@ -102,13 +141,18 @@ pub fn vm86_entry<F>(p:&mut Machine<F>)->Result<bool,String>{
     let site=if at_entry{entry}else{resume};
     let Some(frame)=vectors::vm86_callback_frame_at(p,0x13,site)? else{return Ok(false);};
     let drive=p.cpu.regs[2] as u8;
-    if at_entry && matches!((p.cpu.regs[0]>>8) as u8,2..=4) && matches!(drive,0x80|0x81){
+    if at_entry && p.ata.task_file_idle() && matches!(drive,0x80|0x81){
         let unit=drive-0x80;
         if let Some(disk)=p.disks.fixed_unit(unit){
             let (_,heads,sectors)=disk.bios_geometry();
             let head=(p.cpu.regs[2]>>8) as u8;
-            if u32::from(head)<heads && p.ata.accepts_chs(usize::from(unit),heads,sectors){
+            let total=disk.total();
+            if matches!((p.cpu.regs[0]>>8) as u8,2..=4) && u32::from(head)<heads && p.ata.accepts_chs(usize::from(unit),heads,sectors){
                 p.cpu.eip+=0xf0000+u32::from(vectors::DISK_SELECT_OFFSET)-entry;
+                p.image.retired();
+                return Ok(true);
+            }
+            if prepare_lba(p,unit,total).is_some(){
                 p.image.retired();
                 return Ok(true);
             }
