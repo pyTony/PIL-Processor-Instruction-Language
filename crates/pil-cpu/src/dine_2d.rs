@@ -499,12 +499,12 @@ mod tests {
 
     #[test]
     fn mmio_video_overlay_validates_sets_and_clears() {
-        use super::super::svga_vram::{OVERLAY_I420, OVERLAY_YV12, OVERLAY_YUY2};
+        use super::super::svga_vram::{OVERLAY_I420, OVERLAY_YV12, OVERLAY_YUY2, OVERLAY_KEYED_I420};
         let mut svga = SvgaVram::new();
         let mut mmio = Dine2dMmio::new(layout(4, 320, 240, 320 * 4, 0, 0));
 
-        // All three supported formats (I420, YV12, YUY2) succeed and clear staged regs.
-        for (idx, fmt) in [OVERLAY_I420, OVERLAY_YV12, OVERLAY_YUY2].into_iter().enumerate() {
+        // Plain and destination-keyed formats succeed and clear staged regs.
+        for (idx, fmt) in [OVERLAY_I420, OVERLAY_YV12, OVERLAY_YUY2, OVERLAY_KEYED_I420].into_iter().enumerate() {
             let off = 0x0020_0000u32 + (idx as u32) * 0x1000;
             assert!(!mmio.write(0x44, 4, off, &mut svga));
             assert!(!mmio.write(0x48, 4, (8 << 16) | 16, &mut svga));

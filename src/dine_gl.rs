@@ -135,8 +135,21 @@ const YUV_PLANAR_FRAG_SRC: &str = "\
 uniform sampler2D u_tex;
 uniform sampler2D u_u;
 uniform sampler2D u_v;
+uniform sampler2D u_desktop;
+uniform sampler2D u_colors;
+uniform int u_key_mode;
+uniform vec4 u_region;
 varying vec2 v_uv;
 void main() {
+    if (u_key_mode != 0) {
+        vec3 dst = texture2D(u_desktop, (gl_FragCoord.xy - u_region.xy) * u_region.zw).rgb;
+        if (u_key_mode == 2)
+            dst = texture2D(u_colors, vec2((dst.r * 255.0 + 0.5) / 256.0, 0.5)).rgb;
+        if (dst.r < 0.999 || dst.g > 0.001 || dst.b < 0.999) {
+            gl_FragColor = vec4(dst, 1.0);
+            return;
+        }
+    }
     float y = texture2D(u_tex, v_uv).r;
     float u = texture2D(u_u, v_uv).r;
     float v = texture2D(u_v, v_uv).r;
@@ -197,8 +210,8 @@ pub(crate) fn overlay_viewport(
     let sy = f64::from(vh) / f64::from(fh);
     let ox = vx + (dst_x as f64 * sx).round() as i32;
     let oy = vy + (dst_y as f64 * sy).round() as i32;
-    let ow = (dst_w as f64 * sx).round() as i32;
-    let oh = (dst_h as f64 * sy).round() as i32;
+    let ow = (dst_x.saturating_add(dst_w) as f64 * sx).round() as i32 - (ox - vx);
+    let oh = (dst_y.saturating_add(dst_h) as f64 * sy).round() as i32 - (oy - vy);
     if ow <= 0 || oh <= 0 {
         return None;
     }
@@ -353,6 +366,7 @@ struct GlApi {
     use_program: unsafe extern "system" fn(u32),
     delete_program: unsafe extern "system" fn(u32),
     get_uniform_location: unsafe extern "system" fn(u32, *const c_char) -> i32,
+    uniform_4f: unsafe extern "system" fn(i32, f32, f32, f32, f32),
     uniform_1i: unsafe extern "system" fn(i32, i32),
     get_attrib_location: unsafe extern "system" fn(u32, *const c_char) -> i32,
     enable_vertex_attrib_array: unsafe extern "system" fn(u32),
@@ -427,6 +441,7 @@ impl GlApi {
                 "glGetUniformLocation",
                 unsafe extern "system" fn(u32, *const c_char) -> i32
             ),
+            uniform_4f: req!("glUniform4f", unsafe extern "system" fn(i32, f32, f32, f32, f32)),
             uniform_1i: req!("glUniform1i", unsafe extern "system" fn(i32, i32)),
             get_attrib_location: req!(
                 "glGetAttribLocation",
@@ -454,6 +469,10 @@ struct ShaderProgram {
     u_loc: i32,
     v_loc: i32,
     width_loc: i32,
+    desktop_loc: i32,
+    colors_loc: i32,
+    key_mode_loc: i32,
+    region_loc: i32,
 }
 
 #[cfg_attr(not(any(windows, all(unix, feature = "x11"), test)), allow(dead_code))]
@@ -564,6 +583,10 @@ fn link_program(gl: &GlApi, vert_src: &str, frag_src: &str, indexed: bool) -> Re
         u_loc,
         v_loc,
         width_loc,
+        desktop_loc: unsafe { (gl.get_uniform_location)(program, c"u_desktop".as_ptr()) },
+        colors_loc: unsafe { (gl.get_uniform_location)(program, c"u_colors".as_ptr()) },
+        key_mode_loc: unsafe { (gl.get_uniform_location)(program, c"u_key_mode".as_ptr()) },
+        region_loc: unsafe { (gl.get_uniform_location)(program, c"u_region".as_ptr()) },
     })
 }
 
@@ -947,10 +970,10 @@ impl GlPresenter {
             vy,
             vw,
             vh,
-            free_scaling,
+            free_scaling && !surface.overlay.as_ref().is_some_and(|ov| ov.format == VideoFormat::KeyedI420),
         );
         if let Some(ov) = surface.overlay.as_ref() {
-            self.present_overlay(ov, surface.width as i32, surface.height as i32, cw, ch, vx, vy, vw, vh);
+            return self.present_overlay(ov, is_indexed, surface.width as i32, surface.height as i32, cw, ch, vx, vy, vw, vh);
         }
         true
     }
@@ -979,6 +1002,7 @@ impl GlPresenter {
     fn present_overlay(
         &mut self,
         ov: &VideoOverlay,
+        indexed: bool,
         fw: i32,
         fh: i32,
         cw: i32,
@@ -987,22 +1011,22 @@ impl GlPresenter {
         vy: i32,
         vw: i32,
         vh: i32,
-    ) {
+    ) -> bool {
         if !ov.is_valid() {
-            return;
+            return false;
         }
         let Some((ox, oy, ow, oh)) = overlay_viewport(fw, fh, vx, vy, vw, vh, ov.dst_x, ov.dst_y, ov.dst_w, ov.dst_h) else {
-            return;
+            return false;
         };
         self.ensure_overlay_textures();
         let key = (ov.generation, ov.src_w, ov.src_h, ov.format.tag());
         let need_upload = self.overlay_key != Some(key);
         let prog = match ov.format {
-            VideoFormat::I420 | VideoFormat::Yv12 => {
+            VideoFormat::I420 | VideoFormat::KeyedI420 | VideoFormat::Yv12 => {
                 if self.yuv_planar.is_none() {
                     self.yuv_planar = link_program(&self.gl, VERTEX_SHADER_SRC, YUV_PLANAR_FRAG_SRC, false).ok();
                 }
-                let Some(prog) = self.yuv_planar.as_ref() else { return; };
+                let Some(prog) = self.yuv_planar.as_ref() else { return false; };
                 if need_upload {
                     let (internal, fmt) = if self.use_r8 {
                         (GL_R8, GL_RED)
@@ -1013,7 +1037,7 @@ impl GlPresenter {
                     let uv_w = ov.src_w / 2;
                     let uv_h = ov.src_h / 2;
                     let uv_len = uv_w * uv_h;
-                    let (u_off, v_off) = if ov.format == VideoFormat::I420 {
+                    let (u_off, v_off) = if ov.format != VideoFormat::Yv12 {
                         (y_len, y_len + uv_len)
                     } else {
                         (y_len + uv_len, y_len)
@@ -1039,7 +1063,7 @@ impl GlPresenter {
                 if self.yuy2.is_none() {
                     self.yuy2 = link_program(&self.gl, VERTEX_SHADER_SRC, YUY2_FRAG_SRC, false).ok();
                 }
-                let Some(prog) = self.yuy2.as_ref() else { return; };
+                let Some(prog) = self.yuy2.as_ref() else { return false; };
                 if need_upload {
                     unsafe {
                         (self.gl.pixel_store_i)(GL_UNPACK_ALIGNMENT, 4);
@@ -1061,7 +1085,7 @@ impl GlPresenter {
             (self.gl.viewport)(gx, gy, gw, gh);
             (self.gl.active_texture)(GL_TEXTURE0);
             (self.gl.bind_texture)(GL_TEXTURE_2D, self.overlay_y_tex);
-            if matches!(ov.format, VideoFormat::I420 | VideoFormat::Yv12) {
+            if matches!(ov.format, VideoFormat::I420 | VideoFormat::KeyedI420 | VideoFormat::Yv12) {
                 (self.gl.active_texture)(GL_TEXTURE1);
                 (self.gl.bind_texture)(GL_TEXTURE_2D, self.overlay_u_tex);
                 (self.gl.active_texture)(GL_TEXTURE2);
@@ -1071,6 +1095,23 @@ impl GlPresenter {
             if prog.tex_loc >= 0 { (self.gl.uniform_1i)(prog.tex_loc, 0); }
             if prog.u_loc >= 0 { (self.gl.uniform_1i)(prog.u_loc, 1); }
             if prog.v_loc >= 0 { (self.gl.uniform_1i)(prog.v_loc, 2); }
+            if ov.format == VideoFormat::KeyedI420 {
+                // Sample the existing desktop texture, never the host cursor.
+                (self.gl.active_texture)(GL_TEXTURE0 + 3);
+                (self.gl.bind_texture)(GL_TEXTURE_2D, self.screen_tex);
+                (self.gl.tex_parameter_i)(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+                (self.gl.tex_parameter_i)(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+                (self.gl.active_texture)(GL_TEXTURE0 + 4);
+                (self.gl.bind_texture)(GL_TEXTURE_2D, self.palette_tex);
+                (self.gl.uniform_1i)(prog.desktop_loc, 3);
+                (self.gl.uniform_1i)(prog.colors_loc, 4);
+                (self.gl.uniform_1i)(prog.key_mode_loc, if indexed { 2 } else { 1 });
+                (self.gl.uniform_4f)(prog.region_loc,
+                    vx as f32, (ch - vy) as f32, 1.0 / vw as f32, -1.0 / vh as f32);
+                (self.gl.active_texture)(GL_TEXTURE0);
+            } else if prog.key_mode_loc >= 0 {
+                (self.gl.uniform_1i)(prog.key_mode_loc, 0);
+            }
             if prog.width_loc >= 0 { (self.gl.uniform_1i)(prog.width_loc, ov.src_w as i32); }
             (self.gl.bind_buffer)(GL_ARRAY_BUFFER, self.vbo);
             if prog.pos_loc >= 0 {
@@ -1085,6 +1126,7 @@ impl GlPresenter {
             }
             (self.gl.draw_arrays)(GL_TRIANGLE_STRIP, 0, 4);
         }
+        true
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1188,6 +1230,7 @@ impl GlPresenter {
 
 #[cfg(test)]
 mod tests {
+    unsafe extern "system" fn mock_uniform_4f(_: i32, _: f32, _: f32, _: f32, _: f32) {}
     use super::*;
     use std::cell::RefCell;
 
@@ -1490,6 +1533,7 @@ mod tests {
                 "glUseProgram" => m_use_program as *const c_void,
                 "glDeleteProgram" => m_delete_program as *const c_void,
                 "glGetUniformLocation" => m_get_uniform_location as *const c_void,
+                "glUniform4f" => mock_uniform_4f as *const c_void,
                 "glUniform1i" => m_uniform_1i as *const c_void,
                 "glGetAttribLocation" => m_get_attrib_location as *const c_void,
                 "glEnableVertexAttribArray" => m_enable_vertex_attrib_array as *const c_void,
@@ -1675,6 +1719,7 @@ mod tests {
                 "glDeleteTextures" => del_t as *const c_void,
                 "glBindTexture" => bind_t as *const c_void,
                 "glTexParameteri" => noop_3u as *const c_void,
+                "glUniform4f" => mock_uniform_4f as *const c_void,
                 "glPixelStorei" | "glUniform1i" => noop_2i as *const c_void,
                 "glTexImage2D" => tex_img as *const c_void,
                 "glTexSubImage2D" => noop_sub as *const c_void,
@@ -1719,6 +1764,11 @@ mod tests {
         assert!(p.present_surface(&s, 80, 80, 0, 0, 80, 80, false));
         assert_eq!(S.with(|st| (st.borrow().tex_images.len(), st.borrow().draws)), (5, 4));
 
+        // Keying uses the existing desktop texture, including pointer-only updates.
+        s.overlay.as_mut().unwrap().format = VideoFormat::KeyedI420;
+        assert!(p.present_surface(&s, 80, 80, 0, 0, 80, 80, false));
+        assert_eq!(S.with(|st| st.borrow().draws), 6);
+
         // Switch to YUY2 with new generation uploads packed half-width RGBA texture.
         s.overlay = Some(VideoOverlay {
             format: VideoFormat::Yuy2, src_w: 4, src_h: 4,
@@ -1728,8 +1778,8 @@ mod tests {
         assert!(p.present_surface(&s, 80, 80, 0, 0, 80, 80, false));
         S.with(|st| {
             let st = st.borrow();
-            assert_eq!(st.tex_images.len(), 6);
-            assert_eq!(st.tex_images[5], (3, GL_RGBA8, 2, 4, GL_RGBA));
+            assert_eq!(st.tex_images.len(), 9);
+            assert_eq!(st.tex_images[8], (3, GL_RGBA8, 2, 4, GL_RGBA));
         });
 
         p.destroy();

@@ -72,6 +72,8 @@ impl DirtyRegion {
 pub(crate) enum VideoFormat {
     /// Planar 4:2:0 (Y, U, V).
     I420,
+    /// Only replace magenta desktop pixels. GDI draws the real cursor over the key.
+    KeyedI420,
     /// Planar 4:2:0 (Y, V, U).
     Yv12,
     /// Packed 4:2:2 (`[Y0, U, Y1, V]`).
@@ -83,6 +85,7 @@ impl VideoFormat {
     pub(crate) fn tag(self) -> u8 {
         match self {
             Self::I420 => 1,
+            Self::KeyedI420 => 0x81,
             Self::Yv12 => 2,
             Self::Yuy2 => 3,
         }
@@ -92,6 +95,7 @@ impl VideoFormat {
     pub(crate) fn from_tag(tag: u8) -> Option<Self> {
         match tag {
             1 => Some(Self::I420),
+            0x81 => Some(Self::KeyedI420),
             2 => Some(Self::Yv12),
             3 => Some(Self::Yuy2),
             _ => None,
@@ -121,7 +125,7 @@ impl VideoOverlay {
             return None;
         }
         match self.format {
-            VideoFormat::I420 | VideoFormat::Yv12 => {
+            VideoFormat::I420 | VideoFormat::KeyedI420 | VideoFormat::Yv12 => {
                 if !self.src_h.is_multiple_of(2) {
                     return None;
                 }
@@ -145,13 +149,13 @@ impl VideoOverlay {
         let sx = x.min(self.src_w - 1);
         let sy = y.min(self.src_h - 1);
         match self.format {
-            VideoFormat::I420 | VideoFormat::Yv12 => {
+            VideoFormat::I420 | VideoFormat::KeyedI420 | VideoFormat::Yv12 => {
                 let y_len = self.src_w * self.src_h;
                 let uv_w = self.src_w / 2;
                 let uv_len = uv_w * (self.src_h / 2);
                 let luma = self.data[sy * self.src_w + sx];
                 let uv_idx = (sy / 2) * uv_w + (sx / 2);
-                let (u, v) = if self.format == VideoFormat::I420 {
+                let (u, v) = if self.format != VideoFormat::Yv12 {
                     (self.data[y_len + uv_idx], self.data[y_len + uv_len + uv_idx])
                 } else {
                     (self.data[y_len + uv_len + uv_idx], self.data[y_len + uv_idx])
@@ -275,6 +279,9 @@ impl Surface {
         for dy in ov.dst_y..y_end {
             let sy = ((dy - ov.dst_y) * ov.src_h) / ov.dst_h;
             for dx in ov.dst_x..x_end {
+                if ov.format == VideoFormat::KeyedI420 && out[dy * self.width + dx] != 0xff00ff {
+                    continue;
+                }
                 let sx = ((dx - ov.dst_x) * ov.src_w) / ov.dst_w;
                 let [r, g, b] = ov.sample_rgb(sx, sy);
                 out[dy * self.width + dx] = u32::from(r) << 16 | u32::from(g) << 8 | u32::from(b);
@@ -847,6 +854,32 @@ mod tests {
             assert_eq!(rgb[2 * 4 + 2], expected);
             assert_eq!(rgb[3 * 4 + 3], 0);
         }
+    }
+
+    #[test]
+    fn keyed_video_preserves_the_guest_cursor_and_restores_video_after_motion() {
+        let video = VideoOverlay {
+            format: VideoFormat::from_tag(0x81).unwrap(),
+            src_w: 2, src_h: 2, dst_x: 1, dst_y: 0, dst_w: 2, dst_h: 2,
+            data: vec![81, 81, 81, 81, 90, 240], generation: 1,
+        };
+        let mut s = Surface {
+            width: 3, height: 2, stride: 12, format: PixelFormat::Bgrx8888,
+            pixels: [255, 0, 255, 0].repeat(6), dirty: DirtyRegion::Full,
+            overlay: Some(video),
+        };
+        let red = s.to_rgb32()[1];
+        assert_eq!(red, 0xff0000);
+        s.pixels[4..8].fill(0);
+        s.pixels[8..12].fill(255);
+        assert_eq!(&s.to_rgb32()[..3], &[0xff00ff, 0, 0xffffff]);
+        s.pixels[4..8].copy_from_slice(&[255, 0, 255, 0]);
+        assert_eq!(s.to_rgb32()[1], red);
+        s.format = PixelFormat::Rgb565;
+        s.stride = 6;
+        s.pixels = [0x1f, 0xf8].repeat(6);
+        s.pixels[4..6].fill(0);
+        assert_eq!(&s.to_rgb32()[..3], &[0xff00ff, red, 0]);
     }
 
     #[test]

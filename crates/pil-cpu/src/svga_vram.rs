@@ -9,6 +9,8 @@ pub const WINDOW_BASE: usize = 0xa0000;
 pub const LFB_BASE: u32 = 0xe000_0000;
 
 pub const OVERLAY_I420: u8 = 1;
+/// I420 restricted to RGB FF00FF destination pixels (software cursor exclusion).
+pub const OVERLAY_KEYED_I420: u8 = 0x81;
 pub const OVERLAY_YV12: u8 = 2;
 pub const OVERLAY_YUY2: u8 = 3;
 
@@ -32,7 +34,7 @@ pub fn overlay_byte_len(format: u8, src_w: usize, src_h: usize) -> Option<usize>
         return None;
     }
     match format {
-        OVERLAY_I420 | OVERLAY_YV12 => {
+        OVERLAY_I420 | OVERLAY_KEYED_I420 | OVERLAY_YV12 => {
             if !src_h.is_multiple_of(2) {
                 return None;
             }

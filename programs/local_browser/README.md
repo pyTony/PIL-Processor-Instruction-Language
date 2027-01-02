@@ -132,8 +132,21 @@ only with trusted guests. For a manual start, follow the steps below.
 ## Optional direct video on Windows 95 and 98
 
 Use a windowed PIL console with the Stage 3 Dine overlay driver and client.
-Rebuild the host emulator and use the matching host script. The guest binaries
-stay unchanged. Set the same unused loopback port in both host processes.
+For a visible Windows 95/98 cursor over video, rebuild both the emulator and
+`PILBROW.EXE` from source. Copy the new client into the guest browser folder.
+The Stage 3 driver and the proxy protocol stay unchanged. Set the host
+pointer to **Auto**. The client requests Dine destination-keyed I420
+(format `0x81`), then paints RGB `#FF00FF` only in the active video rectangle.
+The presenter replaces just that color, preserving the guest's software
+pointer. Older emulators reject the format and get regular I420 instead.
+A cursor pixel matching the key itself is transparent.
+
+Test by moving the pointer across every video edge and leaving it still
+during playback. Switch windows, scroll away and resize the browser.
+Check for a single pointer, no trails and no leftover key rectangle.
+Repeat with direct video disabled to check guest uploads.
+
+Set the same unused loopback port in both host processes.
 For example, run this in PowerShell before starting the launcher or in each
 shell before starting the emulator and proxy separately.
 
