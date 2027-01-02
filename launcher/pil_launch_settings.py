@@ -33,15 +33,19 @@ def proxy_command(values, root):
     if not values.get("net"):
         raise ValueError("Enable Networking on the Hardware tab to use the browser proxy.")
     path = root / "programs" / "local_browser" / "host_browser.py"
-    if not path.is_file():
-        raise ValueError("Missing programs/local_browser/host_browser.py")
     port = values["proxy_port"].strip()
     if not port.isdecimal() or not 1 <= int(port) <= 65535:
         raise ValueError("Local proxy port must be between 1 and 65535.")
+    url = values["proxy_url"].strip() or "about:blank"
+    binary = "pil-browser.exe" if os.name == "nt" else "pil-browser"
+    native = path.parent / "native" / "target" / "release" / binary
+    if native.is_file() and os.environ.get("PIL_BROWSER_PYTHON") != "1":
+        return (str(native), "--port", port, "--url", url), int(port), root
+    if not path.is_file():
+        raise ValueError("Build pil-browser or install programs/local_browser/host_browser.py")
     python = Path(sys.executable)
     if python.name.lower() == "pythonw.exe":
         python = python.with_name("python.exe")
-    url = values["proxy_url"].strip() or "about:blank"
     return (str(python), str(path), "--port", port, "--url", url), int(port), root
 
 
