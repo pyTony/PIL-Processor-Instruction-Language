@@ -258,6 +258,21 @@ def launch(card, stderr=None):
     return subprocess.Popen(command, cwd=ROOT, creationflags=flags, stderr=stderr, env=env)
 
 
+def set_window_icon(app, tk):
+    """Use the desktop shortcut artwork for the launcher and future dialogs."""
+    if WINDOWS:
+        try:
+            app.iconbitmap(default=str(boot.icon_path(ROOT, "PILdos", "ico")))
+            return
+        except tk.TclError:
+            pass
+    try:
+        photo = tk.PhotoImage(master=app, file=str(boot.icon_path(ROOT, "PILdos")))
+        app.iconphoto(True, photo)
+    except tk.TclError:
+        pass  # The launcher can still run without the optional artwork.
+
+
 def main():
     import tkinter as tk
     from tkinter import filedialog, messagebox, ttk
@@ -266,6 +281,7 @@ def main():
     white, muted, accent = "#f4f6ff", "#adb3c1", "#8596ff"
     app = tk.Tk()
     app.title("PIL Launcher")
+    set_window_icon(app, tk)
     app.geometry("1040x780")
     app.minsize(720, 480)
     app.configure(bg=bg)
