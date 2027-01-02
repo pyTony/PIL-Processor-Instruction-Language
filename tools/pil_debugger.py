@@ -645,8 +645,14 @@ def find_engine(explicit=None):
     raise FileNotFoundError('Build PIL first, or select its executable with --engine PATH')
 
 
+def default_snapshot_path(directory):
+    current = directory / 'PILpc-snapshots.jsonl'
+    legacy = directory / 'PILdos-snapshots.jsonl'
+    return legacy if not current.is_file() and legacy.is_file() else current
+
+
 def load_snapshots_jsonl(path, max_bytes: int = MAX_SNAPSHOT_BYTES):
-    """Load and validate a PILdos-snapshots.jsonl capture file."""
+    """Load and validate a PILpc-snapshots.jsonl capture file."""
     p = Path(path)
     size = p.stat().st_size
     if size <= 0 or size > max_bytes:
@@ -662,7 +668,7 @@ def load_snapshots_jsonl(path, max_bytes: int = MAX_SNAPSHOT_BYTES):
             except json.JSONDecodeError as exc:
                 raise ValueError(f'Invalid JSON on line {line_no}: {exc}') from None
             if not isinstance(obj, dict) or not isinstance(obj.get('current_instruction'), dict):
-                raise ValueError(f'Line {line_no} is not a PILdos snapshot entry')
+                raise ValueError(f'Line {line_no} is not a PIL PC snapshot entry')
             entries.append(obj)
     if not entries:
         raise ValueError('No snapshot entries found in JSONL file')
@@ -1137,7 +1143,7 @@ def make_app(root, engine, raw_path=None, snapshot_path=None, *, dos_mode=False)
                     ('Programs, ASM, Hex, Snapshots', '*.com *.exe *.asm *.hex *.bin *.jsonl'),
                     ('DOS executables (*.com *.exe)', '*.com *.exe'),
                     ('NASM assembly (*.asm)', '*.asm'),
-                    ('PILdos snapshots (*.jsonl)', '*.jsonl'),
+                    ('PIL PC snapshots (*.jsonl)', '*.jsonl'),
                     ('Hex programs (*.hex)', '*.hex'),
                     ('Raw binary (*.bin)', '*.bin'),
                     # dev-only begin
@@ -1447,13 +1453,13 @@ def make_app(root, engine, raw_path=None, snapshot_path=None, *, dos_mode=False)
 
         def open_snapshot_player(self, path=None):
             if path is None:
-                default_snap = Path.cwd() / 'PILdos-snapshots.jsonl'
+                default_snap = default_snapshot_path(Path.cwd())
                 initial = str(default_snap.parent) if default_snap.is_file() else (self._last_dir if Path(self._last_dir).is_dir() else None)
                 path = filedialog.askopenfilename(
                     parent=root,
-                    title='Open PILdos-snapshots.jsonl',
+                    title='Open PIL PC snapshots',
                     initialdir=initial,
-                    initialfile='PILdos-snapshots.jsonl' if default_snap.is_file() else None,
+                    initialfile=default_snap.name if default_snap.is_file() else None,
                     filetypes=[('Snapshot JSONL (*.jsonl)', '*.jsonl'), ('All files (*.*)', '*.*')],
                 )
                 if not path:
@@ -1487,7 +1493,7 @@ def make_app(root, engine, raw_path=None, snapshot_path=None, *, dos_mode=False)
             def open_other():
                 stop_play()
                 new_path = filedialog.askopenfilename(
-                    parent=win, title='Open PILdos-snapshots.jsonl',
+                    parent=win, title='Open PIL PC snapshots',
                     initialdir=self._last_dir,
                     filetypes=[('Snapshot JSONL (*.jsonl)', '*.jsonl'), ('All files (*.*)', '*.*')],
                 )
@@ -1968,7 +1974,7 @@ def main(argv=None):
     parser.add_argument('--engine', help='path to built pil executable')
     parser.add_argument('--load', metavar='RAW_BINARY', help='raw monitor image (<= 3840 bytes)')
     parser.add_argument('--dos', metavar='DOS_PROGRAM', help='full DOS .COM/.EXE (or IMAGE::ENTRY) in 640 KiB+ DOS debug mode')
-    parser.add_argument('--snapshots', metavar='JSONL', help='open PILdos-snapshots.jsonl in the Snapshot Player')
+    parser.add_argument('--snapshots', metavar='JSONL', help='open PILpc-snapshots.jsonl in the Snapshot Player')
     args = parser.parse_args(argv)
     try:
         engine = find_engine(args.engine)

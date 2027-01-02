@@ -301,7 +301,7 @@ Set `$env:PIL_SERVICE_TRACE = '1'` in PowerShell before starting the native
 DOS console. Run `BIN\TC` and `BIN\TCC` separately from fresh FreeCOM sessions
 in the same installation directory. Save a snapshot at the failure prompt
 before running any other commands. The console also appends a snapshot to
-`PILdos-snapshots.jsonl` on exit or stop. Remove the setting afterwards with
+`PILpc-snapshots.jsonl` on exit or stop. Remove the setting afterwards with
 `Remove-Item Env:PIL_SERVICE_TRACE`.
 
 Inspect `service_trace.memory_calls`. It retains the last 128 serviced DOS

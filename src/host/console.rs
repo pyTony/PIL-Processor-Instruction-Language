@@ -1167,7 +1167,7 @@ fn drive(session:&mut Session,front:&mut Front,rx:&mpsc::Receiver<Event>,sound:&
             let new_ud=session.drain_new_ud();
             if !new_ud.is_empty(){
                 let prog=session.machine().map_or_else(||"BOOT".into(),|p|String::from_utf8_lossy(&p.dos.own_name).into_owned());
-                let mut logger=crate::dos::stoplog::Logger::new("PILdos-stops.jsonl",&prog);
+                let mut logger=crate::dos::stoplog::Logger::new("PILpc-stops.jsonl",&prog);
                 let steps=session.steps();
                 for site in &new_ud{logger.record_exception(site,steps);}
             }
@@ -1372,7 +1372,7 @@ impl Front{
 /// The host input event loop invokes this between its bounded run slices.
 /// PIL_SERVICE_TRACE=1 (for launches where the host menu is not at hand):
 /// the INT 10h/16h/21h/2Fh trace is on from the start and a snapshot goes to
-/// PILdos-snapshots.jsonl when the program ends or stops.
+/// PILpc-snapshots.jsonl when the program ends or stops.
 fn trace_snapshot_at_end(session:&mut Session){
     if std::env::var_os("PIL_SERVICE_TRACE").is_some(){
         match save_live_snapshot(session,0){Ok(m)=>eprintln!("{m}"),Err(e)=>eprintln!("PIL_SERVICE_TRACE snapshot failed: {e}")}
@@ -1416,7 +1416,7 @@ fn save_guest_frame(session:&Session)->Result<String,String>{
     let bmp=guest_frame_bmp(width,height,&pixels)?;
     let timestamp=std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
         .map_err(|e|e.to_string())?.as_nanos();
-    let path=format!("PILdos-frame-{}-{timestamp}.bmp",std::process::id());
+    let path=format!("PILpc-frame-{}-{timestamp}.bmp",std::process::id());
     let mut file=std::fs::OpenOptions::new().create_new(true).write(true).open(&path)
         .map_err(|e|format!("cannot create {path}: {e}"))?;
     file.write_all(&bmp).map_err(|e|format!("cannot write {path}: {e}"))?;
@@ -1425,7 +1425,7 @@ fn save_guest_frame(session:&Session)->Result<String,String>{
 fn save_live_snapshot(session:&mut Session,host_pending:usize)->Result<String,String>{
     use std::io::Write as _;
     let json=session.live_snapshot(host_pending)?;
-    let path="PILdos-snapshots.jsonl";
+    let path="PILpc-snapshots.jsonl";
     let mut file=std::fs::OpenOptions::new().append(true).create(true).open(path)
         .map_err(|e|format!("cannot open {path}: {e}"))?;
     writeln!(file,"{json}").map_err(|e|format!("cannot write {path}: {e}"))?;
@@ -1434,7 +1434,7 @@ fn save_live_snapshot(session:&mut Session,host_pending:usize)->Result<String,St
 fn save_dispatch_sample(json:&str)->Result<String,String>{
     use std::io::Write as _;
     let stamp=std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis();
-    let path=format!("PILdos-sample-{stamp}-{}.jsonl",std::process::id());
+    let path=format!("PILpc-sample-{stamp}-{}.jsonl",std::process::id());
     let mut file=std::fs::OpenOptions::new().create_new(true).write(true).open(&path)
         .map_err(|e|format!("cannot create {path}: {e}"))?;
     writeln!(file,"{json}").map_err(|e|format!("cannot write {path}: {e}"))?;

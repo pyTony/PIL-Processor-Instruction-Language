@@ -17,11 +17,11 @@ than static file offsets:
   the host window responsive.
 - **Dispatch history (256-entry ring):** records the last 256 dispatched
   instructions (`CS:IP`, bytes, registers, flags). **Save live guest snapshot**
-  appends JSON to `PILdos-snapshots.jsonl` with the last 16 dispatches and VGA
+  appends JSON to `PILpc-snapshots.jsonl` with the last 16 dispatches and VGA
   register state. Disabling the ring restores uninstrumented native blocks.
 - **Text video-memory write watch:** watches `B0000h–BFFFFh` (MDA/CGA/VGA text
   pages) in a 2,048-event ring (`physical addr`, `prev`, `new`, runtime
-  `CS:IP`), exported as `text_write_watch` in `PILdos-snapshots.jsonl`. Runs
+  `CS:IP`), exported as `text_write_watch` in `PILpc-snapshots.jsonl`. Runs
   per-instruction dispatch while active (blocks restored when disabled).
 - **BIOS/DOS service trace:** records the last 256 Dine-handled `INT 10h`,
   `INT 16h`, and `INT 21h` calls (`CS:IP`, vector, input `AX/BX/CX/DX/DS/ES`,
@@ -47,7 +47,7 @@ capture its predecessor. These changes do not alter instruction semantics.
 
 Set `PIL_DOS_HISTORY=N` (`0..256`, capped at 256) before launching to record up
 to `N` **pre-dispatch** snapshots (`recent_dispatches`: sequence, `CS:EIP`, up
-to 8 bytes, GPRs, selectors, `EFLAGS`, `MSW`) in `PILdos-stops.jsonl` on an
+to 8 bytes, GPRs, selectors, `EFLAGS`, `MSW`) in `PILpc-stops.jsonl` on an
 abnormal stop:
 
 ```powershell
@@ -72,13 +72,13 @@ Close the terminal cleanly so the final JSON is written (elapsed host ns,
 overlapping inclusive phase timings/counts, and execution-attempt counts for
 the first 4,096 distinct `CS:IP` pairs; do not sum overlapping phases, and do
 not benchmark with profiling enabled). `tools/dos_terminal.py` also appends
-deduplicated stop snapshots to `PILdos-stops.jsonl` (override with
+deduplicated stop snapshots to `PILpc-stops.jsonl` (override with
 `--stop-log PATH`).
 
 ## Diagnosing a protected-mode selector fault
 
 For a delivered `#GP` that names a GDT or LDT entry, check the exception
-record in `PILdos-stops.jsonl`. In protected mode with paging off, PIL records
+record in `PILpc-stops.jsonl`. In protected mode with paging off, PIL records
 `selector_fault` before the guest handler changes the stack. For a failing
 `POP DS`, the first of up to eight `stack_words` is the candidate selector,
 including the two privilege bits missing from the error code. The register

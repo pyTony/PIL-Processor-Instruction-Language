@@ -71,13 +71,13 @@ with tempfile.TemporaryDirectory(prefix='pil-diagnostics-') as temp:
     assert all(json.loads(line)['protocol'] == 1 for line in result.stdout.splitlines())
     # Empty path disables logging; it must not create the default log.
     subprocess.run([str(engine), '--stop-log', '', '--run-rom', str(rom_path), '--steps', '100'], cwd=root, capture_output=True, check=True)
-    assert not (root / 'PILdos-stops.jsonl').exists()
+    assert not (root / 'PILpc-stops.jsonl').exists()
     # Default ROM logging appends across runs, including budget stops.
     rom[0x200] = 0xcf  # IRET retries the same faulting instruction.
     rom_path.write_bytes(rom)
     for _ in range(2):
         subprocess.run([str(engine), '--run-rom', str(rom_path), '--steps', '300'], cwd=root, capture_output=True, check=True)
-    records = [json.loads(line) for line in (root / 'PILdos-stops.jsonl').read_text().splitlines()]
+    records = [json.loads(line) for line in (root / 'PILpc-stops.jsonl').read_text().splitlines()]
     assert len(records) == 2
     assert all(r['status'] == 'running' and r['exception_count'] > 64 and len(r['exceptions']) == 64 for r in records)
     # An unwritable log reports a warning without breaking protocol replies.

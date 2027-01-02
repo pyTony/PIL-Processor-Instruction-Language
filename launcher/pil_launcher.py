@@ -29,7 +29,7 @@ GITHUB_REPO = "https://github.com/pyTony/PIL-Processor-Instruction-Language"
 def performance_logs(root: Path = ROOT) -> list[tuple[int, Path]]:
     """Newest first, including reports still being written by a guest."""
     logs = []
-    for path in root.glob("PILdos-perf-*.csv"):
+    for path in (*root.glob("PILpc-perf-*.csv"), *root.glob("PILdos-perf-*.csv")):
         try:
             if path.is_file():
                 logs.append((path.stat().st_mtime_ns, path))
@@ -45,7 +45,7 @@ def open_performance_graph(path: Path) -> Path:
     from plot_perf import plot
 
     # Leave existing reports beside the CSV untouched, even on read-only media.
-    with tempfile.NamedTemporaryFile(prefix="PILdos-perf-", suffix=".svg", delete=False) as temp:
+    with tempfile.NamedTemporaryFile(prefix="PILpc-perf-", suffix=".svg", delete=False) as temp:
         output = Path(temp.name)
     try:
         plot(path, output=output)

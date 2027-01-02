@@ -10,6 +10,19 @@ This `dev` branch holds the full source, tests, verification scripts, design pla
 
 Browse the [tools directory guide](tools/README.md) for launchers, build commands, benchmarks and delivery scripts.
 
+## PIL PC and PILdos
+
+**PIL PC** emulates the PC hardware. **PIL BIOS** provides PC/AT and VGA
+firmware services shared by direct DOS sessions and booted guests, including
+MS-DOS, Windows and Linux. **PILdos** is the DOS-specific setup and execution
+environment. Direct DOS programs use Dine's DOS-compatible services. When
+you boot an MS-DOS disk, the guest supplies its own DOS kernel.
+
+**PIL Launcher** selects among these and other environments, including CP/M.
+PC diagnostics use the `PILpc-` prefix. The launcher and graph tool also
+find older `PILdos-perf-*.csv` files. The debugger accepts both snapshot
+filenames. DOS commands, `--pildos` and `pildos.conf` keep their names.
+
 ## Development status
 
 - [Current TODO and open milestones](TODO.md)
