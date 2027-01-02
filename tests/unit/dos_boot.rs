@@ -1,6 +1,36 @@
 use super::*;
 use crate::dos::{run,Stop};
 
+#[test]
+fn private_journals_copy_once_and_isolate_concurrent_guests(){
+    use crate::pc::disks::Disk;
+    let root=std::env::temp_dir().join(format!("pil-journals-{}",std::process::id()));
+    std::fs::create_dir(&root).unwrap();
+    let base=root.join("fixed.img");
+    std::fs::write(&base,vec![0;16*63*512]).unwrap();
+    let original=Disk::default_cow_path(&base);
+    {
+        let (mut disk,_)=Disk::open_fixed_journaled(&base,&original).unwrap();
+        disk.write(1,&[11;512]).unwrap();
+        assert!(session_journal(&base,"blocked",true).is_err());
+    }
+    let seed=std::fs::read(&original).unwrap();
+    let open=|name,copy|Disk::open_fixed_journaled(&base,&session_journal(&base,name,copy).unwrap());
+    {
+        let (mut a,_)=open("work",true).unwrap();
+        let (b,_)=open("second",true).unwrap();
+        assert!(open("work",true).is_err());
+        assert_eq!(a.read(1,1).unwrap(),vec![11;512]);
+        a.write(1,&[33;512]).unwrap();
+        assert_eq!(b.read(1,1).unwrap(),vec![11;512]);
+        assert_eq!(open("base",false).unwrap().0.read(1,1).unwrap(),vec![0;512]);
+    }
+    assert_eq!(open("work",true).unwrap().0.read(1,1).unwrap(),vec![33;512]);
+    assert_eq!(std::fs::read(&original).unwrap(),seed);
+    assert_eq!(std::fs::read(&base).unwrap(),vec![0;16*63*512]);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
 /// A 1.44 MB image whose boot sector prints 'B' through INT 10h, reads
 /// sector 2 (CHS 0/0/2) to 0000:8000 and prints its first byte, then asks
 /// for two sectors at 0000:FF00 (across a 64 KiB DMA page) and stores the

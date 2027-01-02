@@ -497,6 +497,27 @@ fn launch(path:&Path,window:bool,stop_log:&str,front:&mut Front,rx:&mpsc::Receiv
     put(&mut cells,4,2,COLUMNS-2,"Loading the program and drives.",VALUE);
     front.present_text(&cells,None)?;
     let config=path.to_str().ok_or("the configuration path is not Unicode")?;
+    if dos_config::console_settings(Some(config))?.separate_terminal{
+        let exe=std::env::current_exe().map_err(|e|e.to_string())?;
+        #[cfg(windows)]
+        let mut command={
+            use std::os::windows::process::CommandExt;
+            let mut cmd=std::process::Command::new(exe);
+            cmd.creation_flags(0x10); // CREATE_NEW_CONSOLE
+            cmd
+        };
+        #[cfg(not(windows))]
+        let mut command={
+            let mut cmd=std::process::Command::new("xterm");
+            cmd.arg("-e").arg(exe);
+            cmd
+        };
+        let mut child=command.args(["--dos-console",if window{"--window"}else{"--tty"},"--config",config])
+            .spawn().map_err(|e|format!("Cannot start separate terminal: {e}"))?;
+        let pid=child.id();
+        std::thread::spawn(move||{let _=child.wait();});
+        return Ok(format!("Started guest in terminal (PID {pid})"));
+    }
     let args=[String::from("--config"),config.to_owned()];
     let mut line=String::new();
     crate::dos_text_io::with_runner(&args,false,stop_log,|session,options,_|{
