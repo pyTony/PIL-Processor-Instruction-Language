@@ -126,6 +126,16 @@ fn free_pointer(press:bool,shift:bool,drag:bool)->FreePointer{
     else if press{FreePointer::Recapture}
     else{FreePointer::Ignore}
 }
+#[cfg(any(windows,test))]
+fn clip_within_client(clip:(i32,i32,i32,i32),client:(i32,i32,i32,i32))->bool{
+    clip.2>clip.0&&clip.3>clip.1
+        &&clip.0>=client.0&&clip.1>=client.1
+        &&clip.2<=client.2&&clip.3<=client.3
+}
+#[cfg(any(windows,test))]
+fn point_in_rect(point:(i32,i32),rect:(i32,i32,i32,i32))->bool{
+    point.0>=rect.0&&point.0<rect.2&&point.1>=rect.1&&point.1<rect.3
+}
 
 // Host-owned mouse presses must not become guest presses on a later
 // WM_MOUSEMOVE carrying the same held-button bits. An explicit new press
@@ -203,7 +213,7 @@ pub(crate) fn merge_surface_dirty(
 
 #[cfg(windows)]
 mod windows {
-    use super::{Frame,Input,MenuGroups,current_view as view,AutoSize,AltGrFilter,system_key_bit,capture_system_key};
+    use super::{Frame,Input,MenuGroups,current_view as view,AutoSize,AltGrFilter,clip_within_client,point_in_rect,system_key_bit,capture_system_key};
     // This module is also copied into generated standalone DOS executables.
     // Keep diagnostics self-contained: standalone code has no dine_display.
     fn debug_log(message:&str) {
@@ -229,6 +239,10 @@ mod windows {
     const WM_DESTROY:u32=0x02;
     const WM_MOVE:u32=0x03;
     const WM_SIZE:u32=0x05;
+    const WM_ACTIVATE:u32=0x0006;
+    const WM_ACTIVATEAPP:u32=0x001c;
+    const WM_CANCELMODE:u32=0x001f;
+    const WM_NCLBUTTONDOWN:u32=0x00a1;
     const WM_PAINT:u32=0x0f;
     const WM_ERASEBKGND:u32=0x14;
     const WM_SETCURSOR:u32=0x20;
@@ -465,6 +479,7 @@ mod windows {
         fn LoadCursorW(instance:Handle,name:usize)->Handle;
         fn SetCursor(cursor:Handle)->Handle;
         fn ClipCursor(rect:*const Rect)->i32;
+        fn GetClipCursor(rect:*mut Rect)->i32;
         fn ClientToScreen(window:Handle,point:*mut Point)->i32;
         fn AdjustWindowRectEx(area:*mut Rect,style:u32,menu:i32,ex:u32)->i32;
         fn SystemParametersInfoW(action:u32,param:u32,data:*mut c_void,ini:u32)->i32;
@@ -675,26 +690,52 @@ mod windows {
         SetWindowTextW(hwnd,wide.as_ptr());
     }
 
+    unsafe fn client_screen_rect(hwnd:Handle)->Option<Rect>{
+        let mut client=Rect::default();
+        if GetClientRect(hwnd,&mut client)==0{return None;}
+        let mut tl=Point{x:client.left,y:client.top};
+        let mut br=Point{x:client.right,y:client.bottom};
+        if ClientToScreen(hwnd,&mut tl)==0||ClientToScreen(hwnd,&mut br)==0||br.x<=tl.x||br.y<=tl.y{
+            return None;
+        }
+        Some(Rect{left:tl.x,top:tl.y,right:br.x,bottom:br.y})
+    }
+
+    unsafe fn clip_intact(hwnd:Handle)->bool{
+        if hwnd.is_null()||GetForegroundWindow()!=hwnd||GetFocus()!=hwnd||IsIconic(hwnd)!=0{
+            return false;
+        }
+        let Some(screen)=client_screen_rect(hwnd) else {return false;};
+        let mut clip=Rect::default();
+        let mut pt=Point::default();
+        if GetClipCursor(&mut clip)==0||GetCursorPos(&mut pt)==0{return false;}
+        let c=(clip.left,clip.top,clip.right,clip.bottom);
+        let s=(screen.left,screen.top,screen.right,screen.bottom);
+        clip_within_client(c,s)&&point_in_rect((pt.x,pt.y),s)
+    }
+
+    unsafe fn sync_pointer_capture(hwnd:Handle){
+        if POINTER_CAPTURED.load(Ordering::Acquire)&&!clip_intact(hwnd){
+            apply_clip(hwnd,false);
+        }
+    }
+
     /// Confine or release the Windows host cursor inside the client area.
     unsafe fn apply_clip(hwnd:Handle,capture:bool){
         let want=capture
             &&!hwnd.is_null()
             &&CONFINE_WANTED.load(Ordering::Acquire)
             &&!SUPPRESS_RAW_INPUT.load(Ordering::Acquire)
-            &&GetFocus()==hwnd;
+            &&GetForegroundWindow()==hwnd
+            &&GetFocus()==hwnd
+            &&IsIconic(hwnd)==0;
         if want{
-            let mut client=Rect::default();
-            if GetClientRect(hwnd,&mut client)!=0{
-                let mut tl=Point{x:client.left,y:client.top};
-                let mut br=Point{x:client.right,y:client.bottom};
-                if ClientToScreen(hwnd,&mut tl)!=0&&ClientToScreen(hwnd,&mut br)!=0&&br.x>tl.x&&br.y>tl.y{
-                    let screen=Rect{left:tl.x,top:tl.y,right:br.x,bottom:br.y};
-                    if ClipCursor(&screen)!=0{
-                        let changed=!POINTER_CAPTURED.swap(true,Ordering::AcqRel);
-                        if HIDE_POINTER.load(Ordering::Acquire){SetCursor(ptr::null_mut());}
-                        if changed{apply_title(hwnd);}
-                        return;
-                    }
+            if let Some(screen)=client_screen_rect(hwnd){
+                if ClipCursor(&screen)!=0{
+                    let changed=!POINTER_CAPTURED.swap(true,Ordering::AcqRel);
+                    if HIDE_POINTER.load(Ordering::Acquire){SetCursor(ptr::null_mut());}
+                    if changed{apply_title(hwnd);}
+                    return;
                 }
             }
         }
@@ -934,6 +975,18 @@ mod windows {
                 send(Input::CapsLock(GetKeyState(VK_CAPITAL)&1!=0));
                 DefWindowProcW(hwnd,msg,w,l)
             },
+            WM_ACTIVATE=>{
+                if (w&0xffff)==0{apply_clip(hwnd,false);}
+                DefWindowProcW(hwnd,msg,w,l)
+            },
+            WM_ACTIVATEAPP=>{
+                if w==0{apply_clip(hwnd,false);}
+                DefWindowProcW(hwnd,msg,w,l)
+            },
+            WM_CANCELMODE|WM_NCLBUTTONDOWN=>{
+                apply_clip(hwnd,false);
+                DefWindowProcW(hwnd,msg,w,l)
+            },
             WM_KILLFOCUS=>{
                 ALTGR.with(|slot|slot.set(AltGrFilter::default()));
                 apply_clip(hwnd,false);
@@ -967,8 +1020,10 @@ mod windows {
                 if sent{0}else{DefWindowProcW(hwnd,msg,w,l)}
             },
             WM_INPUT=>{
+                sync_pointer_capture(hwnd);
                 let confined_and_free=CONFINE_WANTED.load(Ordering::Acquire)&&!POINTER_CAPTURED.load(Ordering::Acquire);
-                if INPUT.get().is_some()&&!SUPPRESS_RAW_INPUT.load(Ordering::Acquire)&&!HOST_MENU_ACTIVE.load(Ordering::Acquire)&&!confined_and_free{
+                let active_window=GetForegroundWindow()==hwnd&&GetFocus()==hwnd;
+                if INPUT.get().is_some()&&active_window&&!SUPPRESS_RAW_INPUT.load(Ordering::Acquire)&&!HOST_MENU_ACTIVE.load(Ordering::Acquire)&&!confined_and_free{
                     let mut buf=[0u64;8];
                     let mut size=std::mem::size_of_val(&buf) as u32;
                     let header_size=std::mem::size_of::<RawInputHeader>() as u32;
@@ -990,6 +1045,7 @@ mod windows {
                 DefWindowProcW(hwnd,msg,w,l)
             },
             WM_MOUSEMOVE|WM_LBUTTONDOWN|WM_LBUTTONUP|WM_RBUTTONDOWN|WM_RBUTTONUP|WM_MBUTTONDOWN|WM_MBUTTONUP=>{
+                sync_pointer_capture(hwnd);
                 let mut shift=w&4!=0;
                 let press_bit=mouse_press_bit(msg);
                 let press=press_bit!=0;
@@ -1043,6 +1099,7 @@ mod windows {
                 0
             },
             WM_SETCURSOR=>{
+                sync_pointer_capture(hwnd);
                 if (l as usize&0xffff)==1 {
                     let hide=HIDE_POINTER.load(Ordering::Acquire)
                         &&(!CONFINE_WANTED.load(Ordering::Acquire)||POINTER_CAPTURED.load(Ordering::Acquire));
@@ -1519,6 +1576,23 @@ mod tests {
             // The release may have happened outside the client window.
             assert_eq!(gate.filter(button,button),button);
         }
+    }
+
+    #[test]
+    fn clip_within_client_rejects_unclipped_desktop_and_accepts_clamped_window(){
+        use super::{clip_within_client,point_in_rect};
+        let client=(100,80,900,680);
+        assert!(clip_within_client(client,client));
+        assert!(clip_within_client((100,80,800,600),client));
+        assert!(!clip_within_client((0,0,1920,1080),client));
+        assert!(!clip_within_client((100,80,100,680),client));
+        assert!(!clip_within_client((100,80,900,80),client));
+        assert!(!clip_within_client((900,680,100,80),client));
+        assert!(point_in_rect((100,80),client));
+        assert!(point_in_rect((899,679),client));
+        assert!(!point_in_rect((900,679),client));
+        assert!(!point_in_rect((899,680),client));
+        assert!(!point_in_rect((99,80),client));
     }
 
     #[test]
