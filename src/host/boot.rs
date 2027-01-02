@@ -38,14 +38,55 @@ pub(crate) fn boot_command(image:&str,drive:u8,hard_disk:Option<&str>,folder:Opt
 }
 
 pub(crate) fn boot_with_overlay(image:&str,drive:u8,hard_disk:Option<&str>,folder:Option<&std::path::Path>,cdrom:Option<&str>,cow:bool)->Result<Loaded,String>{
-    boot_with_cow_mode(image,drive,hard_disk,folder,cdrom,cow,false)
+    boot_with_cow_mode(image,drive,hard_disk,folder,cdrom,cow,false,None,false)
 }
 
-pub(crate) fn boot_with_cow_mode(image:&str,drive:u8,hard_disk:Option<&str>,folder:Option<&std::path::Path>,cdrom:Option<&str>,cow:bool,cow_persist:bool)->Result<Loaded,String>{
+/// Named sessions share only the read-only disk. Never read a live writer's
+/// journal, or publish a partial copy if disk space runs out.
+fn session_journal(path:&std::path::Path,name:&str,copy:bool)->Result<std::path::PathBuf,String>{
+    use std::{fs,io};
+    let source=disks::Disk::default_cow_path(path);
+    let mut dir=source.as_os_str().to_owned();
+    dir.push(".sessions");
+    let dir=std::path::PathBuf::from(dir);
+    let target=dir.join(format!("session-{name}.pilcow"));
+    let prepare=||->io::Result<()>{
+        fs::create_dir_all(&dir)?;
+        // All launchers use the same short-lived initialization lock. A
+        // second launch must never see a partially copied journal.
+        let guard=fs::OpenOptions::new().create(true).truncate(false).write(true)
+            .open(dir.join("update.lock"))?;
+        guard.lock()?;
+        if target.try_exists()?{return Ok(());}
+        if !copy {fs::File::create_new(&target)?;return Ok(());}
+        let mut input=match fs::File::open(&source){
+            Ok(input)=>input,
+            Err(e) if e.kind()==io::ErrorKind::NotFound=>{fs::File::create_new(&target)?;return Ok(());},
+            Err(e)=>return Err(e),
+        };
+        input.try_lock_shared().map_err(|_|io::Error::other(
+            "the default journal is in use. Close its guest before copying or start from the base image"))?;
+        let temp=dir.join(format!("session-{name}-{}.tmp",std::process::id()));
+        let mut out=fs::File::create_new(&temp)?;
+        let result=(||{
+            io::copy(&mut input,&mut out)?;
+            out.sync_all()?;
+            drop(out);
+            fs::rename(&temp,&target)
+        })();
+        let _=fs::remove_file(temp);
+        result
+    };
+    prepare().map_err(|e|format!("Cannot prepare {} from {}: {e}",target.display(),source.display()))?;
+    Ok(target)
+}
+
+pub(crate) fn boot_with_cow_mode(image:&str,drive:u8,hard_disk:Option<&str>,folder:Option<&std::path::Path>,cdrom:Option<&str>,cow:bool,cow_persist:bool,session:Option<&str>,copy:bool)->Result<Loaded,String>{
     let mut fixed:Vec<(&std::path::Path,bool)>=Vec::new();
     if drive==0x80{fixed.push((std::path::Path::new(image),false));}
     if let Some(disk)=hard_disk{fixed.push((std::path::Path::new(disk),false));}
     if let Some(folder)=folder{fixed.push((folder,true));}
+    if session.is_some()&&!fixed.iter().any(|(_,folder)|!*folder){return Err("A COW session needs a fixed disk image".into());}
     if fixed.len()>2{return Err("the AT controller takes two fixed disks (the boot disk, --hd-image, --hd-folder)".into());}
     let read=|path:&str|std::fs::read(path).map_err(|e|format!("{path}: {e}"));
     let (floppy,cd,drive)=if drive==0x80{
@@ -64,7 +105,10 @@ pub(crate) fn boot_with_cow_mode(image:&str,drive:u8,hard_disk:Option<&str>,fold
     }else{cd};
     let fixed=fixed.into_iter().map(|(path,is_folder)|{
         if cow_persist && !is_folder{
-            let sidecar=disks::Disk::default_cow_path(path);
+            let sidecar=match session{
+                Some(name)=>session_journal(path,name,copy)?,
+                None=>disks::Disk::default_cow_path(path),
+            };
             let (disk,report)=disks::Disk::open_fixed_journaled(path,&sidecar)?;
             let label=path.file_name().map(|n|n.to_string_lossy().into_owned()).unwrap_or_else(||path.display().to_string());
             eprintln!("{}",report.summary(&label));

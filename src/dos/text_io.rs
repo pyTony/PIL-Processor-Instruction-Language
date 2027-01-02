@@ -112,6 +112,8 @@ fn with_runner_mode(args:&[String],text_alias:bool,log_path:&str,
     let mut hard_disk:Option<String>=None;
     let mut cow=false;
     let mut cow_persist=false;
+    let mut cow_session=None;
+    let mut cow_copy=false;
     let mut load_state:Option<std::path::PathBuf>=None;
     let mut force_load_state=false;
     let mut folder:Option<String>=None;
@@ -145,6 +147,14 @@ fn with_runner_mode(args:&[String],text_alias:bool,log_path:&str,
             "--hd-image"=>{hard_disk=Some(args.get(at+1).ok_or("--hd-image takes a fixed-disk image")?.clone());at+=1;},
             "--cow"=>cow=true,
             "--cow-persist"=>cow_persist=true,
+            "--cow-session"=>{
+                let name=args.get(at+1).ok_or("--cow-session takes a name")?;
+                if !crate::dos_config::valid_session_name(name)||cow_session.replace(name.as_str()).is_some(){
+                    return Err("Invalid or duplicate --cow-session name".into());
+                }
+                at+=1;
+            },
+            "--cow-copy"=>cow_copy=true,
             "--load-state"=>{
                 let value=args.get(at+1).ok_or("--load-state takes a .pilstate file")?;
                 if load_state.replace(std::path::PathBuf::from(value)).is_some(){return Err("duplicate --load-state".into());}at+=1;
@@ -173,7 +183,10 @@ fn with_runner_mode(args:&[String],text_alias:bool,log_path:&str,
     }
     let defaults=crate::dos_config::console_settings(config)?;
     cow|=defaults.cow;
-    cow_persist|=defaults.cow_persist;
+    let cow_session=cow_session.or(defaults.cow_session.as_deref());
+    cow_copy|=defaults.cow_copy;
+    if cow_copy&&cow_session.is_none(){return Err("--cow-copy requires --cow-session".into());}
+    cow_persist|=defaults.cow_persist||cow_session.is_some();
     if cow && cow_persist{return Err("choose either --cow (discard on exit) or --cow-persist (persistent .pilcow journal)".into());}
     options.guest_keymap=options.guest_keymap.or(defaults.guest_keymap);
     options.ansi|=defaults.ansi;options.mouse|=defaults.mouse;
@@ -250,7 +263,7 @@ fn with_runner_mode(args:&[String],text_alias:bool,log_path:&str,
             if let Some((_,notes))=&folder{for note in notes{eprintln!("--hd-folder: {note}");}}
             let mut restart=None;
             let result=(||{
-                let mut machine=dos::boot_with_cow_mode(&image,drive,hard_disk.as_deref(),folder.as_ref().map(|f|f.0.image.as_path()),cdrom,cow,cow_persist)?;
+                let mut machine=dos::boot_with_cow_mode(&image,drive,hard_disk.as_deref(),folder.as_ref().map(|f|f.0.image.as_path()),cdrom,cow,cow_persist,cow_session,cow_copy)?;
                 if let Some(mb)=ram_mb.or(defaults.ram_mb){machine.select_ram_mb(mb)?;}
                 let cpu=cpu.or(defaults.cpu.map(|c|c.name()));
                 let fpu=fpu.or(defaults.fpu.map(|on|if on{"80387"}else{"none"}));
@@ -260,12 +273,14 @@ fn with_runner_mode(args:&[String],text_alias:bool,log_path:&str,
                 }
                 if net{let nic=crate::pc::rtl8139::Rtl8139::new(true);nic.sync_mmio(&mut machine.ram);machine.nic=Some(nic);}
                 let mut session=dos::session::Session::new(machine);
-                session.state_path=Some(dos::savestate::default_state_path(&image));
+                let mut state=dos::savestate::default_state_path(&image);
+                if let Some(name)=cow_session{state.set_extension(format!("{name}.pilstate"));}
+                session.state_path=Some(state);
                 session.prompt_save_on_close=cow;
                 session.boot_folder_path=directory.clone();
                 session.cdrom_path=cdrom.map(std::path::PathBuf::from).or_else(||
                     (drive!=0x80 && session.machine().is_some_and(|m|m.disks.cdrom.is_some())).then(||std::path::PathBuf::from(&image)));
-                if !cow&&((drive==0x80)^hard_disk.is_some()){
+                if !cow&&cow_session.is_none()&&((drive==0x80)^hard_disk.is_some()){
                     session.folder_menu=if folder.is_some(){FolderMenu::Mounted}else{FolderMenu::Available};
                 }
                 if !floppies.is_empty(){
@@ -280,7 +295,7 @@ fn with_runner_mode(args:&[String],text_alias:bool,log_path:&str,
             })();
             // The session (and its open image file) is gone; copy back.
             if let Some((folder,_))=folder{
-                if cow{
+                if cow||cow_session.is_some(){
                     std::fs::remove_file(&folder.image).map_err(|e|format!("{}: {e}",folder.image.display()))?;
                     return result;
                 }

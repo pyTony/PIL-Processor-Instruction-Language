@@ -354,7 +354,7 @@ class LauncherTests(unittest.TestCase):
         self.assertTrue(label.startswith("images/zeta-new.pilstate  —  "), label)
         self.assertTrue(label.endswith("(3m ago)"), label)
 
-    def test_vmdk_discovery_and_three_way_disk_modes(self):
+    def test_vmdk_and_raw_default_to_private_copies(self):
         vmdk_dir = self.images / "Windows 98"
         vmdk_dir.mkdir()
         (vmdk_dir / "Windows 98.vmdk").touch()
@@ -367,7 +367,7 @@ class LauncherTests(unittest.TestCase):
         settings = launcher.settings
         defaults = settings.defaults(card, self.root)
         self.assertEqual(defaults["mode"], "Hard disk")
-        self.assertEqual(defaults["disk_mode"], settings.DISK_MODE_PERSIST)
+        self.assertEqual(defaults["disk_mode"], settings.DISK_MODE_AUTO)
         with self.assertRaisesRegex(ValueError, "read-only"):
             settings.command(card, {**defaults, "disk_mode": settings.DISK_MODE_NORMAL}, self.root)
         cow_args, _ = settings.command(card, {**defaults, "disk_mode": settings.DISK_MODE_COW}, self.root)
@@ -377,15 +377,82 @@ class LauncherTests(unittest.TestCase):
         self.assertIn("--cow-persist", persist_args)
         self.assertNotIn("--cow", persist_args)
 
-        # Raw disk images default to Normal and honor all 3 choices.
+        # Direct writes require an explicit choice.
         raw_img = self.images / "reactos.img"
         raw_img.touch()
         raw_card = self.cards()["ReactOS"]
         raw_defaults = settings.defaults(raw_card, self.root)
-        self.assertEqual(raw_defaults["disk_mode"], settings.DISK_MODE_NORMAL)
-        normal_args, _ = settings.command(raw_card, raw_defaults, self.root)
+        self.assertEqual(raw_defaults["disk_mode"], settings.DISK_MODE_AUTO)
+        normal_args, _ = settings.command(raw_card, {**raw_defaults, "disk_mode": settings.DISK_MODE_NORMAL}, self.root)
         self.assertNotIn("--cow", normal_args)
         self.assertNotIn("--cow-persist", normal_args)
+
+    def test_simultaneous_private_sessions_and_promotion(self):
+        import struct
+        import zlib
+
+        def journal(byte):
+            def checked(data):
+                return data + struct.pack("<I", zlib.crc32(data))
+            return (checked(struct.pack("<8sIIQQI8x", b"PILCOW01", 1, 1, 512, 0, 512))
+                    + checked(bytes(8) + bytes([byte]) * 512))
+
+        image = self.images / "tinycore.img"
+        image.write_bytes(bytes(512))
+        (self.root / "linux.conf").write_text("boot_hd=images/tinycore.img\nnet=true\n")
+        command = self.cards()["Linux"].command
+        prepare = launcher.settings.automatic_session
+        args, (one,) = prepare(command, self.root)
+        self.assertIn("--cow-copy", args)
+        _, (two,) = prepare(command, self.root)
+        self.assertNotEqual(one.private, two.private)
+        one.private.parent.mkdir()
+        one.private.write_bytes(journal(1))
+        two.private.write_bytes(journal(2))
+        self.assertIsNone(one.promote())
+        with self.assertRaises(ValueError):
+            two.promote()
+        self.assertEqual(two.private.read_bytes(), journal(2))
+        _, (three,) = prepare(command, self.root)
+        three.private.write_bytes(journal(3)[:-1])
+        with self.assertRaises(ValueError):
+            three.promote()
+        wrong = bytearray(journal(3))
+        wrong[32:36] = (1024).to_bytes(4, "little")
+        wrong[44:48] = zlib.crc32(wrong[:44]).to_bytes(4, "little")
+        three.private.write_bytes(wrong)
+        with self.assertRaisesRegex(ValueError, "geometry"):
+            three.promote()
+        self.assertEqual(one.default.read_bytes(), journal(1))
+        three.private.write_bytes(journal(3))
+        backup = three.promote()
+        self.assertEqual(backup.read_bytes(), journal(1))
+        self.assertEqual(one.default.read_bytes(), journal(3))
+        self.assertEqual(image.read_bytes(), bytes(512))
+        self.assertEqual(prepare((*command, "--cow"), self.root)[1], ())
+
+    def test_named_session_config_and_terminal(self):
+        (self.images / "tinycore.img").touch()
+        (self.root / "linux.conf").write_text(
+            "boot_hd=images/tinycore.img\nnet=true\ncow_session=test-1\ncow_copy=true\nseparate_terminal=true\n")
+        card = self.cards()["Linux"]
+        settings = launcher.settings
+        values = settings.defaults(card, self.root)
+        self.assertEqual(values["disk_mode"], settings.DISK_MODE_COPY)
+        args, profile = settings.command(card, values, self.root)
+        self.assertIn("cow_session=test-1", profile)
+        self.assertIn("cow_copy=true", profile)
+        self.assertIn("net=true", profile)
+        self.assertIn("--cow-persist", args)
+        self.assertEqual(settings.automatic_session(card.command, self.root)[1], ())
+        with self.assertRaises(ValueError):
+            settings.command(card, {**values, "cow_session": "../bad"}, self.root)
+        with patch.object(launcher.subprocess, "Popen") as run:
+            launcher.launch(card)
+            if launcher.WINDOWS:
+                self.assertEqual(run.call_args.kwargs["creationflags"], launcher.subprocess.CREATE_NEW_CONSOLE)
+            else:
+                self.assertEqual(run.call_args.args[0][:2], ("xterm", "-e"))
 
     def test_icons_live_in_contained_launcher_dir_and_catalog_status_works(self):
         root = Path(__file__).resolve().parents[2]

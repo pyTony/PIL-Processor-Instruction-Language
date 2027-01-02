@@ -1,5 +1,15 @@
 use super::*;
 #[test]
+fn named_disk_profile_validates_names_and_modes(){
+    let c=parse("boot_hd=test.img\ncow_session=test-1\ncow_copy=true\nseparate_terminal=true",Path::new("base")).unwrap();
+    assert_eq!(c.cow_session.as_deref(),Some("test-1"));
+    assert_eq!((c.cow_copy,c.separate_terminal),(Some(true),Some(true)));
+    for bad in ["cow_session=../bad","cow_session=","cow_copy=true","cow_session=a\ncow=true",
+        "cow_session=a\nload_state=saved.pilstate","cow=true\ncow_persist=true","separate_terminal=maybe"]{
+        assert!(parse(bad,Path::new("base")).is_err(),"{bad}");
+    }
+}
+#[test]
 fn disk_set_config_paths_and_drive_conflicts(){
     let c=parse("diskset_a=media/install.lst\ndiskset_B=other.lst\nD=programs",Path::new("base")).unwrap();
     assert_eq!(c.disk_sets,vec![(b'A',PathBuf::from("base/media/install.lst")),(b'B',PathBuf::from("base/other.lst"))]);
