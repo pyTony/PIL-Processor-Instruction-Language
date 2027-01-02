@@ -1,16 +1,26 @@
-use crate::{word, Options, Rect, Result};
+use crate::{word, Options, Rect, Result, STOP};
 use base64::{engine::general_purpose::STANDARD, Engine};
 use image::RgbImage;
 use serde_json::{json, Value};
 use std::{
-    env, fs,
+    env, fs, io,
     net::TcpStream,
     path::PathBuf,
     process::{Child, Command, Stdio},
+    sync::atomic::Ordering,
     thread,
     time::{Duration, Instant},
 };
 use tungstenite::{Message, WebSocket};
+
+#[derive(Debug)]
+pub struct TransientError(pub String);
+impl std::fmt::Display for TransientError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+impl std::error::Error for TransientError {}
 
 struct Process {
     child: Child,
@@ -156,7 +166,7 @@ impl Chrome {
         };
         let stream = TcpStream::connect(endpoint.split('/').next().unwrap())?;
         stream.set_nodelay(true)?;
-        stream.set_read_timeout(Some(Duration::from_secs(10)))?;
+        stream.set_read_timeout(Some(Duration::from_secs(2)))?;
         stream.set_write_timeout(Some(Duration::from_secs(5)))?;
         let (socket, _) = tungstenite::client(format!("ws://{endpoint}"), stream)?;
         let mut c = Self {
@@ -171,6 +181,7 @@ impl Chrome {
             json!({"targetId":target["targetId"],"flatten":true}),
         )?["sessionId"]
             .take();
+        c.call("Page.bringToFront", json!({}))?;
         c.resize(size)?;
         c.call("Page.navigate", json!({"url":url(&opts.url)}))?;
         Ok(c)
@@ -183,19 +194,17 @@ impl Chrome {
             req["sessionId"] = self.session.clone();
         }
         self.socket.send(Message::text(req.to_string()))?;
-        let start = Instant::now();
-        while start.elapsed() < Duration::from_secs(15) {
-            if let Message::Text(s) = self.socket.read()? {
-                let mut v: Value = serde_json::from_str(&s)?;
-                if v["id"].as_u64() == Some(self.id) {
-                    if !v["error"].is_null() {
-                        return Err(format!("{method}: {}", v["error"]).into());
-                    }
-                    return Ok(v["result"].take());
-                }
+        let timeout = match method {
+            "Page.captureScreenshot" | "Page.navigate" => Duration::from_secs(20),
+            _ => Duration::from_secs(15),
+        };
+        let child = &mut self._process.child;
+        read_response(&mut self.socket, self.id, method, timeout, || {
+            if let Some(status) = child.try_wait()? {
+                return Err(format!("Chrome exited ({status})").into());
             }
-        }
-        Err("Chrome response timed out".into())
+            Ok(())
+        })
     }
 
     pub fn resize(&mut self, [w, h]: [u16; 2]) -> Result<()> {
@@ -205,9 +214,9 @@ impl Chrome {
 
     pub fn capture(&mut self, clip: Option<(Rect, u16)>) -> Result<RgbImage> {
         let params = if let Some(([x, y, w, h], sw)) = clip {
-            json!({"format":"jpeg","quality":90,"optimizeForSpeed":true,"clip":{"x":x,"y":y,"width":w,"height":h,"scale":sw as f64/w as f64}})
+            json!({"format":"jpeg","quality":90,"optimizeForSpeed":true,"fromSurface":true,"clip":{"x":x,"y":y,"width":w,"height":h,"scale":sw as f64/w as f64}})
         } else {
-            json!({"format":"png"})
+            json!({"format":"png","fromSurface":true})
         };
         let v = self.call("Page.captureScreenshot", params)?;
         let bytes = STANDARD.decode(v["data"].as_str().ok_or("missing capture")?)?;
@@ -384,6 +393,50 @@ pub fn host_login(opts: &Options) -> Result<()> {
     Ok(())
 }
 
+fn read_response(
+    socket: &mut WebSocket<TcpStream>,
+    id: u64,
+    method: &str,
+    timeout: Duration,
+    mut check_alive: impl FnMut() -> Result<()>,
+) -> Result<Value> {
+    let start = Instant::now();
+    while start.elapsed() < timeout {
+        if STOP.load(Ordering::Relaxed) {
+            return Err("stopped".into());
+        }
+        match socket.read() {
+            Ok(Message::Text(s)) => {
+                let mut v: Value = serde_json::from_str(&s)?;
+                if v["id"].as_u64() == Some(id) {
+                    if !v["error"].is_null() {
+                        return Err(Box::new(TransientError(format!(
+                            "{method}: {}",
+                            v["error"]
+                        ))));
+                    }
+                    return Ok(v["result"].take());
+                }
+            }
+            Ok(Message::Close(_)) => return Err("Chrome DevTools socket closed".into()),
+            Ok(_) => {}
+            Err(tungstenite::Error::Io(ref e))
+                if matches!(
+                    e.kind(),
+                    io::ErrorKind::TimedOut
+                        | io::ErrorKind::WouldBlock
+                        | io::ErrorKind::Interrupted
+                ) =>
+            {
+                check_alive()?;
+            }
+            Err(e) => return Err(e.into()),
+        }
+    }
+    check_alive()?;
+    Err(Box::new(TransientError(format!("{method} timed out"))))
+}
+
 impl Drop for Chrome {
     fn drop(&mut self) {
         let _ = self.socket.send(Message::text(
@@ -395,5 +448,92 @@ impl Drop for Chrome {
             }
             thread::sleep(Duration::from_millis(50));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::net::{Ipv4Addr, TcpListener};
+
+    #[test]
+    fn read_response_retries_read_timeouts_and_skips_stale_ids() -> Result<()> {
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
+        let addr = listener.local_addr()?;
+        let server = thread::spawn(move || {
+            let (stream, _) = listener.accept().unwrap();
+            let mut ws = tungstenite::accept(stream).unwrap();
+            ws.send(Message::text(r#"{"id":1,"result":{"ok":false}}"#))
+                .unwrap();
+            thread::sleep(Duration::from_millis(110));
+            ws.send(Message::text(r#"{"id":2,"result":{"ok":true}}"#))
+                .unwrap();
+            let _ = ws.flush();
+            thread::sleep(Duration::from_millis(50));
+        });
+
+        let stream = TcpStream::connect(addr)?;
+        stream.set_read_timeout(Some(Duration::from_millis(40)))?;
+        let (mut ws, _) = tungstenite::client(format!("ws://{addr}"), stream)?;
+        let res = read_response(&mut ws, 2, "Page.captureScreenshot", Duration::from_secs(2), || {
+            Ok(())
+        })?;
+        assert_eq!(res["ok"], json!(true));
+        server.join().unwrap();
+        Ok(())
+    }
+
+    #[test]
+    fn read_response_classifies_timeout_as_transient_and_close_as_fatal() -> Result<()> {
+        // Deadline expiration -> TransientError
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
+        let addr = listener.local_addr()?;
+        let server = thread::spawn(move || {
+            let (stream, _) = listener.accept().unwrap();
+            let _ws = tungstenite::accept(stream).unwrap();
+            thread::sleep(Duration::from_millis(250));
+        });
+
+        let stream = TcpStream::connect(addr)?;
+        stream.set_read_timeout(Some(Duration::from_millis(30)))?;
+        let (mut ws, _) = tungstenite::client(format!("ws://{addr}"), stream)?;
+        let err = read_response(
+            &mut ws,
+            1,
+            "Page.captureScreenshot",
+            Duration::from_millis(90),
+            || Ok(()),
+        )
+        .unwrap_err();
+        assert!(err.is::<TransientError>(), "expected TransientError, got: {err}");
+        server.join().unwrap();
+
+        // Peer close -> fatal (not TransientError)
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
+        let addr = listener.local_addr()?;
+        let server = thread::spawn(move || {
+            let (stream, _) = listener.accept().unwrap();
+            let mut ws = tungstenite::accept(stream).unwrap();
+            let _ = ws.close(None);
+            let _ = ws.flush();
+        });
+
+        let stream = TcpStream::connect(addr)?;
+        stream.set_read_timeout(Some(Duration::from_millis(50)))?;
+        let (mut ws, _) = tungstenite::client(format!("ws://{addr}"), stream)?;
+        let err = read_response(
+            &mut ws,
+            1,
+            "Page.captureScreenshot",
+            Duration::from_secs(2),
+            || Ok(()),
+        )
+        .unwrap_err();
+        assert!(
+            !err.is::<TransientError>(),
+            "expected fatal error on close, got TransientError: {err}"
+        );
+        server.join().unwrap();
+        Ok(())
     }
 }

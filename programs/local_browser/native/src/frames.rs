@@ -50,7 +50,7 @@ pub fn desktop(
     prev: &mut Option<RgbImage>,
     img: RgbImage,
     skip: Option<Rect>,
-) -> Result<()> {
+) -> Result<bool> {
     let (w, h) = img.dimensions();
     let old = prev.as_ref().filter(|o| o.dimensions() == (w, h));
     let dy = if skip.is_none() {
@@ -113,7 +113,7 @@ pub fn desktop(
         packet(out, 13, &[])?;
     }
     *prev = Some(img);
-    Ok(())
+    Ok(dirty)
 }
 
 pub fn size([_, _, w, h]: Rect, (mw, mh): (u16, u16)) -> [u16; 2] {
