@@ -1,3 +1,4 @@
+import os
 import subprocess
 import sys
 import tempfile
@@ -63,3 +64,9 @@ class PlotTest(unittest.TestCase):
             self.assertIn("2.1", labels)  # 4 MiB over two seconds with 5% headroom
             self.assertIn("PS/2 IRQ12", labels)
             self.assertIn("21", labels)
+
+            current = log.with_name("PILpc-perf-test.csv")
+            current.write_bytes(log.read_bytes())
+            os.utime(log, (1, 1))
+            subprocess.run(cmd, cwd=folder, check=True, capture_output=True)
+            self.assertTrue(current.with_suffix(".svg").is_file())

@@ -468,7 +468,12 @@ class FrontendTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             p = Path(d) / 'PILdos-snapshots.jsonl'
             p.write_text(json.dumps(snap1) + '\n' + json.dumps(snap2) + '\n', encoding='utf-8')
+            self.assertEqual(front.default_snapshot_path(Path(d)), p)
             loaded = front.load_snapshots_jsonl(p)
+            current = Path(d) / 'PILpc-snapshots.jsonl'
+            current.write_bytes(p.read_bytes())
+            self.assertEqual(front.default_snapshot_path(Path(d)), current)
+            self.assertEqual(front.load_snapshots_jsonl(current), loaded)
             self.assertEqual(len(loaded), 2)
             self.assertEqual(loaded[0]['steps'], 100)
             self.assertEqual(loaded[1]['steps'], 250)

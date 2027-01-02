@@ -292,7 +292,7 @@ impl Session{
         self.recent_exceptions.push_back(site.clone());
     }
     /// Drain newly seen delivered exceptions (including opt-in traced #PFs)
-    /// so the host console can append them to `PILdos-stops.jsonl`.
+    /// so the host console can append them to `PILpc-stops.jsonl`.
     pub(crate) fn drain_new_ud(&mut self)->Vec<ExceptionSite>{
         std::mem::take(&mut self.ud_pending)
     }

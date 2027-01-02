@@ -123,7 +123,7 @@ instruction pointer also spell `meMSMOUSE.INF`. This suggests a possible
 control flow or memory problem. The stop alone cannot establish how the
 guest arrived there. For a repeat stop, enable **Diagnostics > Enable
 256-entry dispatch history** shortly before the failure and check
-`recent_dispatches` in the last record of `PILdos-stops.jsonl`.
+`recent_dispatches` in the last record of `PILpc-stops.jsonl`.
 
 Word transfers must fit within `00h` through `0Fh`. Each byte uses the
 same channel and register logic as a byte instruction, low port first.

@@ -210,7 +210,7 @@ class LauncherTests(unittest.TestCase):
         older.touch()
         os.utime(older, (1, 1))
         (self.root / "other.csv").touch()
-        log = self.root / "PILdos-perf-1.csv"
+        log = self.root / "PILpc-perf-1.csv"
         log.write_text("elapsed_s,interval_s,msteps_s,avg_msteps_s,run_pct,file_pct,"
                        "draw_pct,cap_pct,wait_pct,other_pct,hd0_read,hd0_write,hd1_read,"
                        "hd1_write,cd_read,cd_write\n1,1,1,1,100,0,0,0,0,0,0,0,,,,0\n2,")
